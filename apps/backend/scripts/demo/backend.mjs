@@ -40,7 +40,7 @@ export async function verifyApplication(application, principalId, plan, { strict
   if (ownedDefs.length !== plan.entries.length) throw safeError('Verification mismatch: definition membership.');
   for (const entry of plan.entries) {
     const row = bySlug.get(entry.definition.slug), def = defs.get(entry.definition.slug);
-    if (!row || def?.ownerUserId !== principalId || !def.isSensitive || def.valueType !== 'STRING' || def.scope !== 'GLOBAL' ||
+    if (!row || def?.ownerUserId !== principalId || def.isSensitive !== entry.definition.isSensitive || def.valueType !== 'STRING' || def.scope !== 'GLOBAL' ||
         def.description !== entry.definition.description || def.displayName !== entry.definition.displayName ||
         (strict && (row.confidence != null || row.sourceType !== 'INFERRED')) || !row.lastModifiedBy) throw safeError('Verification mismatch: schema, ownership, source type or attribution.');
     const imported = audits.find(a => a.subjectSlug === row.slug && a.actorClientKey === `local:${importerId}` && a.origin === 'MCP' && isDeepStrictEqual(a.afterState?.evidence, entry.preference.evidence));

@@ -60,6 +60,29 @@ An older installed app still resets to its older
 bundled seed until that app is updated. The full seed-manifest digest identifies
 the revised corpus; its `historical-2024-2025-v1` format/version family is unchanged.
 
+## Demonstrating sensitive-data access
+
+The reviewed sample contains **97 Standard and 95 Sensitive active memories**.
+The [classification manifest](../../apps/backend/scripts/demo/classifications.json)
+records every review decision and binds it to the complete original source record.
+Unknown or edited source records default to Sensitive. Original JSONL and import
+evidence are unchanged; Standard still requires the assistant's normal permissions.
+
+In **Connections → Claude Code → Review access**, switch **Allow sensitive data**
+off, preview and save. A fresh read of `home.demo001.` can still retrieve the
+Le Creuset cookware memory, while the home address is excluded. Turn it back on
+and save to allow both. The default Claude scope admits 87 Standard memories and
+61 Sensitive memories; health and finance remain outside that scope either way.
+Use category searches (results are bounded) and fresh reads/conversations:
+changing access cannot remove context already present in an assistant transcript.
+
+Rebuilding/reopening does not rewrite an existing store's labels. Apply reviewed
+definition edits explicitly to unchanged imported memories to retain data,
+history, permissions and sign-ins. Keep original import receipts: strict baseline
+verification can correctly report that labels now differ from the original seed.
+New definition audit entries record the edits; retained history keeps its
+event-time sensitivity. Reset creates a fresh demo and is unnecessary for relabeling.
+
 ## First time on macOS
 
 Use a source checkout containing this example, Node **24.21.0**, pnpm

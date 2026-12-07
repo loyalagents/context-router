@@ -35,6 +35,21 @@ test('shared managed seed uses real MCP, revokes importer, preserves edits on re
   try {
     a = await connect(runtime.port, path.join(one.directory, 'exports/agent-a.token'));
     reader = await connect(runtime.port, path.join(one.directory, 'exports/agent-b.token'));
+    const credentials = new b.SqliteMcpCredentials(seededIdentity.database, seededState.state.principalId);
+    const authority = credentials.inspectForUi(one.receipt.clients.agentB);
+    const readerCount = async () => {
+      let total = 0;
+      for (const { file } of seed.plan.sources) total += (await call(reader, 'searchPreferences', { query: `${file.slice(0, -6)}.demo001.` })).active.count;
+      return total;
+    };
+    assert.equal(await readerCount(), 148);
+    credentials.permissions(one.receipt.clients.agentB, { ...authority.client.policy, allowSensitive: false });
+    assert.equal(await readerCount(), 87);
+    assert.equal((await call(reader, 'searchPreferences', { query: 'home.demo001.memory_7345a4d3d9334175ae5a91b647f56953' })).active.count, 1);
+    assert.equal((await call(reader, 'searchPreferences', { query: 'home.demo001.memory_1519761cd72343c8ab2bdc7a99c8ac22' })).active.count, 0);
+    credentials.permissions(one.receipt.clients.agentB, authority.client.policy);
+    assert.equal(await readerCount(), 148);
+    assert.deepEqual(credentials.inspectForUi(one.receipt.clients.agentB).grants, authority.grants);
     const supplemented = seed.plan.entries.filter(e => e.preference.evidence.sourceRecord.provenance.source === 'synthetic-i9-demo');
     assert.equal(supplemented.length, 6);
     for (const entry of supplemented) {
