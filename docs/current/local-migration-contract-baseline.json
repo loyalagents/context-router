@@ -4236,6 +4236,14 @@
       ]
     },
     {
+      "path": "apps/web/components/local/DemoClaudeConnect.tsx",
+      "kind": "query",
+      "operation": "DemoClaudeRead",
+      "rootFields": [
+        "mcpAccessHistory"
+      ]
+    },
+    {
       "path": "apps/web/components/local/LocalPage.tsx",
       "kind": "query",
       "operation": "LocalDashboard",
@@ -4436,14 +4444,6 @@
       "rootFields": [
         "__typename"
       ]
-    },
-    {
-      "path": "apps/web/components/local/DemoClaudeConnect.tsx",
-      "kind": "query",
-      "operation": "DemoClaudeRead",
-      "rootFields": [
-        "mcpAccessHistory"
-      ]
     }
   ],
   "contractReferences": [
@@ -4569,6 +4569,18 @@
     },
     {
       "path": "apps/web/app/dashboard/history/McpAccessHistoryTab.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/changes"
+    },
+    {
+      "path": "apps/web/app/dashboard/history/McpAccessHistoryTab.tsx",
+      "contract": "mcp",
+      "kind": "tool",
+      "reference": "listPreferenceSlugs"
+    },
+    {
+      "path": "apps/web/app/dashboard/history/McpAccessHistoryTab.tsx",
       "contract": "mcp",
       "kind": "tool",
       "reference": "mutatePreferences"
@@ -4652,6 +4664,12 @@
       "reference": "/graphql"
     },
     {
+      "path": "apps/web/components/local/ClientNames.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/labels"
+    },
+    {
       "path": "apps/web/components/local/DashboardView.tsx",
       "contract": "http",
       "kind": "route",
@@ -4662,6 +4680,36 @@
       "contract": "http",
       "kind": "route",
       "reference": "/auth/*"
+    },
+    {
+      "path": "apps/web/components/local/DemoClaudeConnect.tsx",
+      "contract": "mcp",
+      "kind": "tool",
+      "reference": "searchPreferences"
+    },
+    {
+      "path": "apps/web/components/local/DemoMcpExchange.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/exchange"
+    },
+    {
+      "path": "apps/web/components/local/DemoSensitiveAccess.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/sensitive-access/end"
+    },
+    {
+      "path": "apps/web/components/local/DemoSensitiveAccess.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/sensitive-access/start"
+    },
+    {
+      "path": "apps/web/components/local/DemoSensitiveAccess.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/sensitive-access/status"
     },
     {
       "path": "apps/web/components/local/LocalDocumentUpload.tsx",
@@ -4700,6 +4748,36 @@
       "reference": "/api/local/mcp/list"
     },
     {
+      "path": "apps/web/components/local/McpClients.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/rename"
+    },
+    {
+      "path": "apps/web/components/local/McpPermissionsEditor.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/inspect"
+    },
+    {
+      "path": "apps/web/components/local/McpPermissionsEditor.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/preview"
+    },
+    {
+      "path": "apps/web/components/local/McpPermissionsEditor.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/save"
+    },
+    {
+      "path": "apps/web/components/local/McpPermissionsEditor.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/targets"
+    },
+    {
       "path": "apps/web/components/local/PreferenceSearch.tsx",
       "contract": "http",
       "kind": "route",
@@ -4710,6 +4788,18 @@
       "contract": "mcp",
       "kind": "tool",
       "reference": "smartSearchPreferences"
+    },
+    {
+      "path": "apps/web/components/local/SessionPermissionActivity.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/changes"
+    },
+    {
+      "path": "apps/web/components/local/SessionPermissionActivity.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/changes/clear"
     },
     {
       "path": "apps/web/lib/authenticated-fetch.ts",
@@ -4751,6 +4841,24 @@
       "path": "apps/web/lib/local-transport.ts",
       "contract": "http",
       "kind": "route",
+      "reference": "/api/local/mcp/changes"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/changes/clear"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/exchange"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
       "reference": "/api/local/mcp/grant"
     },
     {
@@ -4763,13 +4871,61 @@
       "path": "apps/web/lib/local-transport.ts",
       "contract": "http",
       "kind": "route",
+      "reference": "/api/local/mcp/labels"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
       "reference": "/api/local/mcp/list"
     },
     {
       "path": "apps/web/lib/local-transport.ts",
       "contract": "http",
       "kind": "route",
+      "reference": "/api/local/mcp/preview"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/rename"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
       "reference": "/api/local/mcp/revoke"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/save"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/sensitive-access/end"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/sensitive-access/start"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/sensitive-access/status"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/targets"
     },
     {
       "path": "apps/web/lib/local-transport.ts",
@@ -4988,6 +5144,36 @@
       "reference": "/mcp"
     },
     {
+      "path": "docs/plans/active/demo-health-access/README.md",
+      "contract": "mcp",
+      "kind": "tool",
+      "reference": "searchPreferences"
+    },
+    {
+      "path": "docs/plans/active/demo-sidebar-redesign/activity-session.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/changes"
+    },
+    {
+      "path": "docs/plans/active/demo-sidebar-redesign/activity-session.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/changes/clear"
+    },
+    {
+      "path": "docs/plans/active/mcp-client-names/README.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/labels"
+    },
+    {
+      "path": "docs/plans/active/mcp-client-names/README.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/rename"
+    },
+    {
       "path": "docs/useful/CLOUD_RUN_DEPLOY.md",
       "contract": "http",
       "kind": "route",
@@ -5022,6 +5208,18 @@
       "contract": "mcp",
       "kind": "route",
       "reference": "/mcp"
+    },
+    {
+      "path": "docs/useful/INSTALLED_MAC_APP.md",
+      "contract": "mcp",
+      "kind": "tool",
+      "reference": "listPreferenceSlugs"
+    },
+    {
+      "path": "docs/useful/INSTALLED_MAC_APP.md",
+      "contract": "mcp",
+      "kind": "tool",
+      "reference": "searchPreferences"
     },
     {
       "path": "docs/useful/LOCAL_MODEL.md",
@@ -5400,150 +5598,6 @@
       "contract": "http",
       "kind": "route",
       "reference": "/graphql"
-    },
-    {
-      "path": "apps/web/components/local/ClientNames.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/labels"
-    },
-    {
-      "path": "apps/web/components/local/McpClients.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/rename"
-    },
-    {
-      "path": "apps/web/lib/local-transport.ts",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/labels"
-    },
-    {
-      "path": "apps/web/lib/local-transport.ts",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/rename"
-    },
-    {
-      "path": "docs/plans/active/mcp-client-names/README.md",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/labels"
-    },
-    {
-      "path": "docs/plans/active/mcp-client-names/README.md",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/rename"
-    },
-    {
-      "path": "apps/web/components/local/McpPermissionsEditor.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/inspect"
-    },
-    {
-      "path": "apps/web/components/local/McpPermissionsEditor.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/preview"
-    },
-    {
-      "path": "apps/web/components/local/McpPermissionsEditor.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/save"
-    },
-    {
-      "path": "apps/web/components/local/McpPermissionsEditor.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/targets"
-    },
-    {
-      "path": "apps/web/lib/local-transport.ts",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/preview"
-    },
-    {
-      "path": "apps/web/lib/local-transport.ts",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/save"
-    },
-    {
-      "path": "apps/web/lib/local-transport.ts",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/targets"
-    },
-    {
-      "path": "apps/web/components/local/DemoClaudeConnect.tsx",
-      "contract": "mcp",
-      "kind": "tool",
-      "reference": "searchPreferences"
-    },
-    {
-      "path": "apps/web/app/dashboard/history/McpAccessHistoryTab.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/changes"
-    },
-    {
-      "path": "apps/web/components/local/SessionPermissionActivity.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/changes"
-    },
-    {
-      "path": "apps/web/components/local/SessionPermissionActivity.tsx",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/changes/clear"
-    },
-    {
-      "path": "apps/web/lib/local-transport.ts",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/changes"
-    },
-    {
-      "path": "apps/web/lib/local-transport.ts",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/changes/clear"
-    },
-    {
-      "path": "docs/plans/active/demo-sidebar-redesign/activity-session.md",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/changes"
-    },
-    {
-      "path": "docs/plans/active/demo-sidebar-redesign/activity-session.md",
-      "contract": "http",
-      "kind": "route",
-      "reference": "/api/local/mcp/changes/clear"
-    },
-    {
-      "path": "docs/useful/INSTALLED_MAC_APP.md",
-      "contract": "mcp",
-      "kind": "tool",
-      "reference": "listPreferenceSlugs"
-    },
-    {
-      "path": "docs/useful/INSTALLED_MAC_APP.md",
-      "contract": "mcp",
-      "kind": "tool",
-      "reference": "searchPreferences"
-    },
-    {
-      "path": "apps/web/app/dashboard/history/McpAccessHistoryTab.tsx",
-      "contract": "mcp",
-      "kind": "tool",
-      "reference": "listPreferenceSlugs"
     }
   ],
   "outboundSinkInventory": [
@@ -5554,9 +5608,21 @@
       }
     },
     {
+      "path": "apps/backend/scripts/demo/claude-connect.mjs",
+      "sinks": {
+        "spawn": 1
+      }
+    },
+    {
       "path": "apps/backend/scripts/demo/clients.mjs",
       "sinks": {
         "spawn": 5
+      }
+    },
+    {
+      "path": "apps/backend/scripts/demo/codex-connect.mjs",
+      "sinks": {
+        "spawn": 1
       }
     },
     {
@@ -6212,18 +6278,6 @@
       "path": "test-vertex-ai.sh",
       "sinks": {
         "curl": 1
-      }
-    },
-    {
-      "path": "apps/backend/scripts/demo/claude-connect.mjs",
-      "sinks": {
-        "spawn": 1
-      }
-    },
-    {
-      "path": "apps/backend/scripts/demo/codex-connect.mjs",
-      "sinks": {
-        "spawn": 1
       }
     }
   ]

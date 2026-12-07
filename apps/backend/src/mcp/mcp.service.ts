@@ -78,7 +78,7 @@ export class McpService implements OnModuleInit {
     );
   }
 
-  createServer(context: McpContext): Server {
+  createServer(context: McpContext, onDispatch?: (correlationId: string) => void): Server {
     const serverConfig = this.configService.get('mcp.server');
     const toolsEnabled = this.configService.get(
       'mcp.tools.preferences.enabled',
@@ -123,6 +123,8 @@ export class McpService implements OnModuleInit {
           ...context,
           correlationId: randomUUID(),
         };
+        // Optional local demo observation must never alter dispatch or logging.
+        try { onDispatch?.(dispatchContext.correlationId!); } catch { /* best effort */ }
 
         this.logger.log(
           `Tool called: ${name} by user: ${dispatchContext?.user?.userId || 'unknown'}`,
@@ -358,6 +360,8 @@ export class McpService implements OnModuleInit {
           ...context,
           correlationId: randomUUID(),
         };
+        // Optional local demo observation must never alter dispatch or logging.
+        try { onDispatch?.(dispatchContext.correlationId!); } catch { /* best effort */ }
 
         this.logger.log(`Resource requested: ${uri}`);
 

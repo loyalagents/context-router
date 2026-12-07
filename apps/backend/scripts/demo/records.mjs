@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { isReviewedSensitive } from './classifications.mjs';
 
 const uuid = /^urn:uuid:([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -43,7 +44,7 @@ export function mapRecord(source, dataset = 'demo001') {
     definition: {
       slug, displayName: `${record.category[0].toUpperCase() + record.category.slice(1)} memory ${source.line}`,
       description: `Imported ${record.category} context. Retrieve the stored value for details. Source ID: ${record.id}.`,
-      valueType: 'STRING', scope: 'GLOBAL', isSensitive: true,
+      valueType: 'STRING', scope: 'GLOBAL', isSensitive: isReviewedSensitive(record),
     },
     preference: { slug, value: JSON.stringify(record.memory), evidence: { importFormat: 'context-router-demo-jsonl-v1', ...source } },
   };

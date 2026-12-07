@@ -8,7 +8,8 @@ export type PermissionChange = {
 };
 export type PermissionActivity = {
   id: string; sequence: number; occurredAt: string; clientKey: string;
-  actor: 'dashboard-user'; action: 'save' | 'grant' | 'revoke';
+  actor: 'dashboard-user'; action: 'save' | 'grant' | 'revoke' | 'temporary-sensitive-start' | 'temporary-sensitive-end';
+  expiresAt?: string;
   changes: PermissionChange[]; omittedChanges: number;
 };
 
@@ -18,12 +19,12 @@ export class SessionPermissionActivity {
   private sequence = 0;
   private lastEvictedSequence = 0;
   private items: PermissionActivity[] = [];
-  record(clientId: string, action: PermissionActivity['action'], changes: PermissionChange[]): string | null {
+  record(clientId: string, action: PermissionActivity['action'], changes: PermissionChange[], expiresAt?: string): string | null {
     if (!changes.length) return null;
     const event: PermissionActivity = {
       id: randomBytes(16).toString('hex'), sequence: this.sequence + 1,
       occurredAt: new Date().toISOString(), clientKey: `local:${clientId}`,
-      actor: 'dashboard-user', action, changes: changes.slice(0, 24),
+      actor: 'dashboard-user', action, ...(expiresAt ? { expiresAt } : {}), changes: changes.slice(0, 24),
       omittedChanges: Math.max(0, changes.length - 24),
     };
     while (Buffer.byteLength(JSON.stringify(event)) > 8192 && event.changes.length) {
@@ -62,6 +63,10 @@ export function permissionChanges(before: LocalMcpPolicy, after: LocalMcpPolicy,
     if (was !== now) changes.push({kind:'scope', target, before:was?'Included':'Not included', after:now?'Included':'Removed'});
   }
   if (before.allowSensitive !== after.allowSensitive) changes.push({kind:'sensitive', before:before.allowSensitive?'Allowed':'Blocked', after:after.allowSensitive?'Allowed':'Blocked'});
+  for (const target of [...new Set([...(before.sensitiveReadDeniedTargets ?? []), ...(after.sensitiveReadDeniedTargets ?? [])])].sort()) {
+    const was = before.sensitiveReadDeniedTargets?.includes(target) ?? false, now = after.sensitiveReadDeniedTargets?.includes(target) ?? false;
+    if (was !== now) changes.push({kind:'sensitive', target, before:was?'Blocked by scoped restriction':'No scoped restriction', after:now?'Blocked by scoped restriction':'No scoped restriction'});
+  }
   for (const edit of edits) {
     const old = grants.find(grant => grant.target === edit.target && grant.action === edit.action)?.effect ?? 'No rule';
     const next = edit.effect === 'REMOVE' ? 'No rule' : edit.effect;

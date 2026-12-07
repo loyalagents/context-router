@@ -33,6 +33,13 @@ const original = {
   },
   grants: [{ target: "profile.*", action: "READ", effect: "ALLOW" }],
 };
+test('scoped sensitivity survives unrelated edits and rebases from current saved authority', () => {
+  const current = { ...original, policy: { ...original.policy, sensitiveReadDeniedTargets: ['health.demo001.*'] } };
+  const draft = editPermissionDraft(createPermissionDraft(current), { ...current.policy, allowSensitive: true }, []);
+  assert.deepEqual(projectPermissionDraft(draft).policy.sensitiveReadDeniedTargets, ['health.demo001.*']);
+  const changed = { ...current, policy: { ...current.policy, sensitiveReadDeniedTargets: ['health.*'] } };
+  assert.deepEqual(projectPermissionDraft(rebasePermissionDraft(draft, changed)).policy.sensitiveReadDeniedTargets, ['health.*']);
+});
 test("untouched current arrays and custom scope survive dimension-specific edits and target intent", () => {
   let draft = createPermissionDraft(original);
   draft = editPermissionDraft(

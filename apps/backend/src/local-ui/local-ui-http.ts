@@ -51,8 +51,12 @@ const apiRoutes = new Set([
   '/api/local/mcp/targets',
   '/api/local/mcp/preview',
   '/api/local/mcp/save',
+  '/api/local/mcp/exchange',
   '/api/local/mcp/changes',
   '/api/local/mcp/changes/clear',
+  '/api/local/mcp/sensitive-access/status',
+  '/api/local/mcp/sensitive-access/start',
+  '/api/local/mcp/sensitive-access/end',
 ]);
 const securityHeaders = new Set([
   'host',

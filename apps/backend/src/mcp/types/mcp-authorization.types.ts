@@ -51,9 +51,23 @@ export interface McpClientPolicy {
   /** Present only for independently authenticated local instances. Empty denies every target. */
   localTargets?: string[];
   allowSensitive?: boolean;
+  /** Local policy restriction; absence preserves existing global sensitivity behavior. */
+  sensitiveReadDeniedTargets?: string[];
 }
 
+export const hasSensitiveReadRestrictions = (client: ResolvedMcpClient, action: McpAccess['action'] = 'read'): boolean =>
+  !(action === 'read' && client.temporarySensitiveRead) &&
+  (client.policy.allowSensitive === false || !!client.policy.sensitiveReadDeniedTargets?.length);
+
+export const isSensitiveReadRestricted = (client: ResolvedMcpClient, slug?: string, action: McpAccess['action'] = 'read'): boolean =>
+  !(action === 'read' && client.temporarySensitiveRead) &&
+  (client.policy.allowSensitive === false || (!!client.policy.sensitiveReadDeniedTargets?.length &&
+    (!slug || client.policy.sensitiveReadDeniedTargets.some(rule =>
+      rule === '*' || rule === slug || (rule.endsWith('.*') && slug.startsWith(rule.slice(0, -1)))))));
+
 export interface ResolvedMcpClient {
+  /** Admitted local demo overlay. Only top-level reads may use it. */
+  temporarySensitiveRead?: true;
   key: McpClientKey;
   externalId?: string;
   policy: McpClientPolicy;

@@ -121,9 +121,10 @@ const cancel = (f, auth, requestId) =>
     auth,
   );
 
-test('actual HTTP tools and capability resource propagate strict controls; prompt excludes disallowed definitions', async (t) => {
+for (const scoped of [false, true]) test(`actual HTTP tools and capability resource propagate strict controls; prompt excludes ${scoped ? 'scoped' : 'globally'} disallowed definitions`, async (t) => {
   const f = await setup(t),
     { client } = await f.connect();
+  if (scoped) f.store.permissions(f.a.id, { ...read, allowSensitive: true, sensitiveReadDeniedTargets: ['synthetic.secret'] });
   let captured;
   const generate = f.ai.generateStructured.bind(f.ai);
   f.ai.generateStructured = async (...args) => {

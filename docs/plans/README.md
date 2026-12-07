@@ -39,6 +39,15 @@ reconciliation. Final source validation is recorded in the merged PR; it does
 not qualify a newer installed artifact. Those plans' earlier writer assignments
 and pending implementation checkpoints are historical.
 
+The [mixed health demo and temporary Claude access plan](active/demo-health-access/README.md)
+has passed independent review at Lucas's request. It preserves Claude's general category
+access, adds Standard health memories and a 30-minute sensitive-health allowance.
+This is a small main-checkout demo slice, now implemented and independently
+reviewed. Focused source and installed-app checks for its isolated local trial
+now pass. Final CI/manual qualification and
+integration with the subsequently merged classification PR #222 remain separate.
+It does not change HCP or pilot priorities.
+
 ## Three Lanes
 
 | Lane                                      | Purpose                                                                                                                    | Canonical brief                                                                                                                                                                                                                                                                                                                                                                                                      |

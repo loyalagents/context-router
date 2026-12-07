@@ -22,6 +22,7 @@ import { PreferenceDefinitionRepository } from '@modules/preferences/preference-
 import { McpAuthorizationService } from '../auth/mcp-authorization.service';
 import { McpAuthorizationError } from '../auth/mcp-authorization.service';
 import { McpContext } from '../types/mcp-context.type';
+import { hasSensitiveReadRestrictions, isSensitiveReadRestricted } from '../types/mcp-authorization.types';
 import { McpToolExecutionResult } from '../access-log/access-log.types';
 import { McpToolInterface } from './base/mcp-tool.interface';
 
@@ -427,7 +428,7 @@ export class PreferenceMutateTool implements McpToolInterface {
     this.validateDefinitionPayload(definition, true);
 
     await this.assertTarget(context, 'define', slug);
-    this.assertSensitive(context, definition.isSensitive === true);
+    this.assertSensitive(context, definition.isSensitive === true, slug);
 
     const created = await this.definitionService.create(
       {
@@ -471,7 +472,7 @@ export class PreferenceMutateTool implements McpToolInterface {
     );
 
     await this.assertTarget(context, 'define', existing.slug);
-    this.assertSensitive(context, existing.isSensitive || definition.isSensitive === true);
+    this.assertSensitive(context, existing.isSensitive || definition.isSensitive === true, existing.slug);
 
     const updated = await this.definitionService.update(
       existing.id,
@@ -510,7 +511,7 @@ export class PreferenceMutateTool implements McpToolInterface {
     );
 
     await this.assertTarget(context, 'define', existing.slug);
-    this.assertSensitive(context, existing.isSensitive);
+    this.assertSensitive(context, existing.isSensitive, existing.slug);
 
     const archived = await this.definitionService.archiveDefinition(
       existing.id,
@@ -545,8 +546,9 @@ export class PreferenceMutateTool implements McpToolInterface {
     );
 
     await this.assertTarget(context, 'write', existing.slug);
-    if (context.client.policy.allowSensitive === false &&
-        !await this.authorizationService.canAccessDefinition(context.client, context.user.userId, existing.definitionId)) this.assertSensitive(context, true);
+    if (hasSensitiveReadRestrictions(context.client, 'write') &&
+        !await this.authorizationService.canAccessDefinition(context.client, context.user.userId, existing.definitionId, 'write'))
+      throw new McpAuthorizationError('Sensitive preference access denied', context.client.key, 'preferences:read', 'tools/call');
 
     const deleted = await this.preferenceService.deletePreference(
       id,
@@ -674,8 +676,8 @@ export class PreferenceMutateTool implements McpToolInterface {
     );
   }
 
-  private assertSensitive(context: McpContext, sensitive: boolean): void {
-    if (sensitive && context.client.policy.allowSensitive === false)
+  private assertSensitive(context: McpContext, sensitive: boolean, slug: string): void {
+    if (sensitive && isSensitiveReadRestricted(context.client, slug, 'define'))
       throw new McpAuthorizationError('Sensitive preference access denied', context.client.key, 'preferences:read', 'tools/call');
   }
 

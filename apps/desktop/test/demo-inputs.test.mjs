@@ -23,7 +23,11 @@ test('packaged seed uses the pinned canonical corpus and rejects tampering', asy
   const { loadBundledSeed } = await import('../../backend/scripts/demo/seed.mjs');
   const { loadDemoPlan } = await import('../../../examples/demo-10-2026/records.mjs');
   const seed = await loadBundledSeed(corpus);
-  assert.deepEqual(seed.plan, await loadDemoPlan());
+  const { demoProfile, ...sample } = seed.plan;
+  assert.equal(demoProfile, 'sensitive-v1');
+  const expected = await loadDemoPlan();
+  for (const entry of expected.entries) if (entry.definition.slug.startsWith('health.')) entry.definition.isSensitive = true;
+  assert.deepEqual(sample, expected);
   assert.equal(seed.plan.total, 201);
   assert.equal(seed.plan.entries.length, 192);
   assert.equal(seed.plan.skipped.length, 9);

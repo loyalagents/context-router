@@ -1,5 +1,6 @@
 'use client';
 
+import DemoMcpExchange from '@/components/local/DemoMcpExchange';
 import { PermissionActivityRow, type PermissionActivityPage, type PermissionRevealState } from '@/components/local/SessionPermissionActivity';
 import { authenticatedFetch, localJson } from '@/lib/authenticated-fetch';
 import { ClientName } from '@/components/local/ClientNames';
@@ -739,6 +740,7 @@ export default function McpAccessHistoryTab({
                     <div className="mt-5 space-y-4">
                       <p className="text-xs break-all">Client key: <code>{item.clientKey || 'None'}</code></p>
                       {demo && <p className="text-xs break-all">Operation: {item.operationName} · {SURFACE_LABELS[item.surface] || item.surface} · {item.latencyMs}ms · {formatAbsoluteTimestamp(item.occurredAt)}{item.correlationId ? ` · Correlation ID: ${item.correlationId}` : ''}</p>}
+                      {demo ? <DemoMcpExchange clientKey={item.clientKey} correlationId={item.correlationId} active={shouldLoad && !isLoadingInitial} invalidationSignal={invalidationSignal} /> : <>
                       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
                         <div className="rounded-lg border border-gray-200">
                           <div className="px-4 py-3 border-b border-gray-200 bg-gray-50">
@@ -773,6 +775,7 @@ export default function McpAccessHistoryTab({
                           </pre>
                         </div>
                       </div>
+                      </>}
                     </div>
                   )}
                 </div>

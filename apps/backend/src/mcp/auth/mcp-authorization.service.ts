@@ -7,6 +7,8 @@ import {
   McpTarget,
   McpTargetRule,
   ResolvedMcpClient,
+  hasSensitiveReadRestrictions,
+  isSensitiveReadRestricted,
 } from '../types/mcp-authorization.types';
 
 const VALUE_ACCESS_CHAIN: Record<McpAccess['action'], McpAccess['action'][]> = {
@@ -18,7 +20,7 @@ const VALUE_ACCESS_CHAIN: Record<McpAccess['action'], McpAccess['action'][]> = {
 export interface McpDefinitionReader {
   isSensitiveSlug?(userId: string, slug: string): Promise<boolean>;
   getAll(userId?: string | null): Promise<Array<{ slug: string; isSensitive: boolean }>>;
-  getDefinitionById(id: string): Promise<{ isSensitive: boolean; ownerUserId: string | null } | null>;
+  getDefinitionById(id: string): Promise<{ slug?: string; isSensitive: boolean; ownerUserId: string | null } | null>;
 }
 
 export class McpAuthorizationError extends Error {
@@ -203,7 +205,7 @@ export class McpAuthorizationService {
       return true;
     }
 
-    if (client.policy.allowSensitive === false &&
+    if (isSensitiveReadRestricted(client, target.slug, access.action) &&
         (!this.definitions || (this.definitions.isSensitiveSlug
           ? await this.definitions.isSensitiveSlug(userId, target.slug)
           : (await this.definitions.getAll(userId)).some((definition) => definition.slug === target.slug && definition.isSensitive)))) return false;
@@ -264,9 +266,10 @@ export class McpAuthorizationService {
     userId: string,
     slugs: string[],
   ): Promise<string[]> {
-    const sensitive = client.policy.allowSensitive === false
-      ? new Set((await this.definitions?.getAll(userId) ?? []).filter((definition) => definition.isSensitive).map((definition) => definition.slug)) : new Set<string>();
-    if (client.policy.allowSensitive === false && !this.definitions) return [];
+    const restricted = hasSensitiveReadRestrictions(client, access.action);
+    const sensitive = restricted
+      ? new Set((await this.definitions?.getAll(userId) ?? []).filter((definition) => definition.isSensitive && isSensitiveReadRestricted(client, definition.slug, access.action)).map((definition) => definition.slug)) : new Set<string>();
+    if (restricted && !this.definitions) return [];
     const coarseAllowedSlugs = slugs.filter((slug) => !sensitive.has(slug) &&
       this.canAccess(client, access, grants, { slug }),
     );
@@ -290,7 +293,7 @@ export class McpAuthorizationService {
 
   /** A slug winner is insufficient: old values may reference an archived definition. */
   async filterValues<T extends { definitionId: string }>(client: ResolvedMcpClient, userId: string, values: T[]): Promise<T[]> {
-    if (client.policy.allowSensitive !== false) return values;
+    if (!hasSensitiveReadRestrictions(client)) return values;
     const allowed = new Map<string, boolean>();
     const result: T[] = [];
     for (const value of values) {
@@ -300,10 +303,11 @@ export class McpAuthorizationService {
     return result;
   }
 
-  async canAccessDefinition(client: ResolvedMcpClient, userId: string, definitionId: string): Promise<boolean> {
-    if (client.policy.allowSensitive !== false) return true;
+  async canAccessDefinition(client: ResolvedMcpClient, userId: string, definitionId: string, action: McpAccess['action'] = 'read'): Promise<boolean> {
+    if (!hasSensitiveReadRestrictions(client, action)) return true;
     const definition = this.definitions && typeof definitionId === 'string' ? await this.definitions.getDefinitionById(definitionId) : null;
-    return !!definition && !definition.isSensitive && (definition.ownerUserId === null || definition.ownerUserId === userId);
+    return !!definition && (!definition.isSensitive || !isSensitiveReadRestricted(client, definition.slug, action)) &&
+      (definition.ownerUserId === null || definition.ownerUserId === userId);
   }
 
   private expandCapabilities(

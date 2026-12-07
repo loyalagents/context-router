@@ -10,6 +10,16 @@ import { createRequire } from 'node:module';
 import { fixture as modelFixture } from '../local-model/fixtures/session-fixture.mjs';
 const require = createRequire(import.meta.url);
 require('reflect-metadata');
+
+test('temporary sensitive access is unavailable in ordinary local mode and remains behind UI authentication', async t => {
+  const f = await fixture(t);
+  const route = '/api/local/mcp/sensitive-access/status';
+  assert.equal((await f.request(route)).status, 401);
+  const { token } = await f.unlock();
+  const result = await f.request(route, { token, body: { id: 'b'.repeat(22) } });
+  assert.equal(result.status, 200); assert.equal(JSON.parse(result.text).available, false);
+  assert.notEqual((await f.request('/api/local/mcp/sensitive-access/start', { token, body: { revision: 'a'.repeat(32) } })).status, 200);
+});
 const {
   createLocalUiApplication,
 } = require('../../dist/bootstrap/local-ui.js');
@@ -61,7 +71,17 @@ async function fixture(t, options = {}) {
     await runtime?.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  runtime = await createLocalUiApplication(configuration, {
+  const { healthFixture = false, ...applicationOptions } = options;
+  const admission = require('../../dist/infrastructure/managed/managed-admission.js');
+  const originalApplication = admission.managedApplication, originalCapability = admission.managedCapability;
+  let demoSensitive;
+  if (healthFixture) {
+    // Native admission alone is simulated. Identity, policy, HTTP, sessions and MCP are real.
+    const cap = { mode: 'demo', role: 'application', storeId: 'b'.repeat(32), installationId: 'a'.repeat(32), generation: 'c'.repeat(32) };
+    admission.managedApplication = () => true; admission.managedCapability = () => cap;
+    demoSensitive = { principalId: identity.principalId, storeId: cap.storeId, installationId: cap.installationId };
+  }
+  try { runtime = await createLocalUiApplication(configuration, {
     port: 0,
     mcpPort: 0,
     exportRoot: exports,
@@ -69,8 +89,8 @@ async function fixture(t, options = {}) {
       res.setHeader('content-type', 'text/html');
       res.end('<main>Inert synthetic shell</main>');
     },
-    ...options,
-  });
+    demoSensitive, ...applicationOptions,
+  }); } finally { admission.managedApplication = originalApplication; admission.managedCapability = originalCapability; }
   const origin = `http://127.0.0.1:${runtime.port}`;
   async function request(
     route,
@@ -143,6 +163,89 @@ async function fixture(t, options = {}) {
   };
 }
 const me = { query: '{ me { userId } }' };
+
+test('sensitive UI allowance changes real same-session MCP reads, summaries and End without persisting authority', async t => {
+  const f = await fixture(t, { healthFixture: true }), { token } = await f.unlock();
+  const store = f.runtime.credentials, id = store.authenticate(f.mcpToken).id;
+  // Use the real writer credential to create values through MCP.
+  const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+  const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const client = new Client({ name: 'synthetic-health', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${f.runtime.mcpPort}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${f.mcpToken}` } } }));
+  t.after(() => client.close());
+  store.permissions(id, { capabilities: ['preferences:write', 'preferences:define'], targets: ['*'], allowSensitive: true });
+  for (const [slug, sensitive] of [['health.demo001.routine', false], ['health.demo001.private', true], ['home.demo001.private', true], ['finance.demo001.private', true]]) {
+    assert.ok(!(await client.callTool({ name: 'mutatePreferences', arguments: { operation: 'CREATE_DEFINITION', definition: { slug, description: 'Synthetic health test', valueType: 'STRING', scope: 'GLOBAL', isSensitive: sensitive } } })).isError);
+    assert.ok(!(await client.callTool({ name: 'mutatePreferences', arguments: { operation: 'SET_PREFERENCE', preference: { slug, value: JSON.stringify(slug + '-canary') } } })).isError);
+  }
+  const policy = { capabilities: ['preferences:write', 'preferences:define'], targets: ['health.demo001.*', 'home.demo001.*'], allowSensitive: false };
+  store.permissions(id, policy);
+  const call = async (route, body = {}) => {
+    const response = await f.request('/api/local/mcp/' + route, { token, body: route.startsWith('sensitive-access/') ? { id, ...body } : body }); assert.equal(response.status, 200, response.text); return response.json();
+  };
+  const search = async () => (await client.callTool({ name: 'searchPreferences', arguments: {} })).structuredContent;
+  assert.equal((await search()).active.count, 1);
+  const before = await call('sensitive-access/status');
+  for (const headers of [{ origin: 'http://attacker.invalid' }, { 'x-context-router-ui': '0' }])
+    assert.notEqual((await f.request('/api/local/mcp/sensitive-access/start', { token, body: { id, revision: before.revision }, headers })).status, 200);
+  assert.notEqual((await f.request('/api/local/mcp/sensitive-access/start', { token, body: { id, revision: before.revision, duration: 1 } })).status, 200);
+  const active = await call('sensitive-access/start', { revision: before.revision });
+  assert.equal(active.state, 'active'); assert.equal((await search()).active.count, 3);
+  const inspected = await call('inspect', { id, targets: ['health.demo001.private'] });
+  assert.equal(inspected.effective[0].read, true); assert.deepEqual(inspected.client.policy, policy);
+  assert.equal(inspected.summary.counts.write, 1); // Saved summary stays saved.
+  const effectiveSummary = (await call('list')).items.find(row => row.id === id).summary;
+  assert.equal(effectiveSummary.counts.read, 2); assert.equal(effectiveSummary.counts.write, 1);
+  assert.deepEqual(store.authenticate(f.mcpToken).policy, policy);
+  assert.equal((await client.callTool({ name: 'mutatePreferences', arguments: { operation: 'SET_PREFERENCE', preference: { slug: 'health.demo001.private', value: '"denied"' } } })).isError, true);
+  // IDs come from owner inspection; no mutation can use the temporary read allowance.
+  const catalog = store.editorSnapshot(id).catalog;
+  const secret = catalog.find(row => row.slug === 'health.demo001.private');
+  for (const [operation, payload] of [
+    ['SUGGEST_PREFERENCE', {preference:{slug:secret.slug,value:'"denied"',confidence:0.9}}],
+    ['CREATE_DEFINITION', {definition:{slug:'health.demo001.new',description:'Denied',scope:'GLOBAL',valueType:'STRING',isSensitive:true}}],
+    ['UPDATE_DEFINITION', {definition:{id:secret.id,isSensitive:false}}],
+    ['UPDATE_DEFINITION', {definition:{id:catalog.find(row=>row.slug==='health.demo001.routine').id,isSensitive:true}}],
+    ['ARCHIVE_DEFINITION', {definition:{id:secret.id}}],
+    ['DELETE_PREFERENCE', {preference:{id:(await search()).active.preferences.find(row=>row.slug===secret.slug).id}}],
+  ]) assert.equal((await client.callTool({name:'mutatePreferences',arguments:{operation,...payload}})).isError, true, operation);
+  assert.notEqual((await client.callTool({name:'mutatePreferences',arguments:{operation:'SET_PREFERENCE',preference:{slug:'health.demo001.routine',value:'"standard stays writable"'}}})).isError, true);
+  const changes = await call('changes');
+  assert.equal(changes.items.length, 1); assert.equal(changes.items[0].action, 'temporary-sensitive-start');
+  assert.equal(changes.items[0].clientKey, `local:${id}`); assert.equal(changes.items[0].expiresAt, active.expiresAt);
+  await call('sensitive-access/start', {revision: before.revision});
+  assert.equal((await call('changes')).items.length, 1);
+  const ended = await call('sensitive-access/end', { allowanceId: active.allowanceId });
+  assert.equal(ended.state, 'blocked');
+  assert.equal((await call('changes')).items[0].action, 'temporary-sensitive-end'); assert.equal((await search()).active.count, 1);
+  assert.notEqual((await f.request('/api/local/mcp/sensitive-access/start', { token, body: { id, revision: before.revision } })).status, 200);
+  await call('sensitive-access/start', { revision: ended.revision });
+  const saved = await call('inspect', { id });
+  const body = { id, generation: saved.client.generation, revision: saved.revision, catalogRevision: saved.catalogRevision, policy, edits: [] };
+  const preview = await call('preview', body);
+  await call('save', { ...body, previewKey: preview.previewKey });
+  assert.equal((await call('sensitive-access/status')).state, 'blocked');
+  assert.equal((await search()).active.count, 1);
+  for (const body of [{}, {id:'invalid'}, {id:'z'.repeat(22)}, {id,temporarySensitiveRead:true}])
+    assert.notEqual((await f.request('/api/local/mcp/sensitive-access/status', {token,body})).status, 200);
+  assert.notEqual((await f.request('/api/local/mcp/health-access/start', {token,body:{revision:ended.revision}})).status, 200);
+  // An archived sensitive value under a now-Standard slug stays protected from deletion.
+  store.permissions(id, {...policy, allowSensitive:true});
+  const mutation = async (operation, payload) => client.callTool({name:'mutatePreferences',arguments:{operation,...payload}});
+  const archivedSlug = 'health.demo001.archived';
+  const created = await mutation('CREATE_DEFINITION', {definition:{slug:archivedSlug,description:'Archived fixture',scope:'GLOBAL',valueType:'STRING',isSensitive:true}});
+  const definitionId = JSON.parse(created.content[0].text).definition.id;
+  const inserted = await mutation('SET_PREFERENCE', {preference:{slug:archivedSlug,value:'"archived sensitive canary"'}});
+  const valueId = JSON.parse(inserted.content[0].text).preference.id;
+  assert.notEqual((await mutation('ARCHIVE_DEFINITION',{definition:{id:definitionId}})).isError, true);
+  assert.notEqual((await mutation('CREATE_DEFINITION',{definition:{slug:archivedSlug,description:'Current Standard fixture',scope:'GLOBAL',valueType:'STRING',isSensitive:false}})).isError, true);
+  store.permissions(id, policy);
+  assert.ok(!JSON.stringify(await search()).includes('archived sensitive canary'));
+  const freshStatus = await call('sensitive-access/status');
+  await call('sensitive-access/start', {revision:freshStatus.revision});
+  assert.ok(JSON.stringify(await search()).includes('archived sensitive canary'));
+  assert.equal((await mutation('DELETE_PREFERENCE',{preference:{id:valueId}})).isError, true);
+});
 
 test('session observation is non-renewing, returns no model data and never probes AI', async (t) => {
   const f = await configuredFixture(t);
@@ -1534,4 +1637,60 @@ test('session permission activity uses strict browser auth and session-bound cle
  }
  assert.equal((await f.request(clear,{token,body:{sessionId:'0'.repeat(32),throughSequence:0}})).status,409);
  assert.equal((await f.request(clear,{token,body:{sessionId:page.sessionId,throughSequence:0}})).status,200);
+});
+
+
+test('demo request details match actual MCP wire bodies and remain private, session-bound and history-bound', async t => {
+  const f = await fixture(t,{healthFixture:true}), {token}=await f.unlock();
+  const store=f.runtime.credentials, clientId=store.authenticate(f.mcpToken).id, clientKey=`local:${clientId}`;
+  store.permissions(clientId,{capabilities:['preferences:write','preferences:define'],targets:['*'],allowSensitive:true});
+  let session, sequence=0;
+  const raw=async(method,params,id=++sequence) => {
+    const request={jsonrpc:'2.0',...(id===null?{}:{id}),method,...(params?{params}:{})};
+    const response=await fetch(`http://127.0.0.1:${f.runtime.mcpPort}/mcp`,{method:'POST',headers:{authorization:`Bearer ${f.mcpToken}`,accept:'application/json, text/event-stream','content-type':'application/json',...(session?{'mcp-session-id':session,'mcp-protocol-version':'2025-11-25'}:{})},body:JSON.stringify(request)});
+    if(method==='initialize')session=response.headers.get('mcp-session-id');
+    return {request,response:response.status===202?null:await response.json()};
+  };
+  await raw('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'demo capture fixture',version:'1'}});
+  await raw('notifications/initialized',{},null);
+  const history=async()=>{
+    const result=await f.request('/graphql',{token,body:{query:'query { mcpAccessHistory(input:{first:100}) { items { clientKey correlationId operationName requestMetadata responseMetadata errorMetadata } } }'}});
+    return result.json().data.mcpAccessHistory.items;
+  };
+  const details=async(row,auth=token,extra={})=>f.request('/api/local/mcp/exchange',{token:auth,body:{clientKey:row.clientKey,correlationId:row.correlationId,...extra}});
+  const verify=async(wire)=>{
+    const row=(await history())[0]; assert.ok(row,JSON.stringify(wire)); const result=await details(row);
+    assert.equal(result.status,200,result.text);
+    const pair=result.json();assert.equal(pair.available,true);
+    assert.deepEqual(JSON.parse(pair.request),wire.request);
+    assert.deepEqual(JSON.parse(pair.response),wire.response);
+    assert.ok(!JSON.stringify(pair).includes(f.mcpToken));assert.ok(!JSON.stringify(pair).includes(session));
+    assert.equal(row.requestMetadata,null);assert.ok(!JSON.stringify(row).includes('capture-canary'));
+    return row;
+  };
+  await verify(await raw('tools/call',{name:'mutatePreferences',arguments:{operation:'CREATE_DEFINITION',definition:{slug:'health.capture_canary',description:'Synthetic capture fixture',scope:'GLOBAL',valueType:'STRING',isSensitive:true}}}));
+  await verify(await raw('tools/call',{name:'mutatePreferences',arguments:{operation:'SET_PREFERENCE',preference:{slug:'health.capture_canary',value:'"capture-canary"'}}}));
+  const success=await raw('tools/call',{name:'searchPreferences',arguments:{query:'health.capture_canary'}});
+  assert.ok(JSON.stringify(success.response).includes('capture-canary'));
+  const row=await verify(success);
+  assert.equal((await details(row,null)).status,401);
+  assert.notEqual((await details(row,token,{unexpected:true})).status,200);
+  assert.equal((await details(row,token,{clientKey:'local:'+'z'.repeat(22)})).json().available,false);
+  assert.notEqual((await f.request('/api/local/mcp/exchange',{token,body:{clientKey,correlationId:row.correlationId},headers:{origin:'http://attacker.invalid'}})).status,200);
+  store.permissions(clientId,{capabilities:['preferences:read'],targets:['*'],allowSensitive:false});
+  const filtered=await raw('tools/call',{name:'searchPreferences',arguments:{query:'health.capture_canary'}});
+  await verify(filtered);assert.ok(!JSON.stringify(filtered.response).includes('capture-canary'));
+  const denied=await raw('tools/call',{name:'mutatePreferences',arguments:{operation:'SET_PREFERENCE',preference:{slug:'health.capture_canary',value:'"denied"'}}});
+  await verify(denied);assert.equal(denied.response.result.isError,true);
+  const resource=await raw('resources/read',{uri:'synthetic://unregistered'});
+  await verify(resource);assert.equal(resource.response.error.message,'Invalid MCP request');
+  const cleared=await f.request('/graphql',{token,body:{query:'mutation { clearMyHistory(confirmation:"CLEAR HISTORY") { status } }'}});
+  assert.equal(cleared.json().data.clearMyHistory.status,'CLEARED');
+  assert.equal((await details(row)).json().available,false);
+});
+
+test('ordinary local mode never exposes demo call bodies', async t => {
+  const f=await fixture(t), {token}=await f.unlock();
+  const result=await f.request('/api/local/mcp/exchange',{token,body:{clientKey:'local:'+'a'.repeat(22),correlationId:'00000000-0000-4000-8000-000000000001'}});
+  assert.equal(result.status,200);assert.deepEqual(result.json(),{available:false,reason:'unavailable'});
 });

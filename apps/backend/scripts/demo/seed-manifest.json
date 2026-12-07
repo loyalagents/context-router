@@ -2,6 +2,8 @@
   "version": 1,
   "seed": "historical-2024-2025-v1",
   "dataset": "demo001",
+  "demoProfile": "sensitive-v1",
+  "classificationsSha256": "41c4423c747f43ee384c6d432fd5086d08059ad21f04d3adea5876b511224eab",
   "total": 201,
   "active": 192,
   "inactive": 9,

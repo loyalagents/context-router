@@ -14,6 +14,7 @@ import {
   type LocalMcpClientSummary,
   type LocalMcpPolicy,
   validateLocalMcpPolicy,
+  requireSensitiveRestrictionField,
   validLocalMcpTarget,
   type LocalMcpAuthoritySnapshot,
   type LocalMcpExpectedAuthority,
@@ -465,6 +466,7 @@ export class SqliteMcpCredentials extends LocalMcpCredentials {
       edits = validateLocalMcpGrantEdits(editsInput);
     return this.change((c) => {
       const client = this.assertRevision(c, id, expected.revision);
+      requireSensitiveRestrictionField(client.policy, policy);
       const authority = this.boundedAuthority(c, id),
         catalog = this.boundedCatalog(c);
       if (
@@ -715,6 +717,7 @@ export class SqliteMcpCredentials extends LocalMcpCredentials {
   permissions(id: string, input: unknown, expectedRevision?: string): LocalMcpClientSummary {
     const policy = validateLocalMcpPolicy(input),
       before = this.administration(id), previous = before.client;
+    requireSensitiveRestrictionField(previous.policy, policy);
     if (previous.revoked) fail();
     return this.change((c) => {
       this.assertRevision(c, id, expectedRevision ?? before.revision);
