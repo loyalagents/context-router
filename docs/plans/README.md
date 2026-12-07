@@ -39,14 +39,14 @@ reconciliation. Final source validation is recorded in the merged PR; it does
 not qualify a newer installed artifact. Those plans' earlier writer assignments
 and pending implementation checkpoints are historical.
 
-The [mixed health demo and temporary Claude access plan](active/demo-health-access/README.md)
-has passed independent review at Lucas's request. It preserves Claude's general category
-access, adds Standard health memories and a 30-minute sensitive-health allowance.
-This is a small main-checkout demo slice, now implemented and independently
-reviewed. Focused source and installed-app checks for its isolated local trial
-now pass. Final CI/manual qualification and
-integration with the subsequently merged classification PR #222 remain separate.
-It does not change HCP or pilot priorities.
+The [sensitive-data demo slice](active/demo-health-access/README.md) is implemented
+and independently reviewed. Fresh installed samples mark all health memories
+Sensitive, preserve other category access, and offer a selected agent 30 minutes
+of sensitive reads from its permissions drawer. Session Activity records grants
+and endings, and demo request details show captured request/response JSON.
+Focused source and isolated installed-trial checks pass. The PR integrates the
+classification changes from #222; exact-candidate CI and final manual/release
+qualification remain pending. This does not change HCP or pilot priorities.
 
 ## Three Lanes
 
@@ -80,20 +80,20 @@ records C7b's implementation and bounded live trial complete in merged
 [PR #217](https://github.com/loyalagents/context-router/pull/217). The
 [C7b handoff](active/hcp-alignment/c7b-host-brief.md#completion-and-merge-2026-11-25)
 retains the successful query/get, scope-denial and explicit-revocation/read-denial
-evidence, the earlier failed get and separate CI-qualification status. Lucas activated
-[C7c activity and permission visibility](active/hcp-alignment/README.md#c7c-activity-and-permission-visibility).
-C7c reuses the demo Activity presentation patterns for a durable HCP timeline of
-access granted, changed, used, revoked and expired, closing event-mapping/coverage
-gaps and verifying retained history. It leaves the completed trial evidence and
-the other agent's existing-app demo unchanged. C8 delivers
+evidence, the earlier failed get and separate CI-qualification status.
+[C7c activity and permission visibility](active/hcp-alignment/README.md#c8-activation-and-c7c-merge-2026-11-25)
+merged in PR #218 at `98fe60f`, with final selected Product CI jobs and aggregate
+passed. Its durable timeline preserves historical grant attribution, policy-scope
+relevance, filters and restart-stable navigation. Completed trial evidence and the
+existing-app demo remain unchanged. [C8 is active](active/hcp-alignment/c8-resolution-brief.md) and delivers
 protocol fixes **and CR adoption**; C9 verifies C7c coverage and completes selected
 capabilities and qualification (formerly C8 qualification).
 Broader C6 workflows and mandatory C5 gaps remain owned. Installed Mac delivery
 is a separate selected milestone if needed; D3 erasure precedes any personal-data
 extension and CR-Q9 resolution/adoption precedes sensitive real data. The
 orchestrator retains sequencing; the C7b chat retains its separately scoped worktree
-and trial evidence. C7c has its own sole writer and reviewed implementation contract in PR #218;
-personal-state changes and C8–C9 execution remain outside it. No full C6,
+and trial evidence. C8 uses fresh managed spec and CR worktrees; the completed C7c
+branch and separately owned spec encryption work remain untouched. No full C6,
 artifact or conformance claim is made.
 
 C4/C5 upstream issue submissions are proposals, not adopted normative resolutions.
