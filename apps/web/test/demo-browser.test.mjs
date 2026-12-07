@@ -19,6 +19,13 @@ async function openDemo(f) {
  await f.page.getByRole('heading',{name:'Your context',exact:true}).waitFor();
 }
 
+async function allowSensitiveFixtureWrites(f, slug) {
+ const {readFile}=await import('node:fs/promises');
+ const {clients}=JSON.parse(await readFile(f.root+'/demo/generation.json','utf8'));
+ // These UI-refresh tests need an explicit external writer for this field only.
+ f.cli('local-mcp.js','permissions','--id',clients.agentA,'--capabilities','preferences:write,preferences:define','--targets',slug,'--allow-sensitive');
+}
+
 test('selected-agent drawer grants sensitive reads, preserves drafts and shows session audit events', {timeout:90000}, async t => {
   const f = await browserFixture(t, { demo: true, healthDemo: true }); f.page.setDefaultTimeout(10000);
   const fs = await import('node:fs/promises'), path = await import('node:path');
@@ -383,10 +390,13 @@ test('both assistant tabs launch only their selected client and link its exact a
 
 test('demo context refreshes external changes on focus without replacing active or newly opened drafts', {timeout:60000},async t=>{
  const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
- const selected=(await f.graphql('query { activePreferences { id slug value } }')).activePreferences.find(p=>p.slug.startsWith('work.demo001.')&&typeof p.value==='string');
+ const catalog=(await f.graphql('query { preferenceCatalog { slug isSensitive } }')).preferenceCatalog;
+ const selected=(await f.graphql('query { activePreferences { id slug value } }')).activePreferences.find(p=>p.slug.startsWith('work.demo001.')&&typeof p.value==='string'&&catalog.some(field=>field.slug===p.slug&&field.isSensitive));assert.ok(selected);
  const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');const path=await import('node:path');
  const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),path.join(f.root,'demo/exports/agent-a.token'));t.after(()=>peer.close());
  const write=value=>call(peer,'mutatePreferences',{operation:'SET_PREFERENCE',preference:{slug:selected.slug,value:JSON.stringify(value)}});
+ await assert.rejects(write('Blocked fixture write'),{code:'MCP_PERMISSION_DENIED'});
+ await allowSensitiveFixtureWrites(f,selected.slug);
  await f.page.getByLabel('Search your context').fill(selected.slug);await f.page.getByRole('region',{name:'Saved context'}).getByRole('button').first().click();
  await write('External update one');await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.locator('.demo-detail-value').getByText('External update one',{exact:true}).waitFor();
  await f.page.getByRole('button',{name:'Edit context',exact:true}).click();const editor=f.page.getByLabel('Value for '+selected.slug,{exact:true});await editor.fill('Unsaved draft');
@@ -532,7 +542,10 @@ test('passive context refresh updates sensitivity and preserves manual field int
  const slug='work.demo001.polish_sensitive';
  await f.page.getByRole('button',{name:'Add or import',exact:true}).click();const tools=f.page.getByRole('region',{name:'Context tools'});
  await tools.getByLabel('Memory field',{exact:true}).fill(slug);await tools.getByLabel('Value',{exact:true}).fill('Unfinished string draft');
- await call(peer,'mutatePreferences',{operation:'CREATE_DEFINITION',definition:{slug,description:'Synthetic sensitive field',valueType:'BOOLEAN',scope:'GLOBAL',isSensitive:true}});
+ const definition={operation:'CREATE_DEFINITION',definition:{slug,description:'Synthetic sensitive field',valueType:'BOOLEAN',scope:'GLOBAL',isSensitive:true}};
+ await assert.rejects(call(peer,'mutatePreferences',definition),{code:'MCP_PERMISSION_DENIED'});
+ await allowSensitiveFixtureWrites(f,slug);
+ await call(peer,'mutatePreferences',definition);
  await call(peer,'mutatePreferences',{operation:'SET_PREFERENCE',preference:{slug,value:'true'}});
  await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.getByLabel('Search your context').fill(slug);await f.page.locator('.demo-detail-meta').getByText('Sensitive',{exact:true}).waitFor();
  assert.equal(await tools.getByLabel('Value',{exact:true}).evaluate(e=>e.tagName),'INPUT');assert.equal(await tools.getByLabel('Value',{exact:true}).inputValue(),'Unfinished string draft');
