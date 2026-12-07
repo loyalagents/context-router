@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { managedApplication } from '../infrastructure/managed/managed-admission';
+import { managedApplication, managedCapability } from '../infrastructure/managed/managed-admission';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { Server } from 'node:http';
 import type { LocalDatabaseConfiguration } from '../config/local-database.config';
@@ -12,6 +12,7 @@ import { SqliteMcpCredentials } from '../infrastructure/storage/sqlite/sqlite-mc
 import { LocalUiApplicationModule } from '../composition/local-ui-application.module';
 import { LocalUiSessions } from '../local-ui/local-ui-sessions';
 import { LocalUiManagement } from '../local-ui/local-ui-management';
+import { DemoSensitiveAccess, type DemoSensitiveBinding } from '../local-ui/demo-sensitive-access';
 import { createLocalUiAiPolicy } from '../local-ui/local-ui-ai';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -24,6 +25,8 @@ import { configureLocalIdentityPreview } from './local-identity-preview';
 import { LocalMcpHttpServer } from '../mcp/local/local-mcp-http';
 import { LocalMcpAuthGuard } from '../mcp/local/local-mcp-auth.guard';
 import { McpService } from '../mcp/mcp.service';
+import { McpAccessLogQueryService } from '../mcp/access-log/mcp-access-log-query.service';
+import { DemoMcpExchanges } from '../mcp/local/demo-mcp-exchanges';
 import {
   AI_TEXT_GENERATOR_PORT,
   AI_STRUCTURED_OUTPUT_PORT,
@@ -40,6 +43,7 @@ export async function createLocalUiApplication(
     model?: LocalModelSelection;
     demoClaude?: import('../local-ui/local-ui-http').DemoClaudeActions;
     demoCodex?: import('../local-ui/local-ui-http').DemoClaudeActions;
+    demoSensitive?: DemoSensitiveBinding;
   },
 ) {
   for (const port of [options.port, options.mcpPort])
@@ -54,6 +58,12 @@ export async function createLocalUiApplication(
     ready.state.principalId,
   );
   credentials.list(); // Existing explicit v2 upgrade remains required.
+  const managed = managedApplication() ? managedCapability() : undefined;
+  const binding = options.demoSensitive;
+  const sensitiveAccess = managed?.mode === 'demo' && binding &&
+    binding.storeId === managed.storeId && binding.installationId === managed.installationId &&
+    binding.principalId === ready.state.principalId
+    ? new DemoSensitiveAccess(credentials, ready.state.principalId) : undefined;
   if (!managedApplication()) await seedLocalCatalog(identity.database);
   const sessions = new LocalUiSessions({
     principalId: ready.state.principalId,
@@ -88,6 +98,10 @@ export async function createLocalUiApplication(
       { logger: false, abortOnError: false, bodyParser: false },
     );
     server = application.getHttpServer();
+    const exchanges = managed?.mode === 'demo' ? new DemoMcpExchanges(async (clientKey, correlationId) => {
+      const page = await application.get(McpAccessLogQueryService).getHistory(ready.state.principalId, { clientKey, correlationId, first: 1 });
+      return page.items.some(row => row.clientKey === clientKey && row.correlationId === correlationId);
+    }) : undefined;
     const ai = application.get<AiTextGeneratorPort>(AI_TEXT_GENERATOR_PORT);
     const policy = createLocalUiAiPolicy(
       ai.capabilities,
@@ -99,7 +113,7 @@ export async function createLocalUiApplication(
       server,
       ai,
       options.webHandler,
-      new LocalUiManagement(credentials, ready.state.principalId),
+      new LocalUiManagement(credentials, ready.state.principalId, sensitiveAccess, exchanges),
       policy,
       options.demoClaude,
       options.demoCodex,
@@ -114,8 +128,9 @@ export async function createLocalUiApplication(
     await identity.service.verifyReadyState();
     mcp = new LocalMcpHttpServer(
       application.get(McpService),
-      new LocalMcpAuthGuard(credentials),
+      new LocalMcpAuthGuard(credentials, sensitiveAccess && (credential => sensitiveAccess.effectiveCredential(credential))),
       ai.capabilities.strictExecutionControls,
+      exchanges,
     );
     await mcp.listen(options.mcpPort);
     await application.listen(options.port, '127.0.0.1');

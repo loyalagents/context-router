@@ -62,6 +62,7 @@ export class LocalMcpHttpServer {
     private readonly service: McpService,
     private readonly guard: LocalMcpAuthGuard,
     private readonly strictExecutionControls: boolean,
+    private readonly exchanges?: { record(clientKey: string, correlationId: string, request: string, response: string): void },
   ) {
     this.server = createServer(
       {
@@ -363,7 +364,10 @@ export class LocalMcpHttpServer {
         signal: controller.signal,
         deadline: performance.now() + 180000,
       };
-    const sdk = this.service.createServer(context);
+    let correlationId: string | undefined;
+    const capture = this.exchanges && ['tools/call', 'resources/read'].includes(message.method);
+    const originalRequest = capture ? JSON.stringify(message) : undefined;
+    const sdk = this.service.createServer(context, capture ? id => { correlationId = id; } : undefined);
     if (message.method === 'initialize')
       sdk.setRequestHandler(InitializeRequestSchema, async () => ({
         protocolVersion: session.protocol,
@@ -455,6 +459,11 @@ export class LocalMcpHttpServer {
                 'cache-control': 'no-store',
               })
               .end(payload);
+            // Retain exactly the published body, never a suppressed or raw exception reply.
+            if (originalRequest !== undefined && correlationId) {
+              try { this.exchanges?.record(context.client.key, correlationId, originalRequest, payload); }
+              catch { /* Observation cannot fail a completed MCP operation. */ }
+            }
           }
         } catch {
           session.closing = true;

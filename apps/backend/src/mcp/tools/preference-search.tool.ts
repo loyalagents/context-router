@@ -4,6 +4,7 @@ import { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { PreferenceService } from '@modules/preferences/preference/preference.service';
 import { PreferenceDefinitionRepository } from '@modules/preferences/preference-definition/preference-definition.repository';
 import { McpContext } from '../types/mcp-context.type';
+import { hasSensitiveReadRestrictions } from '../types/mcp-authorization.types';
 import { McpToolInterface } from './base/mcp-tool.interface';
 import { McpAuthorizationService } from '../auth/mcp-authorization.service';
 import { McpToolExecutionResult } from '../access-log/access-log.types';
@@ -249,7 +250,7 @@ export class PreferenceSearchTool implements McpToolInterface {
     filteredActive = filteredActive.filter((pref) => allowedSlugs.has(pref.slug));
     suggestions = suggestions.filter((pref) => allowedSlugs.has(pref.slug));
 
-    if (context.client.policy.allowSensitive === false) {
+    if (hasSensitiveReadRestrictions(context.client)) {
       filteredActive = await this.authorizationService.filterValues(context.client, userId, filteredActive);
       suggestions = await this.authorizationService.filterValues(context.client, userId, suggestions);
     }

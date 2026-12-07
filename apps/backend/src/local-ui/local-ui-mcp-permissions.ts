@@ -312,6 +312,9 @@ export async function previewPermissions(
     widening.push(
       "Sensitive data becomes eligible, including values with archived sensitive definitions.",
     );
+  if ((old.sensitiveReadDeniedTargets ?? []).some(target =>
+    !(policy.sensitiveReadDeniedTargets ?? []).some(range => targetContains(range, target))))
+    widening.push('Scoped sensitive-read restrictions are removed or narrowed, including archived sensitive values.');
   if (
     widening.length &&
     snapshot.grants.some((grant) => grant.effect === "ALLOW")
@@ -320,6 +323,9 @@ export async function previewPermissions(
       "Retained ALLOW rules may reactivate under the expanded maximum.",
     );
   const narrowing: string[] = [];
+  if ((policy.sensitiveReadDeniedTargets ?? []).some(target =>
+    !(old.sensitiveReadDeniedTargets ?? []).some(range => targetContains(range, target))))
+    narrowing.push('Scoped sensitive-read restrictions are added or expanded, including archived sensitive values.');
   if (narrowedFields)
     narrowing.push(
       `Access decreases for ${narrowedFields} current field definitions.`,

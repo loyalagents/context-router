@@ -7,8 +7,11 @@ export interface LocalMcpPolicy {
   capabilities: McpCapability[];
   targets: string[];
   allowSensitive: boolean;
+  sensitiveReadDeniedTargets?: string[];
 }
 export interface LocalMcpClientSummary {
+  /** Server-only projection; never stored in the credential policy. */
+  temporarySensitiveRead?: true;
   id: string;
   label: string;
   generation: number;
@@ -42,8 +45,7 @@ export function validateLocalMcpPolicy(value: unknown): LocalMcpPolicy {
     !policy ||
     typeof policy !== 'object' ||
     Array.isArray(policy) ||
-    Object.keys(policy).sort().join() !==
-      'allowSensitive,capabilities,targets' ||
+    !['allowSensitive,capabilities,targets', 'allowSensitive,capabilities,sensitiveReadDeniedTargets,targets'].includes(Object.keys(policy).sort().join()) ||
     !Array.isArray(policy.capabilities) ||
     policy.capabilities.length > 4 ||
     policy.capabilities.some((capability) => !isMcpCapability(capability)) ||
@@ -52,7 +54,13 @@ export function validateLocalMcpPolicy(value: unknown): LocalMcpPolicy {
     policy.targets.length > 64 ||
     policy.targets.some((target) => !validLocalMcpTarget(target)) ||
     new Set(policy.targets).size !== policy.targets.length ||
-    typeof policy.allowSensitive !== 'boolean'
+    typeof policy.allowSensitive !== 'boolean' ||
+    ('sensitiveReadDeniedTargets' in policy && (
+      !Array.isArray(policy.sensitiveReadDeniedTargets) ||
+      policy.sensitiveReadDeniedTargets.length > 64 ||
+      policy.sensitiveReadDeniedTargets.some(target => !validLocalMcpTarget(target)) ||
+      new Set(policy.sensitiveReadDeniedTargets).size !== policy.sensitiveReadDeniedTargets.length
+    )) || Buffer.byteLength(JSON.stringify(policy)) > 16384
   ) {
     throw new Error('Invalid local MCP policy');
   }
@@ -60,7 +68,14 @@ export function validateLocalMcpPolicy(value: unknown): LocalMcpPolicy {
     capabilities: [...policy.capabilities],
     targets: [...policy.targets],
     allowSensitive: policy.allowSensitive,
+    ...(policy.sensitiveReadDeniedTargets === undefined ? {} : { sensitiveReadDeniedTargets: [...policy.sensitiveReadDeniedTargets] }),
   };
+}
+
+/** Old full-policy writers must not silently discard a scoped restriction. */
+export function requireSensitiveRestrictionField(before: LocalMcpPolicy, after: LocalMcpPolicy): void {
+  if (before.sensitiveReadDeniedTargets?.length && after.sensitiveReadDeniedTargets === undefined)
+    throw new Error('Reload permissions before saving scoped sensitivity restrictions');
 }
 
 export interface LocalMcpGrantEdit {

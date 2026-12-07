@@ -5,19 +5,24 @@ import { SqliteMcpCredentials } from '../infrastructure/storage/sqlite/sqlite-mc
 import { McpAuthorizationService } from '../mcp/auth/mcp-authorization.service';
 import { LocalMcpAuthGuard } from '../mcp/local/local-mcp-auth.guard';
 import { PermissionGrantService } from '../modules/permission-grant/permission-grant.service';
-import { validLocalMcpTarget, validateLocalMcpPolicy, validateLocalMcpGrantEdits, type LocalMcpAuthoritySnapshot } from '../mcp/local/local-mcp-credentials';
+import { validLocalMcpTarget, validateLocalMcpPolicy, validateLocalMcpGrantEdits, requireSensitiveRestrictionField, type LocalMcpAuthoritySnapshot } from '../mcp/local/local-mcp-credentials';
+import { isSensitiveReadRestricted } from '../mcp/types/mcp-authorization.types';
+import type { DemoMcpExchanges } from '../mcp/local/demo-mcp-exchanges';
+import type { DemoSensitiveAccess, SensitiveAccessTransition } from './demo-sensitive-access';
 import { requireEditable, summarizePermissions, previewPermissions } from './local-ui-mcp-permissions';
 
 /** Browser administration reads one bounded SQLite snapshot, then uses MCP's evaluator. */
 export class LocalUiManagement {
   private readonly activity = new SessionPermissionActivity();
-  private recordChange(id: string, action: PermissionActivity['action'], changes: () => PermissionChange[]) {
+  private recordChange(id: string, action: PermissionActivity['action'], changes: () => PermissionChange[], expiresAt?: string) {
     // A presentation failure must never turn a committed authority change into an error.
-    try { return this.activity.record(id, action, changes()); } catch { return null; }
+    try { return this.activity.record(id, action, changes(), expiresAt); } catch { return null; }
   }
   constructor(
     private readonly credentials: SqliteMcpCredentials,
     private readonly principalId: string,
+    private readonly sensitiveAccess?: DemoSensitiveAccess,
+    private readonly exchanges?: DemoMcpExchanges,
   ) {}
   private allowUnderMaximum(
     snapshot: Extract<LocalMcpAuthoritySnapshot, { status: 'AVAILABLE' }>,
@@ -55,7 +60,7 @@ export class LocalUiManagement {
     if (!['READ', 'SUGGEST', 'WRITE', 'DEFINE'].includes(action)) return false;
     if (
       !target.includes('*') &&
-      !snapshot.client.policy.allowSensitive &&
+      isSensitiveReadRestricted(context.client, target) &&
       snapshot.definitions.some(
         (definition) => definition.slug === target && definition.isSensitive,
       )
@@ -76,6 +81,25 @@ export class LocalUiManagement {
     const invalid = () => {
       throw new BadRequestException('Local MCP administration rejected');
     };
+    if (route === '/api/local/mcp/exchange') {
+      if (keys !== 'clientKey,correlationId' || typeof body.clientKey !== 'string' ||
+          !/^local:[A-Za-z0-9_-]{22}$/.test(body.clientKey) || typeof body.correlationId !== 'string' ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(body.correlationId)) return invalid();
+      return this.exchanges?.read(body.clientKey, body.correlationId) ?? { available: false, reason: 'unavailable' };
+    }
+    if (route.startsWith('/api/local/mcp/sensitive-access/')) {
+      if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(id)) return invalid();
+      if (route.endsWith('/status') && keys === 'id') return this.sensitiveAccess?.status(id) ?? { available: false, state: 'unavailable', canStart: false };
+      if (!this.sensitiveAccess) return invalid();
+      const record = (event: SensitiveAccessTransition) => this.recordChange(event.clientId, event.action, () => [{
+        kind: 'sensitive', action: 'READ',
+        before: event.action === 'temporary-sensitive-start' ? 'Saved permissions' : 'Temporary sensitive reads',
+        after: event.action === 'temporary-sensitive-start' ? 'Sensitive reads allowed for 30 minutes within saved scope' : 'Saved permissions',
+      }], event.expiresAt);
+      if (route.endsWith('/start') && keys === 'id,revision') return this.sensitiveAccess.start(id, body.revision, revalidate, record);
+      if (route.endsWith('/end') && keys === 'allowanceId,id') return this.sensitiveAccess.end(id, body.allowanceId, revalidate, record);
+      return invalid();
+    }
     if (route === '/api/local/mcp/changes') {
       if (keys !== '') return invalid();
       return this.activity.read();
@@ -98,7 +122,7 @@ export class LocalUiManagement {
           snapshot.status === 'AVAILABLE' &&
           snapshot.catalogStatus === 'AVAILABLE'
             ? await summarizePermissions(
-                snapshot,
+                this.sensitiveAccess?.project(snapshot) ?? snapshot,
                 this.credentials,
                 this.principalId,
               )
@@ -115,6 +139,7 @@ export class LocalUiManagement {
             counts: summary.counts,
             ruleCount: summary.ruleCount,
           },
+          temporarySensitiveAccess: this.sensitiveAccess?.activeFor(snapshot),
         });
       }
       const result = { nextCursor: page.nextCursor, items };
@@ -149,7 +174,7 @@ export class LocalUiManagement {
         getDefinitionById: async () => null, // No value/archived-definition claims are made by this projection.
       });
       const context = new LocalMcpAuthGuard(this.credentials).context({
-        ...snapshot.client,
+        ...(this.sensitiveAccess?.project(snapshot) ?? snapshot).client,
         principalId: this.principalId,
       });
       const effective = await Promise.all(
@@ -181,7 +206,7 @@ export class LocalUiManagement {
           };
         }),
       );
-      const result = { ...snapshot, effective, summary };
+      const result = { ...snapshot, effective, summary, temporarySensitiveAccess: this.sensitiveAccess?.activeFor(snapshot) };
       return Buffer.byteLength(JSON.stringify(result)) <= 256 * 1024
         ? result
         : { status: 'AUTHORITY_UNAVAILABLE', client: snapshot.client, adminRevision: snapshot.adminRevision };
@@ -280,6 +305,7 @@ export class LocalUiManagement {
         edits = validateLocalMcpGrantEdits(body.edits);
       const snapshot = this.credentials.editorSnapshot(id);
       requireEditable(snapshot);
+      requireSensitiveRestrictionField(snapshot.client.policy, policy);
       if (
         snapshot.revision !== body.revision ||
         snapshot.client.generation !== body.generation ||
@@ -328,7 +354,7 @@ export class LocalUiManagement {
             revision: body.revision,
             catalogRevision: body.catalogRevision,
           },
-          revalidate,
+          () => { revalidate(); this.sensitiveAccess?.cancel(id); },
         );
         return { changed: true, ...result, changeId: this.recordChange(id, 'save', () => permissionChanges(snapshot.client.policy, policy, snapshot.grants, edits)) };
       } catch (error) {
@@ -346,12 +372,14 @@ export class LocalUiManagement {
       invalid();
     try {
       if (route === '/api/local/mcp/rename' && keys === 'expectedLabel,generation,id,label') {
+        revalidate(); this.sensitiveAccess?.cancel(id);
         return { client: this.credentials.rename(id, body.label as string, {
           label: body.expectedLabel as string, generation: body.generation as number,
         }) };
       }
       if (route === '/api/local/mcp/revoke' && (keys === 'generation,id' || keys === 'generation,id,revision')) {
         if (body.revision !== undefined && (typeof body.revision !== 'string' || !/^[a-f0-9]{64}$/.test(body.revision))) return invalid();
+        revalidate(); this.sensitiveAccess?.cancel(id);
         const client = this.credentials.revoke(id, body.generation as number, body.revision as string | undefined);
         // Revoke increments generation only for a real transition; no catalog read is needed.
         this.recordChange(id, 'revoke', () => client.generation === Number(body.generation) + 1
@@ -373,6 +401,7 @@ export class LocalUiManagement {
         const target = body.target,
           action = body.action;
         const before = this.credentials.inspectForUi(id);
+        revalidate(); this.sensitiveAccess?.cancel(id);
         this.credentials.grant(
           id,
           target,

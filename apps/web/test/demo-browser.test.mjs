@@ -19,6 +19,83 @@ async function openDemo(f) {
  await f.page.getByRole('heading',{name:'Your context',exact:true}).waitFor();
 }
 
+async function allowSensitiveFixtureWrites(f, slug) {
+ const {readFile}=await import('node:fs/promises');
+ const {clients}=JSON.parse(await readFile(f.root+'/demo/generation.json','utf8'));
+ // These UI-refresh tests need an explicit external writer for this field only.
+ f.cli('local-mcp.js','permissions','--id',clients.agentA,'--capabilities','preferences:write,preferences:define','--targets',slug,'--allow-sensitive');
+}
+
+test('selected-agent drawer grants sensitive reads, preserves drafts and shows session audit events', {timeout:90000}, async t => {
+  const f = await browserFixture(t, { demo: true, healthDemo: true }); f.page.setDefaultTimeout(10000);
+  const fs = await import('node:fs/promises'), path = await import('node:path');
+  const { connect, call } = await import('../../backend/scripts/demo/mcp-import.mjs');
+  const { seedManifest } = await import('../../backend/scripts/demo/seed.mjs');
+  const receipt = JSON.parse(await fs.readFile(path.join(f.root, 'demo/generation.json'), 'utf8')), id = receipt.clients.agentB;
+  f.cli('local-mcp.js', 'rename', '--id', id, '--label', 'Renamed reader');
+  const port = Number(new URL(f.ready.mcpOrigin).port);
+  const claude = await connect(port, path.join(f.root, 'demo/exports/agent-b.token'));
+  const codex = await connect(port, path.join(f.root, 'demo/exports/agent-a.token'));
+  t.after(async () => { await claude.close(); await codex.close(); });
+  const health = async (client=claude) => (await call(client, 'searchPreferences', { query: 'health.demo001.' })).active;
+  const total = async () => { let count = 0; for (const source of seedManifest.sources) count += (await call(claude, 'searchPreferences', { query: source.file.slice(0, -6) + '.demo001.' })).active.count; return count; };
+  assert.equal(await total(), 87); assert.equal((await health()).count, 0);
+  await openDemo(f);
+  const data = (await f.graphql('query { preferenceCatalog { slug isSensitive } }')).preferenceCatalog;
+  assert.equal(data.filter(row => row.slug.startsWith('health.') && row.isSensitive).length, 25);
+  assert.equal(data.filter(row => row.slug.startsWith('health.') && !row.isSensitive).length, 0);
+  const nav = f.page.getByRole('navigation', { name: 'Main navigation' });
+  await nav.getByRole('link', { name: 'Connections', exact: true }).click();
+  assert.equal(await f.page.getByRole('region', { name: 'Sensitive read access' }).count(), 0, 'no standalone control');
+  const edit = selected => f.page.getByRole('button', {name:`Edit permissions ${selected}`,exact:true});
+  await edit(id).click();
+  const editor = f.page.getByRole('region', { name: 'Edit permissions', exact: true });
+  const control = editor.getByRole('region', { name: 'Sensitive read access' });
+  const allow = () => control.getByRole('button', { name: 'Allow sensitive reads for 30 minutes', exact: true });
+  await control.getByText('Sensitive reads blocked', { exact: true }).waitFor();
+  await editor.getByLabel('Maximum value access').selectOption('Blocked');
+  await allow().click();
+  await control.getByRole('button', { name: 'End access now', exact: true }).waitFor();
+  assert.equal((await health()).count, 25); assert.equal(await total(), 173);
+  assert.equal((await health(codex)).count, 0, 'allowance belongs to selected agent');
+  assert.equal(await editor.getByLabel('Maximum value access').inputValue(), 'Blocked', 'draft survives temporary access');
+  assert.equal(await editor.getByLabel('Allow sensitive data', {exact:true}).isChecked(), false);
+  const until = await control.getByRole('status').innerText();
+  f.page.once('dialog', dialog => dialog.accept());
+  await f.page.getByRole('button', { name: 'Close access controls', exact: true }).click();
+  await f.page.reload(); await edit(id).click();
+  await control.getByRole('button', {name:'End access now',exact:true}).waitFor();
+  assert.equal(await control.getByRole('status').innerText(), until);
+  await control.getByRole('button', { name: 'End access now', exact: true }).click();
+  await control.getByText('Sensitive reads blocked', { exact: true }).waitFor();
+  assert.equal((await health()).count, 0); assert.equal(await total(), 87);
+  await f.page.getByRole('button', { name: 'Close access controls', exact: true }).click();
+  await edit(receipt.clients.agentA).click(); await allow().click();
+  await control.getByRole('button', {name:'End access now',exact:true}).waitFor();
+  assert.equal((await health(codex)).count, 25); assert.equal((await health()).count, 0);
+  const secret = (await health(codex)).preferences[0];
+  await assert.rejects(call(codex, 'mutatePreferences', {operation:'SET_PREFERENCE',preference:{slug:secret.slug,value:'"denied"'}}));
+  await control.getByRole('button', {name:'End access now',exact:true}).click();
+  await control.getByText('Sensitive reads blocked', {exact:true}).waitFor();
+  await f.page.getByRole('button', {name:'Close access controls',exact:true}).click();
+  await nav.getByRole('link', {name:'Activity',exact:true}).click();
+  await f.page.getByRole('tab', {name:'Assistant access',exact:true}).click();
+  await f.page.getByRole('button', {name:'Load more',exact:true}).click();
+  await f.page.getByText(/You allowed sensitive reads for.*Renamed reader.*for 30 minutes/).waitFor();
+  await f.page.getByText(/You ended temporary sensitive reads for.*Renamed reader/).waitFor();
+  await f.page.reload();
+  await f.page.getByRole('tab', {name:'Assistant access',exact:true}).click();
+  await f.page.getByRole('button', {name:'Load more',exact:true}).click();
+  await f.page.getByText(/You allowed sensitive reads for.*Renamed reader.*for 30 minutes/).waitFor();
+  await nav.getByRole('link', {name:'Connections',exact:true}).click();
+  await edit(id).click(); await allow().click();
+  await control.getByRole('button', {name:'End access now',exact:true}).waitFor();
+  await f.page.getByRole('button', {name:'Close access controls',exact:true}).click();
+  await f.page.getByRole('button', { name: 'Lock dashboard', exact: true }).click();
+  await f.page.getByLabel('Unlock token').waitFor(); assert.equal(await control.count(), 0);
+  assert.equal((await health()).count, 25, 'locking does not terminate or renew the allowance');
+});
+
 test('demo plain-text editor preserves string type, pending draft identity and persisted changes', {timeout:60000},async t=>{
  const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
  const original=(await f.graphql('query { activePreferences { id slug value } }')).activePreferences;
@@ -313,10 +390,13 @@ test('both assistant tabs launch only their selected client and link its exact a
 
 test('demo context refreshes external changes on focus without replacing active or newly opened drafts', {timeout:60000},async t=>{
  const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
- const selected=(await f.graphql('query { activePreferences { id slug value } }')).activePreferences.find(p=>p.slug.startsWith('work.demo001.')&&typeof p.value==='string');
+ const catalog=(await f.graphql('query { preferenceCatalog { slug isSensitive } }')).preferenceCatalog;
+ const selected=(await f.graphql('query { activePreferences { id slug value } }')).activePreferences.find(p=>p.slug.startsWith('work.demo001.')&&typeof p.value==='string'&&catalog.some(field=>field.slug===p.slug&&field.isSensitive));assert.ok(selected);
  const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');const path=await import('node:path');
  const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),path.join(f.root,'demo/exports/agent-a.token'));t.after(()=>peer.close());
  const write=value=>call(peer,'mutatePreferences',{operation:'SET_PREFERENCE',preference:{slug:selected.slug,value:JSON.stringify(value)}});
+ await assert.rejects(write('Blocked fixture write'),{code:'MCP_PERMISSION_DENIED'});
+ await allowSensitiveFixtureWrites(f,selected.slug);
  await f.page.getByLabel('Search your context').fill(selected.slug);await f.page.getByRole('region',{name:'Saved context'}).getByRole('button').first().click();
  await write('External update one');await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.locator('.demo-detail-value').getByText('External update one',{exact:true}).waitFor();
  await f.page.getByRole('button',{name:'Edit context',exact:true}).click();const editor=f.page.getByLabel('Value for '+selected.slug,{exact:true});await editor.fill('Unsaved draft');
@@ -462,7 +542,10 @@ test('passive context refresh updates sensitivity and preserves manual field int
  const slug='work.demo001.polish_sensitive';
  await f.page.getByRole('button',{name:'Add or import',exact:true}).click();const tools=f.page.getByRole('region',{name:'Context tools'});
  await tools.getByLabel('Memory field',{exact:true}).fill(slug);await tools.getByLabel('Value',{exact:true}).fill('Unfinished string draft');
- await call(peer,'mutatePreferences',{operation:'CREATE_DEFINITION',definition:{slug,description:'Synthetic sensitive field',valueType:'BOOLEAN',scope:'GLOBAL',isSensitive:true}});
+ const definition={operation:'CREATE_DEFINITION',definition:{slug,description:'Synthetic sensitive field',valueType:'BOOLEAN',scope:'GLOBAL',isSensitive:true}};
+ await assert.rejects(call(peer,'mutatePreferences',definition),{code:'MCP_PERMISSION_DENIED'});
+ await allowSensitiveFixtureWrites(f,slug);
+ await call(peer,'mutatePreferences',definition);
  await call(peer,'mutatePreferences',{operation:'SET_PREFERENCE',preference:{slug,value:'true'}});
  await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.getByLabel('Search your context').fill(slug);await f.page.locator('.demo-detail-meta').getByText('Sensitive',{exact:true}).waitFor();
  assert.equal(await tools.getByLabel('Value',{exact:true}).evaluate(e=>e.tagName),'INPUT');assert.equal(await tools.getByLabel('Value',{exact:true}).inputValue(),'Unfinished string draft');
@@ -715,4 +798,51 @@ test('live Activity pauses for permission details and aborts a poll when they re
  await f.page.waitForTimeout(3400);assert.equal(polls,0,'linked open permission details pause polling');
  await row.locator('summary').click();await gate.waiting;await row.locator('summary').click();assert.equal(await row.getAttribute('open'),'');gate.release();await done;
  await f.page.waitForTimeout(3400);assert.equal(polls,1);assert.equal(await row.getAttribute('open'),'','in-flight reply must not remove reopened details');
+});
+
+async function exchangeBrowserFixture(t) {
+ const f=await browserFixture(t,{demo:true,healthDemo:true});f.page.setDefaultTimeout(10000);
+ const {connect}=await import('../../backend/scripts/demo/mcp-import.mjs');
+ const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-b.token');t.after(()=>peer.close());
+ const args={query:'home.demo001.'};const wire=await peer.callTool({name:'searchPreferences',arguments:args});
+ await openDemo(f);await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();
+ const panel=f.page.getByRole('tabpanel',{name:'Assistant access',exact:true});
+ const latest=()=>panel.getByRole('button').filter({has: f.page.locator('.demo-history-row')}).first();
+ await latest().waitFor();return {...f,peer,args,wire,panel,latest};
+}
+
+test('demo exchange panels show actual JSON, copy both sides, stack on narrow screens and show errors', {timeout:90000},async t=>{
+ const f=await exchangeBrowserFixture(t);await f.latest().click();
+ const request=f.panel.getByLabel('Request JSON',{exact:true}),response=f.panel.getByLabel('Response JSON',{exact:true});await response.waitFor();
+ const sent=JSON.parse(await request.innerText()),received=JSON.parse(await response.innerText());
+ assert.equal(sent.method,'tools/call');assert.deepEqual(sent.params,{name:'searchPreferences',arguments:f.args});assert.deepEqual(received.result,f.wire);
+ await f.context.grantPermissions(['clipboard-read','clipboard-write']);
+ for(const label of ['Request','Response']){
+  const pane=f.panel.getByLabel(label+' JSON',{exact:true});await f.panel.getByRole('button',{name:'Copy '+label.toLowerCase(),exact:true}).click();
+  await f.panel.getByText(label+' copied',{exact:true}).waitFor();assert.equal(await f.page.evaluate(()=>navigator.clipboard.readText()),await pane.innerText());
+ }
+ await f.page.setViewportSize({width:1440,height:1000});const wide=await Promise.all([request.boundingBox(),response.boundingBox()]);assert.ok(wide[1].x>wide[0].x);
+ await f.page.setViewportSize({width:600,height:1000});const narrow=await Promise.all([request.boundingBox(),response.boundingBox()]);assert.equal(narrow[0].x,narrow[1].x);assert.ok(narrow[1].y>narrow[0].y);
+ await f.latest().click();assert.equal(await response.count(),0);
+ const denied=await f.peer.callTool({name:'mutatePreferences',arguments:{operation:'SET_PREFERENCE',preference:{slug:'health.demo001.denied',value:'"synthetic"'}}});assert.equal(denied.isError,true);
+ await f.panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await f.panel.getByText(/attempted to request a memory change/).waitFor();await f.latest().click();await response.waitFor();assert.deepEqual(JSON.parse(await response.innerText()).result,denied);
+ for(const reason of ['too-large','not-captured']){
+  await f.latest().click();await f.page.route('**/api/local/mcp/exchange',route=>route.fulfill({json:{available:false,reason}}));await f.latest().click();
+  await f.panel.getByText(reason==='too-large'?'This call exceeded the 1 MiB capture limit. Its full bodies were not retained.':'Full call bodies are unavailable. Only recent calls from this demo app session are retained. Make a new call, then open its details.',{exact:true}).waitFor();assert.equal(await response.count(),0);
+  await f.page.unroute('**/api/local/mcp/exchange');
+ }
+});
+
+for(const action of ['collapse','clear','lock'])test('delayed demo exchange cannot reappear after '+action,{timeout:90000},async t=>{
+ const f=await exchangeBrowserFixture(t),gate=deferredActivityReply(t);let finished;const settled=new Promise(resolve=>finished=resolve);
+ await f.page.route('**/api/local/mcp/exchange',async route=>{try{const response=await route.fetch();gate.seen();await gate.hold;await route.fulfill({response});}catch{}finally{finished();}});
+ await f.latest().click();await gate.waiting;
+ if(action==='collapse')await f.latest().click();
+ if(action==='lock'){await f.page.getByRole('button',{name:'Lock dashboard',exact:true}).click();await f.page.getByLabel('Unlock token').waitFor();}
+ if(action==='clear'){
+  await f.page.getByText('History maintenance',{exact:true}).click();await f.page.getByRole('button',{name:'Clear stored history',exact:true}).click();
+  await f.page.getByLabel('Type CLEAR HISTORY to confirm').fill('CLEAR HISTORY');await f.page.getByRole('button',{name:'Clear history permanently',exact:true}).click();
+  await f.page.getByText('Stored history cleared; session permission changes remain.',{exact:false}).waitFor();
+ }
+ gate.release();await settled;await f.page.waitForTimeout(100);assert.equal(await f.page.getByLabel('Response JSON',{exact:true}).count(),0);
 });

@@ -3,6 +3,7 @@ export type DraftPolicy = {
   capabilities: string[];
   targets: string[];
   allowSensitive: boolean;
+  sensitiveReadDeniedTargets?: string[];
 };
 export type DraftRule = { target: string; action: string; effect: string };
 export type DraftAuthority = { policy: DraftPolicy; grants: DraftRule[] };

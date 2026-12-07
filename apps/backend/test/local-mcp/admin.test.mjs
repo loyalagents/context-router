@@ -128,6 +128,16 @@ test('compiled admin accepts issued client IDs beginning with one or two hyphens
     f.cli(['revoke', '--id', id, '--unknown'], 2);
   }
 });
+test('CLI preserves scoped sensitivity explicitly and refuses an omitted restriction on replacement', t => {
+  const f = fixture(t); f.cli(['upgrade']);
+  const { id } = f.cli(['provision', '--label', 'Claude', '--out', path.join(f.root, 'health.token')]).result;
+  const args = ['permissions', '--id', id, '--capabilities', 'preferences:read', '--targets', 'health.demo001.*,home.demo001.*', '--allow-sensitive'];
+  const scoped = f.cli([...args, '--sensitive-read-denied-targets', 'health.demo001.*']).result;
+  assert.deepEqual(scoped.policy.sensitiveReadDeniedTargets, ['health.demo001.*']);
+  f.cli(args, 1);
+  assert.deepEqual(f.cli(['list']).result[0].policy.sensitiveReadDeniedTargets, ['health.demo001.*']);
+  assert.deepEqual(f.cli([...args, '--sensitive-read-denied-targets', '']).result.policy.sensitiveReadDeniedTargets, []);
+});
 test('compiled admin provides upgrade, private provisioning, permissions, grants, rotate/revoke and matching backup/restore', (t) => {
   const f = fixture(t);
   assert.equal(f.cli(['upgrade']).result, 'upgraded');

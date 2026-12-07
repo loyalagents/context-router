@@ -44,6 +44,13 @@ pnpm --filter backend local-mcp revoke --id CLIENT_ID
 
 Defaults are READ, **no allowed targets**, and no sensitive access. `permissions` replaces the entire static policy; `--allow-sensitive` explicitly enables sensitive access, omission disables it. Empty `--capabilities ''` or `--targets ''` denies that dimension. WRITE implies read/suggest; DEFINE is independent. Grant actions are READ/SUGGEST/WRITE/DEFINE and effects ALLOW/DENY/REMOVE. Database ALLOW cannot enlarge the static policy; existing grant fallback/deny layering remains. The production local guard rereads credential/policy for every request. Product labels, submitted principal/client fields and session IDs confer no authority. Sensitive stored values are checked against their actual definition IDs, including archived definitions; ambiguous sensitive/nonsensitive slug collisions are conservatively hidden.
 
+`--sensitive-read-denied-targets 'health.demo001.*'` adds scoped restrictions to
+the policy, using the same comma-separated target grammar. Global sensitive
+denial still wins. Replacements must include this option when a scoped restriction
+already exists; omission is rejected to prevent older writers from dropping it.
+An explicit empty value removes the scoped restrictions permanently. The demo's
+30-minute button changes only effective access in memory, never this saved policy.
+
 Rename changes only an instance's display name and update time. It preserves the
 full stable ID, token, generation, active sessions, maximum policy and grants.
 Names can repeat; choose by the full instance ID. A name is trimmed, nonempty,

@@ -18,10 +18,12 @@ type Client = {
   revoked: boolean;
   ruleCount?: number | null;
   summary?: Omit<PermissionSummary, 'scope'> | null;
+  temporarySensitiveAccess?: { expiresAt: string };
   policy: {
     capabilities: string[];
     targets: string[];
     allowSensitive: boolean;
+    sensitiveReadDeniedTargets?: string[];
   };
 };
 type Grant = { id: string; target: string; action: string; effect: string };
@@ -591,6 +593,8 @@ export default function McpClients() {
             <p className="text-xs">Generation {client.generation}</p>
             </>}
             <button ref={element=>{if(element)editButtons.current.set(client.id,element);else editButtons.current.delete(client.id);}} className={button} disabled={!editableClient(client.id)} aria-label={`Edit permissions ${client.id}`} onClick={event=>openPermissions(client.id,event.currentTarget)}>{demo ? 'Edit access' : 'Edit permissions'}</button>{' '}
+            {client.temporarySensitiveAccess && <p>Sensitive reads temporarily allowed until {new Date(client.temporarySensitiveAccess.expiresAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}.</p>}
+            {!!client.policy.sensitiveReadDeniedTargets?.length && <p>Saved sensitive-data restrictions: {client.policy.sensitiveReadDeniedTargets.join(', ')}.</p>}
 
 <ActivityLink {...(demo ? {prefetch:false} : {})} className={button} href={`/dashboard/history#mcp-client=${client.id}`} aria-label={`View activity ${client.id}`}>View activity</ActivityLink>
             {demo ? <details className="demo-connection-details"><summary>Details</summary><p>Maximum value access: {maximumValueLevel(client.policy)}. Definition management: {client.policy.capabilities.includes('preferences:define') ? 'allowed by maximum' : 'not allowed by maximum'}.</p><p>Sensitive values: {client.policy.allowSensitive ? 'allowed by maximum, within effective scope' : 'blocked by maximum'}.</p><p>Allowed scope: {client.policy.targets.join(', ') || 'No targets'}. Prefixes may include future fields.</p><p>Instance: <code>{client.id}</code> · Generation {client.generation}</p>            <button ref={element=>{if(element)renameButtons.current.set(client.id,element);else renameButtons.current.delete(client.id);}} className={button} disabled={busy || !!renameDraft} aria-label={`Rename ${client.id}`} onClick={()=>{setRenameDraft({client,name:client.label,needsRead:false});setRenameError('');}}>Rename</button>

@@ -2,7 +2,7 @@ import { createDemoClaude } from './demo-claude.mjs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { admit, backend, authority, nativeOwners, webRoot, readPrivate } from './managed.mjs';
-let demoClaude, demoCodex, control, runtime, web, startup, statusTask, backendAttempted = false;
+let demoClaude, demoCodex, demoSensitive, control, runtime, web, startup, statusTask, backendAttempted = false;
 try {
   const ports=process.argv.slice(2);
   if(ports.length!==2||ports.some(p=>! /^(0|[1-9][0-9]{0,4})$/.test(p)||Number(p)>65535))throw new Error();
@@ -21,6 +21,10 @@ try {
       readClient:async()=>{const receipt=await privateJson(path.join(state.cap.envelope,'demo',state.cap.storeId,'generation.json'));if(receipt.installationId!==state.cap.installationId||receipt.storeId!==state.cap.storeId||receipt.status!=='complete'||typeof receipt.clients?.[client==='codex'?'agentA':'agentB']!=='string')throw new Error();return receipt.clients[client==='codex'?'agentA':'agentB'];},
     });
     demoClaude=create('claude');demoCodex=create('codex');
+    try {
+      const {readDemoSensitiveBinding}=await import(backend.resolve('backend/scripts/demo/domain.mjs'));
+      demoSensitive=await readDemoSensitiveBinding({configuration:state.configuration,directory:path.join(state.cap.envelope,'demo',state.cap.storeId),installationId:state.cap.installationId,storeId:state.cap.storeId});
+    } catch { /* Unverified evidence never enables temporary access. Saved restrictions remain effective. */ }
   }
   const session=JSON.parse(readPrivate(state.session,'session.json'));
   if(!session||Object.keys(session).sort().join()!=='modelEnabled,port,version'||session.version!==1||typeof session.modelEnabled!=='boolean'||!Number.isInteger(session.port)||session.port<1||session.port>65535)throw new Error();
@@ -31,7 +35,7 @@ try {
     backendAttempted = true;
     runtime=await backend('backend/dist/bootstrap/local-ui.js').createLocalUiApplication(state.configuration,{
       port:Number(ports[0]),mcpPort:Number(ports[1]),exportRoot:state.exports,webHandler:web.getRequestHandler(),
-      demoClaude,demoCodex,
+      demoClaude,demoCodex,demoSensitive,
       model:session.modelEnabled?{root:state.session,port:session.port}:undefined,
     });control.assertActive();
   })();

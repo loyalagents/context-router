@@ -366,6 +366,19 @@ test('label lookup never materializes corrupt large columns and returns a stable
 });
 
 const fullPolicy = {capabilities:['preferences:write','preferences:define'],targets:['*'],allowSensitive:true};
+test('scoped sensitivity is reflected in saved previews, omission rejection and permission activity', async t => {
+  const f = fixture(t), scoped = { ...fullPolicy, sensitiveReadDeniedTargets: ['profile.*'] };
+  const c = f.database.connect(); c.run('UPDATE preference_definitions SET is_sensitive=1 WHERE slug=?', ['profile.first_name']); c.close();
+  f.store.permissions(f.a.id, scoped);
+  const p = await proposal(f, { ...scoped, sensitiveReadDeniedTargets: [] });
+  assert.ok(p.preview.widening.some(message => /sensitive.*restriction/i.test(message)));
+  const inspected = await p.service.handle('/api/local/mcp/inspect', { id: f.a.id, targets: ['profile.first_name'] });
+  assert.equal(inspected.effective[0].read, false);
+  await assert.rejects(p.service.handle('/api/local/mcp/preview', { ...p.body, policy: fullPolicy }));
+  await p.service.handle('/api/local/mcp/save', { ...p.body, previewKey: p.preview.previewKey });
+  const activity = await p.service.handle('/api/local/mcp/changes', {});
+  assert.ok(activity.items[0].changes.some(change => change.kind === 'sensitive' && change.target === 'profile.*'));
+});
 async function proposal(f, policy=fullPolicy, edits=[]) {
   const {LocalUiManagement}=require('../../dist/local-ui/local-ui-management.js');
   const service=new LocalUiManagement(f.store,f.principalId);

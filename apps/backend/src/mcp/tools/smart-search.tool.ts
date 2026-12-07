@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { McpContext } from '../types/mcp-context.type';
+import { hasSensitiveReadRestrictions } from '../types/mcp-authorization.types';
 import { McpToolInterface } from './base/mcp-tool.interface';
 import { PreferenceSearchWorkflow, type PreferenceSearchWorkflowInput } from '@modules/workflows/preferences/preference-search/preference-search.workflow';
 import { McpAuthorizationService } from '../auth/mcp-authorization.service';
@@ -178,7 +179,7 @@ export class SmartSearchTool implements McpToolInterface {
             allowedSlugs.has(pref.slug),
           ),
       };
-      if (context!.client.policy.allowSensitive === false) {
+      if (hasSensitiveReadRestrictions(context!.client)) {
         filteredResult.matchedActivePreferences = await this.authorizationService.filterValues(context!.client, context!.user.userId, filteredResult.matchedActivePreferences);
         filteredResult.matchedSuggestedPreferences = await this.authorizationService.filterValues(context!.client, context!.user.userId, filteredResult.matchedSuggestedPreferences);
       }

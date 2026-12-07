@@ -8,7 +8,7 @@ const commands: Record<string, string[]> = {
   rotate: ['id', 'out'],
   rename: ['id', 'label'],
   revoke: ['id'],
-  permissions: ['id', 'capabilities', 'targets', 'allow-sensitive'],
+  permissions: ['id', 'capabilities', 'targets', 'allow-sensitive', 'sensitive-read-denied-targets'],
   grant: ['id', 'target', 'action', 'effect'],
   backup: ['out'],
   restore: ['from', 'out'],
@@ -36,6 +36,7 @@ function parse(argv: readonly string[]) {
       capabilities: { type: 'string' },
       targets: { type: 'string' },
       'allow-sensitive': { type: 'boolean' },
+      'sensitive-read-denied-targets': { type: 'string' },
       target: { type: 'string' },
       action: { type: 'string' },
       effect: { type: 'string' },
@@ -51,7 +52,7 @@ function parse(argv: readonly string[]) {
   )
     throw new Error();
   for (const key of commands[command])
-    if (!['allow-sensitive', 'port'].includes(key) && values[key] === undefined)
+    if (!['allow-sensitive', 'port', 'sensitive-read-denied-targets'].includes(key) && values[key] === undefined)
       throw new Error();
   if (
     values.port !== undefined &&
@@ -211,6 +212,9 @@ export async function runLocalMcp(
               : [],
             targets: values.targets ? values.targets.split(',') : [],
             allowSensitive: values['allow-sensitive'] === true,
+            ...(values['sensitive-read-denied-targets'] === undefined ? {} : {
+              sensitiveReadDeniedTargets: values['sensitive-read-denied-targets'] ? values['sensitive-read-denied-targets'].split(',') : [],
+            }),
           });
           break;
         case 'grant':

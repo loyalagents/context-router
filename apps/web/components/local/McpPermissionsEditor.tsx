@@ -1,5 +1,7 @@
 "use client";
 
+import DemoSensitiveAccess from "./DemoSensitiveAccess";
+
 import { useEffect, useRef, useState } from "react";
 import { localJson, LocalRequestError } from "@/lib/authenticated-fetch";
 import {
@@ -20,6 +22,7 @@ export type McpPolicy = {
   capabilities: string[];
   targets: string[];
   allowSensitive: boolean;
+  sensitiveReadDeniedTargets?: string[];
 };
 export type PermissionSummary = {
   total: number;
@@ -50,6 +53,7 @@ type Snapshot = {
   catalogStatus: string;
   catalogRevision?: string;
   summary?: PermissionSummary;
+  temporarySensitiveAccess?: { expiresAt: string };
 };
 type Preview = {
   previewKey: string;
@@ -102,7 +106,7 @@ function validPolicy(value: unknown): value is McpPolicy {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const p = value as McpPolicy;
   return (
-    Object.keys(p).sort().join() === "allowSensitive,capabilities,targets" &&
+    ["allowSensitive,capabilities,targets", "allowSensitive,capabilities,sensitiveReadDeniedTargets,targets"].includes(Object.keys(p).sort().join()) &&
     Array.isArray(p.capabilities) &&
     p.capabilities.length <= 4 &&
     new Set(p.capabilities).size === p.capabilities.length &&
@@ -124,7 +128,12 @@ function validPolicy(value: unknown): value is McpPolicy {
         (target === "*" ||
           /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*(?:\.\*)?$/.test(target)),
     ) &&
-    typeof p.allowSensitive === "boolean"
+    typeof p.allowSensitive === "boolean" &&
+    (p.sensitiveReadDeniedTargets === undefined || (Array.isArray(p.sensitiveReadDeniedTargets) &&
+      p.sensitiveReadDeniedTargets.length <= 64 && new Set(p.sensitiveReadDeniedTargets).size === p.sensitiveReadDeniedTargets.length &&
+      p.sensitiveReadDeniedTargets.every(target => typeof target === "string" && target.length <= 128 &&
+        (target === "*" || /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*(?:\.\*)?$/.test(target))))) &&
+    new TextEncoder().encode(JSON.stringify(p)).byteLength <= 16384
   );
 }
 function Summary({ value }: { value: PermissionSummary }) {
@@ -161,6 +170,7 @@ export default function McpPermissionsEditor({
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [sensitiveBusy, setSensitiveBusy] = useState(false);
   const [error, setError] = useState("");
   const [outcome, setOutcome] = useState<{
     kind: "confirmed" | "conflict" | "uncertain";
@@ -192,7 +202,7 @@ export default function McpPermissionsEditor({
   const dialog = useRef<HTMLDialogElement>(null);
   const backdropPress = useRef(false);
   function requestClose() {
-    if (life.current.submitting || saving) return false;
+    if (life.current.submitting || saving || sensitiveBusy) return false;
     if (drawer && intent.current?.intents.length && !window.confirm("Discard unsaved access changes?")) return false;
     onClose();
     return true;
@@ -207,7 +217,7 @@ export default function McpPermissionsEditor({
   const [changeId,setChangeId] = useState<string|null>(null);
   const outcomeRef = useRef<HTMLDivElement>(null);
   const interacted = useRef(false);
-  useDemoDraft(!!intent.current?.intents.length, saving);
+  useDemoDraft(!!intent.current?.intents.length, saving || sensitiveBusy);
   const valid =
     snapshot?.status === "AVAILABLE" &&
     snapshot.catalogStatus === "AVAILABLE" &&
@@ -579,6 +589,7 @@ export default function McpPermissionsEditor({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
+      {demo && <DemoSensitiveAccess key={client.id} clientId={client.id} disabled={busy || saving || !valid} onBusy={setSensitiveBusy} onChanged={() => { onChanged(); void readCurrent(); }} />}
       {snapshot && (
         <div className="rounded bg-slate-50 p-3">
           <h3 className="font-semibold">
@@ -601,6 +612,8 @@ export default function McpPermissionsEditor({
               CLI administration and revocation remain available.
             </p>
           )}
+          {!!snapshot.client.policy.sensitiveReadDeniedTargets?.length && <p>Saved sensitive-data restrictions: {snapshot.client.policy.sensitiveReadDeniedTargets.join(', ')}. These are preserved when saving.</p>}
+          {snapshot.temporarySensitiveAccess && <p role="status">Sensitive reads are temporarily allowed until {new Date(snapshot.temporarySensitiveAccess.expiresAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}. The policy and preview here show saved permissions. Saving ends temporary access.</p>}
         </div>
       )}
       {stale && (
@@ -612,7 +625,7 @@ export default function McpPermissionsEditor({
       <button
         type="button"
         className={button}
-        disabled={busy || saving}
+        disabled={busy || saving || sensitiveBusy}
         onClick={() => void readCurrent()}
       >
         Read current permissions
@@ -636,14 +649,14 @@ export default function McpPermissionsEditor({
               </p>
               <button
                 className={button}
-                disabled={busy || saving}
+                disabled={busy || saving || sensitiveBusy}
                 onClick={() => resolveConflict(conflict.key, "draft")}
               >
                 Keep draft {conflict.label}
               </button>{" "}
               <button
                 className={button}
-                disabled={busy || saving}
+                disabled={busy || saving || sensitiveBusy}
                 onClick={() => resolveConflict(conflict.key, "current")}
               >
                 Use current {conflict.label}
@@ -653,7 +666,7 @@ export default function McpPermissionsEditor({
         </div>
       )}
       {policy && (
-        <fieldset disabled={!valid || saving} className="space-y-4">
+        <fieldset disabled={!valid || saving || sensitiveBusy} className="space-y-4">
           <legend className="font-semibold">Proposed maximum</legend>
           <label className="block">
             Maximum value access
@@ -1034,7 +1047,7 @@ export default function McpPermissionsEditor({
           disabled={
             !valid ||
             busy ||
-            saving ||
+            saving || sensitiveBusy ||
             stale ||
             !!conflicts.length ||
             !policy ||
@@ -1047,13 +1060,13 @@ export default function McpPermissionsEditor({
         <button
           className={`${button} bg-blue-700 text-white`}
           disabled={
-            !preview || busy || saving || stale || !valid || !!conflicts.length
+            !preview || busy || saving || sensitiveBusy || stale || !valid || !!conflicts.length
           }
           onClick={() => void save()}
         >
           {saving ? "Saving…" : "Save permissions"}
         </button>
-        <button className={button} disabled={saving} onClick={requestClose}>
+        <button className={button} disabled={saving || sensitiveBusy} onClick={requestClose}>
           Cancel
         </button>
       </div>
@@ -1076,7 +1089,7 @@ export default function McpPermissionsEditor({
     }}
     onPointerDown={event => { backdropPress.current = outside(event); }}
     onClick={event => { const dismiss = backdropPress.current && outside(event); backdropPress.current = false; if (dismiss) requestClose(); }}>
-    <div className="demo-access-drawer-toolbar"><span>Assistant access</span><button className="demo-button" aria-label="Close access controls" disabled={saving} onClick={requestClose}>Close ×</button></div>
+    <div className="demo-access-drawer-toolbar"><span>Assistant access</span><button className="demo-button" aria-label="Close access controls" disabled={saving || sensitiveBusy} onClick={requestClose}>Close ×</button></div>
     {content}
   </dialog>;
 }

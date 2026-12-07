@@ -39,6 +39,15 @@ reconciliation. Final source validation is recorded in the merged PR; it does
 not qualify a newer installed artifact. Those plans' earlier writer assignments
 and pending implementation checkpoints are historical.
 
+The [sensitive-data demo slice](active/demo-health-access/README.md) is implemented
+and independently reviewed. Fresh installed samples mark all health memories
+Sensitive, preserve other category access, and offer a selected agent 30 minutes
+of sensitive reads from its permissions drawer. Session Activity records grants
+and endings, and demo request details show captured request/response JSON.
+Focused source and isolated installed-trial checks pass. The PR integrates the
+classification changes from #222; exact-candidate CI and final manual/release
+qualification remain pending. This does not change HCP or pilot priorities.
+
 ## Three Lanes
 
 | Lane                                      | Purpose                                                                                                                    | Canonical brief                                                                                                                                                                                                                                                                                                                                                                                                      |

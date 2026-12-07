@@ -18,6 +18,31 @@ const {
 } = require('../../dist/infrastructure/storage/sqlite/sqlite-backup.js');
 const childFile = path.resolve('test/local-mcp/fixtures/credential-child.cjs');
 
+test('scoped sensitivity policy is bounded and cannot be lost by an older permission payload', (t) => {
+  const { validateLocalMcpPolicy } = require('../../dist/mcp/local/local-mcp-credentials.js');
+  const base = { capabilities: ['preferences:read'], targets: ['health.demo001.*', 'home.demo001.*'], allowSensitive: true };
+  const scoped = { ...base, sensitiveReadDeniedTargets: ['health.demo001.*'] };
+  assert.deepEqual(validateLocalMcpPolicy(scoped), scoped);
+  assert.deepEqual(validateLocalMcpPolicy(base), base);
+  for (const denied of [null, 'health.*', ['health.*', 'health.*'], ['bad target'], Array.from({ length: 65 }, (_, i) => `health.item${i}`)]) {
+    assert.throws(() => validateLocalMcpPolicy({ ...base, sensitiveReadDeniedTargets: denied }));
+  }
+  const large = Array.from({ length: 64 }, (_, i) => `h${String(i).padStart(2, '0')}.` + 'x'.repeat(124));
+  assert.throws(() => validateLocalMcpPolicy({ ...base, targets: large, sensitiveReadDeniedTargets: large }));
+  const f = fixture(t); f.store.upgrade();
+  const client = f.store.provision('Claude', path.join(f.root, 'scoped.token'));
+  f.store.permissions(client.id, scoped);
+  assert.deepEqual(f.store.authenticate(f.token('scoped.token')).policy, scoped);
+  assert.throws(() => f.store.permissions(client.id, base));
+  const snapshot = f.store.editorSnapshot(client.id);
+  assert.throws(() => f.store.savePermissions(client.id, base, [], {
+    generation: client.generation, revision: snapshot.revision, catalogRevision: snapshot.catalogRevision,
+  }, () => {}));
+  assert.deepEqual(f.store.inspectForUi(client.id).client.policy, scoped);
+  f.store.permissions(client.id, { ...base, sensitiveReadDeniedTargets: [] });
+  assert.deepEqual(f.store.inspectForUi(client.id).client.policy.sensitiveReadDeniedTargets, []);
+});
+
 function fixture(t) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), 'local-mcp-credentials-')),

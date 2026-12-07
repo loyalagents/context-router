@@ -623,6 +623,51 @@
         "maxGrantEdits": 512
       }
     },
+    "localMcpSensitiveStatus": {
+      "mode": "local-ui",
+      "method": "POST",
+      "auth": "browser-session",
+      "contentType": "application/json",
+      "sharedBoundary": "localBrowser",
+      "path": "/api/local/mcp/sensitive-access/status",
+      "request": { "required": ["id"], "additionalFields": false },
+      "success": { "status": 200, "required": ["available", "state", "canStart"] },
+      "semantics": "Non-renewing effective sensitive-read status for the selected connection in the receipt-bound managed demo; unavailable outside that composition; no memory values"
+    },
+    "localMcpSensitiveStart": {
+      "mode": "local-ui",
+      "method": "POST",
+      "auth": "browser-session",
+      "contentType": "application/json",
+      "sharedBoundary": "localBrowser",
+      "path": "/api/local/mcp/sensitive-access/start",
+      "request": { "required": ["id", "revision"], "additionalFields": false },
+      "success": { "status": 200, "required": ["available", "state", "canStart"] },
+      "conflict": { "status": 409, "semantics": "Stale access revision; no new allowance" },
+      "bounds": { "durationMilliseconds": 1800000, "maxAllowancesPerClient": 1 },
+      "semantics": "In-memory allowance only; duplicate starts do not extend its deadline; saved policy, target scope and explicit denies remain authoritative"
+    },
+    "localMcpSensitiveEnd": {
+      "mode": "local-ui",
+      "method": "POST",
+      "auth": "browser-session",
+      "contentType": "application/json",
+      "sharedBoundary": "localBrowser",
+      "path": "/api/local/mcp/sensitive-access/end",
+      "request": { "required": ["id", "allowanceId"], "additionalFields": false },
+      "success": { "status": 200, "required": ["available", "state", "canStart"] },
+      "conflict": { "status": 409, "semantics": "Stale allowance ID; cannot end a newer allowance" },
+      "semantics": "Ends temporary sensitive-read access only, without restoring or rewriting saved permissions"
+    },
+    "localMcpExchange": {
+      "mode": "local-ui", "method": "POST", "auth": "browser-session",
+      "contentType": "application/json", "sharedBoundary": "localBrowser",
+      "path": "/api/local/mcp/exchange",
+      "request": { "required": ["clientKey", "correlationId"], "additionalFields": false },
+      "success": { "status": 200, "required": ["available"] },
+      "bounds": { "maxEntries": 50, "maxPairBytes": 1048576, "maxTotalBytes": 8388608 },
+      "semantics": "Managed demo only: session-memory JSON-RPC request and sanitized published response; requires matching current-principal/client/correlation history row; no headers or durable bodies; oversized pairs explicitly unavailable"
+    },
     "localMcpChanges": {
       "mode": "local-ui",
       "method": "POST",
@@ -737,7 +782,11 @@
         "reviewed apply GraphQL reports conflicts per item while the legacy apply remains an upsert",
         "capabilities report selected upload intersections and client deadlines only shorten the bound",
         "rename and label routes require browser authority, exact envelopes and preserve token identity",
-        "permissions endpoints are strict human-only local browser administration and return commit revision"
+        "permissions endpoints are strict human-only local browser administration and return commit revision",
+        "temporary sensitive access is unavailable in ordinary local mode and remains behind UI authentication",
+        "sensitive UI allowance changes real same-session MCP reads, summaries and End without persisting authority",
+        "demo request details match actual MCP wire bodies and remain private, session-bound and history-bound",
+        "ordinary local mode never exposes demo call bodies"
       ]
     }
   ],

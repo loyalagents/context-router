@@ -47,6 +47,42 @@ const set = (client, slug, value, denied = false) =>
 const search = async (client, args = {}) =>
   (await client.callTool({ name: 'searchPreferences', arguments: args }))
     .structuredContent;
+
+test('scoped health sensitivity preserves general access and filters actual archived values on every read', async (t) => {
+  const f = await fixture(t);
+  const maximum = policy(writer, true, ['*']);
+  const restricted = { ...maximum, sensitiveReadDeniedTargets: ['health.demo001.*'] };
+  f.store.permissions(f.a.id, maximum);
+  f.store.permissions(f.b.id, restricted);
+  const a = (await f.connect()).client, b = (await f.connect(f.tokens[1])).client;
+  await create(a, 'health.demo001.routine'); await set(a, 'health.demo001.routine', 'walks');
+  await create(a, 'home.demo001.address', true); await set(a, 'home.demo001.address', 'general-canary');
+  await create(a, 'health.demo001extra.allowed', true); await set(a, 'health.demo001extra.allowed', 'other-scope');
+  const secret = await create(a, 'health.demo001.session', true);
+  const value = await set(a, 'health.demo001.session', 'health-secret-canary');
+  await mutate(a, 'SUGGEST_PREFERENCE', { preference: { slug: 'health.demo001.session', value: '"health-suggestion-canary"', confidence: 0.9 } });
+  const before = await search(b, { includeSuggestions: true });
+  assert.equal(before.active.count, 3);
+  assert.ok(JSON.stringify(before).includes('general-canary'));
+  assert.ok(!JSON.stringify(before).includes('health-secret-canary'));
+  const slugs = await b.callTool({ name: 'listPreferenceSlugs', arguments: {} });
+  assert.ok(!JSON.stringify(slugs).includes('health.demo001.session'));
+  await mutate(b, 'UPDATE_DEFINITION', { definition: { id: secret.definition.id, isSensitive: false } }, true);
+  await mutate(a, 'ARCHIVE_DEFINITION', { definition: { id: secret.definition.id } });
+  await create(a, 'health.demo001.session', false);
+  const archived = JSON.stringify(await search(b, { includeSuggestions: true }));
+  assert.ok(!archived.includes('health-secret-canary'));
+  assert.ok(!archived.includes('health-suggestion-canary'));
+  await mutate(b, 'DELETE_PREFERENCE', { preference: { id: value.preference.id } }, true);
+  await create(a, 'health.demo001.later', true); await set(a, 'health.demo001.later', 'later-secret');
+  assert.ok(!JSON.stringify(await search(b)).includes('later-secret'));
+  f.store.permissions(f.b.id, { ...restricted, allowSensitive: false });
+  assert.equal((await search(b)).active.count, 1);
+  f.store.permissions(f.b.id, { ...restricted, sensitiveReadDeniedTargets: [] });
+  assert.ok(JSON.stringify(await search(b)).includes('health-secret-canary'));
+  f.store.grant(f.b.id, 'health.demo001.*', 'READ', 'DENY');
+  assert.equal((await search(b)).active.count, 2);
+});
 function rows(f, table) {
   const c = f.db.connect();
   try {

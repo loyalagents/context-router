@@ -410,6 +410,7 @@ test('watchdog ends a response but retains active ownership until actual termina
     a = await session(f),
     held = hold(f.runtime.application.get(PreferenceSearchTool));
   f.cleanups.push(held.release);
+  const captures=[]; f.runtime.http.exchanges={record:(...pair)=>captures.push(pair)};
   const original = globalThis.setTimeout;
   globalThis.setTimeout = (fn, delay, ...args) =>
     original(fn, delay === 185000 ? 30 : delay, ...args);
@@ -419,10 +420,47 @@ test('watchdog ends a response but retains active ownership until actual termina
     assert.equal(f.runtime.http.diagnostics.active, 1);
     held.release();
     await until(() => f.runtime.http.diagnostics.active === 0);
+    assert.equal(captures.length,0,'no body captured after watchdog response');
   } finally {
     globalThis.setTimeout = original;
     held.release();
   }
+});
+
+test('demo capture snapshots original requests, separates concurrent reused IDs and tolerates observer failures', async t => {
+  const f=await fixture(t), captures=[];
+  f.runtime.http.exchanges={record:(...pair)=>captures.push(pair)};
+  const a=await session(f), b=await session(f,f.tokens[1]), again=await session(f);
+  assert.equal(captures.length,0,'initialization is not a tool/resource history event');
+  const tool=f.runtime.application.get(PreferenceSearchTool), execute=tool.execute.bind(tool);
+  tool.execute=async(args,...rest)=>{ args.query='mutated-by-handler'; return execute(args,...rest); };
+  const results=await Promise.all([a,b,again].map((auth,i)=>call(f,auth,0,'searchPreferences',{query:`original-${i}`})));
+  assert.equal(captures.length,3); assert.equal(new Set(captures.map(pair=>pair[1])).size,3);
+  for(let i=0;i<3;i++) {
+    const pair=captures.find(pair=>JSON.parse(pair[2]).params.arguments.query===`original-${i}`);
+    assert.ok(pair); assert.equal(pair[0],`local:${i===1?f.b.id:f.a.id}`);
+    assert.deepEqual(JSON.parse(pair[3]),JSON.parse(results[i].text));
+  }
+  const {McpService}=require('../../dist/mcp/mcp.service.js');
+  const service=f.runtime.application.get(McpService), original=service.createServer.bind(service);
+  service.createServer=(context,observe)=>original(context,id=>{observe?.(id);throw new Error('synthetic observer error');});
+  f.runtime.http.exchanges={record:()=>{throw new Error('synthetic capture error');}};
+  assert.equal((await call(f,a,1)).status,200);
+  const successful=JSON.parse((await call(f,a,2)).text).result;
+  assert.equal(successful.content[0].type,'text'); assert.notEqual(successful.isError,true);
+});
+
+test('demo capture does not invent a reply after cancellation or a disconnected caller', async t => {
+  const f=await fixture(t), a=await session(f), captures=[];
+  f.runtime.http.exchanges={record:(...pair)=>captures.push(pair)};
+  const held=hold(f.runtime.application.get(PreferenceSearchTool));f.cleanups.push(held.release);
+  const pending=call(f,a,0); await until(()=>held.entered===1); await cancel(f,a,0);
+  assert.equal((await pending).text,'');
+  const request=http.request(f.url,{method:'POST',headers:{authorization:`Bearer ${a.token}`,accept:'application/json, text/event-stream','content-type':'application/json',...a.headers}});
+  request.on('error',()=>{});request.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'searchPreferences',arguments:{}}}));
+  await until(()=>held.entered===2);const closed=new Promise(resolve=>request.once('close',resolve));request.destroy();await closed;
+  await pause(30);held.release();await until(()=>f.runtime.http.diagnostics.active===0);
+  assert.equal(captures.length,0);
 });
 
 test('shutdown retires an owned slow reader after terminal publication and closes every socket', async (t) => {

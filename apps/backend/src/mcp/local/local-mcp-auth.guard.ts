@@ -11,7 +11,8 @@ export class LocalMcpHttpError extends Error {
   }
 }
 export class LocalMcpAuthGuard {
-  constructor(private readonly credentials: LocalMcpCredentials) {}
+  constructor(private readonly credentials: LocalMcpCredentials,
+    private readonly effectiveCredential: (credential: LocalMcpCredential) => LocalMcpCredential = credential => credential) {}
   authenticate(request: IncomingMessage, port: number): LocalMcpCredential {
     const counts = new Map<string, number>();
     for (let i = 0; i < request.rawHeaders.length; i += 2) {
@@ -41,6 +42,7 @@ export class LocalMcpAuthGuard {
     return credential;
   }
   context(credential: LocalMcpCredential): McpContext {
+    credential = this.effectiveCredential(credential);
     const key = `local:${credential.id}` as const;
     return {
       user: {
@@ -50,6 +52,7 @@ export class LocalMcpAuthGuard {
       grants: [...credential.policy.capabilities],
       client: {
         key,
+        ...(credential.temporarySensitiveRead ? { temporarySensitiveRead: true as const } : {}),
         policy: {
           key,
           label: credential.label,
@@ -57,6 +60,9 @@ export class LocalMcpAuthGuard {
           targetRules: [],
           localTargets: [...credential.policy.targets],
           allowSensitive: credential.policy.allowSensitive,
+          ...(credential.policy.sensitiveReadDeniedTargets === undefined ? {} : {
+            sensitiveReadDeniedTargets: [...credential.policy.sensitiveReadDeniedTargets],
+          }),
         },
       },
     };

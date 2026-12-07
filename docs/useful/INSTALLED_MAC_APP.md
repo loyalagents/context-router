@@ -114,6 +114,23 @@ and fresh A/B/C credentials.
 Later changes, custom clients and grants do not carry forward. Old stores/exports
 and isolated provider login profiles remain retained. Reset is not secure erasure.
 Use Clear memory or Clear history only for their separately described behavior.
+
+New installed-demo generations classify all 25 active health memories as
+Sensitive and preserve the other reviewed labels. Demo agents begin without
+sensitive access. In **Connections → Edit access**, choose the agent and click
+**Allow sensitive reads for 30 minutes**. This permits sensitive reads within
+that connection's saved scope, for all chats using it; write access and explicit
+denies stay unchanged. The expiration time and **End access now** show the
+allowance. Ending access affects future requests, not information already returned.
+
+The server enforces expiry even if the dashboard closes; restarting Context Router
+ends the allowance. Relevant connection/permission changes also invalidate it.
+Activity shows grant/end events for this app session. Demo request **Details**
+offer Request and Response JSON with Copy, retained in bounded session memory;
+older or oversized bodies are explicitly unavailable. Existing generations keep
+their sample and saved permissions; reopening does not upgrade them. Use a
+separately prepared fresh synthetic generation for the new demo. Source changes
+do not qualify an older installed app or authorize resetting an existing store.
 Controlled sample preparation failure offers explicit return or fresh retry.
 A selected demo whose receipt/prepare validation fails, or whose application
 fails with acknowledged drain and proven child/lock settlement, offers only

@@ -9,7 +9,8 @@ import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
-export async function browserFixture(t, { model = false, demo = false } = {}) {
+export async function browserFixture(t, { model = false, demo = false, healthDemo = false } = {}) {
+  if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
   const timing = createFixtureTiming({
     enabled: process.env.LOCAL_UI_TEST_TIMING === '1', model, demo,
     report: row => t.diagnostic(JSON.stringify(row)),
@@ -127,6 +128,7 @@ export async function browserFixture(t, { model = false, demo = false } = {}) {
     env.LOCAL_MODEL_SESSION_ROOT = peer.config.root;
     env.LOCAL_MODEL_PORT = String(peer.config.port);
   }
+  if (healthDemo) env.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
   child = spawn(
     process.execPath,
     [

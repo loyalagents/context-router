@@ -9,11 +9,19 @@ import { readCredential } from '../mcp-bridge/credential.mjs';
 
 export const policy = (capabilities, targets) => ({ capabilities, targets, allowSensitive: true });
 export function baseline(plan) {
+  if (plan.demoProfile !== undefined && !['health-v1', 'sensitive-v1'].includes(plan.demoProfile)) throw safeError('Unknown demo profile.');
   const targets = plan.sources.map(s => `${s.file.slice(0, -6)}.${plan.dataset}.*`);
   const readTargets = targets.filter(t => !/^(health|finance)\./.test(t));
-  return { agentA: { policy: policy(['preferences:write', 'preferences:define'], targets), grants: [] },
-    agentB: { policy: policy(['preferences:read'], readTargets), grants: [{ target: 'health.*', action: 'READ', effect: 'DENY' }] },
+  const result = { agentA: { policy: policy(['preferences:write', 'preferences:define'], targets), grants: [] },
+    agentB: ['health-v1', 'sensitive-v1'].includes(plan.demoProfile)
+      ? { policy: { ...policy(['preferences:read'], targets.filter(t => !t.startsWith('finance.'))), sensitiveReadDeniedTargets: [`health.${plan.dataset}.*`] }, grants: [] }
+      : { policy: policy(['preferences:read'], readTargets), grants: [{ target: 'health.*', action: 'READ', effect: 'DENY' }] },
     agentC: { policy: policy(['preferences:read'], readTargets), grants: [{ target: 'health.*', action: 'READ', effect: 'DENY' }] } };
+  if (plan.demoProfile === 'sensitive-v1') {
+    for (const agent of Object.values(result)) agent.policy.allowSensitive = false;
+    delete result.agentB.policy.sensitiveReadDeniedTargets;
+  }
+  return result;
 }
 export async function syncDirectory(directory) {
   const fd = await fs.open(directory, 'r'); try { await fd.sync(); } finally { await fd.close(); }
@@ -46,7 +54,7 @@ export async function seedDemo({ configuration, directory, seed, storeId, instal
   let importer, client, runtime, revoked = false, closed = false, stage = 'credentials', complete = false;
   try {
     check(); importer = credentials.provision('Demo historical sample importer', path.join(directory, 'exports/importer.token'));
-    credentials.permissions(importer.id, baseline(plan).agentA.policy);
+    credentials.permissions(importer.id, policy(['preferences:write', 'preferences:define'], baseline(plan).agentA.policy.targets));
     check(); stage = 'runtime'; runtime = await b.createLocalMcpApplication(configuration, { port: 0 });
     check(); client = await connect(runtime.port, path.join(directory, 'exports/importer.token'));
     stage = 'import'; await importEntries(client, plan.entries, { signal, onProgress });
@@ -95,12 +103,22 @@ export async function readDemoGeneration({ configuration: config, config: alias,
       !/^[A-Za-z0-9_-]{22}$/.test(receipt.importerId) || Object.keys(receipt.clients ?? {}).sort().join() !== 'agentA,agentB,agentC') throw safeError('Demo generation receipt mismatch.');
   const planBytes = await privateBytes(path.join(directory, 'import-plan.json'));
   if (hash(planBytes) !== receipt.planSha256) throw safeError('Demo generation import evidence changed.');
+  const profile = JSON.parse(planBytes).demoProfile;
+  if (profile !== undefined && !['health-v1', 'sensitive-v1'].includes(profile)) throw safeError('Unknown demo profile.');
   for (const [name, id] of Object.entries(receipt.clients)) {
     if (!/^[A-Za-z0-9_-]{22}$/.test(id) || !readCredential(path.join(directory, 'exports', `agent-${name.at(-1).toLowerCase()}.token`)).startsWith(`cr_mcp_${id}.`)) throw safeError('Demo credential identity mismatch.');
   }
   const identity = await privateJson(path.join(configuration.stateRoot, 'identity.json'));
   if (identity.principalId !== receipt.principalId || identity.databaseTargetId !== receipt.targetId) throw safeError('Demo pair identity mismatch.');
   return receipt;
+}
+/** Called only by the admitted installed application, using its exact pair. */
+export async function readDemoSensitiveBinding(options) {
+  const receipt = await readDemoGeneration(options);
+  const bytes = await privateBytes(path.join(options.directory, 'import-plan.json'));
+  if (hash(bytes) !== receipt.planSha256) throw safeError('Demo generation import evidence changed.');
+  if (JSON.parse(bytes).demoProfile !== 'sensitive-v1') return undefined;
+  return { principalId: receipt.principalId, storeId: receipt.storeId, installationId: receipt.installationId };
 }
 export async function verifyDemoBaseline(options) {
   const configuration = options.configuration ?? options.config;

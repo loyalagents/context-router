@@ -1,5 +1,14 @@
 # Audit and Access History
 
+Managed demo Activity details additionally offer Request and Response JSON panels.
+This bounded presentation cache is in memory only (50 pairs, 1 MiB per pair,
+8 MiB total). It snapshots the parsed JSON-RPC request and sanitized response
+submitted for publication, without HTTP headers. It does not prove client receipt.
+Lookup requires the matching current-principal/client/correlation history row and
+browser session. Clearing history makes the pair inaccessible; restart or eviction
+loses it. Oversize and older unavailable bodies are labeled explicitly. Personal
+and hosted modes retain the metadata view; durable event contents are unchanged.
+
 - Status: current
 - Read when: changing preference mutations, mutation attribution, MCP access
   logging, history queries, reset behavior, or history UI
