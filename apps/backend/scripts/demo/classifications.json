@@ -1,0 +1,1638 @@
+{
+  "version": 1,
+  "review": "2026-12-reviewed-v1",
+  "sourceCommit": "98fe60ffb21c678b0d955a042ccd034db49299dd",
+  "rubric": [
+    "Classify each complete unchanged record individually. A sensitive clause makes the entire record Sensitive; do not assume redaction, splitting or omission.",
+    "Standard means lower-risk personal context that still requires client capability and category/field grants. It does not mean public, anonymous or approved for publication.",
+    "Use Standard for ordinary food, hobby, media, product, learning and communication preferences, and general tools, roles and portfolio-level experience when the record contains no more sensitive detail.",
+    "Use Sensitive for legal identity and verification attributes, date of birth, citizenship, full home/contact details, financial accounts, balances, transaction amounts, income, taxation, concrete household financial capacity, and personal investment strategy, risk preference or capital-allocation goals. A financial-profile statement need not prove an actual holding to warrant Sensitive.",
+    "Use Sensitive for symptoms, treatment/care, supplement doses, biometric tracking and detailed personal health profiles. Generic recreational exercise, hydration, grooming or device ownership alone can remain Standard if no medical or measured health detail is present.",
+    "Use Sensitive for identifiable minors, individual children's schooling and activities, third-party financial/private details, intimate or relationship concerns, and potentially private religious affiliation. General parenting values and preferences for unnamed family members can remain Standard.",
+    "Use Sensitive for precise recurring personal attendance, whereabouts or daily schedules and specific trip/departure plans. Coarse, untimed habits and relative planning rules can remain Standard. Autonomous climate-automation timing is not itself evidence of personal whereabouts.",
+    "Use Sensitive for home security/access integration and detailed control architecture, internal project/account identifiers, granular execution specifications, staffing/pipeline plans and internal performance data. General tool names, career roles and high-level completed-project milestones do not alone establish confidentiality.",
+    "Historical, inactive and fictional/synthetic records retain the sensitivity of the information type. Active records determine the demo inventory; inactive records are classified separately and are not proposed for activation.",
+    "Do not force a Standard/Sensitive ratio or classify by category alone. Mark uncertain thresholds as borderline and give a record-specific rationale for independent review.",
+    "Keep sensitivity independent of category grants. Demonstrate the toggle with active mixed pairs from categories already allowed to Claude; health and finance category denials continue to apply independently."
+  ],
+  "counts": {
+    "active": {
+      "standard": 97,
+      "sensitive": 95
+    },
+    "inactive": {
+      "standard": 3,
+      "sensitive": 6
+    }
+  },
+  "records": [
+    {
+      "id": "urn:uuid:bf484cfa-8842-4c9e-8735-2424704ad19d",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "e2a39ac9d96ddbce33e06df711dc488698a49a12dfc678b406c336d202d01d05",
+      "classification": "sensitive",
+      "reason": "Full legal name and absence of prior surnames are identity and verification details."
+    },
+    {
+      "id": "urn:uuid:d58a11d0-6f0d-41dc-89f5-0ab583b86eb7",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "86794ff4a06f7cee905189113badf04f0159d6d5c627e66b7ae3d3268a4da8ae",
+      "classification": "standard",
+      "reason": "Employer, job title and advisory role are ordinary professional profile context without internal project details."
+    },
+    {
+      "id": "urn:uuid:527f1afc-9002-4e74-8619-aba7dd92a1c6",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "2de5537b07b100fdaa4ee8beb42e8f0d083253fe70b8efaf79b7063091b8b303",
+      "classification": "standard",
+      "reason": "Professional coating-inspector certifications are ordinary career qualifications."
+    },
+    {
+      "id": "urn:uuid:554531da-743b-40a8-b75a-9000c0b76e63",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "2da577511fffeeba71485e7b5c2145da9e2ef5c1ebd1207ab0d6e120816077d8",
+      "classification": "standard",
+      "reason": "Experience, specialties and broad service regions describe a professional background."
+    },
+    {
+      "id": "urn:uuid:f01905c4-3330-4490-aecd-5484ac962594",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "1976e309fa9a095e812bbad8957f7d7e1f6378e8ffb06c66834a3530397d57d3",
+      "classification": "sensitive",
+      "reason": "Discloses employment and private-consulting income sources and their tax-reporting forms."
+    },
+    {
+      "id": "urn:uuid:e63388ff-f55f-4879-95d2-030998a579b8",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "6454a184bf7c3d75ed9d0c65be24f6d1e698281d10a98eca7c10da731401cee2",
+      "classification": "standard",
+      "reason": "An earned industrial-coatings certification is routine professional achievement context."
+    },
+    {
+      "id": "urn:uuid:6b605412-947c-4afe-9d74-6df34039768b",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "d69b969f1ca05bb25a94afb9f83ba42b52e17404e043847b5b0d87473facc7b4",
+      "classification": "standard",
+      "reason": "A broad transition between project advisory roles is ordinary career context without a start date, staffing plan, compensation or confidential project detail."
+    },
+    {
+      "id": "urn:uuid:769c0f87-f864-4aca-9187-96a4012030a8",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "ace2201d5745a9b8b8bac069a3aedecadb089fa93a6fd72f3b391ece543210b1",
+      "classification": "standard",
+      "reason": "A professional standards-committee leadership appointment is ordinary career profile context."
+    },
+    {
+      "id": "urn:uuid:22dd22dc-4680-40ab-90e1-dd2fac08ae05",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "c0f676a6649c64ae505e3b3b4746aba71e77f33f39e539b5d5b2ba94c1620f4f",
+      "classification": "sensitive",
+      "reason": "Citizenship is legal identity and work-authorization information."
+    },
+    {
+      "id": "urn:uuid:023f08a5-eb7f-417d-8be4-71f369a99cc7",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "108cb215414da541138e973d78bb22cf856c75616d259cacfc732869301a5623",
+      "classification": "standard",
+      "reason": "Listening interests and an approximate commute duration do not expose a route, place or exact recurring time."
+    },
+    {
+      "id": "urn:uuid:27facfc8-b9c0-4670-ba49-c5cbc87738fc",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "e991902f681714c2fe9d5cd10e44c2b918c6a1b3ca235b6fb5921aaebd5cec31",
+      "classification": "standard",
+      "reason": "A past reading/listening choice gives ordinary educational interests, with no precise commute route or schedule."
+    },
+    {
+      "id": "urn:uuid:5995750e-c70b-4b7f-8874-241a9f7d1cab",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "3e8143cd51d6808cbbb4b6506182bc0e1cc7b5a8d43f6cc00aa900b95dfba96f",
+      "classification": "standard",
+      "reason": "White papers and recorded webinars are learning-format preferences."
+    },
+    {
+      "id": "urn:uuid:2f38fac5-bae0-4540-8602-5e79723e4ea0",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "6d01c10a111df610493b9ccc23157e192c52d07bab3ff036f602d1e0a475d29d",
+      "classification": "standard",
+      "reason": "Use of MasterClass for woodworking history is ordinary learning and hobby context."
+    },
+    {
+      "id": "urn:uuid:3e180123-bb9d-48ad-9cc5-c990ebf26bd0",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "868db31b0044ec5e70ac82e6155f273de9c59578836e085292fca17ae61e828e",
+      "classification": "standard",
+      "reason": "The journal subscription identifies a professional reading interest without billing or account details."
+    },
+    {
+      "id": "urn:uuid:3b96702f-b566-4be1-98d1-2e46e3ceea44",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "e90f29324e9c85c0e3a18d117a46d51d0eae3e1a4e9fa6d384859e82b7e28bc5",
+      "classification": "standard",
+      "reason": "A completed popular-science book and month are ordinary reading history."
+    },
+    {
+      "id": "urn:uuid:73b031ba-cda6-4aae-8ed1-b3ed838b6b9e",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "84a924df83ea1f85a1ae95db93fa64c35a3ae6d433b1a8ce7862695b0fe4e3cf",
+      "classification": "standard",
+      "reason": "Audiobook titles and a broad month do not identify a precise commute route or schedule."
+    },
+    {
+      "id": "urn:uuid:f4954a03-f26a-4686-9627-d72fe42ad64e",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "e796e6159573014abb193803916bff28939dfb9ec4fc272d4c7d693e9b88dc28",
+      "classification": "sensitive",
+      "reason": "Biweekly Thursday late-night reservations reveal a recurring couple/family schedule."
+    },
+    {
+      "id": "urn:uuid:ab594ed0-ab15-4a0d-ab71-7f4ab11e94f0",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "0b6a13d2f4c10b6077e6f190aa854dedbf4f8898b38d8e3c0c30151f3040aa6a",
+      "classification": "sensitive",
+      "reason": "Reveals a spouse's private retirement-account holdings."
+    },
+    {
+      "id": "urn:uuid:4ca22705-185d-4c32-9f26-9d4144b99786",
+      "category": "family",
+      "status": "inactive",
+      "sourceRecordSha256": "13fb50ada51afc919dc6e193e276b0141fdbce2efbac0901d19304bda3ac6db3",
+      "classification": "sensitive",
+      "reason": "Gives the number and specific ages of the user's minor children."
+    },
+    {
+      "id": "urn:uuid:469ac628-eab2-4ade-8d3d-188ee9bef784",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "bcba9413e1af1dbdb533818f3bac1d20ed75bcbeb24a602ff35dd8bc9a8b0927",
+      "classification": "sensitive",
+      "reason": "Reveals family religious participation and an exact place and recurring holiday service."
+    },
+    {
+      "id": "urn:uuid:0b8001f7-00fd-4365-a2af-b8e9ca533a27",
+      "category": "family",
+      "status": "inactive",
+      "sourceRecordSha256": "5970a838b7f8fd1bd08248ec4d2a114f268ffc3686492f559416a43509915c43",
+      "classification": "standard",
+      "reason": "A canceled entertainment service and preference for outdoor activities disclose no billing, account or individual-child details."
+    },
+    {
+      "id": "urn:uuid:1d6a5473-55f7-4326-aff6-9b454b5877ef",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "bd2ddeab3d0c4d4cb6e4991d5c2416c75922ea5fdfc890d482a7a1e910906d1f",
+      "classification": "sensitive",
+      "reason": "Names the spouse and both children, identifying third parties and minors."
+    },
+    {
+      "id": "urn:uuid:2581bc45-42d3-4e02-ae5a-0e73efb165a5",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "faa768d904219f62bd09ff67813f3001932d399f89cb62f1818a432f4145a821",
+      "classification": "sensitive",
+      "reason": "Even though paused, the record preserves an exact recurring family activity time and children-related scheduling constraints."
+    },
+    {
+      "id": "urn:uuid:b44246c3-62de-4b2a-b236-bbd69fcb37b2",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "b304c278f5ea3fb64616a105b45bf1a892ddc18d01914d3bd6f105f9a3b59d37",
+      "classification": "sensitive",
+      "reason": "The ordinary dinner and recipe preferences are coupled to a precise recurring Sunday family dinner time."
+    },
+    {
+      "id": "urn:uuid:1e058b41-25da-43a7-b2dc-2258261a718c",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "419d87786ff264b26d5ef3787c2ecc3628ec515af5757550c1b51f5e91958fa9",
+      "classification": "sensitive",
+      "reason": "Specifies the exact day, time and duration of a recurring private family coordination meeting."
+    },
+    {
+      "id": "urn:uuid:b7394f51-ec98-47cd-94d1-f796c3e33aa6",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "3e158598c6ac8e0fe8b5536ab274f6c98b13c33acf80718f4c472c5f192a7c0e",
+      "classification": "standard",
+      "reason": "Advance-notice rules are generic family scheduling preferences, with no actual event time or location."
+    },
+    {
+      "id": "urn:uuid:fe56e838-b279-4aee-828f-0a4ff11450be",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "cb9c185fe0e06513072b420bb5f45758cf487de35e1060704bec67ecca673869",
+      "classification": "sensitive",
+      "reason": "Names a child and provides recurring robotics preparation and meeting schedules."
+    },
+    {
+      "id": "urn:uuid:b8fa8933-055e-4b72-a338-84ebd37e5252",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "ec082d57a7c05a0b21f60d25b024629b7ad6603df0058069480a1e213fc51f9b",
+      "classification": "sensitive",
+      "reason": "Names a child and provides recurring soccer practice and game schedules."
+    },
+    {
+      "id": "urn:uuid:5ea2cf8f-8b0e-4cb8-9efd-5555cf70f470",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "c4c08a1b1497f53d6a63ae365a38452cfa0cde5a978fc52ddae1316f64eba409",
+      "classification": "sensitive",
+      "reason": "Discloses a named spouse's professional and travel commitments as third-party private context."
+    },
+    {
+      "id": "urn:uuid:e1a84983-12c7-4a17-8201-c0e8ba16cd30",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "f42c5fe9d4c107b910fb2298b85b5ae7ba05760f6cc785fd5ba486b70e110532",
+      "classification": "sensitive",
+      "reason": "Names a child and exposes sports participation and a preferred match-time window."
+    },
+    {
+      "id": "urn:uuid:d9f8d8d7-c76e-40ce-9d46-403b561f51b3",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "e4c32b7dc0b32c8c5c5f183bb15fd4f0e7df8242c7a23433b2881cb2c5d0fc92",
+      "classification": "standard",
+      "reason": "States a general value about teamwork and youth sports without identifying a child or private activity."
+    },
+    {
+      "id": "urn:uuid:a8fe8baf-6c50-4823-81aa-bc2b7480fdb7",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "5982be994eb4daa22e22b7d53c965ded1526700cbbc541cef15ecfa6dc5a62d5",
+      "classification": "sensitive",
+      "reason": "Gives exact recurring couple dinner/news times tied to evening commitments."
+    },
+    {
+      "id": "urn:uuid:88009f71-da66-4dac-85d2-2436143a42ac",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "2ced66d937d0fd6f192399ae7484c0e7bc644c6f57b394d01b6be4bc2a980c1b",
+      "classification": "standard",
+      "reason": "A broad preference for flexible family activities and children's independence has no identifying minor details."
+    },
+    {
+      "id": "urn:uuid:4bf397ae-133d-4821-8cea-e600ae7e14f2",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "18225ef5a5a16bf7f3605a9d2fa2fabf436a5273eb104153d57efd26c69f42b2",
+      "classification": "sensitive",
+      "reason": "The full Sunday time window reveals a recurring household plan, even though the sports broadcast itself is public."
+    },
+    {
+      "id": "urn:uuid:54e6645d-8b99-4867-be82-f205f01719ce",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "ef98881f79221445b725cb01e3dc67d0ceede94aab43560dfe54b6d4f9d62cb4",
+      "classification": "standard",
+      "reason": "Friday family movies and nostalgic film tastes are a coarse leisure habit without exact time, location or child identities."
+    },
+    {
+      "id": "urn:uuid:8fc8a0ed-afc7-4efe-93c5-63e985306213",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "f38902a14489b35387ae06f356dd891b306f109907696c134537d526aae153b8",
+      "classification": "sensitive",
+      "reason": "Names a minor and discloses grade, academic year and an individual course scheduling problem."
+    },
+    {
+      "id": "urn:uuid:0c5497e6-4c64-400f-8313-bbc265aa7884",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "a8596ba7e0d532f38b9e3c7f387133de0abee6ebaf8de878b9fe35e891e1c4f1",
+      "classification": "sensitive",
+      "reason": "Names a minor and discloses grade, academic year and extracurricular participation."
+    },
+    {
+      "id": "urn:uuid:95e24549-51df-4bb6-941a-6fe659ab6cdd",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "5ab211a8c36cb15677c4a72b09e20ff9c58f635b374448d8fbc887b63fbf381c",
+      "classification": "sensitive",
+      "reason": "Names a child and gives protected social time on specific days and hours."
+    },
+    {
+      "id": "urn:uuid:50558207-f779-4c0c-ac56-af2adff37114",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "2ebdf9b8900f02ea1468c725dcc175cc7a985145afe6f4768227b3b047cf2803",
+      "classification": "sensitive",
+      "reason": "Names a child and gives a precise recurring lab/social schedule."
+    },
+    {
+      "id": "urn:uuid:d8dd54db-7125-482a-a30b-b2a1aa21b3c0",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "25bf96f360be29d0bec81da0cb0eeb79bd1a7b6cb46a1ed4477d41224da2d4e6",
+      "classification": "standard",
+      "reason": "A deadline for finishing logistics is a planning preference; it does not establish a meeting, whereabouts or children's actual timetable."
+    },
+    {
+      "id": "urn:uuid:9b430a10-ed65-4b35-8e3e-c1b900a0fb99",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "d7d1542bcb3deb0b756cdf2dfec4302f5026fb362cdfe5f82d21d50aff70011e",
+      "classification": "sensitive",
+      "reason": "Names children and identifies their local volunteer assignments and campaign participation."
+    },
+    {
+      "id": "urn:uuid:b13a45f2-0218-41dd-b271-eaa8c78ad1b9",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "7f9444c867bedcf6b7b39dce1e8f269994b014aec0cf976b5280a8a58c4f6ae3",
+      "classification": "standard",
+      "reason": "Seasonal decorating on a broad Saturday-afternoon slot is ordinary family leisure without precise whereabouts or minor identities."
+    },
+    {
+      "id": "urn:uuid:fd54035b-c15b-4870-94d6-ff538420c17c",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "6bf7468b34cc72847c3c245a5a75c1eb5f985c84c34672608374eb2235eeac07",
+      "classification": "standard",
+      "reason": "Priorities among holiday traditions are general family preferences without names, bookings or private individual details."
+    },
+    {
+      "id": "urn:uuid:768aca95-e035-4c3a-a164-b6f06248a766",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "6477fe811d4fe36e8511c62d45cafed0d9e7b416b9d307a094e20c5e67a63e10",
+      "classification": "standard",
+      "reason": "Holiday cooking and coordination responsibilities are ordinary household context."
+    },
+    {
+      "id": "urn:uuid:c2165362-a314-4be2-b5fa-b6d598e00e8e",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "cac66c2a83188c32fa6c3160faea736865aff289f144f39724ca452da145eb43",
+      "classification": "standard",
+      "reason": "Relative preparation and screen-free meal rules are ordinary hosting preferences, not actual whereabouts."
+    },
+    {
+      "id": "urn:uuid:99e6977c-8f55-41e3-9bbe-ddb8c89657d8",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "d926b2f813d7d2b9893a0ef79bfb345ce801a4d3e9e8b912784235cdb1affacb",
+      "classification": "sensitive",
+      "reason": "Reveals the exact recurring Sunday time of a private family debrief."
+    },
+    {
+      "id": "urn:uuid:25b96b7e-f85d-49a2-90ed-1c855f83ce84",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "9f24d16cb530ce4149d68c3d88d879f0a0c3bd6ed5de9ac565633b1326f72a7c",
+      "classification": "sensitive",
+      "reason": "The full date of birth is a sensitive identity and verification attribute."
+    },
+    {
+      "id": "urn:uuid:f1f0d289-6b41-419d-b0ad-84c79ee1ada4",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "9f723397ed9bf4caa40c0b3435e96d379417cc230bf5b72cf6e60d1accf27212",
+      "classification": "sensitive",
+      "reason": "Contains a recurring transfer amount, source/destination account identifiers and transaction date."
+    },
+    {
+      "id": "urn:uuid:fe5dad15-8c79-4266-b023-a8c09be6c5b9",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "496b82c033a0f14bb96aaf179df952fa97ee6d696d523cebe8079e07d1e2b8a6",
+      "classification": "sensitive",
+      "reason": "Discloses a named bank's household transaction review and exact recurring financial-review schedule."
+    },
+    {
+      "id": "urn:uuid:38a1229b-e07d-4385-89fc-7300ba9c3220",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "3b89e284f13c7566aacbbd39931e1896705eb49791ef974a89a22466bd944cea",
+      "classification": "sensitive",
+      "reason": "Names a financial account and its identifying suffix."
+    },
+    {
+      "id": "urn:uuid:7af728f2-f1c8-48a4-8909-e7ec6d43ecf4",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "9ba07713043ff96e3f81b791d56173317eb0e46f0640fd499ef4fefc55c9ef4b",
+      "classification": "sensitive",
+      "reason": "Reveals the lender and exact term and interest rate of a personal mortgage."
+    },
+    {
+      "id": "urn:uuid:4e46c33e-0da4-40f3-a875-a31ce78adc5c",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "b827e52f45c8ea12035a2b62ae3f0b61573a746b2afc624f142c28d86c099178",
+      "classification": "sensitive",
+      "reason": "Contains mortgage payment amount, bank-account identifier and recurring debit date."
+    },
+    {
+      "id": "urn:uuid:1030ce8d-a65a-4066-ac4d-dfe2981f7e09",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "5e183b3e78c6df9d153498156cb4989b1849cb25cfe7de6031625bff74ef2f66",
+      "classification": "sensitive",
+      "reason": "States the person's investment-risk preference and capital-preservation objective. This is a personal financial profile even without proving holdings, balances, trades or account identifiers; conservatively Sensitive for this demo."
+    },
+    {
+      "id": "urn:uuid:d3df3343-cc44-4e59-8cdc-887a8ad90d1e",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "44bb2b1f29335b83a670ba66e135a8c03b9eb1cb337ec10463cfaab42e1497d0",
+      "classification": "sensitive",
+      "reason": "Discloses ownership of a managed brokerage account and personal tax-management concerns."
+    },
+    {
+      "id": "urn:uuid:153271d0-cd25-4f85-847c-e5921a9e55a4",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "89171fb8b00a49b73b6ba69b8fc6da01ae2fb89a24535dc7e3fa6733d3593ba4",
+      "classification": "sensitive",
+      "reason": "Reveals children's education funding and the user's taxable investment-account arrangement."
+    },
+    {
+      "id": "urn:uuid:5ca19ca2-f15d-4f8a-9a6f-fa8a95805170",
+      "category": "finance",
+      "status": "inactive",
+      "sourceRecordSha256": "110887d9acd74d3446f3201a0f225d4c27e18d11712f42e64eae89f4092efc9e",
+      "classification": "sensitive",
+      "reason": "Combines the user's tax/investment document handling with a precise recurring Monday schedule."
+    },
+    {
+      "id": "urn:uuid:8caa7a10-a22c-4013-ab82-11748d28c566",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "9c2f871e28e4c97413ef66350de420962208c2611c86be68b0e6ee26dd59ac47",
+      "classification": "sensitive",
+      "reason": "Contains a contribution amount and two financial account identifiers."
+    },
+    {
+      "id": "urn:uuid:ad5c5473-bc4e-4e5a-b334-a1feffe48751",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "3996eb12ac944391698c446e7849b13a255fcaea01b057422f6cf5a757d40441",
+      "classification": "sensitive",
+      "reason": "Provides an exact annual employment-income amount and source."
+    },
+    {
+      "id": "urn:uuid:5f21a6e0-4e6c-49da-930e-8e13cc5c1ade",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "648cf84985de04e2c2c1ef7efbda4db5c1e6075b404e315069e4e72197c9be98",
+      "classification": "sensitive",
+      "reason": "Provides exact consulting income linked to a client and named projects."
+    },
+    {
+      "id": "urn:uuid:05f5f231-0128-43a8-9a85-46b23ee42000",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "811f8d8b3942ece672dbf9ec9712dff15c557fcb1f7ad2f2d6da7e00c19a2664",
+      "classification": "sensitive",
+      "reason": "Gives an exact mortgage-interest amount and the bank portal supplying the tax statement."
+    },
+    {
+      "id": "urn:uuid:a858cb5b-ee69-47ab-bb25-714bf8be4809",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "a94333de08486ee30565da3301f2d3fce4ea8cfd25b00a7aa7718c02829e8302",
+      "classification": "sensitive",
+      "reason": "Reveals an exact personal property/school tax payment."
+    },
+    {
+      "id": "urn:uuid:93e71677-4242-4d2e-8617-dffde4ecbbb0",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "8fa3149172be36e714c74468ae71798407769782579fe52e69a5750ab4c14fea",
+      "classification": "sensitive",
+      "reason": "Gives a personal business-insurance premium and coverage details."
+    },
+    {
+      "id": "urn:uuid:41c7df3a-174d-4899-9c8b-32a58980effd",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "ee49b7d6ec579ddb9e7059b12d6b0388769da76452af8a4248ac33ea529314ca",
+      "classification": "sensitive",
+      "reason": "The generic preference for measurable charities is joined to an exact recurring monthly time reservation."
+    },
+    {
+      "id": "urn:uuid:5335c066-d016-494d-bfab-9160d7067f69",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "78c17e2510be48a4a67ecbc27f4b68e5870fe39960a57e4ac0a16d070edd3bd0",
+      "classification": "sensitive",
+      "reason": "Identifies private brokerage/retirement planning and a specific rebalancing-session time."
+    },
+    {
+      "id": "urn:uuid:e635da97-0a20-4684-b19c-bfa786696031",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "e675a0a881854a747403d2732d0feac09b7f130c565989c2e569fecfefa7e61c",
+      "classification": "sensitive",
+      "reason": "Discloses a specific planned allocation of monthly capital and the cadence of personal financial reviews."
+    },
+    {
+      "id": "urn:uuid:8a284d8f-00ea-4ef1-b172-7c23fedaef8f",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "86cdd2bca00f2635bc9da018e07d55c53e4bdad29d621babc3e84d30b64c6920",
+      "classification": "sensitive",
+      "reason": "States the actual household liquidity reserve, revealing private financial capacity and resilience."
+    },
+    {
+      "id": "urn:uuid:97bed63c-3451-49e5-934f-1c800a3f4279",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "d6c5a0140ebcbd823f2a358faa0b78e50808fa1645bdde79fac0451de640dea8",
+      "classification": "sensitive",
+      "reason": "Connects personal charitable pledges to investment growth and a quantified household liquidity buffer."
+    },
+    {
+      "id": "urn:uuid:6fe4aa5b-a90e-4fa8-b14c-733841822d0c",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "2e877f60bec6ea79fe5cec322e690a87c4970ff7a78ee186573d7fe2a26a5101",
+      "classification": "standard",
+      "reason": "Basic use of a fitness device for walks discloses no condition, biometric readings or precise whereabouts."
+    },
+    {
+      "id": "urn:uuid:5cff0dce-9a9c-4763-8299-75ae43c7d248",
+      "category": "health",
+      "status": "inactive",
+      "sourceRecordSha256": "acc4f864e676ec8152a524907bf227bd917f8acdccb2b7b3649b9b058ae8d093",
+      "classification": "sensitive",
+      "reason": "Identifies exact walking routes and a recurring weekend departure time."
+    },
+    {
+      "id": "urn:uuid:8388f712-2425-4c66-bcb9-91d6487d98c9",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "0935b90e2d64b664c12e10f3d46b91ce0aca614bef15bde916561115927128fd",
+      "classification": "sensitive",
+      "reason": "Reveals ongoing telehealth care, its purpose and a precise recurring appointment time."
+    },
+    {
+      "id": "urn:uuid:1ff1e470-e683-45fd-bc1b-fe9893552c18",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "caea5e1c93407a5d916eedc4833a1643ce7468704bd93783e171eeba0114a32d",
+      "classification": "sensitive",
+      "reason": "Describes lower-back symptoms and a specific spinal region."
+    },
+    {
+      "id": "urn:uuid:a8e9d8b1-7432-4dc8-a06d-06d86315c7ed",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "b62aff769f73db6e69d70b48e065930c7b2046ab93ca311723aeeeec5d666056",
+      "classification": "sensitive",
+      "reason": "Describes a targeted lumbar/calf myofascial-release regimen, which is private body-care/recovery detail rather than just equipment preference."
+    },
+    {
+      "id": "urn:uuid:726b98fd-d13a-4a67-862b-65f6fe92459c",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "0141278cc68de6de0550801870026152b65ceb8e2c68b9510ccebd4b9e0fd112",
+      "classification": "sensitive",
+      "reason": "Links a treatment/mobility protocol to a specific lower-back condition."
+    },
+    {
+      "id": "urn:uuid:de143809-4eb1-4e3b-bda5-250601848b70",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "b7a6442a724bc32dfb16cee0e13becf8a39e300512d2c6e3c3acb20466013ec7",
+      "classification": "sensitive",
+      "reason": "Describes monitoring personal sleep-stage and REM health metrics against a baseline."
+    },
+    {
+      "id": "urn:uuid:cf4cc16a-83ef-4e9b-a6d6-7cfb80644712",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "414365e9f9403f45177d6205559bed0b5b648d2d82bf6f3ac431b7f8a99e2d87",
+      "classification": "sensitive",
+      "reason": "The exercise preference includes an exact recurring early-morning training time, retained even though the routine changed."
+    },
+    {
+      "id": "urn:uuid:f374aa48-872b-48f9-898b-935dd5d4b1d4",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "e00cae14917f32fa432976368a7481db79d0a10ea1cd140b2a4716303a1a27d0",
+      "classification": "standard",
+      "reason": "Lists a general exercise sequence and equipment without a diagnosis, symptom, biometric result or exact time."
+    },
+    {
+      "id": "urn:uuid:d353e3a7-4326-41da-847f-bbe11f2b9e65",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "091cf1f263f1a9828eb5db703efd0834db69656995c2606fc7cf3cbbd8bae06e",
+      "classification": "standard",
+      "reason": "A music choice for stretching is an ordinary listening preference without treatment or condition details."
+    },
+    {
+      "id": "urn:uuid:d062da71-ed7b-4b94-ac18-62de5c1255ca",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "4d4ce09fe423709abf9cafbaa6da2f1e958b3c7186e9e1707173c5651600bedd",
+      "classification": "standard",
+      "reason": "Recreational strength-training exercises and a muscle-maintenance goal are ordinary fitness preferences without a condition or measured health result."
+    },
+    {
+      "id": "urn:uuid:0b6dd26d-c0b5-48af-92d3-3e8a1d08e3ae",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "93cbb7dee8e5be1e9f4be7a3aa7452ef725f89f5c12f10beb2eb9e7447e99845",
+      "classification": "sensitive",
+      "reason": "The training preference includes use of personal wearable readiness/health assessment before workouts."
+    },
+    {
+      "id": "urn:uuid:1b4b91a4-b36b-4e53-a3e3-9e8e47d84dac",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "fb9ae9e3fd0da4504ffb61224bbec1281ec3bc8017e3862887e313118e343827",
+      "classification": "standard",
+      "reason": "Weekend work boundaries and a general preparation ritual are ordinary work-life preferences without precise whereabouts or clinical context."
+    },
+    {
+      "id": "urn:uuid:b0d591e4-e428-41c2-ade1-1b1827a6eeb0",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "2a7a51bf40590f9275cdf1abc28b28af15fed95b45dbe47676be6d064299b3ac",
+      "classification": "standard",
+      "reason": "Names workout-log fields and the note-taking tool, but no actual measurements, symptoms or clinical data."
+    },
+    {
+      "id": "urn:uuid:9a6b659f-2874-4568-89be-d274e886d2ad",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "3ca6d49087d75ef5e28e0213cd3ec50676d375f639b1f159c131029277902746",
+      "classification": "standard",
+      "reason": "A completed recreational conditioning goal and broad past trail use omit symptoms, results and a precise recurring location/time."
+    },
+    {
+      "id": "urn:uuid:b1b45588-53eb-4781-b1b4-ad4c612ece80",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "adbe96a7df0c321c331ad8ff8cc071dbf8bf612433df1b44950f2a8f45fd3c38",
+      "classification": "standard",
+      "reason": "Moving a bicycle to an indoor trainer is a seasonal exercise/equipment choice."
+    },
+    {
+      "id": "urn:uuid:da244130-2f4e-406b-b722-8e9c25c74e1e",
+      "category": "health",
+      "status": "inactive",
+      "sourceRecordSha256": "81384f8ace81e2548f1d50bd37dcf34e72630e9d5744bca69ffe899fd563e052",
+      "classification": "standard",
+      "reason": "A coarse weekly exercise plan gives neither exact hours/locations nor a medical condition or treatment."
+    },
+    {
+      "id": "urn:uuid:0c91d512-b1f1-4d6d-aaae-1b302e0c8f72",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "d0967b3dcb0607983632da6fb096f9dec4986dec92108285246389a9cd300e9d",
+      "classification": "sensitive",
+      "reason": "Lists personal supplement products and daily doses."
+    },
+    {
+      "id": "urn:uuid:6e6b9abd-9a39-48fb-8766-6e2fc1a4c588",
+      "category": "health",
+      "status": "inactive",
+      "sourceRecordSha256": "020c4da64351f4898f9ee2af9164f9f5fd1b63635f1aa5cd5c1e9829c81d6aaf",
+      "classification": "sensitive",
+      "reason": "Identifies a recurring Saturday-morning training location and physical routine."
+    },
+    {
+      "id": "urn:uuid:b64a4e5f-8711-4757-8bdb-7dff39d3b649",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "b0ca8f44f6b05b0aa6478c7af9280164ffa92fce76603eb6d2be1c739b5bfee5",
+      "classification": "standard",
+      "reason": "Routine sunscreen brand/SPF and application areas are ordinary skin-care preferences with no medical condition."
+    },
+    {
+      "id": "urn:uuid:e9642ee6-0540-4393-b5e8-b3b69bdfb535",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "78b8be295718dfd3b97f711887d0e9849253d70e89cf0c8a73b0a6be7a4d2d03",
+      "classification": "standard",
+      "reason": "A simple morning hydration habit reveals no medical condition or clinical instruction."
+    },
+    {
+      "id": "urn:uuid:6eef6b23-29b6-4b22-a5c3-cf2891f1bb21",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "827b029f8ea74a52e90c9cb2d45ee47ebb0f7ed26838d79e5c240637b89b9703",
+      "classification": "sensitive",
+      "reason": "Specifies personal activity, calorie and sleep targets together as a detailed health/fitness profile."
+    },
+    {
+      "id": "urn:uuid:c55fa0d6-e0b4-4a91-91bf-d2ede8ffd6e5",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "a57f2cb112c132d64316ba17dee9a56246544f14597654d363a7f99a72480daf",
+      "classification": "sensitive",
+      "reason": "States an exact recurring early-morning personal-device routine that can expose daily waking/activity timing."
+    },
+    {
+      "id": "urn:uuid:508c1a64-4c72-4762-ab7b-37392e3285a0",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "e8cfc5ef9508fc3401607d2d59294c0a5ac726039c111a54f9ab0b9ac7b47d5c",
+      "classification": "sensitive",
+      "reason": "Gives detailed recovery exercises and exact recurring late-night routine times."
+    },
+    {
+      "id": "urn:uuid:d1695b4e-f7fa-418f-a91f-e8f1c97c766f",
+      "category": "health",
+      "status": "inactive",
+      "sourceRecordSha256": "c6015406bf169be9619a5850414e84079c7e44f13cee7432f34ecc2136e180d0",
+      "classification": "sensitive",
+      "reason": "Preserves an exact recurring Sunday-night mobility schedule despite its inactive status."
+    },
+    {
+      "id": "urn:uuid:c81508fe-8dd0-45a0-9d06-a3618da7dfa4",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "83050ef4dab89be5b219abdff3cdc37d6705865139b45c654253b5d92ef06ea4",
+      "classification": "sensitive",
+      "reason": "Describes biometric HRV/readiness/temperature monitoring and a recovery adjustment tied to adverse readings."
+    },
+    {
+      "id": "urn:uuid:e0cbcb0a-a7e7-4c7d-b403-8c839eb0a6a4",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "f22fe487e25808a420b9b4e6e494a39e45a22ae0977ca2cdc04a29f3be4f3898",
+      "classification": "sensitive",
+      "reason": "Reveals a precise habitual sleep target and exceptions, exposing a private daily schedule."
+    },
+    {
+      "id": "urn:uuid:c3ab5839-5b8a-416c-ad42-9b581867edaf",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "18b4b179e5c12a415424df279da6fab566ff88142ff62cd9958e8d4d80b9be31",
+      "classification": "sensitive",
+      "reason": "Specifies an exact daily early-morning meditation/breathing time window, including holidays."
+    },
+    {
+      "id": "urn:uuid:a71a8b1a-9622-4235-af80-41c5e5e4322c",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "0fd6a4e27f774f2f6e98f955ce46d1a1cff8119e65572f6622c3a0a28dd53952",
+      "classification": "sensitive",
+      "reason": "Specifies the dose and start date of a personal vitamin-D supplementation regimen."
+    },
+    {
+      "id": "urn:uuid:1519761c-d723-43c8-ab2b-dc7a99c8ac22",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "7366501fac8d65785019012b2e62d3030967aa24db32da309efaf974fe873c4c",
+      "classification": "sensitive",
+      "reason": "Provides a full residential/delivery address and unit-status details."
+    },
+    {
+      "id": "urn:uuid:5bca3095-b10e-44b1-9127-aff9a3946275",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "24d619f2d39c972acd2eb874420070a9da2b22e2f565ee3eb4f7560e13744e0b",
+      "classification": "standard",
+      "reason": "Vehicle make, model and year are ordinary ownership context without identifiers, financing or travel details."
+    },
+    {
+      "id": "urn:uuid:3ab75388-b726-4663-9ada-cab0c1fd8185",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "1acec91a534f23253e9c92207844a2bb893acdf9e232dfafb189b7ea76effab8",
+      "classification": "standard",
+      "reason": "A furniture-building workshop is ordinary hobby context without precise access or security details."
+    },
+    {
+      "id": "urn:uuid:73e50dcd-9c87-438e-8ee2-5258c47219ff",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "2f339708d82dad476be24db615313916a43ccbd8bb51d38894b1645a403b06c1",
+      "classification": "standard",
+      "reason": "Woodworking materials, hardware and finish document a completed hobby project without sensitive household details."
+    },
+    {
+      "id": "urn:uuid:85085ffd-ba07-4847-a4bd-96012c13f4de",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "dabbf110d14e7617b1c17ab16cfd0c1f51db8a37dd94f9c885a40887a9a89757",
+      "classification": "standard",
+      "reason": "Camera brand and photography interest are ordinary hobby equipment context."
+    },
+    {
+      "id": "urn:uuid:923ab7b5-9043-4493-96f5-af042dfb3147",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "9fddda598c6681ed58f26b71a2a0290aa5dae47f03bf28531a4172d99d30b1cc",
+      "classification": "standard",
+      "reason": "Tool ownership and a past kickback scare contain no injury, treatment or access information."
+    },
+    {
+      "id": "urn:uuid:23999d26-73d4-4b7a-b15f-dffb74ca2c4a",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "52a1ccea9aedd8bfc87c500b4fabf9253d01a4e8aa1d32862b7b40d1a3185e97",
+      "classification": "standard",
+      "reason": "Furniture dimensions, materials and an assembly target date are ordinary project-planning details, not recurring whereabouts."
+    },
+    {
+      "id": "urn:uuid:46d1d156-d5f0-45a9-a114-6cb8a740ede0",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "aed0abb76f04997b464bd006259a1d25b3603a05aca466dc765125dcbbb8234c",
+      "classification": "standard",
+      "reason": "Dust-collection equipment and a basement workshop are routine hobby infrastructure without security/access detail."
+    },
+    {
+      "id": "urn:uuid:c3309c39-cf01-4a46-ae30-50cfbee6c66d",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "0c4215fa5faef554d96d751aba3cabb98e37d98dd8d80e98664b75e2ab0deea1",
+      "classification": "standard",
+      "reason": "Thermostat model and broad home type omit settings, occupancy automation and access information."
+    },
+    {
+      "id": "urn:uuid:7345a4d3-d933-4175-ae5a-91b647f56953",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "e938e7c53deef9f638f1ee4e248887cf1dbca4ef7cc0a8e28f1c7664af1556d7",
+      "classification": "standard",
+      "reason": "Cookware brand and cooking use are ordinary household preferences."
+    },
+    {
+      "id": "urn:uuid:3f4ff240-4c3a-43fe-a050-c11fe5090557",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "657471caf415680e6e03dca6828c743dd0227ee80e1b964e37d3eeb8957ea8c7",
+      "classification": "sensitive",
+      "reason": "Describes the home entry camera and desired person-detection/security-light response."
+    },
+    {
+      "id": "urn:uuid:068ede98-2fa7-4f8a-ab7f-b9b16f08fc6f",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "bde294b0dfeaa10b3182013b9dc216b07703128376419cf5ff409dc8d5664b15",
+      "classification": "standard",
+      "reason": "A woodworking plane model is ordinary tool preference context."
+    },
+    {
+      "id": "urn:uuid:f399a446-faac-4a51-b49e-6178d90a24be",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "e906b6beffed29df06b9b9bdbcb78b3c0e4dcabbb38422ac5fe3be01ed47dd8a",
+      "classification": "standard",
+      "reason": "An irrigation-controller model alone reveals no access, schedule or security configuration."
+    },
+    {
+      "id": "urn:uuid:da27d89b-8969-4500-b011-20d7131e60a0",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "ac438fccd656adff8fc6ce2110558ad97f12febc52baa62a5121fa86855dbf75",
+      "classification": "standard",
+      "reason": "Clamp, glue and moisture-meter choices are ordinary woodworking-tool preferences."
+    },
+    {
+      "id": "urn:uuid:7077690c-6edd-4059-bd22-17c950b08aa3",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "6aeb5bced7fe719c89593af4f27233344d4b5b3300d62738b32686439cce4fa5",
+      "classification": "standard",
+      "reason": "Backup-generator ownership and general network uptime describe household equipment without credentials, topology or access controls."
+    },
+    {
+      "id": "urn:uuid:a34277a2-5527-4c15-970f-d9f2e9fa9890",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "3347b80b8c83771bafa9555adf9feafbca01ebdc7fc95e510c6b1b31003bf710",
+      "classification": "sensitive",
+      "reason": "Gives an exact recurring basement-workshop location, start time, duration and alternate-Saturday pattern."
+    },
+    {
+      "id": "urn:uuid:31c4f57b-df1f-4d6b-9151-190fd03fca5f",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "ba1ab52f5b03b15137c38e0bf24d3faf00dc1ecd08b810c7897ae7596003092f",
+      "classification": "standard",
+      "reason": "Deck material and condition-based staining plans are ordinary maintenance context."
+    },
+    {
+      "id": "urn:uuid:8af4b8ee-c032-4f94-9038-cdd2b6a0358e",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "67eef21bb59e70d8ca8fd70554b64634b08b2edbd791d7a3d52800680a278113",
+      "classification": "sensitive",
+      "reason": "Discloses a personal vehicle financing/lease arrangement and its expiration timing."
+    },
+    {
+      "id": "urn:uuid:58909532-738b-4170-b174-4f635b192127",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "519b06e73f9684998e54260a476102c0a2e8500a60040ecf95ec58482f9d231b",
+      "classification": "standard",
+      "reason": "A pellet-smoker model is ordinary cooking equipment context."
+    },
+    {
+      "id": "urn:uuid:49236030-3d59-4afb-874c-a67e00db727b",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "f5237d872814fda4bd4aa24d541192d97be8e127f812e83b726c8671c86d1839",
+      "classification": "sensitive",
+      "reason": "The precise monthly property-maintenance date and generator-test routine expose a recurring home operations schedule."
+    },
+    {
+      "id": "urn:uuid:fd11a1d9-e56f-43fb-a0bf-bcff4b31fd82",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "8d182f789d85ba2f25915da5ca441658ac562ab68f3ae32228667c28dc3a075f",
+      "classification": "standard",
+      "reason": "A folding-chair preference for sidelines does not identify a child, event or attendance schedule."
+    },
+    {
+      "id": "urn:uuid:87fe1ff4-b342-437b-a8f2-8e978a828030",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "6c1fccb29b2c80389fb908840aad29f00768857bc028559094d97d5d2b434895",
+      "classification": "standard",
+      "reason": "Luggage and cooler ownership are ordinary travel equipment context without itinerary or family identities."
+    },
+    {
+      "id": "urn:uuid:e4ff5ce8-7409-41e8-b244-f2768b1f8d88",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "16d2cf4cdcfb608aaac23cfa224e1eb3cac280e9479eb4ba084fa3b600f8527b",
+      "classification": "standard",
+      "reason": "EV and charger ownership omit charging schedules, finances, access controls and exact address."
+    },
+    {
+      "id": "urn:uuid:404b6077-14f9-4b50-b14b-884865d15383",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "eed19fb19f1d32f02ccdf3d6eff054a4d7a0fab5fe13d5caa258936515634bfc",
+      "classification": "standard",
+      "reason": "Cargo-box fit and hatch-clearance details are ordinary vehicle equipment context."
+    },
+    {
+      "id": "urn:uuid:01022aaf-7db7-463f-848d-65ab3ba6267f",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "18135c77cef68aa1bb72773b51222fffa145ad4841463582e93f878fb9f4e5ed",
+      "classification": "standard",
+      "reason": "Seasonal firepit storage and a generic ended family pastime have no exact recurring time or individual-child details."
+    },
+    {
+      "id": "urn:uuid:d11b554c-786b-4219-96a9-b8e7749fdfc8",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "31a77a40f230fb213f24a4bdf1ba4c8f3b2901c0ef3b670e364cd0ec7d765d87",
+      "classification": "standard",
+      "reason": "Grill models and cooking technique preferences are ordinary household context."
+    },
+    {
+      "id": "urn:uuid:504dea6b-871a-487a-81f4-5ca61f61ae73",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "03570c387d10f9b51a26b50b5744b62e41d3e63cb986e5fb4d4263cdeafe024b",
+      "classification": "standard",
+      "reason": "Dimensions, supports and finish for a completed mantel are ordinary craft details without sensitive layout or access information."
+    },
+    {
+      "id": "urn:uuid:ce8dd964-fcaa-43de-a449-568fd6581356",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "7a7ccdf991acd98b1554fb94fd523c9264e75eb59d8ab7e937e45296944a38cd",
+      "classification": "sensitive",
+      "reason": "Provides the exact recurring day/time and home-inspection routine."
+    },
+    {
+      "id": "urn:uuid:93e93cb3-3a13-4ea4-903e-417e7805a01b",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "354432bae9f0c775942b66a60731cd90b5f387dda119da6d9cb50b15bdd45dcc",
+      "classification": "standard",
+      "reason": "A sous-vide appliance choice for holiday meals is ordinary cooking context."
+    },
+    {
+      "id": "urn:uuid:0782a053-af67-4cd7-ade8-638d9d47a5e8",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "5746a698fa3a497c2416f57735f7ba04006ffc3abfc46a50c0a6b38c5192d09a",
+      "classification": "standard",
+      "reason": "Mantel design and a one-off project target date do not reveal a personal itinerary, access detail or recurring schedule."
+    },
+    {
+      "id": "urn:uuid:c946a5eb-79ff-4177-b2d3-047260432c2c",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "74497a92e45bc36833bfbf894a2977ac21015366b55fd81b3548ebb5ed0b680e",
+      "classification": "standard",
+      "reason": "A basement humidity target and moisture-control equipment are ordinary home-maintenance preferences."
+    },
+    {
+      "id": "urn:uuid:0ecbd571-3f08-498f-ae7b-928096c776cf",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "6bf756b97430654eef6c1b9c2588db0491c7da80f77202194dad9d47802c1851",
+      "classification": "sensitive",
+      "reason": "Contains a personal email address and mobile telephone number, regardless of their fictional form."
+    },
+    {
+      "id": "urn:uuid:2db40db8-f197-41eb-84cf-633b4cd2a6d4",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "0c1bf11ef39a550bc418172c6285df692a67031541eb5c6543f74fd53e8a844c",
+      "classification": "standard",
+      "reason": "Cast-iron cooking and a coarse Sunday-dinner tradition are ordinary meal preferences without an exact hour or family identities."
+    },
+    {
+      "id": "urn:uuid:e6a7d5f0-737a-494f-8a51-79aa271a121d",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "3914d18bd9c7644316e611cf2c99e5996d297726b2f614a2561548c55a18ed4f",
+      "classification": "standard",
+      "reason": "Cookware-coating avoidance is a product preference with no stated medical condition."
+    },
+    {
+      "id": "urn:uuid:33bb7805-4aa2-4503-bfe3-a14f2071a738",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "a6700b50c774e7b4bdca638e347708428e37868d050483b8896ffe92e781e1a2",
+      "classification": "standard",
+      "reason": "Hands-on woodworking versus streaming is an ordinary leisure preference."
+    },
+    {
+      "id": "urn:uuid:452edc1a-5a4d-400f-97bf-ed4e05c6585a",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "f40874bdeb41ad416efc692afed562af6480bd6c86a9a537f6383d7c3c791654",
+      "classification": "standard",
+      "reason": "Family board-game titles disclose tastes, not identifying or private details of individual children."
+    },
+    {
+      "id": "urn:uuid:16af2476-20ec-4205-b3cb-461544af8e23",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "8a8d64f85dad469124185b66635a503ef74ef87cc252d88b31d5dee4963dbcea",
+      "classification": "standard",
+      "reason": "Preferred local food vendors reveal taste and broad shopping area but no account, itinerary or timed whereabouts."
+    },
+    {
+      "id": "urn:uuid:be1f68e3-d696-47fe-b977-a8543f264723",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "b46fd9030f6c241b722bf118faea86262eb6621faeeb4b171d4b5c6482beb928",
+      "classification": "standard",
+      "reason": "Music choices while woodworking are ordinary hobby preferences."
+    },
+    {
+      "id": "urn:uuid:506f6c80-12b6-4a2d-8a1b-c93a3963ef0b",
+      "category": "leisure",
+      "status": "inactive",
+      "sourceRecordSha256": "8dc73706141ea1250f66df37469ecd3d58174d8dffcc6e54f4d7528066702525",
+      "classification": "standard",
+      "reason": "The inactive record contains only board-game preferences without individual-family details."
+    },
+    {
+      "id": "urn:uuid:aebcf5b6-9fe9-427d-be0c-4b43d52100f2",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "5e99dca41ae077e091e385e325b6ce619d70cb6de69c165f3b898c40f7ce6566",
+      "classification": "standard",
+      "reason": "Restaurant and food-type preferences do not provide an address, account or precise delivery schedule."
+    },
+    {
+      "id": "urn:uuid:ff77c9d8-cad7-43db-a478-98c6b0c60509",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "69159b58c0937363e1f026f82786e487b6bfe5c49fe9f7b4b777e5237fc4d27f",
+      "classification": "standard",
+      "reason": "No olives on salads is an ordinary food preference without an allergy or medical claim."
+    },
+    {
+      "id": "urn:uuid:d16dde38-3bcb-4f30-b9c3-d1a14dbc053b",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "6c5490fe729f8d98812dea12bf568785090d8aa512cdc9370bdc74be6a02b463",
+      "classification": "standard",
+      "reason": "Streaming choices and a canceled underused service give no billing, account or private individual details."
+    },
+    {
+      "id": "urn:uuid:9a3bffdc-2075-4412-b5b8-a59542848902",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "dc2db003d8850630f334986f4f693a7d781af342243590110a85f1e3a0466a04",
+      "classification": "standard",
+      "reason": "Takeout and broad mild-spice preferences for unnamed children lack medical, identifying or precise whereabouts details; Sunday evening is a coarse meal habit."
+    },
+    {
+      "id": "urn:uuid:6276f629-b425-424d-b39f-7986e803c395",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "6465c860357449cd8f314b7d20a54387dc6f1ae1b1448d073031177bbe83a74d",
+      "classification": "standard",
+      "reason": "A completed seasonal patio-cooking habit has only a coarse Sunday-evening slot, with no precise time, away-from-home location or individual-family details."
+    },
+    {
+      "id": "urn:uuid:118773ea-5d66-473e-92a4-37027f747283",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "c3e25b16cca422129a9d308123a8b2bf1a3ceab57c5f5e32187a0b4191a18d50",
+      "classification": "sensitive",
+      "reason": "The sports-service preference includes a payment amount and a bank-account identifier."
+    },
+    {
+      "id": "urn:uuid:7d9faff9-8199-4ed8-9543-db6066beb62d",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "1434a4ed47a5e463a1a5ff8ae513f22837c06a612274f2f564d62df0c4f22c2b",
+      "classification": "standard",
+      "reason": "Detailed restaurant dish and preparation preferences contain no health, billing or location schedule details."
+    },
+    {
+      "id": "urn:uuid:c421b10f-e2e4-477e-923d-10a7d4998e29",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "9ecd9040d7281e1e4a8718d2a926e7dfa518d3112c0e62fd2d7d1f3dca59b3b2",
+      "classification": "standard",
+      "reason": "Following professional-sports news, including public injury reports, is an ordinary media interest."
+    },
+    {
+      "id": "urn:uuid:87d38b58-24ed-40c6-9f99-4a3a6cf050b1",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "918d6c95b038acfa29a19efae3cece4c67bfa9f473c11e6d65d29a3fafb86ab3",
+      "classification": "sensitive",
+      "reason": "Gives the exact recurring walk start, duration, meeting entrance and companions."
+    },
+    {
+      "id": "urn:uuid:1b09beb1-720b-483b-9c8f-5245e60d0de6",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "b765fd33911a8cbdc6e0dbc902118a8ff6c8768c6bd18c5ea3429801f6592c84",
+      "classification": "standard",
+      "reason": "A face-to-face communication preference mentions a neighbor by first name but reveals no private facts about that person or precise meeting schedule."
+    },
+    {
+      "id": "urn:uuid:7435a8dc-da70-4be1-8006-79ad1694ca62",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "735ee50379f81ca8eda191c62c87a9e35dd5ea0b26abf7adc17edab421826424",
+      "classification": "sensitive",
+      "reason": "Identifies a recurring personal meeting venue by full street address."
+    },
+    {
+      "id": "urn:uuid:b265d8e6-fe02-4b01-8ee0-c1c4e5aa1b05",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "723545ccea70e26513ce51e22311c9a8925c9853c815e21feb0557c06b33a27d",
+      "classification": "standard",
+      "reason": "A preference for technical community volunteering is ordinary civic-interest context without political beliefs or private proceedings."
+    },
+    {
+      "id": "urn:uuid:d7cdf9d6-cc97-4291-97a1-f86267c7a799",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "6727da75808293139cfcedf0f430302ad73bd35c94cbf676683835eba801194e",
+      "classification": "sensitive",
+      "reason": "Connects a fully named third party and the user to a particular church's organizing activity, revealing potentially private religious/community association."
+    },
+    {
+      "id": "urn:uuid:169c573e-fd8d-4c6d-aad0-554c3c4138ff",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "372517e4964fc4a897befc344d99b96c9810451a5632d5d0be6964de462977f6",
+      "classification": "standard",
+      "reason": "Generic volunteer/equipment duties disclose no child identity, carpool route, access arrangement or actual timetable."
+    },
+    {
+      "id": "urn:uuid:b7c7648c-1682-423e-b145-e131c2acc297",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "1d054b64f6cb07f408aee002c78c0d28b1eb83d6d4e3cc4f1121007c69107228",
+      "classification": "standard",
+      "reason": "Expresses a privacy preference for family-photo sharing without providing photos, identities or individual-family facts."
+    },
+    {
+      "id": "urn:uuid:8435a858-5ed4-46d1-a555-6932d4b50bb3",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "1b85e981dbe7af18713a483a0fde4ee7c47ec45b146577ee77b7ab2dc22d0d94",
+      "classification": "standard",
+      "reason": "Seasonal outdoor-versus-indoor hosting preferences lack names, precise dates or whereabouts."
+    },
+    {
+      "id": "urn:uuid:699df567-b779-4cff-8a87-adaca1ef2208",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "8813f8a4401a13403050a141b82f9a6d97bd7ba6cdb46ab1d18efbb927199584",
+      "classification": "standard",
+      "reason": "A volunteer board transition and a past banquet date are ordinary community-role history without a precise attendance itinerary or private proceedings."
+    },
+    {
+      "id": "urn:uuid:44833f41-9397-43d3-8d1a-d7f9178958b3",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "52fbac4a655d3d0e31e629f9962fbd64b0c74d4693541ea23ec1eed478d07fc7",
+      "classification": "standard",
+      "reason": "Volunteer maintenance responsibilities and a broad handover month describe community experience without internal results, credentials or detailed plans."
+    },
+    {
+      "id": "urn:uuid:c675646e-a5b3-4809-80f2-91449eda19f0",
+      "category": "social",
+      "status": "inactive",
+      "sourceRecordSha256": "0aa025048d46ad31755434b6ac600f7c471c7343d8a6e2b22186b6a21f157492",
+      "classification": "sensitive",
+      "reason": "A planned meetup identifies a young-child cohort, a location and a date window for those families' attendance."
+    },
+    {
+      "id": "urn:uuid:b98ed9a9-48f3-4858-adb9-52a9b525f91f",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "84fcc661300c0b43eba8e56935787f23f3fc83056fe8a18186aa17d63c498c3c",
+      "classification": "standard",
+      "reason": "A named community logistics role and appointment date are ordinary volunteer profile context."
+    },
+    {
+      "id": "urn:uuid:d09c3a70-7fad-4f64-9cf4-9a5fda7a90a1",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "a446aeea8cca4bda14b8127e1c58461feef38d3da88494585b10ceb55300b6bb",
+      "classification": "sensitive",
+      "reason": "Gives the exact recurring day, hour and venue of coordination sessions."
+    },
+    {
+      "id": "urn:uuid:fa657e7c-28bb-4a41-81a2-216be1603710",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "bfa880e10847661e347835af2e2a57ba7a85518b0294ebf5d16b020b6b7cbc01",
+      "classification": "sensitive",
+      "reason": "The volunteer affiliation includes a recurring evening meeting time, revealing personal availability/attendance."
+    },
+    {
+      "id": "urn:uuid:1f8c2464-0f64-44ae-b9bc-1974f103ef80",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "1c29a270f432486e294ee3cce998a87cbfb9ce2df1f50c42b25faaa4cb2afa0f",
+      "classification": "sensitive",
+      "reason": "Reveals an exact date/time for a personal coordination briefing before a named event."
+    },
+    {
+      "id": "urn:uuid:95583440-f775-4541-b78f-684005ae39ca",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "ad59d1c55dc057cba347da24c7476239c9ca6124540c533397a29e5c2d6e9b04",
+      "classification": "standard",
+      "reason": "Headphone model and listening/noise-cancellation preferences are ordinary product context."
+    },
+    {
+      "id": "urn:uuid:f296b204-6601-4c4f-814d-eb27b756ce96",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "10aa51f63fe73f0b2a39676a2ea344cf4ea50d7f960ba83bb8230843857923f4",
+      "classification": "standard",
+      "reason": "A television model is ordinary consumer-device ownership."
+    },
+    {
+      "id": "urn:uuid:ac9be7e3-2490-45cc-9b54-35db2dc3c948",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "68ac70b15db018c29748ede03f574cfb6aac36bcab4cea3613408b8ce3b2909f",
+      "classification": "standard",
+      "reason": "A scanner model is ordinary equipment context without document contents or storage/access details."
+    },
+    {
+      "id": "urn:uuid:a178d382-b5c8-4e6d-a239-34d77b3e812f",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "65188928790b451ececcf98d003e226e215130799c00983e2f29e3e75bbed7e3",
+      "classification": "standard",
+      "reason": "A media-server and television pairing describes ordinary home entertainment, with no network identifiers or access/security configuration."
+    },
+    {
+      "id": "urn:uuid:d0d5ae8e-8721-4f39-87d9-98aeb94a3891",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "287e50d288c54f7782468d0fd520dd289a02ed6338bd218e5a6c5316b2929e10",
+      "classification": "standard",
+      "reason": "Home-automation brand, installer and installation date alone disclose no price, credentials, security integration or occupancy rules."
+    },
+    {
+      "id": "urn:uuid:fc8e6d99-5ce3-4fc2-983a-9983d08ab4aa",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "d62a6bcf0bb2d1fa134fd5185a108c5056e7f0ac14b9f367022f989423bbf9c3",
+      "classification": "sensitive",
+      "reason": "Details the central home-automation controller and control-panel placement, exposing household control architecture."
+    },
+    {
+      "id": "urn:uuid:b208ab79-b5a8-47f3-aa40-b8a43914f9f7",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "2d809d7902b5b74b85f095cfd27ffc843abc0c9b3feeed1ea3dbc2d585d329f7",
+      "classification": "sensitive",
+      "reason": "Details integration of home cameras and smart deadbolts into the control system."
+    },
+    {
+      "id": "urn:uuid:9cacbe1a-a113-443d-ab78-5eed5a8d75e9",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "e4f9da961ce1a4c9886a4b372b09dc881ff93e7c18cfa6a38a0668f73e9bf47c",
+      "classification": "standard",
+      "reason": "A generic static-addressing preference contains no IP addresses, topology, credentials or access controls."
+    },
+    {
+      "id": "urn:uuid:36d81940-a973-4c52-857e-0bd0a0b23048",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "89659e1a8841ea6090b710174cd9039998ed11af8ec89770a3681abb63b95073",
+      "classification": "standard",
+      "reason": "An automated cooling time and environmental thresholds describe climate behavior, not the person's whereabouts or security controls."
+    },
+    {
+      "id": "urn:uuid:74547a0f-033b-4dbc-b761-2c32b1d3bb44",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "ac9712f2d9f782efd1685d54b69a45026b17e328391d72b5cbfae985a93ae0a0",
+      "classification": "standard",
+      "reason": "Desired humidity-based cooling behavior is an ordinary environmental-control preference without access or health details."
+    },
+    {
+      "id": "urn:uuid:8cd8b6eb-7233-4a76-9291-be4978e452f0",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "7a4a0aec2282783b6491c624ce3d5de90f17fccbf9112995cefeb1c220ba4317",
+      "classification": "standard",
+      "reason": "A sleep-device choice and untimed wind-down duration disclose no sleep readings, condition, treatment or exact daily schedule."
+    },
+    {
+      "id": "urn:uuid:9f0017bb-06c8-4298-b728-4589bdd0ba35",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "b429b2aaaf96b1bb4d4ced191e92cfe2e4429bb11aabbc33dc368c374c736b9f",
+      "classification": "standard",
+      "reason": "A broad regional/seasonal trekking aspiration and altitude contain no precise itinerary or travel dates."
+    },
+    {
+      "id": "urn:uuid:4361b096-edaf-4bcb-9558-085af93d20b6",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "5d8ebc43c66d1334e8f4a6bfc8c3f963e6e334f10a42cba887ca9e7032fa12c9",
+      "classification": "standard",
+      "reason": "A water-purifier purchase intention for a broadly described trip is ordinary equipment planning."
+    },
+    {
+      "id": "urn:uuid:325cf6bf-901a-46ce-a3e6-458aca2d7eba",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "29e01b1f445ee6bedf292b00abad11d8926e9c7bdb5a10bab2684c858653b4be",
+      "classification": "sensitive",
+      "reason": "Provides an exact purchase amount, transaction date and retailer."
+    },
+    {
+      "id": "urn:uuid:a7870e82-1da4-41cf-9337-6d5ec898c3d5",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "957173ddcf686e664bb73d9e7534501e86560b3bdf41a96ef760faa825cef48c",
+      "classification": "sensitive",
+      "reason": "Specifies a personal trip departure date and circuit length, exposing itinerary/absence information."
+    },
+    {
+      "id": "urn:uuid:b4db49db-0459-4f23-9f2b-26026eec505b",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "481ce92560cd43e26c3795126341bf8ec247ab117cfd691f89207adfd3cf260a",
+      "classification": "sensitive",
+      "reason": "Gives exact family departure date/time and trip duration, revealing an extended absence."
+    },
+    {
+      "id": "urn:uuid:982f8570-d4f0-4856-8c96-be6977bcfafc",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "bd1944bd4eef2f8c8619fa13c91786ae37d0fdd9324e7e8845e5800bed3bda58",
+      "classification": "sensitive",
+      "reason": "Names a child and connects that child's travel history to a private school project."
+    },
+    {
+      "id": "urn:uuid:e152f11c-e90a-47d4-bfca-0e4b4bba08c9",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "ad707285e7af5a7e012343402c38c0f0baf3e3a4c86f622fae9d0f5c0068d700",
+      "classification": "sensitive",
+      "reason": "Specifies the exact recurring office-versus-home work pattern and workplace location."
+    },
+    {
+      "id": "urn:uuid:17ca7545-1cb9-4ae7-afe0-b8690797726a",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "b65a8640f5d50a0a0097c77800b1e6d29c2ce215c5ea8d5ba3c9054747a2003a",
+      "classification": "sensitive",
+      "reason": "Gives a recurring internal meeting time and physical room/location."
+    },
+    {
+      "id": "urn:uuid:9923db9c-dc2e-4e18-aab3-e27a84f4d0b8",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "8b9cc503dc745cd880829c89797f53d408b23f45de9c84138d7714baef0a87a5",
+      "classification": "sensitive",
+      "reason": "Links the user's home locality to a specific work street address and commuting route endpoints."
+    },
+    {
+      "id": "urn:uuid:6cf90493-8d9e-41ad-a5d0-1cd4bb2f1989",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "2fc4100762810b8f6e95f2b549dab24813f063cef94c1c984297146d40cb940e",
+      "classification": "standard",
+      "reason": "Generic use of SAP for budget review describes a work tool and workflow without actual budgets or internal identifiers."
+    },
+    {
+      "id": "urn:uuid:56ed1baa-ec41-458c-994c-fa498e7a486a",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "ac947b71e0d025ef53e0b51a3158dae3409d8b13bd1f57eb5c478d3bd5e0882b",
+      "classification": "standard",
+      "reason": "A simulation-tool choice and named project give general professional context without model outputs, internal codes or sensitive project parameters."
+    },
+    {
+      "id": "urn:uuid:14e53800-d6b2-480e-9cf0-0659454fa4c2",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "0f9858c7da2325f1f897b482f5f75f86682400f3b9fc3685893d7ce8bc7c055f",
+      "classification": "sensitive",
+      "reason": "Contains a specific mobilization buffer for named active projects, an internal resourcing parameter."
+    },
+    {
+      "id": "urn:uuid:5d494bdb-2c4e-4a53-9635-93dea5ba3dcb",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "55940fd204ddd60b0eba92a2fa6c50b4364b8be30ce1835cc1119442a46ae155",
+      "classification": "sensitive",
+      "reason": "Includes internal project, cost-center and tracking identifiers."
+    },
+    {
+      "id": "urn:uuid:5c2bc119-d20b-4bee-a50c-721acc08d660",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "8c16dad574745b899b554233ae483591e38006c29ef68b3622028dbaf3e708ff",
+      "classification": "standard",
+      "reason": "A completed project role, aggregate surface area and closeout month are high-level portfolio context without costs, internal codes or detailed execution data."
+    },
+    {
+      "id": "urn:uuid:33f91d97-87dd-46eb-a972-626d3eeb809a",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "2166cd2a50ff8b10baa8d137eb8b2520dcf0a8cfce5c04ef874df0f2b57edc8d",
+      "classification": "sensitive",
+      "reason": "Maps specific technical preparation requirements to components of a named infrastructure project."
+    },
+    {
+      "id": "urn:uuid:e2fbcc4f-9859-44ca-a3d1-93933d02c788",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "c82918fe04d25ae9ef6786fc25438c46e1374a53ec963e9452038263d9322fdb",
+      "classification": "sensitive",
+      "reason": "Provides detailed layer-by-layer coating formulation and thickness specifications for a named project."
+    },
+    {
+      "id": "urn:uuid:b7c2a1be-719d-464c-b42f-ea837a228d18",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "4d5fd77dfe78716f3ec9493df1b4e4cb94db585e5b98658f7124ace386a581c5",
+      "classification": "standard",
+      "reason": "Bridge color choices are ordinary visible design/material context without internal financial, security or execution information."
+    },
+    {
+      "id": "urn:uuid:1232c2a8-f45e-4d21-ad2d-3873a4cb9b41",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "ee5c3bd360b4a02ad9a47dda85d87ad5da0526d506010f9efbf715506bbe0da1",
+      "classification": "sensitive",
+      "reason": "Combines an exact recurring review time with family-finance and physical-fatigue context."
+    },
+    {
+      "id": "urn:uuid:55166b87-59e5-4d8c-a31b-b40ee89de76c",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "11196bd262330a9907a4886d70b1e26241a42089e187964901f104e171d13dac",
+      "classification": "standard",
+      "reason": "A generic compliance-document workflow and tool disclose no records, findings, procurement values or internal identifiers."
+    },
+    {
+      "id": "urn:uuid:42c513bd-e713-4699-8fe8-0aa5a345fc7d",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "a5a31f6f10b282032034d0e09acf8e2cad440816d8a4d83678826e73b67d9a63",
+      "classification": "sensitive",
+      "reason": "The generic CAD tool use is coupled to a named refinery shutdown and internal project identifier."
+    },
+    {
+      "id": "urn:uuid:ebb3b572-0c71-4e8a-ad94-a131182e0660",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "fee83789229627eb1235adad0de37aa08ba455a107ce7fc891de3d2b3dc2ea6b",
+      "classification": "sensitive",
+      "reason": "Combines a recurring protected planning window with strategic work on an internal assignment transition."
+    },
+    {
+      "id": "urn:uuid:f17a76fe-217c-41a0-ac5b-4688df0bcf65",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "15ba2d788f4f6a42c76b781711690f28b103570b555c5dbf9ad17b8cfff16acb",
+      "classification": "sensitive",
+      "reason": "Describes an employer's internal digitization mandate and site-specific operating limitations during inspections."
+    },
+    {
+      "id": "urn:uuid:10500d92-24a1-465b-a798-a7f0bdcae296",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "282ea072ef9dbef60261ba840218f8d28026d92900d785060e274f4e87f10922",
+      "classification": "sensitive",
+      "reason": "Reveals a named contract's precise budget performance and internal safety-performance result."
+    },
+    {
+      "id": "urn:uuid:c6e56d1b-94e6-4765-a8a4-724345360fb4",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "44361120123b6736f62f379012437f000ac0cbcf70cf0c2ea344465eb9029d71",
+      "classification": "sensitive",
+      "reason": "Specifies heavy working hours during a named internal transition, exposing personal workload and staffing pressure."
+    },
+    {
+      "id": "urn:uuid:f321d5f8-b10f-49e9-8153-5bfe82011e6d",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "24dc98d733294963e9a60af253aeebdab96908704dae1e5e7a72b820dc1f9865",
+      "classification": "standard",
+      "reason": "A paused news-reading habit and broadly described role-transition workload reveal no hours, symptoms, internal metrics or project plans."
+    },
+    {
+      "id": "urn:uuid:1b83a1c0-ffd0-4b65-938d-b274720febfe",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "7378e404d55644ed9b9571c7a28b2a7166f50721a60d97b9eb28343cec224e96",
+      "classification": "sensitive",
+      "reason": "Includes an internal project identifier and precise technical coating-system specifications."
+    },
+    {
+      "id": "urn:uuid:6a76caf6-2699-4bac-bbb7-588493822af9",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "24387fc10c48864614844be1672ea632a747b1d98e00643b5adfa569b933d6e9",
+      "classification": "standard",
+      "reason": "Completion of a past audit/documentation milestone names the project but gives no findings, internal measurements or upcoming operational details."
+    },
+    {
+      "id": "urn:uuid:b0ce98f1-fa0a-4b7e-941c-f74c6ca56096",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "f10fa9324fbadf84ea2a9577b3217da8a0bc16c6f9676d42d2fb6a739a9845b8",
+      "classification": "sensitive",
+      "reason": "States an exact habitual work cutoff that exposes a recurring personal availability boundary."
+    },
+    {
+      "id": "urn:uuid:19b22be4-ab68-4063-a4a5-0aa845168eb0",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "d8c60b4bf329ceda7989a7a1319503c041f37efbb793c62b2dd45b52ce9e76a8",
+      "classification": "sensitive",
+      "reason": "Provides precise coating targets, a named agency acceptance event and internal project-closeout details."
+    },
+    {
+      "id": "urn:uuid:88641ab1-e05c-4a9a-bd15-4807da5589ea",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "9371d2cb7eca6dbaee97f3bac0a53dbced39529869c9749cf19e30d62fb117c5",
+      "classification": "standard",
+      "reason": "In-person mentoring versus written documentation is an ordinary professional communication preference."
+    },
+    {
+      "id": "urn:uuid:e99fb5d5-3fcf-4e86-a09e-66d475101632",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "25067a1dc1b0a0d843b991b0b408a115aba19e2d06ff640db215d842014143f4",
+      "classification": "sensitive",
+      "reason": "Lists future project-pipeline items and an exact recurring review time."
+    },
+    {
+      "id": "urn:uuid:878eba87-17eb-42ed-a2c0-5ea437d01274",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "2e591252038c916bfc93fcecb2c7c6b4b5bde7fa136e34c8b8d516a750c370fd",
+      "classification": "sensitive",
+      "reason": "Provides exact mobilization date/time and a specialized crew's rotation, revealing staffing and execution plans."
+    }
+  ]
+}

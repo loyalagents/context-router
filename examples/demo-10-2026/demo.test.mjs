@@ -37,7 +37,7 @@ test('all supplied records parse; only active memories become values, preserving
   for (const entry of plan.entries) {
     assert.equal(entry.preference.value, JSON.stringify(entry.preference.evidence.sourceRecord.memory));
     assert.equal(entry.definition.slug.split('.')[0], entry.preference.evidence.sourceRecord.category);
-    assert.equal(entry.definition.isSensitive, true);
+    assert.equal(typeof entry.definition.isSensitive, 'boolean');
     assert.equal(entry.definition.valueType, 'STRING');
     assert.equal(entry.definition.scope, 'GLOBAL');
     assert.equal(entry.preference.confidence, undefined);
@@ -46,6 +46,28 @@ test('all supplied records parse; only active memories become values, preserving
   }
   for (const item of plan.sources) {
     assert.equal(item.sha256, createHash('sha256').update(await fs.readFile(path.join(source, item.file))).digest('hex'));
+  }
+  assert.equal(plan.entries.filter(e => !e.definition.isSensitive).length, 97);
+  assert.equal(plan.entries.filter(e => e.definition.isSensitive).length, 95);
+});
+
+test('only unchanged reviewed records can be Standard; unknown or modified records fail closed', async () => {
+  const plan = await loadDemoPlan(source);
+  const standard = plan.entries.find(e => e.preference.evidence.sourceRecord.id === 'urn:uuid:7345a4d3-d933-4175-ae5a-91b647f56953');
+  assert.equal(standard.definition.isSensitive, false);
+  const original = standard.preference.evidence;
+  for (const change of [
+    { memory: 'My account number is 1234567890.' },
+    { id: record.id },
+    { privateNote: 'New sensitive information' },
+    { provenance: { ...original.sourceRecord.provenance, note: 'New private information' } },
+  ]) {
+    assert.equal(mapRecord({ ...original, sourceRecord: { ...original.sourceRecord, ...change } }).definition.isSensitive, true);
+  }
+  assert.equal(mapRecord({ ...original, line: 99 }).definition.isSensitive, false);
+  assert.equal(mapRecord({ ...original, sourceRecord: record }).definition.isSensitive, true);
+  for (const id of ['1519761c-d723-43c8-ab2b-dc7a99c8ac22', '1030ce8d-a65a-4066-ac4d-dfe2981f7e09', 'b208ab79-b5a8-47f3-aa40-b8a43914f9f7']) {
+    assert.equal(plan.entries.find(e => e.preference.evidence.sourceRecord.id === `urn:uuid:${id}`).definition.isSensitive, true);
   }
 });
 

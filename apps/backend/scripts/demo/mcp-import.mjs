@@ -42,7 +42,7 @@ export async function importEntries(client, entries, { signal, onProgress } = {}
       signal?.throwIfAborted();
       const def = result.definition;
       if (result.changed !== true || def?.slug !== entry.definition.slug || def.valueType !== 'STRING' ||
-          def.scope !== 'GLOBAL' || def.isSensitive !== true || def.visibility !== 'USER') throw new Error();
+          def.scope !== 'GLOBAL' || def.isSensitive !== entry.definition.isSensitive || def.visibility !== 'USER') throw new Error();
       const written = await call(client, 'mutatePreferences', { operation: 'SET_PREFERENCE', preference: entry.preference });
       signal?.throwIfAborted();
       if (written.changed !== true || written.preference?.slug !== entry.definition.slug ||
