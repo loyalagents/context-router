@@ -1,0 +1,971 @@
+{
+  "version": 1,
+  "review": "2026-12-synthetic-workshop-v1",
+  "rubric": [
+    "Same rubric as apps/backend/scripts/demo/classifications.json; every record here is fictional."
+  ],
+  "counts": {
+    "active": {
+      "standard": 71,
+      "sensitive": 44
+    },
+    "inactive": {
+      "standard": 2,
+      "sensitive": 2
+    }
+  },
+  "records": [
+    {
+      "id": "urn:uuid:c3429515-6a8c-58c5-872a-7e1a5b9dbdb9",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "70529fa31784d3af5fbeb4395ddf3fc0bd8861c6c0f43214e85dc6ba34179d37",
+      "classification": "sensitive",
+      "reason": "Full legal name and prior surname are identity and verification details."
+    },
+    {
+      "id": "urn:uuid:8b5e4547-19d3-5d20-984e-c98a1180ff4d",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "89198e469d1930c0dbc8513a8574f3370d62605e36417af137222cb64848bb20",
+      "classification": "standard",
+      "reason": "Employer and job title are ordinary professional profile context."
+    },
+    {
+      "id": "urn:uuid:d14cd7c0-f666-5b41-a9ed-d78ab50da3ef",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "51d1d6f12f8ba56d45a188d0b4c3807500f77a891e412a5dd89150888a40f52b",
+      "classification": "standard",
+      "reason": "Portfolio-level career history without internal details."
+    },
+    {
+      "id": "urn:uuid:2bb8a225-5981-5bb8-82f4-6b61fffdff4c",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "75ed6cd7c321582747db25b2d2dbb4db9aae71f45aa20599ad7256620fc485a3",
+      "classification": "standard",
+      "reason": "General learning and career goal without financial or schedule detail."
+    },
+    {
+      "id": "urn:uuid:9cac0c43-7bfc-5dee-a34f-e0f12197ceab",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "76e575287393e6db59da14b003fac664050dc9ede8e41e3362155336fab5cf72",
+      "classification": "sensitive",
+      "reason": "Income and compensation amounts are financial details."
+    },
+    {
+      "id": "urn:uuid:c59b2350-95e8-5e1d-aaec-75142f661313",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "7347b3008a6675163facdd0253bcde362c529d418a56c990f4ddb7acf7d799e9",
+      "classification": "standard",
+      "reason": "High-level career aspiration with no internal or financial detail."
+    },
+    {
+      "id": "urn:uuid:d366e4c9-5306-53e0-a135-2121affce770",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "569b67cb7ff04924aa3eda39c63f1486cf28a40ba3dd05e5c298055ba246dcfa",
+      "classification": "standard",
+      "reason": "Ordinary professional credential."
+    },
+    {
+      "id": "urn:uuid:75c55045-4815-51f0-b75e-787cc3627caf",
+      "category": "career",
+      "status": "active",
+      "sourceRecordSha256": "46f17d76c683110b2567be2f8044aacff20c470df9532abb571dab3eb58b7ed2",
+      "classification": "sensitive",
+      "reason": "Citizenship is a legal identity attribute."
+    },
+    {
+      "id": "urn:uuid:83029513-0013-53e4-80bd-05053581f902",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "dd3204016feb4447c9e1b4c6af56353be9ec8872a05f22350599c9063ed1d857",
+      "classification": "standard",
+      "reason": "General educational background."
+    },
+    {
+      "id": "urn:uuid:304e9d5c-49bc-59ef-8d75-c94215d9426c",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "da8220cce8d63cd6acc11ccfb0d0467bc233771550293a652b4ae976d69964dd",
+      "classification": "standard",
+      "reason": "Learning-style preference."
+    },
+    {
+      "id": "urn:uuid:6af63d30-1ec7-5740-8ef7-1c052329bcfe",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "ed39eb4a277c0ad317290784c49194992dbde53e33f4c7687867939134406543",
+      "classification": "standard",
+      "reason": "Hobby class without precise location or timing beyond a coarse habit."
+    },
+    {
+      "id": "urn:uuid:9252814e-9a91-562d-b7fd-5463f24e2589",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "21e8b55d1660fcaf0765d97e8aa022ec0f946201b11486f2054348cdc864b819",
+      "classification": "standard",
+      "reason": "Ordinary learning goal."
+    },
+    {
+      "id": "urn:uuid:5d44d08f-3e91-5e92-95a9-ce0cf8141504",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "f6101493f34fd0d184bbec8a25f9ad36305a4f749a958fcae62f60c9291e6d23",
+      "classification": "sensitive",
+      "reason": "Identifiable minor's schooling and learning-support plan."
+    },
+    {
+      "id": "urn:uuid:87410214-486a-552f-932c-3665665bc1ac",
+      "category": "education",
+      "status": "active",
+      "sourceRecordSha256": "b4a816d91f4c79c315a35b342e5f176c355bf8acbd493f64b1ec1a55224f927f",
+      "classification": "sensitive",
+      "reason": "Identifiable minor's school and class placement."
+    },
+    {
+      "id": "urn:uuid:682f5cb8-8c16-547c-b4dc-1860baedbc52",
+      "category": "education",
+      "status": "inactive",
+      "sourceRecordSha256": "4e44e3570a760d531b1b81206bb19aafec40d38d5326ba810f916e8697779ddd",
+      "classification": "standard",
+      "reason": "Historical hobby learning; inactive."
+    },
+    {
+      "id": "urn:uuid:480bf63f-26b9-5463-85d0-340f6e092ec4",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "c8c9aa39baa8d9e8b25816c033d7443705be9c85c046d12e559a1c5704f8664b",
+      "classification": "standard",
+      "reason": "Partner's ordinary occupation, no private details."
+    },
+    {
+      "id": "urn:uuid:f9d3e5a7-36eb-5f36-890e-7c3cabe5666d",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "40d3fbb5eb8f3a578b3efb84ef3d7085dce5f66a7e2cc6ac4aa747148ce62bc1",
+      "classification": "standard",
+      "reason": "Gift-relevant hobby and taste preferences."
+    },
+    {
+      "id": "urn:uuid:a05bf0ca-4578-5261-9038-4ff40df89a6b",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "14401bbc81a0270ba2f966d0cff1f62562c378f6b6c0d2af530d2b844305d8fe",
+      "classification": "standard",
+      "reason": "Partner's birthday without year plus a social preference; no identity verification detail."
+    },
+    {
+      "id": "urn:uuid:093f9618-af8b-5718-8b24-83551c1f41e8",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "2ffb025e43be8cd43446aaad84f3d273969ca21eae15fffd7c0fba9ff0753ea2",
+      "classification": "sensitive",
+      "reason": "Identifiable minors with names and ages."
+    },
+    {
+      "id": "urn:uuid:d04d1285-8692-50a3-b476-a589fc027303",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "607a4156157810dd73e45d658667dfe4876bc4f0195d8d1aca5dfc0bad22e639",
+      "classification": "sensitive",
+      "reason": "A named minor's medical condition and emergency treatment."
+    },
+    {
+      "id": "urn:uuid:d2b7d121-7ffc-5050-9a3b-74bc5d230c11",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "b687a33f389526021fcb2bce9d1727e4b320c248e78b50d95f7c5f1ea7cf397c",
+      "classification": "sensitive",
+      "reason": "Identifiable minor's precise recurring whereabouts."
+    },
+    {
+      "id": "urn:uuid:48f4e77e-b7da-56e3-a0bb-8e8170a3ed65",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "b56fc7e33dffb76bc2b19218e1279b01ce99e497478744e92c9bbd8101a6ce52",
+      "classification": "sensitive",
+      "reason": "Named minor's activities; rubric treats individual children's activities as sensitive."
+    },
+    {
+      "id": "urn:uuid:6e0b2645-e530-5e3a-a97c-20ff8567d708",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "49a31688b40cff2bf459b4e22e698f821b73956139f25427b694652fee531cfd",
+      "classification": "standard",
+      "reason": "General parenting value without identifying detail."
+    },
+    {
+      "id": "urn:uuid:3476db5d-fc34-5038-843d-9501f8c0f577",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "bca8f7e23030467c2794ecfd2474d71ae000ee070f50671131c97f1b8169cc50",
+      "classification": "standard",
+      "reason": "Pet care preference."
+    },
+    {
+      "id": "urn:uuid:95d3b20d-fce4-58d3-96ff-c79a854a160c",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "9c4979e82c89cdcc916671cbc55d7f315dcdbce88caabe5cb7cde0cf44e38362",
+      "classification": "standard",
+      "reason": "Pet food preference."
+    },
+    {
+      "id": "urn:uuid:dfcc5afd-cf6d-5368-bd5a-a97d167ef544",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "3ef081f73eaf47e154db122f6286b05e2f41fdc4b3fd960c40258f2d9b22e877",
+      "classification": "sensitive",
+      "reason": "Date of birth is an identity verification attribute."
+    },
+    {
+      "id": "urn:uuid:81525781-95ec-5908-8f91-af53d2517097",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "1069711ea531d91b0ccbc9fd731c2f4ec3e380fb2ca9dc482b516f909c9cc730",
+      "classification": "sensitive",
+      "reason": "Named third parties tied to a specific absence from home."
+    },
+    {
+      "id": "urn:uuid:0bc66884-a300-591e-827a-757c84e7a837",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "f7ed3a4fd42805f1e865cce5c8bf5a442b9b821398b4344486cc80fe475a7d50",
+      "classification": "sensitive",
+      "reason": "Intimate relationship concern and care."
+    },
+    {
+      "id": "urn:uuid:ba785f34-5203-58b1-8d0e-d0b1342cce79",
+      "category": "family",
+      "status": "active",
+      "sourceRecordSha256": "0da97deda151e091fec4799173bded750fa6ce6328b8299c6bbe72259c1d829d",
+      "classification": "standard",
+      "reason": "Coarse family habit without location."
+    },
+    {
+      "id": "urn:uuid:27bc6780-0e36-5743-bf36-aed0ee561c16",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "73aeac30183808715239a8e8dc39ccb199280813e59d90bd20a71d8685869e6d",
+      "classification": "sensitive",
+      "reason": "Household income."
+    },
+    {
+      "id": "urn:uuid:5357fa1c-50e5-5724-bade-ebcb546afb96",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "bdaf8faa5978f2cb788b3d661e3cf2315890711158113dcd408c1362db863a84",
+      "classification": "sensitive",
+      "reason": "Loan account, amount and lender."
+    },
+    {
+      "id": "urn:uuid:14b498de-204d-59cd-9ab0-6e6f2f68367d",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "b217e30f6bd06a3cfff2bdfcc73e669c3ff88761c89abfb13cff1d43ac300985",
+      "classification": "sensitive",
+      "reason": "Account balance."
+    },
+    {
+      "id": "urn:uuid:6116bbce-cdd8-5976-89b1-7340cdf2369e",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "48a8e3bde24db6473b295d0e7b2a11e69560fbce236aeada4dbbebcc58afacfa",
+      "classification": "sensitive",
+      "reason": "Debt balance and repayment plan."
+    },
+    {
+      "id": "urn:uuid:e2dc7ca4-d8b0-5723-b7ab-4ca1e08e3524",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "25d7204c898675cf7c8f917552ed3debe5976b9f44aa3383a8987b099791a6d6",
+      "classification": "sensitive",
+      "reason": "Recurring contribution amounts for minors' accounts."
+    },
+    {
+      "id": "urn:uuid:57c69f7c-f05f-51c4-ba97-5281bd81fff2",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "77ee268fda3a68eeb30edccb665e858fc5bf8f7ab3e7bee5169c61f38d9ccea6",
+      "classification": "sensitive",
+      "reason": "Personal investment strategy and risk preference."
+    },
+    {
+      "id": "urn:uuid:8aaf5a09-5bdd-5066-9e8c-f3090d997c3b",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "eda8d175601f6da103e3d10a968d90c3c4f73fa2d79d577d9e30e54bb5935d62",
+      "classification": "sensitive",
+      "reason": "Concrete household financial capacity and savings balance."
+    },
+    {
+      "id": "urn:uuid:8199ae69-2b71-525c-b909-9b4f32fdc61e",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "25874b87b386169059f5a9383b84a2c7baf66509f7a852c1da6abacd8b68cc09",
+      "classification": "sensitive",
+      "reason": "Financial account identifier fragment."
+    },
+    {
+      "id": "urn:uuid:48f931ed-37a8-55a5-aa09-a8cc53024d45",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "2d7142a71152a708c117ee88aac17ff0113701d79a6acd582959f8533a529ded",
+      "classification": "standard",
+      "reason": "Coarse personal finance habit with no amounts or accounts."
+    },
+    {
+      "id": "urn:uuid:42ef3faa-a572-5ec2-ad05-c6ee89c4b87d",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "2bd679559dffeaed0cd1342e2c314977c0bd5a690cdbe0950217939a76db5d99",
+      "classification": "standard",
+      "reason": "Communication and tool preference without account detail."
+    },
+    {
+      "id": "urn:uuid:82d6dc79-27a4-5be9-b8de-ef6fc284ec4a",
+      "category": "finance",
+      "status": "active",
+      "sourceRecordSha256": "7eb3dd5ba9ba7c0b4aae842aaeb45b3401d04000b7e3aee1be013d37ce076a6f",
+      "classification": "sensitive",
+      "reason": "Taxation and third-party income details."
+    },
+    {
+      "id": "urn:uuid:95f5fa9a-0210-5eed-ad96-741888c2aeb8",
+      "category": "finance",
+      "status": "inactive",
+      "sourceRecordSha256": "dff86e903f6022d77d7360d05dbb9157a8b443735ca82f66d0e6dda264ed97f9",
+      "classification": "sensitive",
+      "reason": "Historical financial account; inactive but retains sensitivity."
+    },
+    {
+      "id": "urn:uuid:24da8655-6022-5864-8e8a-0d0221f28c7e",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "27f9f979d4fef6f722b7b81e56f762fadd4734b242125d490e1df722af07e4a9",
+      "classification": "sensitive",
+      "reason": "Diagnosis, medication and dose."
+    },
+    {
+      "id": "urn:uuid:2d77e05f-df6d-5c40-a21b-fa50c318e14a",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "ec985b87a428975d1cea26e37c564edf2297d612bc3ccfa938ce5d6819f98570",
+      "classification": "sensitive",
+      "reason": "Surgical history."
+    },
+    {
+      "id": "urn:uuid:afbae992-c8ec-5ff7-a234-854990b4ec25",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "f72e86cfa6d5eafe86a33df74187c7c78fe0b92bc7ab0d25c0de46bb4ea09248",
+      "classification": "sensitive",
+      "reason": "Treatment plus precise recurring whereabouts."
+    },
+    {
+      "id": "urn:uuid:05f20305-6e5d-5aaa-9404-69ae2be3faba",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "bf7364e701527302bb368622a586841a343a73e2050150a9638b4d8defe1baee",
+      "classification": "sensitive",
+      "reason": "Treatment-derived activity restriction."
+    },
+    {
+      "id": "urn:uuid:5554e400-f053-5851-8d88-20b936420e51",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "0f81686a59766051225bb953a0ac0f8749388f5e2a290217e656393331952bc1",
+      "classification": "sensitive",
+      "reason": "Biometric tracking data."
+    },
+    {
+      "id": "urn:uuid:ef3a95cf-fe09-56c4-8922-93df6d5a9197",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "a039b01d031aad2504126a8cb375a6b21cb6a6c432d926fe939f6e9b599db0cb",
+      "classification": "sensitive",
+      "reason": "Symptoms, medication and dose."
+    },
+    {
+      "id": "urn:uuid:8e702081-6c2b-511f-9713-0d5fd46de700",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "53000187f84b4c4f785aaffbdf6f737950cc0e6cbadc59e4ea8be07efa62e2b7",
+      "classification": "sensitive",
+      "reason": "Supplement dose and lab result."
+    },
+    {
+      "id": "urn:uuid:5d804d6b-eb9b-5b1e-a1c6-cfed52cf51a1",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "1b5003b12a9543325f1fdf9c35decec041e988a3292e33c336953640b59d3e82",
+      "classification": "sensitive",
+      "reason": "Care provider and scheduling."
+    },
+    {
+      "id": "urn:uuid:eb7e8877-17a5-5512-9caa-8ccbd5bf7a46",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "82a281439115d3e9d60b02d3a4dcd62e834151494a808e473fb693940c1c617d",
+      "classification": "sensitive",
+      "reason": "Medication interaction; reveals treatment."
+    },
+    {
+      "id": "urn:uuid:abfb06f2-127b-5544-8e2c-3891b16f984a",
+      "category": "health",
+      "status": "active",
+      "sourceRecordSha256": "66e7f04a41c2c95923792df82ae2532e0418477b4edb9003d49dbf6eaff5e555",
+      "classification": "sensitive",
+      "reason": "Mental health care and recurring schedule."
+    },
+    {
+      "id": "urn:uuid:e3648766-8767-5571-9094-32c08807faad",
+      "category": "health",
+      "status": "inactive",
+      "sourceRecordSha256": "a934c43bd1596fb823632c6fc9c3666c1ab33725ee11d3cde09472aa1ac537aa",
+      "classification": "sensitive",
+      "reason": "Historical diet tied to a health goal; inactive."
+    },
+    {
+      "id": "urn:uuid:6b5c05f5-999c-5422-b1c0-ebcd5e4ffe9a",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "92847b6ee77a048e3de8e469506367018b3857f8039566c0568e7edecb1c8635",
+      "classification": "sensitive",
+      "reason": "Full home address."
+    },
+    {
+      "id": "urn:uuid:2c539749-cbf7-5ddb-ae91-07d7ada781ce",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "9195ec6fa400465b7c0be67ada9fa0d4f6abcd122449a9725e408752392b0dec",
+      "classification": "sensitive",
+      "reason": "Personal contact details."
+    },
+    {
+      "id": "urn:uuid:33fcd3f5-3e5b-5bde-af65-4948d9d21b36",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "820d3d22d9b8e671930b7954b790bdd25970c4d179c325bf58b73fc63494b54e",
+      "classification": "standard",
+      "reason": "General home description without location."
+    },
+    {
+      "id": "urn:uuid:6567693f-5d1b-5a7d-a364-8e732d462ca6",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "6f7ff9abaf6cd555ecfdfba284d4c17293e41562dafcdf67073c76c371d07d76",
+      "classification": "standard",
+      "reason": "Decor preference."
+    },
+    {
+      "id": "urn:uuid:db614ac2-1a20-56ec-b941-80fd8401585d",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "36db7c1a982d6351d0cbc991bf5556f1817688867aad2d4039842c3fd8c4aa86",
+      "classification": "standard",
+      "reason": "Hobby and household preference."
+    },
+    {
+      "id": "urn:uuid:31e80cc2-81fd-58b6-83cf-9409815f3685",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "1ae69979747b6d0f7a6c44df2ad50abcf85bc843017c61cfe6a2b9cf2657f360",
+      "classification": "standard",
+      "reason": "Gardening hobby."
+    },
+    {
+      "id": "urn:uuid:b2b35fde-00ac-5e48-b538-750841aa2415",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "27f175293f169741416d385385d1e563c37514f02df899501f94efad636a7b47",
+      "classification": "sensitive",
+      "reason": "Home security integration and access detail."
+    },
+    {
+      "id": "urn:uuid:3ee4e7ae-2ba0-58a6-815b-37e1128b4994",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "4bcb5924ce2b6d83f5904c3ece590035867941bef1c81c549a757d2da778a680",
+      "classification": "sensitive",
+      "reason": "Security schedule and precise daily whereabouts."
+    },
+    {
+      "id": "urn:uuid:980c0d53-e299-5bbf-b401-cffe8394df22",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "fdd5a1cacd79dd0f18410cc5164885704c81bf61707958de693b0ea6d09228c0",
+      "classification": "standard",
+      "reason": "Climate automation timing, not personal whereabouts."
+    },
+    {
+      "id": "urn:uuid:c285f835-7180-56f9-aa7c-b22b239b8b59",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "0a04e889f47ff2f73b0323c9c5199bff0f51da459f0af2eb912a3e2da4639c68",
+      "classification": "standard",
+      "reason": "Product preference."
+    },
+    {
+      "id": "urn:uuid:8bd058c7-ee72-55e8-898e-d937628f3044",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "75c94181db6e41ce35b2d3711995740e0e1afb1af086c672fe2e1f04b090ad1b",
+      "classification": "standard",
+      "reason": "Home project preference without financial detail."
+    },
+    {
+      "id": "urn:uuid:0b86aae9-0791-598d-b70a-c708373911e4",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "c7714469d5434b5e8474db11e8c895e86015f22ca9fbbcdd7abab328f3eac783",
+      "classification": "standard",
+      "reason": "Coarse household routine."
+    },
+    {
+      "id": "urn:uuid:0a1d0612-2bb0-523e-b2fc-8bf670511d03",
+      "category": "home",
+      "status": "active",
+      "sourceRecordSha256": "219a10a8d043c35d69baf22fe45e8b3c47834039424aaaa086663b8abbb7ae30",
+      "classification": "standard",
+      "reason": "Communication preference with an unnamed service provider."
+    },
+    {
+      "id": "urn:uuid:c2fca8b0-9b3d-50bd-9a6f-cdabdb544335",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "ea9e9683eea9f73ba3ba478afcf01c52ba800560d5d4264d0d921bb6bb79fcbd",
+      "classification": "standard",
+      "reason": "Ordinary dietary preference with no medical reason."
+    },
+    {
+      "id": "urn:uuid:a3d6d93b-dddb-59c3-bf47-92fb2a6d4a7d",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "0ac406e2bd255961eaa7ad7364e3496cfd6643b1cb6e28cfd370a39fb0822763",
+      "classification": "standard",
+      "reason": "Food preference."
+    },
+    {
+      "id": "urn:uuid:cfb41d86-9883-5368-988a-f6230d14cbb7",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "edc4513db554046dcb4934225378fd347860e35d3dce9f7db400b9746c17c2f8",
+      "classification": "standard",
+      "reason": "Food preference."
+    },
+    {
+      "id": "urn:uuid:677aeeac-7067-5e08-b21e-2dfd59495245",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "959e437cf16a116614adea98964425d9041401712c5055f4a9e0f08b2607947d",
+      "classification": "standard",
+      "reason": "Food preference."
+    },
+    {
+      "id": "urn:uuid:0cab060a-3edd-543c-9edb-37669ad37990",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "19e772440cc9e13b9d5610b7a08b801eddd5f0c84e3e6d52eb7ab7875a7b5727",
+      "classification": "standard",
+      "reason": "Shopping preference."
+    },
+    {
+      "id": "urn:uuid:ef2f7c98-d223-5504-b183-a346450a6e60",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "60cd5cc63a4f5d113178047e8acc345eba3d10b8c0d9521eec91c71a2e91e68c",
+      "classification": "standard",
+      "reason": "Shopping preference."
+    },
+    {
+      "id": "urn:uuid:d0975008-4a8d-5bce-a888-07a60d3be030",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "336c3135c51e8daf1ac3331d6bc645827f19348b72e8beaeea9bacac0e9e8b1c",
+      "classification": "standard",
+      "reason": "Shopping value."
+    },
+    {
+      "id": "urn:uuid:44b56063-da6d-5497-a406-304d58667e42",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "47eaca4d5bbdaa240c0ea279ff30a6dba7018cd0cd7a12c65e0e15da9c30d537",
+      "classification": "standard",
+      "reason": "Media preference."
+    },
+    {
+      "id": "urn:uuid:20862c65-6789-5282-9950-79a94ed69f74",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "6bc7f023ea76587391c833132b3c648f05ebff70caa299167f0bca69c2b1627a",
+      "classification": "standard",
+      "reason": "Media preference."
+    },
+    {
+      "id": "urn:uuid:a4be1a07-4598-5f9d-94b2-d78ccfc686fe",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "9edc36a13ec0df17e63b02fe34003fcf9080a0c14b92185ce7f972112240bdd8",
+      "classification": "standard",
+      "reason": "Media preference."
+    },
+    {
+      "id": "urn:uuid:afce7631-add1-5ce3-aece-e9edb1f16cc0",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "1434a7002f2df6b56ba536c1535ac56de5f738ab58cbe15e77db4b0c85458aad",
+      "classification": "standard",
+      "reason": "Generic recreational exercise without measured health detail."
+    },
+    {
+      "id": "urn:uuid:16963e84-eb78-57c3-9311-736bf39637a1",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "16ee1fef131ecf295d60eb6beb448b929470ade7adba75b7a7b4e5caabdecec0",
+      "classification": "standard",
+      "reason": "Gift preference."
+    },
+    {
+      "id": "urn:uuid:d89943ec-c790-5d47-a402-6ab3bb76ce62",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "ff1c35a96d976cb204e98ca91e2eae0687e653eea3e35c56232d8f57f4ad3600",
+      "classification": "standard",
+      "reason": "Food preference."
+    },
+    {
+      "id": "urn:uuid:cdd73d8d-05d5-5ab2-9b8a-1bb20d5213fe",
+      "category": "leisure",
+      "status": "active",
+      "sourceRecordSha256": "4e6b3e41dc6b316d925f10e464aea31afa521c8a0260ae406a9a84c8fa45481e",
+      "classification": "standard",
+      "reason": "Food and drink preference."
+    },
+    {
+      "id": "urn:uuid:ef282aed-bf4a-506c-80b5-8e3984f66e07",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "33dc8d575470ec747b792b2b0b85666521a01c04bc2a8f79e8e36156c2ba8477",
+      "classification": "standard",
+      "reason": "Coarse social habit without timing or location."
+    },
+    {
+      "id": "urn:uuid:a3ff3b1c-3ea9-592d-88c2-00fe0887c3e0",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "026947bf6f32b5a64ade027fd48df5f74496ef64393d0dca0712dff4375888b0",
+      "classification": "standard",
+      "reason": "Volunteering habit without precise schedule."
+    },
+    {
+      "id": "urn:uuid:5bad7f37-2598-50ae-b539-ee9f260fddb9",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "90d49668d6a271a2abf597a96184c4f0d02db0e2d61e6b7bcc516f50f24c107f",
+      "classification": "standard",
+      "reason": "Communication preference."
+    },
+    {
+      "id": "urn:uuid:496205f8-b166-5bd2-8cc3-a1a955de727f",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "69269a9d64ca80235114ff7885eb39bac249edda5058e0393dff11d0d09cd73c",
+      "classification": "standard",
+      "reason": "Social role."
+    },
+    {
+      "id": "urn:uuid:3a88fa1b-aea2-53f7-a7f7-72d0d4eb2337",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "5b4c68c05660945f3b3ad64020fa0506cffa8fe54a9d18778678602c16c6efa6",
+      "classification": "standard",
+      "reason": "Social preference."
+    },
+    {
+      "id": "urn:uuid:0e9324b5-fcdb-5da2-8a2b-5d41e70645d8",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "821481c7f2a2be73955632e89c647c4c861162fe3103db98ef6822a8e5929aee",
+      "classification": "sensitive",
+      "reason": "Potentially private religious affiliation."
+    },
+    {
+      "id": "urn:uuid:6ea3a53f-fe97-553c-9f27-3e9270389367",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "9fbf80c705a02e7e3386eed1bb1e28456ccfe407a9488b5b801d5d94fb814aff",
+      "classification": "sensitive",
+      "reason": "Named third party's private relationship circumstances."
+    },
+    {
+      "id": "urn:uuid:dedc70c2-e0b8-5593-bd96-4dd534e427fa",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "0d1f4cc0333b80e1862ad2d65a903292b964cefc2abe7f896b97490e6d02c26a",
+      "classification": "standard",
+      "reason": "Social habit."
+    },
+    {
+      "id": "urn:uuid:2f6d2681-4e44-51ba-8005-1bac56e2bf60",
+      "category": "social",
+      "status": "active",
+      "sourceRecordSha256": "014d5d35c994eb4e94ddf860194cb2cc914de7390121857ce3f04b718932d62a",
+      "classification": "standard",
+      "reason": "Communication tool preference."
+    },
+    {
+      "id": "urn:uuid:3fbfdcdb-e88d-515c-b36f-6f4f5e4b74dc",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "1b5f8d75245bfc16b9b27ed984667410afccbfb981a9d9b129cb329a9a46ceca",
+      "classification": "standard",
+      "reason": "General device ownership."
+    },
+    {
+      "id": "urn:uuid:66bad147-517c-5cac-a8db-c36bc923caf3",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "1ac1fb3f29f731a3f6e01d6403b9639d5ee94164983b2c882a1c8ad242980b26",
+      "classification": "standard",
+      "reason": "General tool preference."
+    },
+    {
+      "id": "urn:uuid:1a90797a-2111-5e85-a0e8-17c2667ffa73",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "6fd52f52f39a7ee865500b0985b5cab9a5be516f64fe0df0c27b5323251675df",
+      "classification": "standard",
+      "reason": "Tool preference."
+    },
+    {
+      "id": "urn:uuid:76175d67-2696-5998-91f2-5bbc0b4ba50b",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "5ffcd791ba75df8ba94e962ffa0c553cb6a947ff37d857207095b5544ed46332",
+      "classification": "standard",
+      "reason": "Interface preference."
+    },
+    {
+      "id": "urn:uuid:76012d9c-7d4c-56f0-9dc9-3fbb5fd1c29f",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "c0efc28f6ab379258a3e9e4f9350e1a56ded1b24ef8c6aa805155b88ac83eb3a",
+      "classification": "standard",
+      "reason": "Communication preference for AI assistance."
+    },
+    {
+      "id": "urn:uuid:ebb188b7-3a29-578c-8e08-4aca32106427",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "5facbcc9f33319464e10373f0608e133a6e1c63c214faa3edbb717b25a17d008",
+      "classification": "standard",
+      "reason": "General security habit without credentials or account detail."
+    },
+    {
+      "id": "urn:uuid:822ec4b8-8521-551b-a432-1849642e5f30",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "e2248a288df067154f596846e4efd96cd1b7814eb447d61f1949b7c2c790e476",
+      "classification": "standard",
+      "reason": "General parenting tool setting without identifying a child."
+    },
+    {
+      "id": "urn:uuid:4eeccc27-a3a5-52a5-89a0-797fe4930868",
+      "category": "tech",
+      "status": "active",
+      "sourceRecordSha256": "c9379f7f7f237314b8adcb32cc4092bc12044c0e09758444d43845805ac093fb",
+      "classification": "standard",
+      "reason": "Product preference."
+    },
+    {
+      "id": "urn:uuid:cb54e308-5d08-58ac-8edb-4f7e1986657c",
+      "category": "tech",
+      "status": "inactive",
+      "sourceRecordSha256": "b19cf25f2b2fffd230f19d46bcdb0598d8d7177a62799630e79b6a082ab0cb6a",
+      "classification": "standard",
+      "reason": "Historical device preference; inactive."
+    },
+    {
+      "id": "urn:uuid:605cfea9-60e5-50f7-bd50-3f0cb9bba823",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "cb29716d38943a3d2fbe8808e83923c26db95e4d2f367d96bd6ff66a79a0d128",
+      "classification": "standard",
+      "reason": "Travel preference."
+    },
+    {
+      "id": "urn:uuid:d5043025-5a67-5df3-8f89-92a5aad523c8",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "319cad04712bbc9eb93d87021f1416c8fbbd8c844f318de3ea5a8eab6cd61e43",
+      "classification": "standard",
+      "reason": "Travel preference."
+    },
+    {
+      "id": "urn:uuid:f9a47243-da2f-520c-8191-e92ecb6a13d8",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "0bcdbd4ca6aa336608aea74038daf2db6d832c1a2658b0fda63494df489b677b",
+      "classification": "standard",
+      "reason": "Travel preference."
+    },
+    {
+      "id": "urn:uuid:24b99f96-e0e3-5316-8f69-7d170199b608",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "8c586edd25e5827fb36b3fad7e6849ca2c2a40c47ebb1b57f46c7d012b481ba1",
+      "classification": "standard",
+      "reason": "Relative planning rule."
+    },
+    {
+      "id": "urn:uuid:a7f2a465-e704-5dfd-8393-faa267efc778",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "4f963cc09a2864e80ccb18c8be6f54baaddfc04f8495e870053655fe48525798",
+      "classification": "standard",
+      "reason": "Coarse destination plan without dates or departure details."
+    },
+    {
+      "id": "urn:uuid:2c218fe6-958e-500a-bb11-ec2e71a27508",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "14319ad43ae8224679d36068804401302d6e169dc16930d01d2e6f45b046b294",
+      "classification": "sensitive",
+      "reason": "Specific departure plan revealing when the home is empty."
+    },
+    {
+      "id": "urn:uuid:fe48323e-2607-57f3-abe8-6393ac1c6e19",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "7503fb3e1d6d67c97abdeb1a2618e94a3084d47635c7279fba363b5883b71f21",
+      "classification": "standard",
+      "reason": "Lodging preference for unnamed family."
+    },
+    {
+      "id": "urn:uuid:a2b7ba17-539a-5755-a1ab-53b25121f580",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "5bc6a71b29abc0b8f69a590b650bc9fbf903e957142483e5b92f0273bbd3b534",
+      "classification": "standard",
+      "reason": "Travel comfort preference with no diagnosis or treatment."
+    },
+    {
+      "id": "urn:uuid:e8f413c0-d9e1-5708-b88c-64be73c39508",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "ba4a0d9290b10de90e1c5298aff500d29b010d87503c7f75ce2f471498e2ddf8",
+      "classification": "standard",
+      "reason": "Relative planning rule."
+    },
+    {
+      "id": "urn:uuid:4772982a-a34b-5de1-b698-538c164db195",
+      "category": "travel",
+      "status": "active",
+      "sourceRecordSha256": "8a6d27be465c09aa3edab3cdb8f23b91480df13568b9e9f67151712c4f32dd80",
+      "classification": "sensitive",
+      "reason": "Reference to a government traveler identifier."
+    },
+    {
+      "id": "urn:uuid:44538c8b-40ed-5bb6-ad30-1ceed9622e8b",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "e01a87e9a58fdb3a80823c0a1ae721a4869d23c50f9fb172271c65bbc656e43c",
+      "classification": "standard",
+      "reason": "General role scope."
+    },
+    {
+      "id": "urn:uuid:a5ccd66a-fd49-517d-afc1-ad360af79635",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "e679e396256c0fd04a5a53364d1d309a032dbc440380e1c7f38577199f59fa12",
+      "classification": "standard",
+      "reason": "Work style preference."
+    },
+    {
+      "id": "urn:uuid:5b4b7e28-46f2-5bf1-a852-05b2f1154494",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "a4f68f054455d040828a2e3bce7a389f28e98a1a68b9c2daa57e75f956a5c6c7",
+      "classification": "standard",
+      "reason": "Communication format preference."
+    },
+    {
+      "id": "urn:uuid:469d249b-4b7a-5ada-a860-04f1241d66f9",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "ffad69bf465c0afe06401e488d414bf1264d36462f192cc5624e7803754329e1",
+      "classification": "standard",
+      "reason": "High-level completed project milestone."
+    },
+    {
+      "id": "urn:uuid:5f22de30-404d-5a43-b393-26aea3119fa1",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "1a3461a5644dfbd1501b30573bc5988bd33cbdc70da9cdb7f300a37e9ba70768",
+      "classification": "sensitive",
+      "reason": "Named colleague and precise recurring schedule."
+    },
+    {
+      "id": "urn:uuid:69dbd311-dcda-560d-8224-81f6cbe40482",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "16fb40ca50e51ee9f4631050d4b0093b8600707517bdb4410f0b28ac8ff87bcd",
+      "classification": "sensitive",
+      "reason": "Internal staffing plan."
+    },
+    {
+      "id": "urn:uuid:019455d1-8d5a-571a-b05b-445ab1b99c26",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "b39908d8ab8142e51bc562ecd5e3454bac346f14ad000a926bb16f89896a0176",
+      "classification": "sensitive",
+      "reason": "Internal performance data."
+    },
+    {
+      "id": "urn:uuid:736c7c28-7b19-5676-9c5d-f05131047e93",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "c9c61f61a05bd906e379ccccdaba132d4d2dfd5d396de5fb216088e1d144dc34",
+      "classification": "sensitive",
+      "reason": "Internal account identifier and pipeline detail."
+    },
+    {
+      "id": "urn:uuid:1abc993a-65de-5a71-a641-58b9041b62d1",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "9b9ae97cf6aaaaf906090b479a5ae1f41b40467526a1c6fa3b5814a85ed1f88a",
+      "classification": "sensitive",
+      "reason": "Named third party's private employment matter."
+    },
+    {
+      "id": "urn:uuid:86ab3212-3f25-5ec0-a030-104e04933103",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "f668b12ff40692b7ef0b6ea311340d8273f33c3afbff73378d3eeece08fea76f",
+      "classification": "standard",
+      "reason": "Coarse work habit."
+    },
+    {
+      "id": "urn:uuid:328ef6fb-14c5-5725-bc6a-6a4e125d52e7",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "abca3a203b3ac290c140a668562299efde6c4a7f0ba0eb40d02f6e10c4088412",
+      "classification": "standard",
+      "reason": "Work style preference."
+    },
+    {
+      "id": "urn:uuid:6b2cf4cf-bd66-5bbf-bb45-1b3907b6fbe5",
+      "category": "work",
+      "status": "active",
+      "sourceRecordSha256": "d26379edb920e975f434fbb97920ce65cbe78672471f24c2d3b2fa2ccf800f57",
+      "classification": "standard",
+      "reason": "High-level accomplishments without internal figures."
+    }
+  ]
+}
