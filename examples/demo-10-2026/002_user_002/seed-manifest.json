@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "seed": "synthetic-workshop-v1",
+  "dataset": "demo002",
+  "demoProfile": "sensitive-v1",
+  "classificationsSha256": "d52d903fa9c51ab21da1dc69196f930bf15635d74e0ce53bcc5756db2a815856",
+  "total": 119,
+  "active": 115,
+  "inactive": 4,
+  "sources": [
+    {
+      "file": "career.jsonl",
+      "sha256": "82dc8c7bafcbf11aab530fc1354a345f4fe1ee4a528c7629bf5013f92d20398e",
+      "bytes": 3651
+    },
+    {
+      "file": "education.jsonl",
+      "sha256": "53ef32cf3e54203be98abecba2b3eaf425de8eab2c693222cf015ecc050b2c3c",
+      "bytes": 3164
+    },
+    {
+      "file": "family.jsonl",
+      "sha256": "ea98a6d5faee4e8fc10c73fd32f7af9af6ae59fbd34b62117041346a182922a2",
+      "bytes": 6357
+    },
+    {
+      "file": "finance.jsonl",
+      "sha256": "68498a2b35b6ecec8a9b0319f5880fdad6348a3050e180fba3e9b8125df6316d",
+      "bytes": 5467
+    },
+    {
+      "file": "health.jsonl",
+      "sha256": "d24de139e16f069bc3d9adc7bae5bbf96afc50df41fcb663e0fc6f8d3e732864",
+      "bytes": 5081
+    },
+    {
+      "file": "home.jsonl",
+      "sha256": "cb0513af550c96b37ccc5768ddf22de3408ac8159005d1b12c4ac5e5fa787f86",
+      "bytes": 5826
+    },
+    {
+      "file": "leisure.jsonl",
+      "sha256": "86f471305a4210b35bbca1faa8976aedf98dfd4d8ae6acdb22e235e4175a99a6",
+      "bytes": 6207
+    },
+    {
+      "file": "social.jsonl",
+      "sha256": "95356ecb5697746d1c70f933fc4c9f44f145ae18126bb8d5515f7fb20e19101b",
+      "bytes": 3992
+    },
+    {
+      "file": "tech.jsonl",
+      "sha256": "1c2d08be32847ba7f99d9a292a5faf1f6b2036dbd7b8605fe91dc64c2e3c0a75",
+      "bytes": 3994
+    },
+    {
+      "file": "travel.jsonl",
+      "sha256": "56d8a00bc46dc768edde10943a30511abc9575510bfa14e2fd997d36c5060348",
+      "bytes": 4481
+    },
+    {
+      "file": "work.jsonl",
+      "sha256": "cfdfaa2353074a2191840be2394a714144e376a827339a828bb3a174ce43b3a6",
+      "bytes": 5478
+    }
+  ]
+}

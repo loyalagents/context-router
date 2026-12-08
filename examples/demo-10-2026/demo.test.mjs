@@ -71,6 +71,64 @@ test('only unchanged reviewed records can be Standard; unknown or modified recor
   }
 });
 
+test('a source directory classifications.json replaces the bundled review for that dataset', async () => {
+  const synthetic = fileURLToPath(new URL('./002_user_002/', import.meta.url));
+  const plan = await loadDemoPlan(synthetic, 'demo002');
+  assert.equal(plan.total, 119);
+  assert.equal(plan.entries.length, 115);
+  assert.equal(plan.skipped.length, 4);
+  assert.equal(plan.entries.filter(e => !e.definition.isSensitive).length, 71);
+  assert.equal(plan.entries.filter(e => e.definition.isSensitive).length, 44);
+  for (const entry of plan.entries) assert.match(entry.definition.slug, /^[a-z]+\.demo002\.memory_/);
+  assert.ok(plan.entries.filter(e => e.definition.slug.startsWith('health.')).every(e => e.definition.isSensitive));
+});
+
+test('local classifications fail closed for unlisted, modified or wrongly hashed records', async t => {
+  const other = { ...record, id: 'urn:uuid:22222222-2222-4222-8222-222222222222', memory: 'I like oak.' };
+  const root = await fixture(t, [record, other]);
+  const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const write = records => fs.writeFile(path.join(root, 'classifications.json'), JSON.stringify({ version: 1, records }));
+  await write([{ id: record.id, classification: 'standard', sourceRecordSha256: digest(record) }]);
+  let plan = await loadDemoPlan(root);
+  const sensitivity = id => plan.entries.find(e => e.preference.evidence.sourceRecord.id === id).definition.isSensitive;
+  assert.equal(sensitivity(record.id), false);
+  assert.equal(sensitivity(other.id), true);
+  await write([{ id: record.id, classification: 'standard', sourceRecordSha256: digest({ ...record, memory: 'changed' }) },
+    { id: other.id, classification: 'sensitive', sourceRecordSha256: digest(other) }]);
+  plan = await loadDemoPlan(root);
+  assert.equal(sensitivity(record.id), true);
+  assert.equal(sensitivity(other.id), true);
+  // The bundled review never applies to a directory that supplies its own.
+  const bundledStandard = (await loadDemoPlan(source)).entries.find(e => !e.definition.isSensitive).preference.evidence.sourceRecord;
+  const mixed = await fixture(t, [bundledStandard]);
+  await fs.rename(path.join(mixed, 'home.jsonl'), path.join(mixed, `${bundledStandard.category}.jsonl`));
+  await fs.writeFile(path.join(mixed, 'classifications.json'), JSON.stringify({ version: 1, records: [] }));
+  assert.equal((await loadDemoPlan(mixed)).entries[0].definition.isSensitive, true);
+});
+
+test('reject invalid, aliased or oversized local classifications', async t => {
+  const root = await fixture(t, [record]);
+  const file = path.join(root, 'classifications.json');
+  for (const body of ['not json', '{"version":2,"records":[]}', '{"version":1}',
+    JSON.stringify({ version: 1, records: [{ id: record.id, classification: 'public', sourceRecordSha256: 'a'.repeat(64) }] }),
+    JSON.stringify({ version: 1, records: [{ id: record.id, classification: 'standard', sourceRecordSha256: 'short' }] }),
+    JSON.stringify({ version: 1, records: [1, 2].map(() => ({ id: record.id, classification: 'standard', sourceRecordSha256: 'a'.repeat(64) })) })]) {
+    await fs.writeFile(file, body);
+    await assert.rejects(loadDemoPlan(root), /classification/i);
+  }
+  await fs.rm(file);
+  await fs.writeFile(file, Buffer.alloc(5 * 1024 * 1024 + 1));
+  await assert.rejects(loadDemoPlan(root));
+  await fs.rm(file);
+  await fs.mkdir(file);
+  await assert.rejects(loadDemoPlan(root));
+  await fs.rm(file, { recursive: true });
+  const elsewhere = await temporary(t);
+  await fs.writeFile(path.join(elsewhere, 'c.json'), JSON.stringify({ version: 1, records: [] }));
+  await fs.symlink(path.join(elsewhere, 'c.json'), file);
+  await assert.rejects(loadDemoPlan(root));
+});
+
 test('stable memory identity survives ordering and edited text without changing the source', async t => {
   const firstRoot = await fixture(t, [record]);
   const secondRoot = await fixture(t, [{ ...record, memory: 'My workshop has changed.' }]);
