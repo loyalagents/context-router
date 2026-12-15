@@ -170,14 +170,16 @@ cp -p "$kit/bridge/bridge.mjs" "$kit/bridge/cli.mjs" \
   "$kit/bridge/credential.mjs" "$support/bridge/"
 tar -xJf "$kit/node-v24.21.0-darwin-arm64.tar.xz" -C "$support" \
   node-v24.21.0-darwin-arm64/bin/node node-v24.21.0-darwin-arm64/LICENSE
-cp -p "$kit/release.json" "$kit/SHA256SUMS" "$support/"
+cp -p "$kit/LICENSE" "$kit/release.json" "$kit/SHA256SUMS" "$support/"
 node_bin="$support/node-v24.21.0-darwin-arm64/bin/node"
-LC_ALL=C shasum -a 256 "$node_bin" "$support/bridge/"*.mjs
+LC_ALL=C shasum -a 256 "$node_bin" "$support/LICENSE" "$support/bridge/"*.mjs
 ```
 
 Compare Node with `release.json`'s `node.binarySha256` and all three modules
-with `bridge.files`. Require user-owned private support/bridge directories, regular
-read-only module/receipt files, a regular executable Node without group/other
+with `bridge.files`, and the project `LICENSE` with its entry in `SHA256SUMS`.
+Keep both the project and extracted Node license files with this support.
+Require user-owned private support/bridge directories, regular
+read-only modules, project license and receipts, a regular executable Node without group/other
 write permission, and canonical trusted ancestry. Inspect extracted Node
 directories too. The Node binary digest is
 `e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b`.

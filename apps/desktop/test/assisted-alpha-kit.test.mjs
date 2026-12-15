@@ -129,7 +129,7 @@ test('multiply linked inputs are refused', async t => {
 
 const modules = ['bridge.mjs', 'cli.mjs', 'credential.mjs'];
 const operator = 'scripts/local-migration/installation/ASSISTED_ALPHA_OPERATOR.md';
-const publicFiles = ['Context Router.local-candidate.zip', 'OPERATOR.md', 'SHA256SUMS',
+const publicFiles = ['Context Router.local-candidate.zip', 'LICENSE', 'OPERATOR.md', 'SHA256SUMS',
   ...modules.map(name => `bridge/${name}`), 'node-v24.21.0-darwin-arm64.tar.xz', 'release.json', 'sealed-payload.json'].sort();
 async function filesUnder(root, prefix = '') {
   const files = [];
@@ -146,7 +146,7 @@ async function assemblyFixture(t) {
   await mkdir(repository); await mkdir(packageRoot);
   await mkdir(path.join(packageRoot, 'Context Router.app'));
   const committed = new Map();
-  for (const name of [...modules.map(name => `apps/backend/scripts/mcp-bridge/${name}`), operator]) {
+  for (const name of ['LICENSE', ...modules.map(name => `apps/backend/scripts/mcp-bridge/${name}`), operator]) {
     const bytes = Buffer.from(`committed public ${name}\n`); committed.set(name, bytes);
     await mkdir(path.dirname(path.join(repository, name)), { recursive: true });
     await writeFile(path.join(repository, name), bytes, { mode: 0o600 });
@@ -186,6 +186,7 @@ test('complete assembly publishes only the public allowlist, bound checksums and
   const f = await assemblyFixture(t), handoff = await assembleKit(f.options, f.dependencies);
   const kit = path.join(f.options.out, handoff.kitId), metadata = JSON.parse(await readFile(path.join(kit, 'release.json')));
   assert.deepEqual(await filesUnder(kit), publicFiles);
+  assert.deepEqual(await readFile(path.join(kit, 'LICENSE')), f.state.committed.get('LICENSE'));
   const sums = (await readFile(path.join(kit, 'SHA256SUMS'), 'utf8')).trim().split('\n');
   assert.deepEqual(sums.map(line => line.slice(66)).sort(), publicFiles.filter(name => name !== 'SHA256SUMS'));
   for (const name of publicFiles) {
@@ -218,7 +219,7 @@ test('complete assembly refuses mismatches and hidden working-tree substitutions
     ['copied inputs', async f => { f.dependencies.verifyArtifact = async () => ({ source: 'f'.repeat(64) }); }],
     ['Node archive', async f => { await writeFile(f.options['node-archive'], 'changed node'); }],
     ['app archive', async f => { await writeFile(path.join(f.packageRoot, 'Context Router.local-candidate.zip'), 'changed archive'); }],
-    ...[operator, 'apps/backend/scripts/mcp-bridge/cli.mjs'].map(name =>
+    ...['LICENSE', operator, 'apps/backend/scripts/mcp-bridge/cli.mjs'].map(name =>
       [`clean status with modified ${name}`, async f => { await writeFile(path.join(f.repository, name), 'hidden local edit'); }]),
   ];
   for (const [name, corrupt] of cases) await t.test(name, async t => {

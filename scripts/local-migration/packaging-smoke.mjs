@@ -1814,12 +1814,15 @@ async function assembleAndSealStage({
     signal,
   }));
   assert.deepEqual((await readdir(stageBackend)).sort(), [
+    "LICENSE",
     "dist",
     "node_modules",
     "package.json",
     "pnpm-lock.yaml",
     "scripts",
   ]);
+  const projectLicense = await readFile(path.join(sourceRoot, 'LICENSE'));
+  assert.deepEqual(await readFile(path.join(stageBackend, 'LICENSE')), projectLicense);
   assert.deepEqual((await readdir(path.join(stageBackend, 'scripts'))).sort(), ['demo', 'mcp-bridge']);
   for(const entry of ['demo/records.mjs','demo/mcp-import.mjs','demo/domain.mjs','demo/installed-clients.mjs','demo/installed-desktop.mjs','mcp-bridge/bridge.mjs'])assert.ok((await lstat(path.join(stageBackend,'scripts',entry))).isFile());
 
@@ -1833,7 +1836,8 @@ async function assembleAndSealStage({
     logPath: path.join(diagnostics, 'local-ui-deploy.log'), signal }));
   await measure('payload-copy', () => copyLocalUiDeployment(deploymentRoot, stageLocalUi));
   assert.deepEqual((await readdir(stageLocalUi)).sort(),
-    ['local-ui.mjs', 'next.config.mjs', 'node_modules', 'package.json', 'pnpm-lock.yaml']);
+    ['LICENSE', 'local-ui.mjs', 'next.config.mjs', 'node_modules', 'package.json', 'pnpm-lock.yaml']);
+  assert.deepEqual(await readFile(path.join(stageLocalUi, 'LICENSE')), projectLicense);
   await measure('payload-copy', () => cp(path.join(sourceRoot, 'apps/web/.next'), path.join(stageLocalUi, '.next'), {
     recursive: true, dereference: false, verbatimSymlinks: true,
     filter: (candidate) => !['cache', 'standalone'].includes(path.relative(path.join(sourceRoot, 'apps/web/.next'), candidate).split(path.sep)[0]),
