@@ -71,6 +71,7 @@ function disposableSourceFiles() {
     "--",
     ".npmrc",
     ".nvmrc",
+    "LICENSE",
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
@@ -247,6 +248,18 @@ async function containsBytes(root, needle) {
   return null;
 }
 
+test("workspace packages retain the complete conjunctive project license", async () => {
+  const license = await readFile(path.join(repositoryRoot, "LICENSE"), "utf8");
+  assert.match(license, /SPDX-License-Identifier: Apache-2\.0 AND MIT/);
+  assert.match(license, /Apache License/);
+  assert.match(license, /Permission is hereby granted, free of charge/);
+  for (const directory of [".", "apps/backend", "apps/web", "apps/desktop", "apps/local-orchestrator"]) {
+    const manifest = JSON.parse(await readFile(path.join(repositoryRoot, directory, "package.json"), "utf8"));
+    assert.equal(manifest.license, "(Apache-2.0 AND MIT)", directory);
+    assert.equal(await readFile(path.join(repositoryRoot, directory, "LICENSE"), "utf8"), license, directory);
+  }
+});
+
 test("built backend resources and production dependencies are cwd-independent and closed", async () => {
   const startedAt = Date.now();
   const timings = {};
@@ -254,9 +267,11 @@ test("built backend resources and production dependencies are cwd-independent an
   const callerIntegrity = await captureCallerIntegrity(
     [
       "package.json",
+      "LICENSE",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
       "apps/backend/package.json",
+      "apps/backend/LICENSE",
       "apps/backend/nest-cli.json",
       "apps/backend/tsconfig.json",
       "apps/backend/src",
@@ -536,12 +551,17 @@ test("built backend resources and production dependencies are cwd-independent an
     }
 
     assert.deepEqual((await readdir(stageBackend)).sort(), [
+      "LICENSE",
       "dist",
       "node_modules",
       "package.json",
       "pnpm-lock.yaml",
       "scripts",
     ]);
+    assert.deepEqual(
+      await readFile(path.join(stageBackend, "LICENSE")),
+      await readFile(path.join(sourceRoot, "LICENSE")),
+    );
     assert.deepEqual((await readdir(path.join(stageBackend, "scripts"))).sort(), ["demo", "mcp-bridge"]);
     for (const file of ["demo/domain.mjs", "demo/installed-clients.mjs", "demo/installed-desktop.mjs", "demo/desktop-bridge.mjs", "mcp-bridge/cli.mjs", "mcp-bridge/bridge.mjs", "mcp-bridge/credential.mjs"]) assert.equal((await lstat(path.join(stageBackend, "scripts", file))).isFile(), true);
     for (const forbidden of [".env", ".env.local", "src", "test", "prisma"]) {

@@ -78,3 +78,20 @@ The full `pnpm migration:gate` command remains available for its stated exceptio
 contract fixtures and [affected Product CI checks](docs/current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles)
 remain in force despite the completed program.
 See [scoped closeout/evidence](docs/current/LOCAL_MIGRATION_CLOSEOUT.md).
+
+## License
+
+Original Context Router code, documentation and examples are licensed under
+**Apache-2.0 AND MIT**: both licenses apply together. See [LICENSE](LICENSE) for
+the complete terms. Third-party material retains its own licenses and notices;
+this includes dependencies, model assets, fonts and external datasets.
+Rights previously granted under the earlier ISC package metadata are preserved.
+
+Unless explicitly agreed otherwise, contributions intentionally submitted for
+inclusion are offered under these same combined terms, including Apache 2.0's
+applicable patent grant. Contributors retain their copyright and must have
+authority to license their contributions. Identify any third-party material and
+its license when contributing.
+
+The root `LICENSE` is canonical; identical copies in each workspace package keep
+the complete terms with packed and deployed code. Update these copies together.

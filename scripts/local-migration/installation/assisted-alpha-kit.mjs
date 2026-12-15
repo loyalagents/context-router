@@ -120,7 +120,7 @@ export async function assembleKit(values, {
   assert.equal(manifest.source, receipt.source.copiedInputsSha256);
   assert.equal(await fileHash(path.join(packageRoot, APP_ARCHIVE)), receipt.archive.sha256);
   assert.equal(await fileHash(values['node-archive']), nodeArchiveSha256);
-  const sourceFiles = [...MODULES.map(name => `apps/backend/scripts/mcp-bridge/${name}`),
+  const sourceFiles = ['LICENSE', ...MODULES.map(name => `apps/backend/scripts/mcp-bridge/${name}`),
     'scripts/local-migration/installation/ASSISTED_ALPHA_OPERATOR.md'];
   const committed = new Map(await Promise.all(sourceFiles.map(async name =>
     [name, hash(await git(['show', `${head}:${name}`]))])));
@@ -137,7 +137,8 @@ export async function assembleKit(values, {
   await copyVerified(path.join(packageRoot, APP_ARCHIVE), path.join(kit, APP_ARCHIVE), receipt.archive.sha256);
   await copyVerified(pins.sealedPayload, path.join(kit, 'sealed-payload.json'), pins.sealedPayloadSha256);
   await copyVerified(values['node-archive'], path.join(kit, NODE_ARCHIVE), nodeArchiveSha256);
-  const files = [APP_ARCHIVE, 'sealed-payload.json', NODE_ARCHIVE];
+  await copyVerified(path.join(repository, 'LICENSE'), path.join(kit, 'LICENSE'), committed.get('LICENSE'));
+  const files = [APP_ARCHIVE, 'sealed-payload.json', NODE_ARCHIVE, 'LICENSE'];
   for (const name of MODULES) {
     const source = path.join(repository, 'apps/backend/scripts/mcp-bridge', name);
     await copyVerified(source, path.join(kit, 'bridge', name), committed.get(`apps/backend/scripts/mcp-bridge/${name}`));

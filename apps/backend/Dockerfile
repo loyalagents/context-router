@@ -30,6 +30,9 @@ FROM node:24.21.0-alpine AS production
 
 WORKDIR /app
 
+# Keep the complete project license with the distributed application.
+COPY LICENSE ./LICENSE
+
 # Enable Corepack for pnpm
 RUN corepack enable && corepack prepare pnpm@10.25.0 --activate
 
