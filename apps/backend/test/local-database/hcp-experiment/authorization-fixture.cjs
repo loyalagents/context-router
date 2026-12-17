@@ -114,6 +114,8 @@ function request(url, tls, options = {}) {
       url,
       {
         method: options.method ?? "GET",
+        // URL construction normalizes dot segments before the server sees them.
+        ...(options.rawPath === undefined ? {} : { path: options.rawPath }),
         headers,
         ca: tls.ca,
         agent: false,

@@ -770,10 +770,16 @@ test("Draft 4 principal access selects one version, enforces guards and never le
   assert.deepEqual((await f.management(route)).json, latest.json);
   assert.deepEqual((await f.management(route + "?version=1")).json, saved.json);
 });
-for (const point of ["during-management-serialization", "after-data-commit"])
+for (const [point, prefix] of [
+  ["during-management-serialization"],
+  ["after-data-commit"],
+  ["after-data-commit", "/v2/entries/../entries/"],
+  ["after-data-commit", "/manage/../v2/entries/"],
+])
   test(
     "Draft 4 principal update requires reconciliation when authority expires " +
-      point,
+      point +
+      (prefix ? " with raw dot segments " + prefix : ""),
     async (t) => {
       const f = await fixture(t, { approveFixtures: true, childProcess: true }),
         d = new OAuthDriver(f, "a");
@@ -799,9 +805,14 @@ for (const point of ["during-management-serialization", "after-data-commit"])
       });
       const result = await f.context(route, d.jar.get("__Host-hcp-human"), {
         method: "PUT",
+        ...(prefix ? { rawPath: route.replace("/v2/entries/", prefix) } : {}),
         json,
       });
       assert.equal(result.status, 401);
+      assert.match(
+        result.headers["content-type"],
+        /^application\/problem\+json/,
+      );
       assert.match(result.json.title, /outcome unavailable/i);
       assert.match(result.json.detail, /read the selected version/i);
       assert.doesNotMatch(

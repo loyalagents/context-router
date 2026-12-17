@@ -112,8 +112,17 @@ Jest suites (writes, governance, conflict rules/graph, write result and
 portability), 17 compiled HTTPS cases including crash/restart, and three
 affected Chromium journeys. Unchanged evidence above carries forward only for
 unaffected paths. Markdown links, checker tests, changed-source formatting and
-whitespace passed. Corrected-diff sign-off and exact-candidate Product CI remain
-pending. No live host, model, installed artifact or personal-data trial ran.
+whitespace passed. Both reviewers approved `092c6ae1` in
+[draft CR #226](https://github.com/loyalagents/context-router/pull/226).
+
+A final authority review note exposed different error handling for principal
+PUT paths containing dot segments. Two raw HTTPS regressions reproduced the
+misleading refusal and HTML response after commit. The error path now shares
+the normalized endpoint match with dispatch. The rebuilt backend passed nine
+focused governance HTTPS cases, including both post-commit expiry paths and
+subsequent authenticated reads after restart. Review of that delta and
+exact-candidate Product CI remain pending. No live host, model, installed
+artifact or personal-data trial ran.
 A human #93 merge, deliberate target selection and renewal of affected evidence
 are still required for formal adoption.
 

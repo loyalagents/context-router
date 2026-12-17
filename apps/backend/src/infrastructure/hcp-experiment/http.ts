@@ -168,6 +168,8 @@ export function authorizationHandler(
   const issuer = authority.configuration.issuer,
     host = new URL(issuer).host;
   const mcp = mcpHandler(authority);
+  const classificationEndpoint =
+    /^\/v2\/entries\/([^/]+)\/(categories|purposes)$/;
   const currentHuman = (credential: string) => {
     if (!authority.isManagement(credential))
       throw new AuthorityError("unauthenticated");
@@ -1439,8 +1441,7 @@ export function authorizationHandler(
           ),
         );
       }
-      const classificationRoute =
-        /^\/v2\/entries\/([^/]+)\/(categories|purposes)$/.exec(route);
+      const classificationRoute = classificationEndpoint.exec(route);
       if (classificationRoute) {
         let id: string;
         try {
@@ -1574,13 +1575,17 @@ export function authorizationHandler(
         res.destroy();
         return;
       }
-      const hcp = req.url?.startsWith("/v2/");
-      const unresolved = error instanceof WriteUnresolved;
+      // Apply the dispatcher's normalized endpoint to an authority failure
+      // even if the raw request target contained a different path prefix.
       const policyAuthorityLost =
         req.method === "PUT" &&
-        /^\/v2\/entries\/[^/]+\/purposes(?:\?|$)/.test(req.url ?? "") &&
         error instanceof AuthorityError &&
-        ["unauthenticated", "denied"].includes(error.kind);
+        ["unauthenticated", "denied"].includes(error.kind) &&
+        classificationEndpoint.exec(
+          URL.parse(req.url ?? "", issuer)?.pathname ?? "",
+        )?.[2] === "purposes";
+      const hcp = policyAuthorityLost || req.url?.startsWith("/v2/");
+      const unresolved = error instanceof WriteUnresolved;
       const releaseError = () => {
         authority.releaseWriteConflict(error);
         authority.releaseWriteUnresolved(error);
@@ -1618,7 +1623,7 @@ export function authorizationHandler(
           "www-authenticate",
           `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource"`,
         );
-      if (/^\/manage(?:[/?]|$)/.test(req.url ?? "")) {
+      if (!policyAuthorityLost && /^\/manage(?:[/?]|$)/.test(req.url ?? "")) {
         res.statusCode = status;
         const failure = managementError(status, req.method === "POST");
         return page(
