@@ -120,9 +120,19 @@ PUT paths containing dot segments. Two raw HTTPS regressions reproduced the
 misleading refusal and HTML response after commit. The error path now shares
 the normalized endpoint match with dispatch. The rebuilt backend passed nine
 focused governance HTTPS cases, including both post-commit expiry paths and
-subsequent authenticated reads after restart. Review of that delta and
-exact-candidate Product CI remain pending. No live host, model, installed
-artifact or personal-data trial ran.
+subsequent authenticated reads after restart. Both reviewers approved that
+delta at `e7ba744c`, carrying forward their unaffected complete-diff coverage.
+
+[Product CI run 49998040696](https://github.com/loyalagents/context-router/actions/runs/49998040696)
+then passed backend and native checks but its browser suite passed 178 of 179.
+The existing expiry-negative test unexpectedly accepted a zero-day certificate
+despite waiting beyond its final second. Its fixture now uses a complete fixed
+historical validity interval and a distinct serial. The isolated TLS test passed
+with the exact CA, hostname and expiry errors, zero HTTP requests to invalid
+servers, and the valid-provider and owned-profile controls unchanged. No
+production TLS behavior or assertion was relaxed. Exact-candidate CI must be
+renewed for this test correction. No live host, model, installed artifact or
+personal-data trial ran.
 A human #93 merge, deliberate target selection and renewal of affected evidence
 are still required for formal adoption.
 
