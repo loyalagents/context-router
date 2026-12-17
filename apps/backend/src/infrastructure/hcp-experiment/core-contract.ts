@@ -1,10 +1,10 @@
-/** Pure offline pinned Core validation and bounded read contracts, shared by both bindings. */
+/** Pure offline candidate Core validation and bounded read contracts, shared by both bindings. */
 import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 import core from "./mcp-core-schemas.json";
 
 const documents: Record<string, any> = core.schemas;
-const base = "https://hcp.example/schemas/2.0-draft-3/";
+const base = "https://hcp.example/schemas/2.0-draft-4/";
 const copy = (name: string): any => structuredClone(documents[name]);
 
 /** Retain source IDs as comments while making every reference document-local. */
@@ -21,7 +21,7 @@ function bundle(
     for (const [key, item] of Object.entries(value)) {
       if (key === "$schema") continue;
       if (key === "$id") {
-        result.$comment = `Source: ${item}; pin ${core.sourceRevision}. ${value.$comment ?? ""}`;
+        result.$comment = `Source: ${item}; candidate ${core.sourceRevision}. ${value.$comment ?? ""}`;
       } else if (key === "$comment" && value.$id) continue;
       else if (key === "$ref") {
         const url = new URL(String(item), origin),
@@ -104,16 +104,8 @@ function output(kind: "query" | "get-entry"): any {
   delete disclosure.properties.onwardSharing;
   disclosure.properties.standing.additionalProperties = false;
   disclosure.properties.relationships.items.additionalProperties = false;
-  disclosure.properties.classification = structuredClone(
-    documents["common.json"].$defs.classification,
-  );
+  // Draft 4 discloses a computed purpose list. Stored classification forbids it.
   disclosure.properties.classification.additionalProperties = false;
-  // classification's internal refs originally belong to common.json.
-  for (const property of Object.values(
-    disclosure.properties.classification.properties,
-  ) as any[])
-    if (property.items?.$ref?.startsWith("#"))
-      property.items.$ref = "common.json" + property.items.$ref;
   error.additionalProperties = false;
   const result = bundle(success, base + source, {
     "disclosure.json": disclosure,

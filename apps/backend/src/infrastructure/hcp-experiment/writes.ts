@@ -1,3 +1,9 @@
+import {
+  effectivePurposes,
+  initializePolicy,
+  intersect,
+  principalPolicy,
+} from "./use-policy";
 /** Synchronous C4 mutation primitives. The authority repository owns transactions and release. */
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -96,12 +102,6 @@ export function storedEntry(
     record: { ...document.record, status: row.status },
   });
 }
-export const permitsPurpose = (entry: any, purpose: string): boolean =>
-  [
-    entry?.assertion?.permittedPurposes,
-    entry?.classification?.permittedPurposes,
-  ].every((p) => p === undefined || (strings(p, 0) && p.includes(purpose)));
-
 /** All category/action/reach checks use this grant. Lifecycle and old validity are
  * intentionally separate: revising an expired/deprecated version may be valid. */
 export function mutationPurpose(
@@ -110,8 +110,6 @@ export function mutationPurpose(
   classification: any,
   rules: any[],
   target?: any,
-  personCorrection = false,
-  targetRestrictions = true,
 ): string {
   if (!purposeCode(purpose)) invalid();
   const named = purpose as string;
@@ -137,15 +135,6 @@ export function mutationPurpose(
   if (!write.length) denied();
   if (
     requested.some((c: string) => !write.some((d) => d.categories.includes(c)))
-  )
-    denied();
-  if (
-    target &&
-    targetRestrictions &&
-    !permitsPurpose(
-      personCorrection ? { classification: target.classification } : target,
-      named,
-    )
   )
     denied();
   return named;
@@ -187,7 +176,27 @@ export function mutationDocument(
   management = false,
 ): any {
   if (!object(input)) invalid();
+  const present = (value: any, key: string) =>
+    Object.prototype.hasOwnProperty.call(value ?? {}, key);
+  if (
+    present(input, "usePolicy") ||
+    present(input, "permittedPurposes") ||
+    present(input.assertion, "permittedPurposes") ||
+    present(input.classification, "permittedPurposes") ||
+    present(input.record, "deprecated")
+  )
+    invalid();
+  if (present(input, "issuerPurposes")) {
+    if (
+      operation === "withdraw" ||
+      (input.assertion?.declarationType !== undefined &&
+        input.assertion.declarationType !== "issuer-attested")
+    )
+      invalid();
+    denied();
+  }
   if (operation === "withdraw") {
+    if (present(input, "narrowPurposes")) invalid();
     reason(input);
     return undefined;
   }
@@ -201,20 +210,13 @@ export function mutationDocument(
     invalid();
   if (operation === "create") {
     if (
-      input.schema !== "https://hcp.example/spec/entry/2.0" ||
+      input.schema !== "https://hcp.example/spec/entry/2.0-draft-4" ||
       !object(input.subject) ||
       input.subject.id !== grant.subject.id ||
       input.subject.relationship != null
     )
       invalid();
     if (!object(input.classification)) invalid();
-    if (
-      Object.prototype.hasOwnProperty.call(
-        input.classification,
-        "permittedPurposes",
-      )
-    )
-      invalid();
     categories(input.classification.categories);
   } else {
     if (
@@ -260,13 +262,21 @@ export function mutationDocument(
   const classification = structuredClone(
     current?.classification ?? input.classification,
   );
-  for (const item of [assertion, classification])
-    if (
-      item.permittedPurposes !== undefined &&
-      (!strings(item.permittedPurposes, 0) ||
-        !item.permittedPurposes.every(purposeCode))
-    )
-      invalid();
+  if (
+    input.narrowPurposes !== undefined &&
+    (!strings(input.narrowPurposes, 0) ||
+      !input.narrowPurposes.every(purposeCode))
+  )
+    invalid();
+  const inherited = current ? effectivePurposes(current) : null;
+  if (
+    inherited === undefined ||
+    current?.assertion.declarationType === "issuer-attested"
+  )
+    return denied();
+  const usePolicy = principalPolicy(
+    intersect(inherited, input.narrowPurposes ?? null),
+  );
   if (classification.dimension != null) {
     if (
       typeof classification.dimension !== "string" ||
@@ -328,12 +338,13 @@ export function mutationDocument(
     expectedVersion: _expected,
     reason: _reason,
     purpose: _purpose,
+    narrowPurposes: _narrow,
     ...extensions
   } = input;
   const document = {
     ...structuredClone(extensions),
     "@context": ["https://hcp.example/contexts/v2"],
-    schema: "https://hcp.example/spec/entry/2.0",
+    schema: "https://hcp.example/spec/entry/2.0-draft-4",
     type: ["ContextEntry"],
     id: current?.id ?? `urn:uuid:${randomUUID()}`,
     subject: current
@@ -345,6 +356,7 @@ export function mutationDocument(
         },
     content: structuredClone(input.content),
     assertion,
+    usePolicy,
     evidence: structuredClone(evidence),
     classification,
     record: {
@@ -372,9 +384,6 @@ export function mutationDocument(
   if (!validCore("entry.json", document)) invalid();
   return document;
 }
-export function assertNewPurpose(document: any, purpose: string): void {
-  if (document && !permitsPurpose(document, purpose)) denied();
-}
 export function applyMutation(
   db: DatabaseSync,
   operation: WriteOperation,
@@ -399,7 +408,11 @@ export function applyMutation(
     db.prepare(
       "UPDATE entries SET current_version=?,status='active' WHERE id=?",
     ).run(document.record.version, document.id);
-  const { classification: _classification, ...version } = document;
+  if (operation === "revise")
+    db.prepare("DELETE FROM retained_deprecations WHERE entry_id=?").run(
+      document.id,
+    );
+  const { classification: _classification, usePolicy, ...version } = document;
   db.prepare("INSERT INTO entry_versions VALUES(?,?,?,?)").run(
     document.id,
     document.record.version,
@@ -408,4 +421,5 @@ export function applyMutation(
       ? null
       : Date.parse(document.assertion.validUntil),
   );
+  initializePolicy(db, document.id, document.record.version, usePolicy);
 }

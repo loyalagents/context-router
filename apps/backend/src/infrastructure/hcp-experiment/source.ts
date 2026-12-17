@@ -269,18 +269,19 @@ export async function initializeSource(
           status: "active" as const,
           classification: {
             categories: [category],
-            permittedPurposes: [
-              "https://example.test/purpose/synthetic-review",
-            ],
           },
           versions: [
             {
               content: { profile: GENERAL_PROFILE, value, language: "en" },
-              assertion: {
-                declarationType: "person-declared",
-                permittedPurposes: [
-                  "https://example.test/purpose/synthetic-review",
-                ],
+              assertion: { declarationType: "person-declared" },
+              usePolicy: {
+                rules: {
+                  principal: {
+                    permittedPurposes: [
+                      "https://example.test/purpose/synthetic-review",
+                    ],
+                  },
+                },
               },
               evidence: [],
             },

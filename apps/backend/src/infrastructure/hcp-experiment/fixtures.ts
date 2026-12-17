@@ -17,6 +17,7 @@ export type EntryStatus =
   | "suspended"
   | "deleted";
 export interface SyntheticVersion {
+  usePolicy: { rules: { principal?: { permittedPurposes: string[] } } };
   content: JsonObject;
   assertion: JsonObject;
   evidence: JsonObject[];
@@ -50,9 +51,17 @@ export function syntheticFixtures(): SyntheticFixture[] {
     classification: {
       categories: [index % 2 ? "work_context" : "general_preferences"],
       dimension: "synthetic-preference",
-      permittedPurposes: ["https://example.test/purpose/synthetic-review"],
     },
     versions: Array.from({ length: index === 0 ? 2 : 1 }, (_, n) => ({
+      usePolicy: {
+        rules: {
+          principal: {
+            permittedPurposes: [
+              "https://example.test/purpose/synthetic-review",
+            ],
+          },
+        },
+      },
       content: {
         profile: GENERAL_PROFILE,
         value:
@@ -71,7 +80,6 @@ export function syntheticFixtures(): SyntheticFixture[] {
         declarationType: "person-declared",
         confidence: null,
         validUntil: null,
-        permittedPurposes: ["https://example.test/purpose/synthetic-review"],
         extension: { keep: [true, 5, null] },
       },
       evidence: [
@@ -150,7 +158,12 @@ export function validateFixtures(
     for (const v of f.versions) {
       if (hasRevealedEvidence(v.evidence))
         throw new Error("Provider disclosure evidence is not a fixture input");
-      for (const field of ["content", "assertion", "evidence"] as const)
+      for (const field of [
+        "content",
+        "assertion",
+        "evidence",
+        "usePolicy",
+      ] as const)
         if (!validCore(`common.json#/$defs/${field}`, v[field]))
           throw new Error("Invalid Core fixture version");
       if (
@@ -158,6 +171,7 @@ export function validateFixtures(
           (k) =>
             ![
               "content",
+              "usePolicy",
               "assertion",
               "evidence",
               "extensions",
@@ -217,6 +231,7 @@ export function validateFixtures(
               "type",
               "subject",
               "content",
+              "usePolicy",
               "assertion",
               "classification",
               "evidence",
@@ -230,6 +245,7 @@ export function validateFixtures(
         (!object(v.recordExtensions) ||
           Object.keys(v.recordExtensions).some((k) =>
             [
+              "deprecated",
               "status",
               "version",
               "provenance",

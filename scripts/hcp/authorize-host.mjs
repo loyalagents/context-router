@@ -4,6 +4,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { ACCESS, callbackCode, validateGrant } from "./trial-protocol.mjs";
 
 export async function sourceJson(source, route, { form, token } = {}) {
+  const protocol = route.startsWith("/v2/");
   const body = form && new URLSearchParams(form).toString();
   return new Promise((resolve, reject) => {
     const fail = () =>
@@ -20,6 +21,7 @@ export async function sourceJson(source, route, { form, token } = {}) {
             ? cb(null, [{ address: "127.0.0.1", family: 4 }])
             : cb(null, "127.0.0.1", 4),
         headers: {
+          ...(protocol ? { "hcp-version": "2.0-draft-4" } : {}),
           ...(form
             ? {
                 "content-type": "application/x-www-form-urlencoded",
@@ -31,7 +33,11 @@ export async function sourceJson(source, route, { form, token } = {}) {
       },
       async (res) => {
         try {
-          if (res.statusCode !== 200) throw new Error();
+          if (
+            res.statusCode !== 200 ||
+            (protocol && res.headers["hcp-version"] !== "2.0-draft-4")
+          )
+            throw new Error();
           let size = 0;
           const chunks = [];
           for await (const chunk of res) {

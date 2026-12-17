@@ -88,7 +88,10 @@ describe("C5 distinct persistence and fixed credential families", () => {
       });
       if (kind === "persistent")
         r = a.electPersistence(human, r.reviewId, r.csrf, "browser");
-      a.editClassification(human, entry.id, "purposes", {
+      a.editPrincipalRule(human, entry.id, {
+        version: entry.record.version,
+        rule: "principal",
+        expectedRuleToken: a.principalRule(human, entry.id).ruleToken,
         expectedVersion: entry.record.version,
         permittedPurposes: [],
       });

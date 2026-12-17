@@ -1,14 +1,121 @@
 # C8 Protocol Resolution And Context Router Adoption
 
-- Status: dependent CR adaptation to updated spec #49 in progress; spec merge and explicit adoption pending
+- Status: Draft 4 dependent CR implementation authorized, pending upstream #93 merge verification and explicit adoption
 - Owner: C8 step chat is sole writer in each isolated checkout; the original
   orchestrator `01a1b827-ae7c-7b23-9160-d7b69d0ee2b0` retains sequencing
-- Source base: CR `98fe60ffb21c678b0d955a042ccd034db49299dd` (merged C7c #218)
-- Verified upstream spec base: `b790561830702c067cd7810c96ee78dd3d84741c`
+- Initial C8 source base: CR `98fe60ffb21c678b0d955a042ccd034db49299dd` (merged C7c #218)
+- Initial C8 upstream spec base: `b790561830702c067cd7810c96ee78dd3d84741c`
 - Current CR targets: normative Draft 3 `2e2939c9bebcefb3bed7bb3522231c0e4d65a315`;
   adoption materials `b764a058eac15a4cd843892e60473089b2e835bb`
 - Parent: [alignment plan](README.md), [questions](spec-questions.md),
   [requirement/evidence matrix](gap-analysis.md), [integration reference](../../../useful/HCP_INTEGRATION.md)
+
+## Draft 4 use policy and correction authority (2026-12-16)
+
+Lucas authorized one source-only CR PR from `d7003662a2c6d01dc5b0128a79383b9212b7d915`.
+[CR #221](https://github.com/loyalagents/context-router/pull/221) merged at
+`6c2897bf1e1f8d955ca03f97dc490a3bc250c303` with final review and Product CI
+on `13cee6d`. [Spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged
+at `324c4ee` with the reviewed `be93049` tree. Earlier freeze notes below are
+historical. Neither merge changed the adopted pins above.
+
+The dependent implementation uses [#93](https://github.com/loyalagents/hcp-spec/pull/93)
+at `5b289aeded3a1212a73f99266e0459dcebb1585a`, over `622d676` after #67,
+#84 and #90. This candidate includes #51 through `9d3a4da`. Assume provisionally
+that narrowing another person's rule transfers no control, the inherited-type
+issuer check applies when supplying issuer terms, and re-attestation carries no
+endorsement and creates no mandatory confirmation gate. Keep issuer writes,
+issuer/delegated administration and attested imports unsupported.
+
+The independent authority/persistence and adoption/consumer plan reviewers
+approved the sequence below with refinements. One CR writer owns the checkout.
+Requested settings were Astra 6.3/xhigh for authority planning and implementation,
+Astra 6.3/high for consumer planning, Astra 6.3/xhigh for the fresh authority
+review and Astra 6.3/high for the fresh architecture and consumer review.
+Actual model and effort settings were unobservable. Reviewers remained read-only.
+
+1. Test first, use a fresh isolated SQLite instance, preserve immutable versions,
+   add version-specific rule state and opaque tokens, and retain masked deprecation.
+   Refuse prior formats without reset. No legacy upgrade or retained-root trial.
+2. Share selected/latest policy evaluation across HTTP and MCP reads, write
+   results and retries. Keep projection distinct from stored policy and preserve
+   permanent invalidation, including changes to the projected list.
+3. Require exact write coverage for corrections, ordinary withdrawals and all
+   replacement targets. Inherit principal restrictions and settle replacement
+   pairs atomically. Keep conflict rejection a governance act.
+4. Select a version for principal administration in HTTP and the source UI.
+   Compare latest version and rule token after authorization. Reconcile a lost
+   result by rereading. Category management remains entry-wide.
+5. Verify portability, activity, audit, recovery, original versus retry release,
+   and real transport and browser consumers. No live host or personal data.
+6. Freeze the dependent CR candidate for fresh complete-diff reviews and
+   exact-candidate Product CI while #93 is open. After a human upstream merge,
+   verify its actual content and intervening changes against the assumptions,
+   select old/new normative and material targets explicitly, update artifacts
+   and renew every affected test, review and CI result before final adoption.
+
+C8 retains the intervening #90 notification, reporting and expiry audit comparison
+with the C5 capability owners before C9 qualification. #75 remains separate.
+D3 erasure precedes personal-data extension and CR-Q9 precedes sensitive real
+data. C9 retains Provider Interop and remaining binding/profile evidence.
+
+The first focused Jest run reproduced four failures before runtime changes.
+The old implementation accepted the retired entry schema, refused the Draft 4
+write, lacked a version-specific principal read and automatically deprecated a
+contradictory same-model assertion.
+
+### Dependent source candidate evidence (2026-12-16)
+
+The application uses fresh schema version 4 synthetic stores. Tests cover refusal
+of old formats without modification, per-version rules and persisted tokens,
+guarded read/modify/write, blocked-use corrections and withdrawals, exact
+replacement authority, masked deprecation and atomic audit/receipt recovery.
+Export includes current rules for each supplied version. Nonempty imported
+relationships are still rejected, including in history. Exported links preserve
+evidence and never authorize a fresh replacement. C5/C8 portability owners must
+revisit that limit when relationship import is activated, before C9 claims.
+
+For the #90 read boundary, `read-recovery.test.cjs` and `mcp-release.test.cjs`
+check revocation and policy ordering, deadlines across commit and serialization,
+and handoff without waiting for a slow recipient. `writes.spec.ts` also prepares
+a historical read, changes and restores the effective list on either the selected
+or latest version, and proves the old ticket remains unusable even when the
+purpose stayed allowed. A set-order-only change preserves the ticket. The same
+suite checks matching retained writes across restart and unrelated grants.
+A retry that cannot re-establish current access to a peer it superseded still
+gets an opaque denial. C8 owns any future change to that recovery rule.
+
+The first seven-suite iteration passed 204 tests and failed 19 while imported
+policy rows, old fixtures and selective invalidation were incomplete. The next
+passed 222. A later transport pass exposed three retained-evidence fixtures
+missing separate policy rows. Those fixtures now copy actual held policy before
+appending synthetic evidence versions. One browser startup SIGTERM case failed
+once, then passed alone and in the combined rerun. After the compiled backend
+build, the first review candidate passed all 345 tests across 27 HCP suites
+(`pnpm --filter backend exec jest --selectProjects local-database --maxWorkers=2 --testPathPattern='hcp-experiment/'`)
+and all 15 isolated OAuth and source browser tests. The nine runtime and 19
+independent fixture schemas were JSON-equal to the named #93 source.
+
+Both fresh complete-diff reviews requested changes. Regression tests reproduced
+all seven findings before the corrections. Management withdrawal now returns
+the original stable ID on first delivery and keyed recovery. Context withdrawal
+keeps its grant-local ref. Content mutations refuse the retired top-level purpose
+field, including null. Principal PUT authority failures direct the caller to a
+fresh read without asserting an outcome. Approval uses one post-commit clock
+decision and a trusted result envelope, so a category extension cannot control
+routing. A replacement that reopens a dismissed conflict records detection and
+resolution without quarantine. A malformed current entry and its associated
+history are rejected together without blocking unrelated valid imports.
+
+After those changes the rebuilt backend passed 202 tests across the six affected
+Jest suites (writes, governance, conflict rules/graph, write result and
+portability), 17 compiled HTTPS cases including crash/restart, and three
+affected Chromium journeys. Unchanged evidence above carries forward only for
+unaffected paths. Markdown links, checker tests, changed-source formatting and
+whitespace passed. Corrected-diff sign-off and exact-candidate Product CI remain
+pending. No live host, model, installed artifact or personal-data trial ran.
+A human #93 merge, deliberate target selection and renewal of affected evidence
+are still required for formal adoption.
 
 ## External Review Follow-up
 

@@ -3,11 +3,11 @@
 export interface EntryView {
   id: string;
   content: { profile: string; value: unknown; [key: string]: unknown };
-  classification: { categories: string[]; permittedPurposes?: string[] };
+  classification: { categories: string[] };
+  usePolicy?: { rules: { principal?: { permittedPurposes: string[] } } };
   assertion: {
     declarationType: string;
     basis?: unknown;
-    permittedPurposes?: string[];
     [key: string]: unknown;
   };
   evidence?: unknown[];
@@ -83,11 +83,20 @@ export const hidden = (name: string, value: string) =>
   `<input type="hidden" name="${escape(name)}" value="${escape(value)}">`;
 export const viewOnly =
   "View only in this text editor. Structured content, unsupported declarations/profiles and deleted, suspended or revoked entries cannot be corrected here.";
+function purposeSummary(entry: EntryView) {
+  if (!entry.usePolicy) return "Unknown policy. Disclosure unavailable";
+  const purposes = entry.usePolicy.rules.principal?.permittedPurposes;
+  return purposes === undefined
+    ? "No principal purpose restriction"
+    : purposes.length
+      ? purposes.join(", ")
+      : "No permitted purposes";
+}
 function entryFacts(entry: EntryView): string {
   const provenance = entry.record.provenance;
   return `<section data-entry-facts><h2>Recorded provenance and current state</h2>
     <p>Version ${entry.record.version} · ${escape(entry.record.status)} · ${escape(entry.assertion.declarationType)}</p>
-    <p>Current categories: ${escape(entry.classification.categories.join(", "))}. Principal purpose restrictions: ${escape(JSON.stringify(entry.classification.permittedPurposes ?? "not restricted"))}.</p>
+    <p>Current categories: ${escape(entry.classification.categories.join(", "))}. Principal purpose restrictions: ${escape(purposeSummary(entry))}.</p>
     <p>Asserter identifier: ${escape(provenance.assertedBy.id)}. Assurance: ${escape(provenance.assertedBy.assurance)}.
     Latest confirmation: ${escape(provenance.confirmations.at(-1)?.disposition ?? "none")}.</p>
     <p>Assertion content, reported source and additional document members may be submitted claims. The recorded assurance and confirmations determine their standing.</p></section>`;
@@ -99,7 +108,7 @@ export function reviewEntry(entry: EntryView): string {
     <p>Asserter: ${escape(provenance.assertedBy.id)}. Assurance: ${escape(provenance.assertedBy.assurance)}.
     Latest confirmation: ${escape(provenance.confirmations.at(-1)?.disposition ?? "none")}.</p>
     <p>Reported basis: ${escape(JSON.stringify(entry.assertion.basis ?? "not recorded"))}. Reported source: ${escape(provenance.source)}.</p>
-    <p>Permitted purposes: ${escape(JSON.stringify({ assertion: entry.assertion.permittedPurposes ?? "not restricted", principal: entry.classification.permittedPurposes ?? "not restricted" }))}.</p></article>`;
+    <p>Permitted purposes: ${escape(purposeSummary(entry))}.</p></article>`;
 }
 export function personReview(
   current: EntryView | undefined,
@@ -108,9 +117,14 @@ export function personReview(
   csrf: string,
   operationKey: string,
 ): string {
+  if (review.operation === "withdraw" && current)
+    return `<h2>Withdrawal of version ${current.record.version}</h2>${reviewEntry(current)}
+      <p>Withdrawing this memory stops future use. Its history is retained.</p>
+      <section data-person-authority><p>You authorize the Synthetic person editor to withdraw ${escape(current.id)} in ${escape(review.access[0].categories.join(", "))} for ${escape(review.purpose.description)} (${escape(review.purpose.code)}). This permission expires at ${escape(review.expiresAt)}.</p></section>
+      <form method="post" action="/manage/person/approve">${hidden("csrf", csrf)}${hidden("reviewId", review.reviewId)}${hidden("reviewCsrf", review.csrf)}${hidden("operationKey", operationKey)}<button>Approve withdrawal</button></form><a href="/manage/entries">Cancel without withdrawing</a>`;
   return `<p>Approving records this wording as your own authenticated statement. A revised version starts without prior confirmations.</p>
-          ${current ? `<p>Target: ${escape(current.id)} · current version ${current.record.version} → new version ${current.record.version + 1}.</p><h2>Previous assertion</h2>${reviewEntry(current)}<details><summary>Previous assertion and evidence, whole</summary><pre>${escape(JSON.stringify({ assertion: current.assertion, evidence: current.evidence }, null, 2))}</pre></details><p>Evidence items removed: ${current.evidence?.length ?? 0}. Prior basis, assertion-purpose restrictions, validity deadline and confirmations are not inherited. The assertion is replaced whole.</p><p>Principal purpose restrictions remain: ${escape(JSON.stringify(current.classification.permittedPurposes ?? "not restricted"))}. Categories remain: ${escape(current.classification.categories.join(", "))}.</p>` : ""}
-          <h2>Proposed assertion</h2>${statement(review.request.content.value)}<p>New person-declared assertion by the Synthetic context subject (${escape(subjectId)}), authenticated by this provider; source person-input. No evidence, basis, assertion-purpose restriction, validity deadline or confirmations are inherited. Unknown content members are preserved; they do not establish assurance.</p>
+          ${current ? `<p>Target: ${escape(current.id)} · current version ${current.record.version} → new version ${current.record.version + 1}.</p><h2>Previous assertion</h2>${reviewEntry(current)}<details><summary>Previous assertion and evidence, whole</summary><pre>${escape(JSON.stringify({ assertion: current.assertion, evidence: current.evidence }, null, 2))}</pre></details><p>Evidence items removed: ${current.evidence?.length ?? 0}. Prior basis, validity deadline and confirmations are not inherited. The assertion is replaced whole.</p><p>Principal purpose restrictions remain: ${escape(purposeSummary(current))}. Categories remain: ${escape(current.classification.categories.join(", "))}.</p>` : ""}
+          <h2>Proposed assertion</h2>${statement(review.request.content.value)}<p>New person-declared assertion by the Synthetic context subject (${escape(subjectId)}), authenticated by this provider; source person-input. No evidence, basis, validity deadline or confirmations are inherited. Unknown content members are preserved; they do not establish assurance.</p>
           <section data-person-authority><p>This authorizes the Synthetic person editor to ${review.operation === "create" ? "create this statement" : "revise this selected statement"} in ${escape(review.access[0].categories.join(", "))} for: ${escape(review.purpose.description)} (${escape(review.purpose.code)}). This permission expires at ${escape(review.expiresAt)}.</p></section>
           <details><summary>Exact replacement document</summary><pre>${escape(JSON.stringify(review.request, null, 2))}</pre></details>
           <form method="post" action="/manage/person/approve">${hidden("csrf", csrf)}${hidden("reviewId", review.reviewId)}${hidden("reviewCsrf", review.csrf)}${hidden("operationKey", operationKey)}<button>Approve and save my statement</button></form><a href="/manage/entries">Cancel without saving</a>`;
@@ -140,17 +154,27 @@ export function entryDetail(
   history: HistoryPage,
   csrf: string,
   canEdit: boolean,
+  purposes: readonly { code: string; description: string }[] = [],
 ): string {
   const id = result.entry.id;
   const base = `/manage/entries/${encodeURIComponent(id)}`;
+  const latest = result.entry.record.version === result.currentVersion;
+  const status = result.entry.record.status;
+  const dispositions = ["confirmed"];
+  if (
+    status === "conflicted" &&
+    result.conflicts.some((c) => c.quarantined.includes(id))
+  )
+    dispositions.push("rejected");
   return `<p><a href="/manage/entries">All retained entries</a> · <a href="/manage">Grant controls</a></p>
           <p>${escape(result.historyLabel)}. Current version: ${result.currentVersion}.</p>
           <p>Content versions: ${result.versions.map((v: number) => `<a href="${base}?version=${v}">${v}</a>`).join(" · ")}</p>
           <section>${statement(result.entry.content.value)}</section>
           ${entryFacts(result.entry)}
           <details data-raw-entry><summary>Full stored document (includes submitted claims)</summary><p>This document combines submitted content and extensions with provider-maintained records. Additional fields, including standing or fixture claims, do not establish assurance or confirmation.</p><pre data-entry-document>${escape(JSON.stringify(result.entry, null, 2))}</pre></details>
-          <p>${result.entry.record.version !== result.currentVersion ? `Viewing a previous version. <a href="${base}">Open current version to edit</a>. ` : canEdit ? `<a href="/manage/person/${encodeURIComponent(id)}">Edit as your own statement</a> · ` : `${viewOnly} `}<a href="${base}/classification">Edit categories and purposes</a></p>
-          ${result.entry.record.version === result.currentVersion && ["active", "conflicted"].includes(result.entry.record.status) ? ["confirmed", "rejected"].map((disposition) => `<form method="post" action="${base}/review">${hidden("csrf", csrf)}${hidden("expectedVersion", String(result.currentVersion))}${hidden("disposition", disposition)}<button>${disposition === "confirmed" ? "Review confirmation" : "Review rejection and withdrawal"}</button></form>`).join("") : ""}
+          <p>${result.entry.record.version !== result.currentVersion ? `Viewing a previous version. <a href="${base}">Open current version to edit</a>. ` : canEdit ? `<a href="/manage/person/${encodeURIComponent(id)}">Edit as your own statement</a> · ` : `${viewOnly} `}${latest ? `<a href="${base}/classification">Edit categories and purposes</a>` : `<a href="${base}/classification?version=${result.entry.record.version}">Edit purposes for version ${result.entry.record.version}</a>`}</p>
+          ${latest && ["active", "expired", "deprecated"].includes(status) && purposes.length ? `<form method="post" action="/manage/person/withdraw">${hidden("csrf", csrf)}${hidden("entryId", id)}${hidden("expectedVersion", String(result.currentVersion))}<label>Purpose of withdrawal <select name="purpose" required><option value="">Choose a purpose…</option>${purposes.map((p) => `<option value="${escape(p.code)}">${escape(p.description)}</option>`).join("")}</select></label><button>Review withdrawal</button></form>` : ""}
+          ${latest && ["active", "conflicted", "deprecated"].includes(status) ? dispositions.map((disposition) => `<form method="post" action="${base}/review">${hidden("csrf", csrf)}${hidden("expectedVersion", String(result.currentVersion))}${hidden("disposition", disposition)}<button>${disposition === "confirmed" ? "Review confirmation" : "Review rejection and withdrawal"}</button></form>`).join("") : ""}
           ${result.conflicts.length ? `<h2>Conflicts needing review</h2>${result.conflicts.map((c: any) => `<section>${reviewEntry(c.peer)}<p>${c.quarantined.length ? "This conflict still has a quarantined statement needing review." : "This conflict changed neither statement’s status."}</p>${c.canKeepBoth ? `<form method="post" action="/manage/conflicts/${encodeURIComponent(c.id)}/review">${hidden("csrf", csrf)}<button>Review keeping both</button></form>` : ""}</section>`).join("")}` : ""}
           <h2>Lifecycle and assertion history</h2>${historySummary(history)}${history.nextCursor ? `<a href="${base}?cursor=${encodeURIComponent(history.nextCursor)}">Next history page</a>` : ""}`;
 }
@@ -214,7 +238,13 @@ export function entryList(
   ${items.length ? `<div class="entries">${items.map(({ entry, canEdit }) => `<article><div class="metadata"><span class="status">${escape(entry.record.status)}</span><span>Version ${entry.record.version}</span><span>${escape(entry.classification.categories.join(", "))}</span></div>${statement(entry.content.value, false)}${canEdit ? "" : "<small>View only in this text editor</small>"}<a class="entry-link" href="/manage/entries/${encodeURIComponent(entry.id)}">Inspect memory <span aria-hidden="true">→</span></a></article>`).join("")}</div>` : "<section><h2>No retained entries</h2><p>This workspace has no entries to inspect.</p></section>"}`;
 }
 
-export function personSaved(result: { id?: string }): string {
+export function personSaved(result: {
+  id?: string;
+  entryId?: string;
+  status?: string;
+}): string {
+  if (!result.id && result.entryId && result.status === "deleted")
+    return `<p class="success">The selected memory was withdrawn. Its history is retained.</p><a href="/manage/entries/${encodeURIComponent(result.entryId)}">Inspect the entry and history</a>`;
   return `<p class="success">Your approved statement was committed.</p>${result.id ? `<p><a class="button" href="/manage/entries/${encodeURIComponent(result.id)}">Inspect the entry and history</a></p>` : '<p>The entry representation is unavailable under the current permission. Sign in again to inspect retained history.</p><p><a href="/manage/entries">Sign in and inspect memories</a></p>'}<p>Do not repeat an uncertain save. Inspect current state and history through a separate request.</p>`;
 }
 

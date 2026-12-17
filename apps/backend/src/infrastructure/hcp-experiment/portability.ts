@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { dateTime } from "./audit";
-import { authoritative, withConfirmations } from "./entry-state";
+import { knownPolicy, principalPolicy } from "./use-policy";
 import { conflictEffects, contradicts } from "./conflicts";
 import {
   CATEGORIES,
@@ -12,6 +12,7 @@ import {
   keys,
   object,
   privateId,
+  purposeCode,
   strings,
   uri,
   validatePolicy,
@@ -35,9 +36,18 @@ export const digest = (v: any) =>
 const entryCanonical = (e: any) =>
   canonical({
     ...e,
+    usePolicy: knownPolicy(e.usePolicy)
+      ? principalPolicy(
+          e.usePolicy.rules.principal
+            ? [...e.usePolicy.rules.principal.permittedPurposes].sort()
+            : null,
+        )
+      : undefined,
     evidence: e.evidence ?? [],
     record: {
       ...e.record,
+      deprecated:
+        e.record.status === "deprecated" ? undefined : e.record.deprecated,
       relationships: e.record.relationships ?? [],
       provenance: {
         ...e.record.provenance,
@@ -49,6 +59,11 @@ const effectiveEntry = (e: any, now: number) => ({
   ...e,
   record: {
     ...e.record,
+    ...(e.record.status === "deprecated" &&
+    e.assertion.validUntil != null &&
+    Date.parse(e.assertion.validUntil) <= now
+      ? { deprecated: true }
+      : {}),
     status:
       e.assertion.validUntil != null &&
       Date.parse(e.assertion.validUntil) <= now &&
@@ -75,6 +90,12 @@ export function exportOptions(input: any): any {
     excludeDeleted: exclude.includes("deleted"),
   };
 }
+export class UnrepresentableExport extends Error {}
+function exportEntry(db: DatabaseSync, id: string, version?: number) {
+  const entry = storedEntry(db, id, version);
+  if (!knownPolicy(entry?.usePolicy)) throw new UnrepresentableExport();
+  return entry;
+}
 export function exportDocument(
   db: DatabaseSync,
   options: any,
@@ -86,7 +107,7 @@ export function exportDocument(
       "SELECT id FROM entries WHERE ?=0 OR status<>'deleted' ORDER BY id",
     )
     .all(options.excludeDeleted ? 1 : 0)
-    .map((row) => storedEntry(db, String(row.id)));
+    .map((row) => exportEntry(db, String(row.id)));
   return {
     "@context": ["https://hcp.example/contexts/v2"],
     type: "ContextExport",
@@ -104,7 +125,7 @@ export function exportDocument(
                 "SELECT version FROM entry_versions WHERE entry_id=? AND version<? ORDER BY version",
               )
               .all(entry.id, entry.record.version)
-              .map((row) => storedEntry(db, entry.id, Number(row.version))),
+              .map((row) => exportEntry(db, entry.id, Number(row.version))),
           ),
         }
       : {}),
@@ -135,7 +156,7 @@ function validateEntry(entry: any): void {
     throw new Error("provider disclosure evidence is unsupported");
   if (
     !object(entry) ||
-    entry.schema !== "https://hcp.example/spec/entry/2.0" ||
+    entry.schema !== "https://hcp.example/spec/entry/2.0-draft-4" ||
     !privateId(entry.id) ||
     !uri(entry.subject?.id) ||
     entry.subject.relationship != null ||
@@ -167,13 +188,12 @@ function validateEntry(entry: any): void {
     )
   )
     throw new Error("invalid categories");
-  for (const source of [entry.assertion, entry.classification])
-    if (
-      source.permittedPurposes !== undefined &&
-      (!strings(source.permittedPurposes, 0) ||
-        !source.permittedPurposes.every(uri))
-    )
-      throw new Error("invalid permitted purposes");
+  if (
+    !knownPolicy(entry.usePolicy) ||
+    (entry.usePolicy.rules.principal &&
+      !entry.usePolicy.rules.principal.permittedPurposes.every(purposeCode))
+  )
+    throw new Error("unsupported use policy");
   if (entry.assertion.validUntil != null) dateTime(entry.assertion.validUntil);
   if (
     !Number.isSafeInteger(entry.record.version) ||
@@ -350,8 +370,11 @@ export function interpretImport(
       }
     }
   }
-  const sourceIds = new Set<string>();
-  if (new Set(bundle.entries.map((e) => e?.id)).size !== bundle.entries.length)
+  // Membership in the envelope is independent of per-entry validation.
+  // A rejected current record still owns its history, never a sibling's.
+  const sourceIds = new Set(bundle.entries.map((e) => e?.id));
+  const seenCurrent = new Set<string>();
+  if (sourceIds.size !== bundle.entries.length)
     blockers.push("duplicate current entry ID");
   for (const source of bundle.entries) {
     const id = source?.id;
@@ -363,8 +386,8 @@ export function interpretImport(
         source.record.status !== "deleted"
       )
         throw new Error("current rejection requires deleted lifecycle state");
-      if (sourceIds.has(id)) throw new Error("duplicate entry ID in bundle");
-      sourceIds.add(id);
+      if (seenCurrent.has(id)) throw new Error("duplicate entry ID in bundle");
+      seenCurrent.add(id);
       if (["conflicted", "revoked", "suspended"].includes(source.record.status))
         throw new Error(
           "source lifecycle state is unsupported for this import profile",
@@ -408,12 +431,17 @@ export function interpretImport(
               status: effectiveEntry(held, now).record.status,
             },
           });
+          const retained = row && storedEntry(db, id, prior.record.version);
           // Retained source history may have a different classification from
           // today's export overlay, including unmapped historical categories.
           if (
             row &&
-            entryCanonical(withCurrentStatus(parse(row.document))) ===
-              entryCanonical(withCurrentStatus(prior))
+            entryCanonical(
+              withCurrentStatus({
+                ...parse(row.document),
+                usePolicy: retained?.usePolicy,
+              }),
+            ) === entryCanonical(withCurrentStatus(prior))
           )
             continue;
           let priorCategories: string[];
@@ -433,7 +461,6 @@ export function interpretImport(
               status: effectiveEntry(entry, now).record.status,
             },
           };
-          const retained = row && storedEntry(db, id, prior.record.version);
           // A re-export uses the current classification for every version.
           if (
             !retained ||
@@ -469,39 +496,7 @@ export function interpretImport(
         e.assertion.validUntil == null ||
         Date.parse(e.assertion.validUntil) > now,
     );
-  const ambiguous = new Set<string>();
-  const all = [...local, ...accepted.map((a) => a.current)];
-  for (const candidate of accepted)
-    for (const other of all) {
-      const e = candidate.current;
-      if (
-        e.id === other.id ||
-        !contradicts(e, other) ||
-        ![e, other].every((x) =>
-          ["active", "conflicted"].includes(x.record.status),
-        )
-      )
-        continue;
-      if (
-        [e, other].every(
-          (x) =>
-            x.assertion.declarationType === "model-inferred" &&
-            !authoritative(x),
-        ) &&
-        e.record.provenance.assertedBy.id ===
-          other.record.provenance.assertedBy.id
-      ) {
-        ambiguous.add(e.id);
-        if (accepted.some((a) => a.entry.id === other.id))
-          ambiguous.add(other.id);
-      }
-    }
-  for (const outcome of outcomes)
-    if (ambiguous.has(outcome.id)) {
-      outcome.outcome = "rejected";
-      outcome.reason = "ambiguous same-asserter chronology";
-    }
-  const admitted = accepted.filter((a) => !ambiguous.has(a.entry.id)),
+  const admitted = accepted,
     effects: any[] = [];
   const candidates = [...local, ...admitted.map((a) => a.current)];
   for (const item of admitted)
@@ -518,7 +513,7 @@ export function interpretImport(
           continue;
         effects.push({
           entries: pair,
-          ...conflictEffects(item.current, other, item.current.id),
+          ...conflictEffects(item.current, other),
         });
       }
   const heldPolicies = (kind: string) =>

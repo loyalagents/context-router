@@ -4,8 +4,21 @@
 - This command uses synthetic data only. Do not paste personal information. A real host is permitted only within the separately reviewed and approved C7b trial.
 - This is separate from the installed Mac application, its documents, identities, models and client settings. It does not establish HCP conformance or complete the C6 roadmap.
 
-The C8 source candidate targets unmerged [spec #49](https://github.com/loyalagents/hcp-spec/pull/49)
-at `be930499c50bea7c8d551f391cb159c01ed1785d`; explicit adoption remains pending.
+The source implements the candidate [spec #93](https://github.com/loyalagents/hcp-spec/pull/93)
+at `5b289aeded3a1212a73f99266e0459dcebb1585a`, retaining the merged #49
+completion and recovery behavior. Formal adoption is pending. Use a **new,
+empty synthetic sandbox**. This build refuses prior store formats. Leave all
+existing stores and receipts in place, including earlier trial roots.
+
+Send `HCP-Version: 2.0-draft-4` on HTTP operations. The content entry schema is
+`https://hcp.example/spec/entry/2.0-draft-4`. General Context and export identifiers
+remain at `2.0`. The optional `narrowPurposes` request field can restrict future
+use. A correction inherits the current principal restriction, even when no
+purpose can use the content. A replacement requires an explicit `supersedes`
+relationship and authority over every current category of each target. It
+inherits the intersection of their restrictions. A matching author alone
+does not replace a statement.
+
 Create, revise and soft withdrawal require a current `purpose`. The person editor
 asks for it before the exact approval. Soft withdrawal uses POST
 `/v2/entries/{ref}/withdrawal` with JSON `{purpose, reason}`; legacy soft DELETE
@@ -92,14 +105,33 @@ The entry list shows every retained lifecycle state, including expired and
 withdrawn/deleted entries. Inspect an entry to see content versions, current
 lifecycle/classification, provenance, and human-readable history with expandable
 full documents and audit events. A previous content version always carries the
-current lifecycle/classification label; open the current version before editing.
+current lifecycle and categories. You can edit the principal rule for that
+specific version. Open the current version to change content or categories.
+**Edit categories and purposes** keeps category changes entry-wide. Choose
+**Edit purposes for version N** on an older version to change its use rule alone.
+A checked **Remove principal restriction** means the rule is absent. Clearing
+the checkbox with an empty list denies every purpose. The latest version's rule
+also limits disclosure of older versions.
+
+For principal administration, GET `/v2/entries/{entryId}/purposes?version=N`
+using management credentials. Omitting `version` selects the latest. PUT to the
+same path without the query, supplying `version`, `rule: "principal"`,
+`expectedVersion` from `latestVersion`, `expectedRuleToken` from `ruleToken` and
+`permittedPurposes` as a distinct URI list or `null` to remove the restriction.
+A stale guard returns 409. After a lost reply, authenticate and read again.
+This operation has no keyed replay or content-write completion response.
+
+To withdraw an ordinary entry, choose its purpose and **Review withdrawal**,
+then approve the exact action. A conflicted statement can instead be rejected
+through its conflict review. Confirming a deprecated statement leaves it
+deprecated.
 
 The text editor accepts string-valued General Context with person-declared or
 model-inferred assertions in active, conflicted, expired or deprecated states.
 Other records remain inspectable and view-only in this editor. Review shows the
 exact replacement, target version, selected purpose, deadline and retained
-principal restrictions. The revision becomes a new person-declared assertion:
-evidence, prior assertion basis/purposes/deadline and confirmations are not inherited.
+principal restrictions. The revision becomes a new person-declared assertion.
+It starts without prior evidence, basis, deadline or confirmations.
 Unknown content members are preserved without gaining assurance. Cancel returns
 to the list without a content write; approval grants one exact, short-lived write.
 
@@ -145,7 +177,10 @@ no launcher deletion/disposal command.
 
 The existing experimental grant/revoke, confirmation/conflict, classification,
 rules/directives, disclosure/audit and v2 transfer pages remain reachable with their
-existing C5 limits. Hard deletion is unavailable; withdrawal retains history and
+existing C5 limits. Export retains relationships as evidence. The bounded importer
+rejects an entry with nonempty relationships, including those in its supplied
+history. It never interprets a transferred link as fresh replacement authority.
+Hard deletion is unavailable. Withdrawal retains history and
 is not erasure. Legacy GraphQL/MCP/local-admin, uploads/document analysis, PDFs,
 profile/schema/location workflows, reset, history clear and old prompt/export/eval
 paths are absent from this source composition. No model executes here. Broader
@@ -366,9 +401,11 @@ monotonic window, shared across that client's grants/tokens and reset on process
 restart. Governance/revocation is outside this limiter.
 
 One integrator owns `http.ts`, `authority.ts`, `disclosure.ts`, `mcp.ts`,
-`mcp-contract.ts`, `core-contract.ts`, `request-json.ts`, schemas and shared fixtures. Bundled Core
-schemas come from normative revision `2e2939c9bebcefb3bed7bb3522231c0e4d65a315`;
-source IDs are retained and descriptor references are local. Runtime/build never
+`mcp-contract.ts`, `core-contract.ts`, `request-json.ts`, schemas and shared fixtures. The nine bundled
+Core schemas and 19 independent test schemas come from the #93 candidate
+`5b289aeded3a1212a73f99266e0459dcebb1585a`. The adopted normative baseline remains
+`2e2939c9bebcefb3bed7bb3522231c0e4d65a315` pending explicit adoption.
+Source IDs are retained and descriptor references are local. Runtime/build never
 reads the sibling repository or fetches schemas. Preserve structured/text equality,
 hidden-entry denials and the whole-envelope release boundary.
 

@@ -5,14 +5,18 @@
 - Plan and decisions: [HCP alignment brief](README.md)
 - Relationship: [HCP integration reference](../../../useful/HCP_INTEGRATION.md)
 
-**Current C8 candidate:** [CR #221](https://github.com/loyalagents/context-router/pull/221)
-is being aligned with unmerged spec #49 at `be930499`. This addresses the selected
-G02/G10/G14 write-purpose, completion and recovery cases; the
-[C8 brief](c8-resolution-brief.md#updated-49-application-plan-2026-11-27) records
-tests and independent review. Runtime/adoption pins remain unchanged. Full grant
-issuance breadth, MCP writes, §18.3 Provider Interop and profile qualification remain
-C9 obligations; remaining #38 correction restrictions, D3 erasure and CR-Q9 data
-gates are unchanged. The historical assessment below is not rewritten by this patch.
+**C8 status on December 16.** [CR #221](https://github.com/loyalagents/context-router/pull/221)
+and [spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged. The
+[dependent Draft 4 change](c8-resolution-brief.md#draft-4-use-policy-and-correction-authority-2026-12-16)
+uses [spec #93](https://github.com/loyalagents/hcp-spec/pull/93) at `5b289aed`
+pending merge verification and deliberate adoption. The adopted pins and
+historical assessment remain unchanged.
+
+| Affected requirements | Bounded candidate evidence | Retained obligations |
+| --- | --- | --- |
+| G02–G05, G09 · authority and disclosure | `writes.spec.ts`, `read.test.cjs`, `mcp-parity.test.cjs` and `governance.test.cjs` separate all-category execution, versioned rules and selected/latest projection. | C9 owns grant breadth, bindings, profiles and §18.3 Provider Interop. No delegated or issuer policy administration or attested writes. |
+| G10–G11 · conflict and lifecycle | `conflict-graph.spec.ts`, `writes.test.cjs` and `hcp-source-browser.test.mjs` exercise explicit replacement, reviewed withdrawal, correction and historical policy editing. | C8 compares the merged contract and renews affected evidence. D3 hard erasure precedes personal-data extension. |
+| G14–G16 · audit, retention and transfer | `activity.test.cjs`, `read-contract.test.cjs` and `portability.spec.ts` cover versioned audit, fail-closed export and held-history comparison. Crash checks exercise atomic changes and invalidation. | C8 and C5 owners reconcile #90 before C9 claims. CR-Q9 must be resolved and adopted before sensitive real data. |
 
 ## Baseline And Method
 

@@ -210,6 +210,52 @@ test(
       await page.locator("body").innerText(),
       /current lifecycle and classification/,
     );
+    await page
+      .getByRole("link", { name: "Edit purposes for version 1" })
+      .click();
+    assert.equal(
+      await page.getByRole("button", { name: "Review categories" }).count(),
+      0,
+    );
+    await page.getByLabel("Remove principal restriction").check();
+    await page.getByRole("button", { name: "Review purposes" }).click();
+    await page
+      .getByRole("button", { name: "Approve classification change" })
+      .click();
+    await page
+      .getByRole("link", { name: "Edit purposes for version 1" })
+      .click();
+    assert.equal(
+      await page.getByLabel("Remove principal restriction").isChecked(),
+      true,
+    );
+    await page.getByLabel("Remove principal restriction").uncheck();
+    await page.getByLabel("Principal purpose URI restrictions").fill("");
+    await page.getByRole("button", { name: "Review purposes" }).click();
+    assert.match(
+      await page.locator("body").innerText(),
+      /No permitted purposes/,
+    );
+    await page
+      .getByRole("button", { name: "Approve classification change" })
+      .click();
+    assert.match(page.url(), /version=1/);
+    const rulesRoute =
+      "/v2/entries/" + encodeURIComponent(selected.id) + "/purposes";
+    const oldPolicy = (await managed(rulesRoute + "?version=1")).json;
+    assert.deepEqual(oldPolicy.rule, { permittedPurposes: [] });
+    assert.equal(oldPolicy.latestVersion, selected.record.version + 1);
+    await page
+      .getByRole("link", { name: "Edit purposes for version 1" })
+      .click();
+    assert.equal(
+      await page.getByLabel("Remove principal restriction").isChecked(),
+      false,
+    );
+    assert.equal(
+      (await managed(rulesRoute)).json.version,
+      oldPolicy.latestVersion,
+    );
     await navigation.getByRole("link", { name: "Grants", exact: true }).click();
     await page
       .getByRole("link", { name: "All retained grants", exact: true })

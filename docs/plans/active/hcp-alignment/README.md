@@ -17,6 +17,11 @@ writer, pending/draft and freeze-time passages below are historical. The current
 status and checkpoint map supersede their routing; old “C8 qualification” means
 current C9. Historical C7 references retain their original bounded MCP/host scope.
 
+[CR #221](https://github.com/loyalagents/context-router/pull/221) and
+[spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged. C8 is now
+implementing the [dependent Draft 4 use-policy and correction change](c8-resolution-brief.md#draft-4-use-policy-and-correction-authority-2026-12-16)
+against the open #93 candidate. Adopted pins remain unchanged.
+
 Current candidate validation follows the [Product CI policy](../../../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles)
 adopted in PR #219. Earlier checkpoint references to separate standard CI and
 three qualification receipts describe their historical validation; they do not

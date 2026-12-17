@@ -197,7 +197,6 @@ for (const [path, operation, browser] of [
   });
 for (const field of [
   "categories",
-  "purposes",
   "rules",
   "directives",
   "confirmation",
@@ -212,7 +211,7 @@ for (const field of [
       const entry = (await f.management("/v2/export")).json.entries.find(
         (e) => e.record.status === "active",
       );
-      const classification = ["categories", "purposes"].includes(field),
+      const classification = field === "categories",
         route = classification
           ? `/v2/entries/${encodeURIComponent(entry.id)}/${field}`
           : field === "confirmation"
@@ -223,9 +222,7 @@ for (const field of [
         input = classification
           ? {
               expectedVersion: entry.record.version,
-              ...(field === "categories"
-                ? { categories: ["work_context"] }
-                : { permittedPurposes: [] }),
+              categories: ["work_context"],
             }
           : field === "confirmation"
             ? {
@@ -246,7 +243,6 @@ for (const field of [
                   },
         eventType = {
           categories: "context.recategorized",
-          purposes: "context.restricted",
           rules: "rule.set",
           directives: "directive.set",
           confirmation: "context.confirmed",
@@ -294,12 +290,7 @@ for (const field of [
           (e) => e.id === entry.id,
         );
         assert.equal(held.record.version, entry.record.version);
-        assert.deepEqual(
-          held.classification[
-            field === "purposes" ? "permittedPurposes" : field
-          ],
-          input[field === "purposes" ? "permittedPurposes" : field],
-        );
+        assert.deepEqual(held.classification.categories, input.categories);
       } else if (field === "confirmation") {
         const held = (await f.management("/v2/export")).json.entries.find(
           (e) => e.id === entry.id,
@@ -548,7 +539,7 @@ for (const kind of ["confirmation", "keep-both"])
             method: "POST",
             json: {
               purpose: "https://example.test/purpose/synthetic-review",
-              schema: "https://hcp.example/spec/entry/2.0",
+              schema: "https://hcp.example/spec/entry/2.0-draft-4",
               subject: grant.subject,
               content: {
                 profile:
@@ -697,3 +688,135 @@ test("C5 forbidden outside-grant purpose is recorded, while malformed or unattri
   assert.equal(events[0].data.permitted, false);
   assert.equal(events[0].data.purpose, report.purpose);
 });
+
+test("Draft 4 principal access selects one version, enforces guards and never leaks policy through errors", async (t) => {
+  const { validCandidate } = require("./candidate-contract.cjs");
+  const f = await fixture(t, { approveFixtures: true, childProcess: true });
+  const e = (await f.management("/v2/export")).json.entries.find(
+    (e) => e.record.version === 2,
+  );
+  const route = "/v2/entries/" + encodeURIComponent(e.id) + "/purposes";
+  const ordinary = await authorize(f);
+  assert.equal((await f.context(route, ordinary)).status, 403);
+  for (const [credential, status] of [
+    [ordinary, 403],
+    ["no-management-authority", 401],
+  ]) {
+    const rejected = await f.context(route, credential, {
+      method: "PUT",
+      json: { rule: "issuer" },
+    });
+    assert.equal(rejected.status, status);
+    assert.match(rejected.json.title, /outcome unavailable/i);
+    assert.match(rejected.json.detail, /read the selected version/i);
+    assert.doesNotMatch(
+      rejected.text,
+      /Request refused|does not satisfy|committed|ruleToken|urn:uuid/,
+    );
+  }
+  const latest = await f.management(route);
+  assert.equal(latest.status, 200);
+  assert.equal(latest.headers["hcp-version"], "2.0-draft-4");
+  const earlier = (await f.management(route + "?version=1")).json;
+  assert.deepEqual(Object.keys(earlier).sort(), [
+    "latestVersion",
+    "rule",
+    "ruleToken",
+    "version",
+  ]);
+  assert.equal(earlier.latestVersion, 2);
+  assert.equal(earlier.version, 1);
+  validCandidate("operations/principal-policy-read-result.json", earlier);
+  const update = {
+    version: 1,
+    expectedVersion: 2,
+    rule: "principal",
+    expectedRuleToken: earlier.ruleToken,
+    permittedPurposes: [],
+  };
+  const put = (json, headers = {}) =>
+    f.management(route, { method: "PUT", json, headers });
+  for (const input of [
+    { expectedVersion: 2, permittedPurposes: [] },
+    { ...update, extra: true },
+    { ...update, rule: "issuer" },
+  ])
+    assert.equal((await put(input)).status, 422);
+  for (const query of ["?version=1&version=2", "?unknown=1", "?version=0"])
+    assert.equal((await f.management(route + query)).status, 422);
+  assert.equal((await put(update, { "hcp-version": "2.0" })).status, 400);
+  assert.equal(
+    (await put(update, { "idempotency-key": "not-a-policy-retry" })).status,
+    422,
+  );
+  const duplicate = await f.management(route, {
+    method: "PUT",
+    raw: '{"version":2,' + JSON.stringify(update).slice(1),
+    headers: { "content-type": "application/json" },
+  });
+  assert.equal(duplicate.status, 422);
+  assert.deepEqual((await f.management(route + "?version=1")).json, earlier);
+  const saved = await put(update);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.json.rule, { permittedPurposes: [] });
+  validCandidate("operations/principal-policy-update-result.json", saved.json);
+  await f.restart();
+  const stale = await put(update);
+  assert.equal(stale.status, 409);
+  assert.doesNotMatch(
+    stale.text,
+    /ruleToken|latestVersion|permittedPurposes|urn:uuid/,
+  );
+  assert.deepEqual((await f.management(route)).json, latest.json);
+  assert.deepEqual((await f.management(route + "?version=1")).json, saved.json);
+});
+for (const point of ["during-management-serialization", "after-data-commit"])
+  test(
+    "Draft 4 principal update requires reconciliation when authority expires " +
+      point,
+    async (t) => {
+      const f = await fixture(t, { approveFixtures: true, childProcess: true }),
+        d = new OAuthDriver(f, "a");
+      await d.begin();
+      await d.login();
+      const e = (await f.management("/v2/export")).json.entries.find(
+        (e) => e.record.status === "active",
+      );
+      const route = "/v2/entries/" + encodeURIComponent(e.id) + "/purposes";
+      const view = (await f.management(route)).json;
+      const json = {
+        version: view.version,
+        expectedVersion: view.latestVersion,
+        rule: "principal",
+        expectedRuleToken: view.ruleToken,
+        permittedPurposes: [],
+      };
+      await f.arm({
+        operation: "editPrincipalRule",
+        point,
+        action: "advance",
+        now: Date.now() + 12 * 3600_000 + 1000,
+      });
+      const result = await f.context(route, d.jar.get("__Host-hcp-human"), {
+        method: "PUT",
+        json,
+      });
+      assert.equal(result.status, 401);
+      assert.match(result.json.title, /outcome unavailable/i);
+      assert.match(result.json.detail, /read the selected version/i);
+      assert.doesNotMatch(
+        result.text,
+        /Request refused|does not satisfy|committed|permittedPurposes|ruleToken|urn:uuid/,
+      );
+      assert.equal(result.headers.location, undefined);
+      await f.restart();
+      assert.deepEqual((await f.management(route)).json.rule, {
+        permittedPurposes: [],
+      });
+      assert.equal(
+        (await f.management("/v2/audit?eventType=context.restricted")).json
+          .events.length,
+        1,
+      );
+    },
+  );

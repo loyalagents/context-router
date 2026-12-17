@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { denied, evaluateEntry, invalid, object, strings } from "./policy";
-import { storedEntry } from "./writes";
+import { mutationPurpose, storedEntry } from "./writes";
+import { effectivePurposes, intersect, principalPolicy } from "./use-policy";
 
 /** A grant-local reference needs current read eligibility, not permission to
  * disclose every stored category of the target in a whole write result. */
@@ -69,6 +70,13 @@ export function relationships(
     )
       invalid();
     const target = resolve(item.target);
+    if (item.type === "supersedes") {
+      mutationPurpose(grant, purpose, target.classification, rules, target);
+      const inherited = effectivePurposes(target),
+        own = effectivePurposes(document);
+      if (inherited === undefined || own === undefined) return denied();
+      document.usePolicy = principalPolicy(intersect(own, inherited));
+    }
     let proposal: any;
     if (item.proposal !== undefined) {
       const p = item.proposal;
@@ -106,12 +114,6 @@ export function relationships(
       assertedBy: actor,
       recordedAt: new Date(now).toISOString(),
       ...(proposal ? { proposal } : {}),
-      // Never treat another client's claimed asserter name as that asserter's authority.
-      maySupersede:
-        management ||
-        (target.record.provenance.submittedByClient.id === grant.client.id &&
-          target.record.provenance.assertedBy.id ===
-            document.record.provenance.assertedBy.id),
     };
   });
 }

@@ -43,13 +43,16 @@ record later changes rather than silently following the spec's default branch.
 Both repositories can be checked out independently. A sibling `hcp-spec` checkout
 is useful for exploration but is not a build or runtime dependency.
 
-The current C8 dependent patch ([CR #221](https://github.com/loyalagents/context-router/pull/221))
-targets the unmerged [spec #49](https://github.com/loyalagents/hcp-spec/pull/49)
-candidate `be930499c50bea7c8d551f391cb159c01ed1785d`: required mutation purpose,
-POST soft withdrawal, role-specific write completion and authorized retry recovery.
-The [C8 brief](../plans/active/hcp-alignment/c8-resolution-brief.md) owns current
-implementation/review evidence. Neither the normative pin nor the adoption-material
-pin has changed; merge verification and explicit adoption remain required.
+[CR #221](https://github.com/loyalagents/context-router/pull/221) and
+[spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged. The synthetic
+source retains their mutation-purpose, completion and authorized retry behavior.
+The next dependent CR change uses the **candidate** `2.0-draft-4` wire contract
+from [spec #93](https://github.com/loyalagents/hcp-spec/pull/93) at
+`5b289aeded3a1212a73f99266e0459dcebb1585a`. It separates editing content,
+administering one version's principal rule and releasing results. The
+[C8 brief](../plans/active/hcp-alignment/c8-resolution-brief.md) records the
+assumptions, evidence and remaining checks. Both adopted pins above remain
+unchanged pending verification of the actual merge and explicit target selection.
 
 ## Assessment And Proposed Alignment
 

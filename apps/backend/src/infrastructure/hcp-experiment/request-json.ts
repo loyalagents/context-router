@@ -1,4 +1,4 @@
-/** Query/MCP-only bounded JSON reader. OAuth and human form parsing stay separate. */
+/** Bounded JSON reader for query, MCP and principal-rule updates. OAuth and human form parsing stay separate. */
 import type { IncomingMessage } from "node:http";
 
 export class RequestJsonError extends Error {

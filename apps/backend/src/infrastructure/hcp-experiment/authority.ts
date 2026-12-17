@@ -1,4 +1,14 @@
 import {
+  effectivePurposes,
+  knownPolicy,
+  principalPolicy,
+  samePurposes,
+  ruleToken,
+  policyState,
+  initializePolicy,
+  deprecate,
+} from "./use-policy";
+import {
   createHash,
   createHmac,
   createPrivateKey,
@@ -32,14 +42,12 @@ import {
 } from "./portability";
 import {
   applyMutation,
-  assertNewPurpose,
   canDiscloseMutation,
   COMPLETION_ONLY,
   invalidateResponses,
   mutationDocument,
   mutationPurpose,
   permissionRevision,
-  permitsPurpose,
   storedEntry,
   WriteConflict,
   WriteUnresolved,
@@ -1415,8 +1423,6 @@ export class AuthorizationRepository {
             current?.classification ?? input?.classification,
             policies(db, "rules"),
             current,
-            capacity === "management" && operation === "revise",
-            false,
           );
           const fingerprint = createHmac(
             "sha256",
@@ -1459,6 +1465,12 @@ export class AuthorizationRepository {
               !binding.relationshipInput.record.relationships.every(
                 (r: any) =>
                   object(r) &&
+                  [
+                    "supersedes",
+                    "contradicts",
+                    "duplicates",
+                    "derivedFrom",
+                  ].includes(r.type) &&
                   typeof r.target === "string" &&
                   r.target.length > 0 &&
                   (r.proposal === undefined ||
@@ -1574,6 +1586,11 @@ export class AuthorizationRepository {
               this.appendConflict(db, change, now, graphActor, grant);
             else graphChanges.push(change);
           };
+          const supersedes = new Set<string>(
+            assertions
+              .filter((r) => r.type === "supersedes")
+              .map((r) => r.target),
+          );
           conflicts.evaluateWrite(
             db,
             (document ?? current).id,
@@ -1581,6 +1598,8 @@ export class AuthorizationRepository {
             now,
             graphActor,
             graphEmit,
+            false,
+            supersedes,
           );
           const assertionActor = {
             role:
@@ -1634,7 +1653,13 @@ export class AuthorizationRepository {
               ? COMPLETION_ONLY
               : JSON.stringify(
                   operation === "withdraw"
-                    ? { ref: resultRef, status: "deleted", timestamp: iso(now) }
+                    ? {
+                        ...(capacity === "management"
+                          ? { entryId: written.id }
+                          : { ref: resultRef }),
+                        status: "deleted",
+                        timestamp: iso(now),
+                      }
                     : capacity === "management"
                       ? written
                       : project(
@@ -1649,21 +1674,20 @@ export class AuthorizationRepository {
                 ),
           };
           const binding = {
+            receiptKey: keyHash,
             operation,
             capacity,
             target,
             fingerprint,
             representation: ordinary ? "ordinary" : "completion",
+            projectedPurposes:
+              ordinary && capacity === "context"
+                ? effectivePurposes(written)
+                : undefined,
             candidateClassification:
               ordinary && capacity === "context"
                 ? {
                     categories: written.classification.categories,
-                    ...(written.classification.permittedPurposes === undefined
-                      ? {}
-                      : {
-                          permittedPurposes:
-                            written.classification.permittedPurposes,
-                        }),
                   }
                 : undefined,
             relationshipInput: {
@@ -1672,6 +1696,7 @@ export class AuthorizationRepository {
                   ? []
                   : (input.record?.relationships ?? [])
                 ).map((r: any) => ({
+                  type: r.type,
                   target: r.target,
                   ...(r.proposal
                     ? { proposal: { entry: r.proposal.entry } }
@@ -1704,6 +1729,10 @@ export class AuthorizationRepository {
             },
             {
               version: written.record.version,
+              ...(operation === "withdraw"
+                ? {}
+                : { usePolicy: written.usePolicy }),
+              ...(supersedes.size ? { supersedes: [...supersedes] } : {}),
               ...(input.reason === undefined ? {} : { reason: input.reason }),
               previousStatus: current?.record.status ?? null,
               status:
@@ -1858,6 +1887,10 @@ export class AuthorizationRepository {
             return (
               !!current &&
               !!selected &&
+              samePurposes(
+                binding.projectedPurposes,
+                effectivePurposes(selected, current),
+              ) &&
               [current, selected].every((entry) =>
                 canDiscloseMutation(
                   grant,
@@ -1918,17 +1951,6 @@ export class AuthorizationRepository {
       managed,
     );
     if (
-      current &&
-      !permitsPurpose(
-        managed && operation === "revise"
-          ? { classification: current.classification }
-          : current,
-        purpose,
-      )
-    )
-      denied();
-    if (operation !== "create") assertNewPurpose(document, purpose);
-    if (
       checkVersion &&
       operation === "revise" &&
       input.expectedVersion !== current.record.version
@@ -1943,7 +1965,7 @@ export class AuthorizationRepository {
             document,
             input,
             purpose,
-            managed ? [] : policies(db, "rules"),
+            policies(db, "rules"),
             now,
             managed,
           );
@@ -1981,10 +2003,18 @@ export class AuthorizationRepository {
       now,
       managed,
     );
-    const targets = (input.record?.relationships ?? []).flatMap((item: any) => [
-      resolve(item.target),
-      ...(item.proposal ? [resolve(item.proposal.entry)] : []),
-    ]);
+    const targets = (input.record?.relationships ?? []).flatMap((item: any) => {
+      const target = resolve(item.target);
+      if (item.type === "supersedes")
+        mutationPurpose(
+          grant,
+          binding.purpose,
+          target.classification,
+          policies(db, "rules"),
+          target,
+        );
+      return [target, ...(item.proposal ? [resolve(item.proposal.entry)] : [])];
+    });
     return managed
       ? Infinity
       : Math.min(
@@ -2016,6 +2046,13 @@ export class AuthorizationRepository {
     if (
       grant.grantId !== grantId ||
       (!original &&
+        binding.receiptKey &&
+        !db
+          .prepare(
+            "SELECT 1 FROM mutation_receipts WHERE key_hash=? AND invalidated=0",
+          )
+          .get(binding.receiptKey)) ||
+      (!original &&
         permissionRevision(db, grantId) !== binding.permissionRevision)
     )
       denied();
@@ -2044,8 +2081,6 @@ export class AuthorizationRepository {
         current.classification,
         policies(db, "rules"),
         binding.operation === "create" ? undefined : current,
-        managed && binding.operation === "revise",
-        false,
       );
     if (managed || binding.representation === "completion")
       return {
@@ -2054,6 +2089,13 @@ export class AuthorizationRepository {
         copyUntil: Infinity,
       };
     if (binding.operation !== "withdraw") {
+      if (
+        !samePurposes(
+          binding.projectedPurposes,
+          effectivePurposes(selected, current),
+        )
+      )
+        denied();
       for (const entry of [current, selected])
         if (
           !canDiscloseMutation(
@@ -2177,7 +2219,6 @@ export class AuthorizationRepository {
         current?.classification ?? attempt.input.classification,
         policies(db, "rules"),
         current,
-        managed && attempt.operation === "revise",
       );
       if (purpose !== attempt.purpose) denied();
       if (
@@ -2406,21 +2447,11 @@ export class AuthorizationRepository {
         if (error instanceof AuthorityError) return false;
         throw error;
       }
-      const row: any = db
-        .prepare(
-          `SELECT e.classification,e.status,v.document FROM entries e JOIN entry_versions v
-        ON v.entry_id=e.id AND v.version=e.current_version WHERE e.id=?`,
-        )
-        .get(entryId);
-      if (!row) return false;
-      const document = parse(row.document);
+      const entry = storedEntry(db, entryId);
+      if (!entry) return false;
       return evaluateEntry(
         grant,
-        {
-          ...document,
-          classification: parse(row.classification),
-          record: { ...document.record, status: row.status },
-        },
+        entry,
         purpose,
         policies(db, "rules"),
         this.kernel.now(),
@@ -2666,28 +2697,123 @@ export class AuthorizationRepository {
   }
   private classificationInput(id: string, kind: string, input: any): void {
     if (!privateId(id) || !["categories", "purposes"].includes(kind)) invalid();
-    keys(input, [
-      "expectedVersion",
-      kind === "categories" ? "categories" : "permittedPurposes",
-    ]);
+    keys(
+      input,
+      kind === "categories"
+        ? ["expectedVersion", "categories"]
+        : [
+            "version",
+            "rule",
+            "expectedVersion",
+            "expectedRuleToken",
+            "permittedPurposes",
+          ],
+    );
     if (
       !Number.isSafeInteger(input.expectedVersion) ||
       input.expectedVersion < 1
     )
       invalid();
-    if (kind === "categories") categories(input.categories);
-    else if (
-      input.permittedPurposes !== null &&
-      (!strings(input.permittedPurposes, 0) ||
-        !input.permittedPurposes.every(purposeCode))
+    if (kind === "categories") return categories(input.categories);
+    if (
+      !Number.isSafeInteger(input.version) ||
+      input.version < 1 ||
+      input.rule !== "principal" ||
+      typeof input.expectedRuleToken !== "string" ||
+      !input.expectedRuleToken ||
+      (input.permittedPurposes !== null &&
+        (!strings(input.permittedPurposes, 0) ||
+          !input.permittedPurposes.every(purposeCode)))
     )
       invalid();
+  }
+  private principalView(db: DatabaseSync, id: string, version?: number) {
+    if (
+      !privateId(id) ||
+      (version !== undefined && (!Number.isSafeInteger(version) || version < 1))
+    )
+      invalid();
+    const latest = storedEntry(db, id);
+    if (!latest) return denied();
+    const selected = version ?? latest.record.version;
+    const state = policyState(db, id, selected);
+    if (!state) return denied();
+    return {
+      version: selected,
+      latestVersion: latest.record.version,
+      rule: state.policy.rules.principal ?? null,
+      ruleToken: state.token,
+    };
+  }
+  principalRule(credential: string, id: string, version?: number) {
+    return this.kernel.read((db) => {
+      this.management(db, credential);
+      return this.principalView(db, id, version);
+    });
+  }
+  editPrincipalRule(credential: string, id: string, input: any) {
+    let until = Infinity;
+    const result = this.kernel.write(
+      (db) => {
+        until = this.management(db, credential);
+        return this.classificationIn(db, id, "purposes", input);
+      },
+      () => {
+        if (this.kernel.now() >= until)
+          throw new AuthorityError("unauthenticated");
+      },
+    );
+    // A lost result has to be reconciled by a fresh read, never by replay.
+    if (this.kernel.now() >= until) throw new AuthorityError("unauthenticated");
+    return result;
+  }
+  private checkRuleGuards(db: DatabaseSync, id: string, input: any) {
+    const view = this.principalView(db, id, input.version);
+    if (
+      view.latestVersion !== input.expectedVersion ||
+      !equal(view.ruleToken, input.expectedRuleToken)
+    )
+      throw new WriteConflict("version-conflict");
+    return view;
+  }
+  private updatePrincipal(db: DatabaseSync, id: string, input: any) {
+    const view = this.checkRuleGuards(db, id, input);
+    const selected = storedEntry(db, id, view.version);
+    const from = view.rule?.permittedPurposes ?? null,
+      to = input.permittedPurposes;
+    if (samePurposes(from, to)) return view;
+    const usePolicy = principalPolicy(to);
+    db.prepare(
+      "UPDATE version_policies SET document=?,principal_token=? WHERE entry_id=? AND version=?",
+    ).run(JSON.stringify(usePolicy), ruleToken(), id, view.version);
+    this.invalidateEntryPermissions(db, selected, { ...selected, usePolicy });
+    const audit = event(
+      db,
+      "context.restricted",
+      this.kernel.now(),
+      null,
+      {
+        role: "management-client",
+        id: "urn:context-router:synthetic-management",
+      },
+      { version: view.version, rule: "principal", from, to },
+    );
+    audit.entryId = id;
+    audit.categories = selected.classification.categories;
+    this.kernel.append(db, audit);
+    return this.principalView(db, id, view.version);
   }
   private invalidateEntryPermissions(
     db: DatabaseSync,
     before: any,
     after: any,
   ): void {
+    const latest = storedEntry(db, before.id);
+    const historical =
+      before.record.version === after.record.version &&
+      latest.record.version !== after.record.version;
+    const priorLimits = effectivePurposes(before, historical ? latest : before);
+    const newLimits = effectivePurposes(after, historical ? latest : after);
     const categoriesChanged =
       canonical([...before.classification.categories].sort()) !==
       canonical([...after.classification.categories].sort());
@@ -2709,17 +2835,49 @@ export class AuthorizationRepository {
       if (!reached.length) continue;
       const purposes = [
         ...new Set<string>(
-          reached.flatMap((d: any) => d.purposes.map((p: any) => p.code)),
+          reached
+            .filter((d: any) => d.actions.includes("read"))
+            .flatMap((d: any) => d.purposes.map((p: any) => p.code)),
         ),
       ];
-      if (
-        categoriesChanged ||
-        purposes.some(
-          (purpose) =>
-            permitsPurpose(before, purpose) !== permitsPurpose(after, purpose),
-        )
-      )
+      if (categoriesChanged) {
         invalidateResponses(db, grant.grantId);
+        continue;
+      }
+      if (
+        grant.client.id === "urn:context-router:synthetic-management" ||
+        samePurposes(priorLimits, newLimits)
+      )
+        continue;
+      const allows = (limits: string[] | null | undefined, p: string) =>
+        limits === null || limits?.includes(p) === true;
+      if (
+        purposes.some((p) => allows(priorLimits, p) !== allows(newLimits, p))
+      ) {
+        invalidateResponses(db, grant.grantId);
+        continue;
+      }
+      // A list can change in the serialized disclosure while all access rights
+      // stay the same. Retire only copies whose actual projection changed.
+      for (const receipt of db
+        .prepare(
+          "SELECT key_hash,binding FROM mutation_receipts WHERE grant_id=? AND invalidated=0 AND json_extract(binding,'$.entryId')=?",
+        )
+        .all(grant.grantId, before.id)) {
+        const b = parse(receipt.binding);
+        if (b.representation !== "ordinary" || b.operation === "withdraw")
+          continue;
+        const selected = storedEntry(db, b.entryId, b.version);
+        if (
+          !samePurposes(
+            b.projectedPurposes,
+            effectivePurposes(selected, latest),
+          )
+        )
+          db.prepare(
+            "UPDATE mutation_receipts SET invalidated=1,response=NULL WHERE key_hash=?",
+          ).run(receipt.key_hash);
+      }
     }
   }
   private classificationIn(
@@ -2729,16 +2887,14 @@ export class AuthorizationRepository {
     input: any,
   ): any {
     this.classificationInput(id, kind, input);
+    if (kind === "purposes") return this.updatePrincipal(db, id, input);
     const current = storedEntry(db, id);
     if (!current) denied();
     if (current.record.version !== input.expectedVersion)
       throw new WriteConflict("version-conflict");
-    const field = kind === "categories" ? "categories" : "permittedPurposes";
-    const from = current.classification[field] ?? null,
-      to = input[field];
-    const classification = { ...current.classification };
-    if (to === null) delete classification[field];
-    else classification[field] = to;
+    const from = current.classification.categories,
+      to = input.categories;
+    const classification = { ...current.classification, categories: to };
     if (!validCore("common.json#/$defs/classification", classification))
       invalid();
     db.prepare("UPDATE entries SET classification=? WHERE id=?").run(
@@ -2770,19 +2926,12 @@ export class AuthorizationRepository {
       ...current,
       classification,
     });
-    const audit = event(
-      db,
-      kind === "categories" ? "context.recategorized" : "context.restricted",
-      now,
-      null,
-      actor,
-      {
-        from,
-        to,
-        graphChanges,
-        relatedTransitions: conflicts.causalTransitions(graphChanges),
-      },
-    );
+    const audit = event(db, "context.recategorized", now, null, actor, {
+      from,
+      to,
+      graphChanges,
+      relatedTransitions: conflicts.causalTransitions(graphChanges),
+    });
     audit.entryId = id;
     audit.categories = [
       ...new Set([
@@ -2830,6 +2979,7 @@ export class AuthorizationRepository {
   ): any {
     let until = Infinity,
       authorityUntil = Infinity;
+    if (kind !== "categories") invalid();
     const committed = this.kernel.write(
       (db) => {
         authorityUntil = this.management(db, credential);
@@ -2861,9 +3011,17 @@ export class AuthorizationRepository {
     if (typeof binding !== "string" || !binding) invalid();
     return this.kernel.write((db) => {
       this.management(db, credential);
-      const entry = storedEntry(db, id);
+      if (kind === "purposes") this.checkRuleGuards(db, id, input);
+      const entry = storedEntry(
+        db,
+        id,
+        kind === "purposes" ? input.version : undefined,
+      );
       if (!entry) denied();
-      if (entry.record.version !== input.expectedVersion)
+      if (
+        kind === "categories" &&
+        entry.record.version !== input.expectedVersion
+      )
         throw new WriteConflict("version-conflict");
       const reviewId = random(),
         csrf = random(),
@@ -2940,15 +3098,20 @@ export class AuthorizationRepository {
         db.prepare("UPDATE management_reviews SET consumed=1 WHERE id=?").run(
           reviewId,
         );
-        return result;
+        return reviewed.operation === "purposes"
+          ? { id: reviewed.id, policyVersion: result.version }
+          : { id: reviewed.id, classification: result.classification };
       },
       () => {
         if (this.kernel.now() >= until) denied();
       },
     );
-    return this.kernel.now() >= authorityUntil
-      ? JSON.parse(COMPLETION_ONLY)
-      : committed;
+    // Only a trusted review result controls the release mode. Sample once
+    // so crossing the deadline cannot turn a rule edit into a write receipt.
+    if (this.kernel.now() < authorityUntil) return committed;
+    if ("policyVersion" in committed)
+      throw new AuthorityError("unauthenticated");
+    return JSON.parse(COMPLETION_ONLY);
   }
   listPolicy(credential: string, kind: string): any[] {
     if (!["rules", "directives"].includes(kind)) invalid();
@@ -3134,7 +3297,7 @@ export class AuthorizationRepository {
           .all(id)
           .map((row) => Number(row.version)),
         historyLabel:
-          "Selected content version with current lifecycle and classification",
+          "Selected content version with current lifecycle and classification, and its own current use policy",
       };
     });
   }
@@ -3168,13 +3331,36 @@ export class AuthorizationRepository {
     )
       invalid();
   }
+  private requireConfirmationTarget(
+    db: DatabaseSync,
+    entry: any,
+    disposition: string,
+  ) {
+    if (disposition === "rejected") {
+      // Rejection resolves a quarantined statement. It is not a general write
+      // authority for withdrawing unrelated or merely surfaced entries.
+      if (
+        entry.record.status !== "conflicted" ||
+        !db
+          .prepare(
+            `SELECT 1 FROM quarantine_reasons q JOIN relations r ON q.relation_id=r.id
+        WHERE q.entry_id=? AND r.type='contradicts' AND r.disposition IN ('open','held')`,
+          )
+          .get(entry.id)
+      )
+        denied();
+    } else if (
+      !["active", "conflicted", "deprecated"].includes(entry.record.status)
+    )
+      denied();
+  }
   private confirmEntryIn(db: DatabaseSync, id: string, input: any): any {
     this.confirmationInput(id, input);
     const current = storedEntry(db, id);
     if (!current) denied();
     if (current.record.version !== input.expectedVersion)
       throw new WriteConflict("version-conflict");
-    if (!["active", "conflicted"].includes(current.record.status)) denied();
+    this.requireConfirmationTarget(db, current, input.disposition);
     const relatedBefore = current.record.relationships.map((r: any) => ({
       id: r.target,
       before: storedEntry(db, r.target)?.record.status ?? null,
@@ -3226,27 +3412,6 @@ export class AuthorizationRepository {
     audit.entryId = id;
     audit.categories = current.classification.categories;
     this.kernel.append(db, audit);
-    if (input.disposition === "rejected") {
-      db.prepare("UPDATE entries SET status='deleted' WHERE id=?").run(id);
-      if (current.record.status !== "conflicted") {
-        const withdrawal = event(
-          db,
-          "context.withdrawn",
-          now,
-          null,
-          initiator,
-          {
-            version: current.record.version,
-            reason: "Person chose Reject and withdraw",
-            previousStatus: current.record.status,
-            status: "deleted",
-          },
-        );
-        withdrawal.entryId = id;
-        withdrawal.categories = current.classification.categories;
-        this.kernel.append(db, withdrawal);
-      }
-    }
     return storedEntry(db, id);
   }
   private confirmationSnapshot(db: DatabaseSync, id: string): string {
@@ -3293,18 +3458,25 @@ export class AuthorizationRepository {
           "https://hcp.example/spec/profiles/general-context/2.0")
     )
       denied();
-    const permitted = (purpose: (typeof PURPOSES)[number]) =>
-      (!target ||
-        permitsPurpose(
-          { classification: target.classification },
-          purpose.code,
-        )) &&
-      (!target || permitsPurpose(input, purpose.code));
     if (!purposeCode(input?.purpose)) invalid();
     if (reviewedPurpose && input.purpose !== reviewedPurpose.code) denied();
-    const purpose = PURPOSES.find(
-      (p) => p.code === input.purpose && permitted(p),
-    );
+    const purpose = PURPOSES.find((p) => p.code === input.purpose);
+    // Exact person review covers each named peer and its current categories.
+    // The stored review generation is checked again at approval and commit.
+    const links = input.record?.relationships;
+    if (links !== undefined && !Array.isArray(links)) invalid();
+    const peers = [
+      ...new Set<string>(
+        (links ?? [])
+          .filter((r: any) => r?.type === "supersedes")
+          .map((r: any) => r.target),
+      ),
+    ].map((id) => {
+      if (!privateId(id) || id === target?.id) return denied();
+      const peer = storedEntry(db, id);
+      if (!peer || !knownPolicy(peer.usePolicy)) return denied();
+      return peer;
+    });
     if (!purpose) denied();
     return {
       grantId: uuid(),
@@ -3331,8 +3503,20 @@ export class AuthorizationRepository {
           purposes: [purpose],
           ...(target ? { narrowedTo: { entryIds: [target.id] } } : {}),
         },
+        ...peers.map((peer) => ({
+          type: ACCESS_TYPE,
+          actions: ["read", "write"],
+          categories: peer.classification.categories,
+          purposes: [purpose],
+          narrowedTo: { entryIds: [peer.id] },
+        })),
       ],
-      scopes: (categories ?? []).flatMap((c: string) =>
+      scopes: [
+        ...new Set<string>([
+          ...(categories ?? []),
+          ...peers.flatMap((peer) => peer.classification.categories),
+        ]),
+      ].flatMap((c: string) =>
         ["read", "write"].map((action) => `hcp:${c}:${action}`),
       ),
       grantType: "temporary",
@@ -3343,13 +3527,13 @@ export class AuthorizationRepository {
   }
   reviewPersonWrite(
     credential: string,
-    operation: "create" | "revise",
+    operation: WriteOperation,
     input: any,
     target: string | undefined,
     binding: string,
   ): any {
     if (
-      !["create", "revise"].includes(operation) ||
+      !["create", "revise", "withdraw"].includes(operation) ||
       typeof binding !== "string" ||
       !binding ||
       (operation === "create" ? target !== undefined : !privateId(target))
@@ -3381,12 +3565,10 @@ export class AuthorizationRepository {
       const purpose = mutationPurpose(
         grant,
         input?.purpose,
-        document.classification,
+        document?.classification ?? current.classification,
         policies(db, "rules"),
         current,
-        operation === "revise",
       );
-      if (operation !== "create") assertNewPurpose(document, purpose);
       const reviewId = random(),
         csrf = random(),
         reviewed = {
@@ -3472,20 +3654,17 @@ export class AuthorizationRepository {
         commitUntil = Math.min(
           authorityUntil,
           Number(row.expires_at),
-          document.assertion.validUntil == null
+          document?.assertion.validUntil == null
             ? Infinity
             : Date.parse(document.assertion.validUntil),
         );
         const purpose = mutationPurpose(
           grant,
           reviewed.input?.purpose,
-          document.classification,
+          document?.classification ?? current.classification,
           policies(db, "rules"),
           current,
-          reviewed.operation === "revise",
         );
-        if (reviewed.operation !== "create")
-          assertNewPurpose(document, purpose);
         db.prepare("INSERT INTO grants VALUES(?,?,?,'active',?)").run(
           grant.grantId,
           grant.client.id,
@@ -3589,7 +3768,7 @@ export class AuthorizationRepository {
       if (!entry) denied();
       if (entry.record.version !== input.expectedVersion)
         throw new WriteConflict("version-conflict");
-      if (!["active", "conflicted"].includes(entry.record.status)) denied();
+      this.requireConfirmationTarget(db, entry, input.disposition);
       const reviewId = random(),
         csrf = random(),
         expiresAt = this.kernel.now() + 600_000;
@@ -3960,15 +4139,23 @@ export class AuthorizationRepository {
             JSON.stringify(e.classification),
             item.current.record.status,
           );
-          for (const version of [...item.history, item.source])
+          for (const version of [...item.history, item.source]) {
+            const { usePolicy, ...source } = version;
             db.prepare("INSERT INTO entry_versions VALUES(?,?,?,?)").run(
               e.id,
               version.record.version,
-              JSON.stringify(version),
+              JSON.stringify(source),
               version.assertion.validUntil == null
                 ? null
                 : Date.parse(version.assertion.validUntil),
             );
+            initializePolicy(db, e.id, version.record.version, usePolicy);
+          }
+          if (
+            item.current.record.status === "deprecated" ||
+            item.current.record.deprecated === true
+          )
+            deprecate(db, e.id);
           if (
             canonical(item.source.classification.categories) !==
             canonical(e.classification.categories)

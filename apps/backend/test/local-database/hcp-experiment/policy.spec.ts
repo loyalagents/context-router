@@ -24,6 +24,7 @@ const entry: any = {
   id: "urn:uuid:00000000-0000-4000-8000-000000000001",
   classification: { categories: ["general_preferences", "work_context"] },
   assertion: {},
+  usePolicy: { rules: {} },
   record: { status: "active" },
 };
 
@@ -129,13 +130,16 @@ describe("C2 restrictions are intersected before future C3 disclosure", () => {
       ),
     ).toBe(false);
   });
-  it("intersects assertion/management purposes, category authority and lifecycle/expiry", () => {
+  it("intersects version use policy, category authority and lifecycle/expiry", () => {
     expect(evaluateEntry(grant, entry, purpose, [], 0)).toBe(true);
     expect(evaluateEntry(grant, entry, other, [], 0)).toBe(false);
     expect(
       evaluateEntry(
         grant,
-        { ...entry, assertion: { permittedPurposes: [other] } },
+        {
+          ...entry,
+          usePolicy: { rules: { principal: { permittedPurposes: [other] } } },
+        },
         purpose,
         [],
         0,
@@ -146,7 +150,7 @@ describe("C2 restrictions are intersected before future C3 disclosure", () => {
         grant,
         {
           ...entry,
-          classification: { ...entry.classification, permittedPurposes: [] },
+          usePolicy: { rules: { principal: { permittedPurposes: [] } } },
         },
         purpose,
         [],

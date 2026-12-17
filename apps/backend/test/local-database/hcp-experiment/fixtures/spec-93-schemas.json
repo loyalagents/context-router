@@ -1,12 +1,12 @@
 {
-  "sourceRevision": "be930499c50bea7c8d551f391cb159c01ed1785d",
-  "status": "Unmerged PR #49 candidate; compatibility fixture, not adopted runtime pin",
+  "sourceRevision": "5b289aeded3a1212a73f99266e0459dcebb1585a",
+  "status": "PR #93 Draft 4 candidate for isolated CR evaluation. Formal adoption pending merge verification.",
   "schemas": {
     "common.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/common.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/common.json",
       "title": "HCP common definitions",
-      "description": "Definitions shared by the HCP schemas. Defined in the sections cited in each definition of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Definitions shared by the HCP schemas. Defined in the sections cited in each definition of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "$defs": {
         "dateTime": {
           "type": "string",
@@ -400,13 +400,7 @@
             "basis": {
               "$ref": "common.json#/$defs/basis"
             },
-            "permittedPurposes": {
-              "type": "array",
-              "items": {
-                "$ref": "common.json#/$defs/purposeCode"
-              },
-              "uniqueItems": true
-            }
+            "permittedPurposes": false
           },
           "required": [
             "declarationType"
@@ -465,13 +459,7 @@
                 }
               ]
             },
-            "permittedPurposes": {
-              "type": "array",
-              "items": {
-                "$ref": "common.json#/$defs/purposeCode"
-              },
-              "uniqueItems": true
-            }
+            "permittedPurposes": false
           },
           "required": [
             "categories"
@@ -556,7 +544,8 @@
           "enum": [
             "read",
             "write",
-            "provenance"
+            "provenance",
+            "policy"
           ],
           "description": "6.1.5"
         },
@@ -580,14 +569,56 @@
             }
           },
           "description": "What an assertion was drawn from (4.2.5). It identifies no party but the Context Subject."
+        },
+        "purposeRule": {
+          "type": "object",
+          "properties": {
+            "permittedPurposes": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/purposeCode"
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "permittedPurposes"
+          ],
+          "additionalProperties": false
+        },
+        "usePolicy": {
+          "type": "object",
+          "properties": {
+            "rules": {
+              "type": "object",
+              "properties": {
+                "principal": {
+                  "$ref": "common.json#/$defs/purposeRule"
+                },
+                "issuer": {
+                  "$ref": "common.json#/$defs/purposeRule"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "rules"
+          ],
+          "additionalProperties": false
+        },
+        "ruleToken": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque change token for one version and rule, including absence (5.2.9). Not a hash of current values; it must not reveal activity outside this rule."
         }
       }
     },
     "disclosure.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/disclosure.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/disclosure.json",
       "title": "HCP disclosure",
-      "description": "An entry as disclosed to a Context Client: never the stored entry. Defined in 7.4 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "An entry as disclosed to a Context Client: never the stored entry. Defined in 7.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "type": "object",
       "properties": {
         "ref": {
@@ -625,7 +656,39 @@
           "$ref": "common.json#/$defs/assertion"
         },
         "classification": {
-          "$ref": "common.json#/$defs/classification"
+          "type": "object",
+          "properties": {
+            "categories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/category"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "dimension": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "permittedPurposes": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/purposeCode"
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "categories"
+          ],
+          "description": "HCP's classification of the entry (4.2, 4.2.6, 4.5)."
         },
         "standing": {
           "type": "object",
@@ -734,7 +797,10 @@
               }
             ]
           }
-        }
+        },
+        "usePolicy": false,
+        "ruleToken": false,
+        "policyHistory": false
       },
       "required": [
         "ref",
@@ -773,9 +839,9 @@
     },
     "entry.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/entry.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/entry.json",
       "title": "HCP entry",
-      "description": "An HCP entry, in the one form a provider emits. Defined in 4.2 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "An HCP entry, in the one form a provider emits. Defined in 4.2 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "type": "object",
       "properties": {
         "@context": {
@@ -785,7 +851,7 @@
           ]
         },
         "schema": {
-          "const": "https://hcp.example/spec/entry/2.0"
+          "const": "https://hcp.example/spec/entry/2.0-draft-4"
         },
         "id": {
           "$ref": "common.json#/$defs/urnUuid"
@@ -1076,13 +1142,42 @@
             },
             "metadata": {
               "type": "object"
+            },
+            "deprecated": {
+              "const": true,
+              "description": "Provider-maintained retained deprecation, including when a higher-priority lifecycle status masks it (4.2.4)."
             }
           },
           "required": [
             "status",
             "version",
             "provenance"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "deprecated"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "deprecated",
+                      "expired",
+                      "revoked",
+                      "suspended",
+                      "deleted"
+                    ]
+                  }
+                }
+              }
+            }
           ]
+        },
+        "usePolicy": {
+          "$ref": "common.json#/$defs/usePolicy"
         }
       },
       "required": [
@@ -1093,14 +1188,49 @@
         "content",
         "assertion",
         "classification",
-        "record"
+        "record",
+        "usePolicy"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "usePolicy"
+            ],
+            "properties": {
+              "usePolicy": {
+                "required": [
+                  "rules"
+                ],
+                "properties": {
+                  "rules": {
+                    "required": [
+                      "issuer"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "assertion": {
+                "properties": {
+                  "declarationType": {
+                    "const": "issuer-attested"
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "error.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/error.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/error.json",
       "title": "HCP Core error",
-      "description": "A Core error as a binding carries it: the MCP Binding's structuredContent of a tool execution error (10.4). Defined in 5.5, 10.4 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "A Core error as a binding carries it: the MCP Binding's structuredContent of a tool execution error (10.4). Defined in 5.5, 10.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "type": "object",
       "properties": {
         "type": {
@@ -1127,9 +1257,9 @@
     },
     "operations/completion-result.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/operations/completion-result.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/completion-result.json",
       "title": "Completion-only result",
-      "description": "Exactly the successful completion fact. Only permitted by the operation contract or authorized HTTP retry rules after known successful commit and required durable audit; no resource representation or extra members. Defined in 5.6, 9.6 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Exactly the successful completion fact. Only permitted by the operation contract or authorized HTTP retry rules after known successful commit and required durable audit; no resource representation or extra members. Defined in 5.6, 9.6 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "type": "object",
       "properties": {
         "outcome": {
@@ -1147,16 +1277,16 @@
     },
     "operations/create-request.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/operations/create-request.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/create-request.json",
       "title": "Create request",
-      "description": "Create request. Defined in 5.2.3, 9.4.3 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Create request. Defined in 5.2.3, 9.4.3 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "type": "object",
       "properties": {
         "purpose": {
           "$ref": "../common.json#/$defs/purposeCode"
         },
         "schema": {
-          "const": "https://hcp.example/spec/entry/2.0"
+          "const": "https://hcp.example/spec/entry/2.0-draft-4"
         },
         "subject": {
           "type": "object",
@@ -1258,12 +1388,36 @@
                   "target"
                 ]
               }
-            }
+            },
+            "deprecated": false
           },
           "required": [
             "provenance"
           ]
-        }
+        },
+        "narrowPurposes": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/purposeCode"
+          },
+          "uniqueItems": true
+        },
+        "issuerPurposes": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/purposeCode"
+              },
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usePolicy": false,
+        "permittedPurposes": false
       },
       "required": [
         "schema",
@@ -1274,13 +1428,36 @@
         "record",
         "purpose"
       ],
-      "$comment": "purpose is request metadata, not a stored entry member (6.1.5.2). An entry in the form of 4.2 carrying the fields of 5.2.3 and omitting those the provider assigns (9.4.3). assertedBy.id is required except for person-declared entries and credential content (5.2.3); that rule depends on content and is checked by the provider."
+      "$comment": "purpose is request metadata, not a stored entry member (6.1.5.2). An entry in the form of 4.2 carrying the fields of 5.2.3 and omitting those the provider assigns (9.4.3). assertedBy.id is required except for person-declared entries and credential content (5.2.3); that rule depends on content and is checked by the provider. Policy inputs follow 4.2.6; omitted revision declaration type and all current authority are checked by the provider.",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "issuerPurposes"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assertion": {
+                "properties": {
+                  "declarationType": {
+                    "const": "issuer-attested"
+                  }
+                },
+                "required": [
+                  "declarationType"
+                ]
+              }
+            }
+          }
+        }
+      ]
     },
     "operations/create-result.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/operations/create-result.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/create-result.json",
       "title": "Create result",
-      "description": "Create result. Defined in 5.2.3, 5.6 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Create result. Defined in 5.2.3, 5.6 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "anyOf": [
         {
           "anyOf": [
@@ -1301,9 +1478,9 @@
     },
     "operations/import-result.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/operations/import-result.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/import-result.json",
       "title": "Import result",
-      "description": "Import result. Defined in 5.4.3, 5.6, 9.4.11 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Import result. Defined in 5.4.3, 5.6, 9.4.11 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "anyOf": [
         {
           "type": "object",
@@ -1366,9 +1543,9 @@
     },
     "operations/revise-request.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/operations/revise-request.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/revise-request.json",
       "title": "Revise request",
-      "description": "Revise request. Defined in 5.2.4, 9.4.4 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Revise request. Defined in 5.2.4, 9.4.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "type": "object",
       "properties": {
         "ref": {
@@ -1413,6 +1590,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "permittedPurposes": false,
+            "basis": {
+              "$ref": "../common.json#/$defs/basis"
             }
           }
         },
@@ -1459,9 +1640,33 @@
                   "target"
                 ]
               }
-            }
+            },
+            "deprecated": false
           }
-        }
+        },
+        "narrowPurposes": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/purposeCode"
+          },
+          "uniqueItems": true
+        },
+        "issuerPurposes": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/purposeCode"
+              },
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usePolicy": false,
+        "permittedPurposes": false
       },
       "required": [
         "expectedVersion",
@@ -1483,13 +1688,33 @@
           }
         ]
       },
-      "$comment": "A revision does not change subject or classification (5.2.4). The HTTP Binding names the entry in the path (9.4.4)."
+      "$comment": "A revision does not change subject or classification (5.2.4). The HTTP Binding names the entry in the path (9.4.4). Policy inputs follow 4.2.6; omitted revision declaration type and all current authority are checked by the provider.",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "issuerPurposes"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assertion": {
+                "properties": {
+                  "declarationType": {
+                    "const": "issuer-attested"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "operations/revise-result.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/operations/revise-result.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/revise-result.json",
       "title": "Revise result",
-      "description": "Revise result. Defined in 5.2.4, 5.6 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Revise result. Defined in 5.2.4, 5.6 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "anyOf": [
         {
           "anyOf": [
@@ -1510,9 +1735,9 @@
     },
     "operations/withdraw-request.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/operations/withdraw-request.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/withdraw-request.json",
       "title": "Withdraw request",
-      "description": "Withdraw request. Defined in 5.2.5 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Withdraw request. Defined in 5.2.5 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "type": "object",
       "properties": {
         "ref": {
@@ -1527,6 +1752,28 @@
         },
         "purpose": {
           "$ref": "../common.json#/$defs/purposeCode"
+        },
+        "record": {
+          "type": "object",
+          "properties": {
+            "deprecated": false
+          }
+        },
+        "permittedPurposes": false,
+        "usePolicy": false,
+        "narrowPurposes": false,
+        "issuerPurposes": false,
+        "assertion": {
+          "type": "object",
+          "properties": {
+            "permittedPurposes": false
+          }
+        },
+        "classification": {
+          "type": "object",
+          "properties": {
+            "permittedPurposes": false
+          }
         }
       },
       "required": [
@@ -1536,9 +1783,9 @@
     },
     "operations/withdraw-result.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/operations/withdraw-result.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/withdraw-result.json",
       "title": "Withdraw result",
-      "description": "Withdraw result. Defined in 5.2.5, 5.6, 9.4.5 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "Withdraw result. Defined in 5.2.5, 5.6, 9.4.5 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "anyOf": [
         {
           "type": "object",
@@ -1585,9 +1832,9 @@
     },
     "problem.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "$id": "https://hcp.example/schemas/2.0-draft-3/problem.json",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/problem.json",
       "title": "HCP problem details",
-      "description": "An HTTP Binding problem, including mapped Core errors and the binding-only idempotency-unresolved condition: RFC 9457 problem details (9.7). Defined in 9.7 of the HCP v2 specification (2.0-draft-3); where this schema and the text differ, the text governs.",
+      "description": "An HTTP Binding problem, including mapped Core errors, idempotency-unresolved and the generic export server failure: RFC 9457 problem details (9.4.8, 9.7). Defined in 9.7 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
       "type": "object",
       "properties": {
         "type": {
@@ -1601,7 +1848,8 @@
             "https://hcp.example/problems/rate-limited",
             "https://hcp.example/problems/unsupported-version",
             "https://hcp.example/problems/subject-unavailable",
-            "https://hcp.example/problems/idempotency-unresolved"
+            "https://hcp.example/problems/idempotency-unresolved",
+            "about:blank"
           ]
         },
         "title": {
@@ -1615,6 +1863,7 @@
             409,
             422,
             429,
+            500,
             503
           ]
         },
@@ -1644,6 +1893,634 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "about:blank"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "const": 500
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "status": {
+                "not": {
+                  "const": 500
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "policy-rule-view.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/policy-rule-view.json",
+      "title": "HCP policy rule view",
+      "description": "The complete authorized view of one rule. No content or other-controller state. Defined in 5.2.9, 5.4.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "latestVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "common.json#/$defs/purposeRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ruleToken": {
+          "$ref": "common.json#/$defs/ruleToken"
+        }
+      },
+      "required": [
+        "version",
+        "latestVersion",
+        "rule",
+        "ruleToken"
+      ],
+      "additionalProperties": false
+    },
+    "operations/principal-policy-read-request.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/principal-policy-read-request.json",
+      "title": "Principal policy read request",
+      "description": "Principal policy read request. Defined in 5.4.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "$ref": "../common.json#/$defs/urnUuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "operations/principal-policy-update-request.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/principal-policy-update-request.json",
+      "title": "Principal policy update request",
+      "description": "Principal policy update request. Defined in 5.4.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "$ref": "../common.json#/$defs/urnUuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rule": {
+          "const": "principal"
+        },
+        "expectedVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expectedRuleToken": {
+          "$ref": "../common.json#/$defs/ruleToken"
+        },
+        "permittedPurposes": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/purposeCode"
+              },
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "rule",
+        "expectedVersion",
+        "expectedRuleToken",
+        "permittedPurposes"
+      ],
+      "additionalProperties": false
+    },
+    "operations/principal-policy-read-result.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/principal-policy-read-result.json",
+      "title": "Principal policy read result",
+      "description": "Principal policy read result. Defined in 5.4.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "$ref": "../policy-rule-view.json"
+    },
+    "operations/principal-policy-update-result.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/principal-policy-update-result.json",
+      "title": "Principal policy update result",
+      "description": "Principal policy update result. Defined in 5.4.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "$ref": "../policy-rule-view.json"
+    },
+    "audit-event.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/audit-event.json",
+      "title": "HCP audit event",
+      "description": "One event in the Context Subject's audit log. Not listed in 25.2; offered for the conformance suite. Defined in 8.2 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "$comment": "eventType values: context.created, context.read, context.revised, context.recategorized, context.withdrawn, context.hardDeleted, context.confirmed, context.exported, context.imported, context.expired, context.credentialStatus, grant.issued, grant.revoked, grant.expired, delegation.established, delegation.ended, rule.set, rule.removed, conflict.detected, conflict.resolved, context.restricted, conflict.proposed, directive.set, directive.removed, context.shared, context.policyRead, revocation.notified (8.1). Left open here so that the event types of a later draft do not fail validation.",
+      "$defs": {
+        "storedEvent": {
+          "type": "object",
+          "properties": {
+            "eventId": {
+              "$ref": "common.json#/$defs/urnUuid"
+            },
+            "eventType": {
+              "type": "string"
+            },
+            "timestamp": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "participants": {
+              "type": "object",
+              "properties": {
+                "initiator": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "$ref": "common.json#/$defs/role"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "id"
+                  ]
+                },
+                "clientOperator": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                },
+                "requestingParty": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                },
+                "authorizingPrincipal": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                },
+                "provider": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                },
+                "retrievalId": {
+                  "$ref": "common.json#/$defs/urnUuid"
+                },
+                "model": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "required": [
+                "initiator",
+                "provider"
+              ]
+            },
+            "entryId": {
+              "anyOf": [
+                {
+                  "$ref": "common.json#/$defs/urnUuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "relatedEntryId": {
+              "anyOf": [
+                {
+                  "$ref": "common.json#/$defs/urnUuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "categories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/category"
+              }
+            },
+            "purpose": {
+              "anyOf": [
+                {
+                  "$ref": "common.json#/$defs/purposeCode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "purposeDescription": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "grantId": {
+              "anyOf": [
+                {
+                  "$ref": "common.json#/$defs/urnUuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "disclosed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "entryId": {
+                    "$ref": "common.json#/$defs/urnUuid"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "useUntil": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "provenance": {
+                    "type": "boolean"
+                  },
+                  "revealed": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "evidence": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "claims": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "evidence",
+                        "claims"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "entryId",
+                  "version",
+                  "useUntil"
+                ]
+              }
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "eventId",
+            "eventType",
+            "timestamp",
+            "participants"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "eventType": {
+                    "const": "context.restricted"
+                  }
+                },
+                "required": [
+                  "eventType"
+                ]
+              },
+              "then": {
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "rule": {
+                        "enum": [
+                          "principal",
+                          "issuer"
+                        ]
+                      },
+                      "from": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "$ref": "common.json#/$defs/purposeCode"
+                            },
+                            "uniqueItems": true
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "to": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "$ref": "common.json#/$defs/purposeCode"
+                            },
+                            "uniqueItems": true
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "to"
+                    ],
+                    "allOf": [
+                      {
+                        "if": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "version"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "rule"
+                              ]
+                            }
+                          ]
+                        },
+                        "then": {
+                          "required": [
+                            "version",
+                            "rule"
+                          ]
+                        }
+                      }
+                    ],
+                    "$comment": "The from/to-only shape is retained pre-amendment history. New amended events MUST contain both version and rule (8.2); this read/export schema does not authorize new legacy-shaped events."
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "eventType": {
+                    "enum": [
+                      "context.created",
+                      "context.revised"
+                    ]
+                  }
+                },
+                "required": [
+                  "eventType"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "supersedes": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "common.json#/$defs/urnUuid"
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "delegateSummary": {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string"
+            },
+            "timestamp": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "participants": {
+              "type": "object",
+              "properties": {
+                "initiator": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "$ref": "common.json#/$defs/role"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                "clientOperator": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "initiator"
+              ],
+              "additionalProperties": false
+            },
+            "categories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/category"
+              }
+            },
+            "purpose": {
+              "anyOf": [
+                {
+                  "$ref": "common.json#/$defs/purposeCode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "eventType",
+            "timestamp",
+            "participants"
+          ],
+          "additionalProperties": false,
+          "description": "Authorized active-delegate disclosure summary only (17.7); never a newly recorded audit event."
+        },
+        "formerDelegateSummary": {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string"
+            },
+            "timestamp": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "client": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "operator": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "id",
+                "operator"
+              ],
+              "additionalProperties": false
+            },
+            "categories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/category"
+              }
+            },
+            "purpose": {
+              "anyOf": [
+                {
+                  "$ref": "common.json#/$defs/purposeCode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "eventType",
+            "timestamp"
+          ],
+          "additionalProperties": false,
+          "description": "Authorized former-delegate read/export summary (17.7), using the event-time grant client, not the initiator. Client omission is only for retained older history whose binding cannot be established; new events must retain the binding. Never a newly recorded event."
+        }
+      },
+      "anyOf": [
+        {
+          "$ref": "#/$defs/storedEvent"
+        },
+        {
+          "$ref": "#/$defs/delegateSummary"
+        },
+        {
+          "$ref": "#/$defs/formerDelegateSummary"
         }
       ]
     }

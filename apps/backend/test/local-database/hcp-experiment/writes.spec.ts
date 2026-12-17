@@ -1,3 +1,4 @@
+import { initializePolicy } from "../../../src/infrastructure/hcp-experiment/use-policy";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -136,7 +137,7 @@ describe("C4 durable person writes and original completion", () => {
     purpose:
       grant.access?.find((d: any) => d.actions.includes("write"))?.purposes[0]
         .code ?? PURPOSES[0].code,
-    schema: "https://hcp.example/spec/entry/2.0",
+    schema: "https://hcp.example/spec/entry/2.0-draft-4",
     subject: grant.subject,
     content: {
       profile: "https://hcp.example/spec/profiles/general-context/2.0",
@@ -146,6 +147,262 @@ describe("C4 durable person writes and original completion", () => {
     assertion: { declarationType: "person-declared" },
     record: { provenance: { source: "person-input" } },
     ...extra,
+  });
+  it("Draft 4 separates edits from use, and never resurrects a narrowed response", () => {
+    const { grant, token } = issue();
+    const body = {
+      ...input(grant),
+      narrowPurposes: PURPOSES.map((p) => p.code),
+    };
+    const created = release(commit(token, body, "create-limited"));
+    const id = store
+      .inspectAudit()
+      .find(
+        (e) => e.grantId === grant.grantId && e.eventType === "context.created",
+      )!.entryId;
+    expect(created.body).not.toHaveProperty("usePolicy");
+    expect(created.body.classification.permittedPurposes).toEqual(
+      body.narrowPurposes,
+    );
+    const queued = commit(token, body, "create-limited");
+    const revise = {
+      purpose: body.purpose,
+      expectedVersion: 1,
+      reason: "Correct",
+      content: { ...body.content, value: "updated" },
+      record: body.record,
+      narrowPurposes: [],
+    };
+    const completed = release(
+      commit(token, revise, "correct", "revise", created.body.ref),
+    );
+    expect(completed).toMatchObject({
+      status: 200,
+      body: { outcome: "committed", representation: "not-included" },
+    });
+    expect(
+      store.inspectEntry(id, 1)!.usePolicy.rules.principal.permittedPurposes,
+    ).toEqual(body.narrowPurposes);
+    expect(
+      store.inspectEntry(id)!.usePolicy.rules.principal.permittedPurposes,
+    ).toEqual([]);
+    expect(store.inspectEntry(id)!).not.toHaveProperty("narrowPurposes");
+    expect(() => release(queued)).toThrow(AuthorityError);
+    expect(
+      release(commit(token, revise, "correct", "revise", created.body.ref)),
+    ).toEqual(completed);
+    const withdrawal = { purpose: body.purpose, reason: "Withdraw" };
+    const withdrawn = release(
+      commit(token, withdrawal, "withdraw", "withdraw", created.body.ref),
+    );
+    expect(withdrawn.body.outcome).toBe("committed");
+    reopen();
+    expect(
+      release(
+        commit(token, withdrawal, "withdraw", "withdraw", created.body.ref),
+      ),
+    ).toEqual(withdrawn);
+    expect(store.inspectEntry(id)!.record.status).toBe("deleted");
+    expect(
+      store
+        .inspectAudit()
+        .filter((e) => e.entryId === id && e.eventType === "context.revised"),
+    ).toHaveLength(1);
+  });
+  it("Draft 4 edits only the selected principal rule with durable ABA and latest-version guards", () => {
+    const e = store.inspectEntries().find((e) => e.record.version === 2)!;
+    const before = store.inspectEntry(e.id, 1)!;
+    const read = () => authority.principalRule(human, e.id, 1);
+    const change = (view: any, permittedPurposes: string[] | null) =>
+      authority.editPrincipalRule(human, e.id, {
+        version: 1,
+        rule: "principal",
+        expectedVersion: view.latestVersion,
+        expectedRuleToken: view.ruleToken,
+        permittedPurposes,
+      });
+    const original = read();
+    expect(Object.keys(original).sort()).toEqual([
+      "latestVersion",
+      "rule",
+      "ruleToken",
+      "version",
+    ]);
+    const absent = change(original, null);
+    expect(absent.rule).toBeNull();
+    const denied = change(absent, []);
+    expect(denied.rule).toEqual({ permittedPurposes: [] });
+    expect(change(denied, null).ruleToken).not.toEqual(absent.ruleToken);
+    reopen();
+    expect(() => change(absent, [])).toThrow(/version-conflict/);
+    expect(() => change({ ...read(), latestVersion: 1 }, [])).toThrow(
+      /version-conflict/,
+    );
+    expect(store.inspectEntry(e.id)).toEqual(e);
+    expect(store.inspectEntry(e.id, 1)).toEqual({
+      ...before,
+      usePolicy: { rules: {} },
+    });
+    expect(
+      store
+        .inspectAudit()
+        .filter((e) => e.eventType === "context.restricted")
+        .at(-1)!.data,
+    ).toMatchObject({ version: 1, rule: "principal", from: [], to: null });
+  });
+  it("Draft 4 rejects closed policy and retired write inputs, preserving domain data", () => {
+    const { grant, token } = issue();
+    const base = input(grant);
+    const domain = {
+      ...base.content,
+      value: { permittedPurposes: null, usePolicy: { private: true } },
+    };
+    for (const extra of [
+      { schema: "https://hcp.example/spec/entry/2.0" },
+      { usePolicy: { rules: {} } },
+      { narrowPurposes: null },
+      { narrowPurposes: [base.purpose, base.purpose] },
+      { assertion: { ...base.assertion, permittedPurposes: null } },
+      { record: { ...base.record, deprecated: false } },
+      { issuerPurposes: [] },
+    ])
+      expect(() => commit(token, input(grant, extra))).toThrow(
+        new AuthorityError("invalid"),
+      );
+    expect(
+      release(commit(token, input(grant, { content: domain }))).body.content,
+    ).toEqual(domain);
+  });
+  it("Draft 4 intersects every replacement target at commit and retains masked deprecation", () => {
+    const { grant, token } = issue();
+    const targets = [...PURPOSES].map((p, i) => {
+      const body = input(grant, {
+        content: { ...input(grant).content, value: "target" + i },
+        narrowPurposes: [p.code],
+      });
+      release(commit(token, body));
+      return store
+        .inspectEntries()
+        .find((e) => e.content.value === "target" + i)!;
+    });
+    const replacement = input(
+      { subject: { id: authority.accountId() } },
+      {
+        record: {
+          provenance: { source: "person-input" },
+          relationships: targets.map((t) => ({
+            type: "supersedes",
+            target: t.id,
+          })),
+        },
+      },
+    );
+    const review = authority.reviewPersonWrite(
+      human,
+      "create",
+      replacement,
+      undefined,
+      "browser",
+    );
+    const result = release(
+      authority.commitReviewedPersonWrite(
+        human,
+        review.reviewId,
+        review.csrf,
+        "browser",
+        "replace",
+      ),
+    );
+    expect(result.body.usePolicy.rules.principal.permittedPurposes).toEqual([]);
+    const audit = store
+      .inspectAudit()
+      .find(
+        (e) =>
+          e.entryId === result.body.id && e.eventType === "context.created",
+      )!;
+    expect(audit.data.supersedes).toEqual(targets.map((t) => t.id));
+    expect(audit.data.usePolicy).toEqual(result.body.usePolicy);
+    for (const target of targets) {
+      expect(store.inspectEntry(target.id)!.record.status).toBe("deprecated");
+      expect(
+        authority.confirmEntry(human, target.id, {
+          expectedVersion: 1,
+          disposition: "confirmed",
+        }).record.status,
+      ).toBe("deprecated");
+    }
+    reopen();
+    expect(store.inspectEntry(targets[0].id)!.record.status).toBe("deprecated");
+  });
+  it("keeps an unrelated conflict quarantined when the asserted replacement pair is settled", () => {
+    const a = issue();
+    const first = release(commit(a.token, modelInput(a.grant, "email", "one")));
+    const another = modelInput(a.grant, "different", "two");
+    another.content.value = "Independent statement" as any;
+    const other = release(commit(a.token, another));
+    const next = modelInput(a.grant, "phone", "three");
+    const result = release(
+      commit(a.token, {
+        ...next,
+        record: {
+          ...next.record,
+          relationships: [
+            { type: "supersedes", target: first.body.ref },
+            { type: "contradicts", target: other.body.ref },
+          ],
+        },
+      }),
+    );
+    expect(result.body).toEqual({
+      outcome: "committed",
+      representation: "not-included",
+    });
+    const retained = store
+      .inspectEntries()
+      .filter((e) => e.record.provenance.authorizedUnder === a.grant.grantId);
+    expect(retained.map((e) => e.record.status).sort()).toEqual([
+      "conflicted",
+      "conflicted",
+      "deprecated",
+    ]);
+  });
+  it("Draft 4 permits informational links but refuses partial-category replacements atomically", () => {
+    const full = issue("a", [
+      detail(["read", "write"], {
+        categories: ["general_preferences", "work_context"],
+      }),
+    ]);
+    const partial = issue("b");
+    const target = input(full.grant, {
+      classification: { categories: ["general_preferences", "work_context"] },
+      content: { ...input(full.grant).content, value: "crosscategory" },
+    });
+    release(commit(full.token, target));
+    let ref: string | undefined;
+    authority.releaseRead(
+      authority.prepareRead(partial.token, "query", {
+        query: "crosscategory",
+        purpose: target.purpose,
+      }),
+      (bytes: string) => {
+        ref = JSON.parse(bytes).entries[0].ref;
+      },
+    );
+    const request = (type: string) =>
+      input(partial.grant, {
+        record: {
+          provenance: { source: "person-input" },
+          relationships: [{ type, target: ref }],
+        },
+      });
+    const before = store.inspectAudit();
+    expect(() =>
+      commit(partial.token, request("supersedes"), "replace"),
+    ).toThrow(new AuthorityError("denied"));
+    expect(store.inspectAudit()).toEqual(before);
+    expect(
+      release(commit(partial.token, request("derivedFrom"), "replace")).status,
+    ).toBe(201);
   });
   it("C8 follow-up: obsolete receipts deny recovery without closing admission or freeing the key", () => {
     const { grant, token } = issue();
@@ -355,7 +612,10 @@ describe("C4 durable person writes and original completion", () => {
       content: { ...body.content, value: "Still reachable" },
     });
     const expected = release(commit(token, newer, "new-reachable"));
-    authority.editClassification(human, entry.id, "purposes", {
+    authority.editPrincipalRule(human, entry.id, {
+      version: 1,
+      rule: "principal",
+      expectedRuleToken: authority.principalRule(human, entry.id).ruleToken,
       expectedVersion: 1,
       permittedPurposes: [],
     });
@@ -526,7 +786,8 @@ describe("C4 durable person writes and original completion", () => {
     ({ permittedPurposes }) => {
       const { grant, token } = issue();
       const body = input(grant, {
-        assertion: { declarationType: "person-declared", permittedPurposes },
+        assertion: { declarationType: "person-declared" },
+        narrowPurposes: permittedPurposes,
       });
       const before = store.inspectEntries().length;
       const result = release(commit(token, body, "no-use"));
@@ -563,7 +824,8 @@ describe("C4 durable person writes and original completion", () => {
     const { grant } = issue();
     const body = input(grant, {
       subject: { id: authority.accountId() },
-      assertion: { declarationType: "person-declared", permittedPurposes: [] },
+      assertion: { declarationType: "person-declared" },
+      narrowPurposes: [],
     });
     const review = authority.reviewPersonWrite(
       human,
@@ -583,7 +845,7 @@ describe("C4 durable person writes and original completion", () => {
     );
     expect(result.status).toBe(201);
     expect(result.body.id).toMatch(/^urn:uuid:/);
-    expect(result.body.assertion.permittedPurposes).toEqual([]);
+    expect(result.body.usePolicy.rules.principal.permittedPurposes).toEqual([]);
     expect(result.body).not.toHaveProperty("useUntil");
     expect(result.body).not.toHaveProperty("purpose");
   });
@@ -607,10 +869,7 @@ describe("C4 durable person writes and original completion", () => {
     const current = store
       .inspectEntries()
       .find((e) => e.record.provenance.authorizedUnder === grant.grantId)!;
-    authority.confirmEntry(human, current.id, {
-      expectedVersion: 1,
-      disposition: "rejected",
-    });
+    personWithdraw(current.id);
     expect(() => commit(token, body, "copy-only")).toThrow(AuthorityError);
   });
 
@@ -669,10 +928,7 @@ describe("C4 durable person writes and original completion", () => {
         conflict = e;
       }
       expect((conflict as Error).message).toBe("idempotency-conflict");
-      authority.confirmEntry(human, id, {
-        expectedVersion: 1,
-        disposition: "rejected",
-      });
+      personWithdraw(id);
       if (boundary === "admission")
         expect(attempt).toThrow(new AuthorityError("denied"));
       else
@@ -1006,7 +1262,7 @@ describe("C4 durable person writes and original completion", () => {
     ).toBe("conflicted");
   });
 
-  it("supersedes the same model's quarantined earlier inference without hiding its new conflict", () => {
+  it("preserves the same model's quarantined earlier inference and surfaces the new conflict", () => {
     const a = issue();
     const personBody = modelInput(a.grant, "email");
     personBody.assertion = { declarationType: "person-declared" };
@@ -1020,10 +1276,10 @@ describe("C4 durable person writes and original completion", () => {
     const fresh = store
       .inspectEntries()
       .find((e) => e.content.value?.value === "fax")!;
-    expect(old.record.status).toBe("deprecated");
+    expect(old.record.status).toBe("conflicted");
     expect(fresh.record.status).toBe("conflicted");
     reopen();
-    expect(store.inspectEntry(old.id)!.record.status).toBe("deprecated");
+    expect(store.inspectEntry(old.id)!.record.status).toBe("conflicted");
     expect(store.inspectEntry(fresh.id)!.record.status).toBe("conflicted");
   });
 
@@ -1034,10 +1290,8 @@ describe("C4 durable person writes and original completion", () => {
         detail(["read", "write"], { purposes: [PURPOSES[1]] }),
       ]);
       const body = input(a.grant, {
-        assertion: {
-          declarationType: "person-declared",
-          permittedPurposes: [PURPOSES[1].code],
-        },
+        assertion: { declarationType: "person-declared" },
+        narrowPurposes: [PURPOSES[1].code],
       });
       let target: string | undefined;
       if (operation === "revise") {
@@ -1092,19 +1346,19 @@ describe("C4 durable person writes and original completion", () => {
         "urn:context-router:synthetic-management",
       ).grants[0];
       expect(grant.access[0].purposes).toEqual([PURPOSES[1]]);
-      expect(written.assertion.permittedPurposes).toEqual([PURPOSES[1].code]);
+      expect(written.usePolicy.rules.principal.permittedPurposes).toEqual([
+        PURPOSES[1].code,
+      ]);
     },
   );
 
-  it("does not bypass a new assertion with no supported purpose", () => {
+  it("allows reviewed narrowing to an empty or disjoint future-use set", () => {
     const a = issue("a", [
       detail(["read", "write"], { purposes: [PURPOSES[1]] }),
     ]);
     const body = input(a.grant, {
-      assertion: {
-        declarationType: "person-declared",
-        permittedPurposes: [PURPOSES[1].code],
-      },
+      assertion: { declarationType: "person-declared" },
+      narrowPurposes: [PURPOSES[1].code],
     });
     release(commit(a.token, body));
     const entry = store
@@ -1116,31 +1370,30 @@ describe("C4 durable person writes and original completion", () => {
         expectedVersion: 1,
         reason: "Person correction",
         content: body.content,
-        assertion: { declarationType: "person-declared", permittedPurposes },
+        assertion: { declarationType: "person-declared" },
+        narrowPurposes: permittedPurposes,
         record: body.record,
       };
-      expect(() =>
+      expect(
         authority.reviewPersonWrite(
           human,
           "revise",
           request,
           entry.id,
           "browser",
-        ),
-      ).toThrow(AuthorityError);
+        ).request,
+      ).toEqual(request);
       expect(authority.managementEntry(human, entry.id).currentVersion).toBe(1);
     }
   });
 
-  it("allows an exact reviewed person correction under a new purpose while context writes retain the old restriction", () => {
+  it("allows a new execution purpose under reviewed authority and intersects disjoint future uses", () => {
     const a = issue("a", [
       detail(["read", "write"], { purposes: [PURPOSES[1]] }),
     ]);
     const body = input(a.grant, {
-      assertion: {
-        declarationType: "person-declared",
-        permittedPurposes: [PURPOSES[1].code],
-      },
+      assertion: { declarationType: "person-declared" },
+      narrowPurposes: [PURPOSES[1].code],
     });
     const result = release(commit(a.token, body));
     const entry = store
@@ -1151,10 +1404,8 @@ describe("C4 durable person writes and original completion", () => {
       expectedVersion: 1,
       reason: "Person correction",
       content: body.content,
-      assertion: {
-        declarationType: "person-declared",
-        permittedPurposes: [PURPOSES[0].code],
-      },
+      assertion: { declarationType: "person-declared" },
+      narrowPurposes: [PURPOSES[0].code],
       record: body.record,
     };
     expect(() =>
@@ -1175,21 +1426,25 @@ describe("C4 durable person writes and original completion", () => {
       "browser",
       "person-correction",
     );
-    expect(release(ticket).body.assertion.permittedPurposes).toEqual([
-      PURPOSES[0].code,
-    ]);
     expect(
-      store.inspectEntry(entry.id, 1)!.assertion.permittedPurposes,
+      release(ticket).body.usePolicy.rules.principal.permittedPurposes,
+    ).toEqual([]);
+    expect(
+      store.inspectEntry(entry.id, 1)!.usePolicy.rules.principal
+        .permittedPurposes,
     ).toEqual([PURPOSES[1].code]);
   });
-  it("does not let a person correction bypass the current principal purpose restriction", () => {
+  it("carries current principal restriction through an otherwise authorized correction", () => {
     const a = issue(),
       body = input(a.grant),
       result = release(commit(a.token, body));
     const e = store
       .inspectEntries()
       .find((e) => e.record.provenance.authorizedUnder === a.grant.grantId)!;
-    authority.editClassification(human, e.id, "purposes", {
+    authority.editPrincipalRule(human, e.id, {
+      version: 1,
+      rule: "principal",
+      expectedRuleToken: authority.principalRule(human, e.id).ruleToken,
       expectedVersion: 1,
       permittedPurposes: [PURPOSES[1].code],
     });
@@ -1198,16 +1453,30 @@ describe("C4 durable person writes and original completion", () => {
       expectedVersion: 1,
       reason: "Correction",
       content: body.content,
-      assertion: {
-        declarationType: "person-declared",
-        permittedPurposes: [PURPOSES[0].code],
-      },
+      assertion: { declarationType: "person-declared" },
+      narrowPurposes: [PURPOSES[0].code],
       record: body.record,
     };
-    expect(() =>
-      authority.reviewPersonWrite(human, "revise", request, e.id, "browser"),
-    ).toThrow(AuthorityError);
-    expect(store.inspectEntry(e.id)!.record.version).toBe(1);
+    const review = authority.reviewPersonWrite(
+      human,
+      "revise",
+      request,
+      e.id,
+      "browser",
+    );
+    const corrected = release(
+      authority.commitReviewedPersonWrite(
+        human,
+        review.reviewId,
+        review.csrf,
+        "browser",
+        "person-narrow",
+      ),
+    );
+    expect(corrected.body.usePolicy.rules.principal.permittedPurposes).toEqual(
+      [],
+    );
+    expect(store.inspectEntry(e.id)!.record.version).toBe(2);
   });
 
   it.each(["issuer-attested", "credential-profile"])(
@@ -1217,10 +1486,8 @@ describe("C4 durable person writes and original completion", () => {
         detail(["read", "write"], { purposes: [PURPOSES[1]] }),
       ]);
       const body = input(a.grant, {
-        assertion: {
-          declarationType: "person-declared",
-          permittedPurposes: [PURPOSES[1].code],
-        },
+        assertion: { declarationType: "person-declared" },
+        narrowPurposes: [PURPOSES[1].code],
       });
       release(commit(a.token, body));
       const original = store
@@ -1231,10 +1498,8 @@ describe("C4 durable person writes and original completion", () => {
         expectedVersion: 1,
         reason: "Exact person correction under a new purpose",
         content: { ...body.content, value: "Corrected person statement" },
-        assertion: {
-          declarationType: "person-declared",
-          permittedPurposes: [PURPOSES[0].code],
-        },
+        assertion: { declarationType: "person-declared" },
+        narrowPurposes: [PURPOSES[0].code],
         record: body.record,
       };
       // The same request is reviewable for a retained General Context person entry.
@@ -1286,6 +1551,7 @@ describe("C4 durable person writes and original completion", () => {
             "INSERT INTO entry_versions(entry_id,version,document,valid_until) VALUES(?,?,?,?)",
           )
           .run(retained.id, 1, JSON.stringify(retained), null);
+        initializePolicy(fixtureDb, retained.id, 1, retained.usePolicy);
         fixtureDb.exec("COMMIT");
       } finally {
         fixtureDb.close();
@@ -1387,6 +1653,7 @@ describe("C4 durable person writes and original completion", () => {
       const first = release(commit(a.token, old));
       const relationships = [
         { type: "contradicts", target: first.body.ref },
+        { type: "supersedes", target: first.body.ref },
         {
           type: "contradicts",
           target: first.body.ref,
@@ -1413,9 +1680,24 @@ describe("C4 durable person writes and original completion", () => {
           .filter(
             (e) =>
               e.eventType === "conflict.resolved" &&
-              e.data.transition === "asserter-superseded",
+              e.data.transition === "superseded",
           ),
       ).toHaveLength(detected ? 3 : 2);
+      const events = store
+        .inspectAudit()
+        .filter((e) =>
+          ["conflict.detected", "conflict.resolved"].includes(e.eventType),
+        );
+      for (const event of events) {
+        expect(event.data.after.map((v: any) => v.status)).not.toContain(
+          "conflicted",
+        );
+        if (event.eventType === "conflict.resolved")
+          expect(event.data.after.map((v: any) => v.status).sort()).toEqual([
+            "active",
+            "deprecated",
+          ]);
+      }
     },
   );
 
@@ -1564,11 +1846,7 @@ describe("C4 durable person writes and original completion", () => {
       );
       const ticket = commit(a.token, modelInput(a.grant, "phone"));
       if (change === "expiry") now += 100;
-      else
-        authority.confirmEntry(human, created.body.id, {
-          expectedVersion: 1,
-          disposition: "rejected",
-        });
+      else personWithdraw(created.body.id);
       expect(release(ticket).body).toEqual({
         outcome: "committed",
         representation: "not-included",
@@ -1813,7 +2091,7 @@ describe("C4 durable person writes and original completion", () => {
     ).toBe(true);
   });
 
-  it("permits revision of a deprecated entry without allowing a foreign asserter to supersede it", () => {
+  it("permits revision of a deprecated entry and authorizes replacement independently of asserter", () => {
     const a = issue();
     const first = release(commit(a.token, input(a.grant))).body;
     const original = store
@@ -1875,9 +2153,65 @@ describe("C4 durable person writes and original completion", () => {
         }),
       ),
     );
-    expect(store.inspectEntry(original.id)!.record.status).toBe("active");
+    expect(store.inspectEntry(original.id)!.record.status).toBe("deprecated");
   });
 
+  it("settles a revised dismissed contradiction without ever quarantining the explicit replacement", () => {
+    const a = issue();
+    const person = (value: string) =>
+      input(a.grant, { content: modelInput(a.grant, value).content });
+    const first = release(commit(a.token, person("email")));
+    const peer = release(commit(a.token, person("phone")));
+    const byValue = (value: string) =>
+      store.inspectEntries().find((e) => e.content.value?.value === value)!;
+    const left = byValue("email"),
+      right = byValue("phone");
+    for (const e of [left, right])
+      authority.confirmEntry(human, e.id, {
+        expectedVersion: 1,
+        disposition: "confirmed",
+      });
+    const relation = authority.managementEntry(human, left.id).conflicts[0];
+    const choice = authority.reviewKeepBoth(human, relation.id, "browser");
+    authority.approveKeepBoth(human, choice.reviewId, choice.csrf, "browser");
+    const before = store.inspectAudit().length;
+    const weak = modelInput(a.grant, "mail");
+    release(
+      commit(
+        a.token,
+        {
+          purpose: weak.purpose,
+          reason: "Replace prior contact preference",
+          expectedVersion: 1,
+          content: weak.content,
+          assertion: weak.assertion,
+          record: {
+            ...weak.record,
+            relationships: [{ type: "supersedes", target: peer.body.ref }],
+          },
+        },
+        "dismissed-replacement",
+        "revise",
+        first.body.ref,
+      ),
+    );
+    const events = store
+      .inspectAudit()
+      .slice(before)
+      .filter((e) => e.eventType.startsWith("conflict."));
+    expect(events.map((e) => e.eventType)).toEqual([
+      "conflict.detected",
+      "conflict.resolved",
+    ]);
+    for (const e of events)
+      expect(e.data.after.map((v: any) => v.status)).not.toContain(
+        "conflicted",
+      );
+    expect(events[1].data.transition).toBe("superseded");
+    expect(store.inspectEntry(left.id)!.record.status).toBe("active");
+    expect(store.inspectEntry(right.id)!.record.status).toBe("deprecated");
+    expect(authority.managementEntry(human, left.id).conflicts).toEqual([]);
+  });
   it("reviews every conflict peer and refuses stale same-version standing before keeping both", () => {
     const a = issue();
     const typed = (value: string) =>
@@ -2146,7 +2480,171 @@ describe("C4 durable person writes and original completion", () => {
     expect(release(commit(b.token, otherBody, "policy"))).toEqual(unaffected);
   });
 
-  it("keeps assertion-purpose invalidation after restoration and restart without affecting another purpose", () => {
+  function personWithdraw(id: string, expectedVersion = 1) {
+    return withdrawalAttempt(id, expectedVersion)();
+  }
+  function withdrawalAttempt(id: string, expectedVersion = 1) {
+    const review = authority.reviewPersonWrite(
+      human,
+      "withdraw",
+      {
+        purpose: PURPOSES[0].code,
+        reason: "Withdraw selected entry",
+        expectedVersion,
+      },
+      id,
+      "browser",
+    );
+    expect(review.access[0].narrowedTo).toEqual({ entryIds: [id] });
+    return () =>
+      release(
+        authority.commitReviewedPersonWrite(
+          human,
+          review.reviewId,
+          review.csrf,
+          "browser",
+          "person-withdraw-" + id,
+        ),
+      );
+  }
+  it("requires an explicit reviewed write grant to withdraw outside a conflict, including entries blocked for every use", () => {
+    const a = issue(),
+      body = input(a.grant, { narrowPurposes: [] });
+    release(commit(a.token, body));
+    const e = store
+      .inspectEntries()
+      .find(
+        (entry) => entry.record.provenance.authorizedUnder === a.grant.grantId,
+      )!;
+    for (const action of ["reviewConfirmation", "confirmEntry"])
+      expect(() =>
+        authority[action](
+          human,
+          e.id,
+          { expectedVersion: 1, disposition: "rejected" },
+          "browser",
+        ),
+      ).toThrow(AuthorityError);
+    expect(store.inspectEntry(e.id)!.record.status).toBe("active");
+    const withdraw = withdrawalAttempt(e.id);
+    const original = withdraw();
+    expect(original.body).toEqual({
+      entryId: e.id,
+      status: "deleted",
+      timestamp: expect.any(String),
+    });
+    expect(original.body).not.toHaveProperty("ref");
+    reopen();
+    expect(withdraw()).toEqual(original);
+    expect(
+      store.inspectAudit().filter((e) => e.eventType === "context.withdrawn"),
+    ).toHaveLength(1);
+    expect(store.inspectEntry(e.id)!.record.provenance.confirmations).toEqual(
+      [],
+    );
+    const withdrawal = store
+      .inspectAudit()
+      .find((x) => x.eventType === "context.withdrawn" && x.entryId === e.id)!;
+    expect(withdrawal.purpose).toBe(PURPOSES[0].code);
+    expect(withdrawal.grantId).toEqual(expect.any(String));
+  });
+  it.each([1, 2])(
+    "refuses a prepared historical read after metadata-only rule change and restoration on version %i",
+    (version) => {
+      const { token, grant } = issue(),
+        allowed = [PURPOSES[0].code, PURPOSES[1].code];
+      const body = input(grant, { narrowPurposes: allowed });
+      const { ref } = release(commit(token, body)).body;
+      const id = store
+        .inspectEntries()
+        .find((e) => e.record.provenance.authorizedUnder === grant.grantId)!.id;
+      release(
+        commit(
+          token,
+          {
+            purpose: body.purpose,
+            expectedVersion: 1,
+            reason: "Correct",
+            content: body.content,
+            record: body.record,
+          },
+          "newer",
+          "revise",
+          ref,
+        ),
+      );
+      const update = (permittedPurposes: string[]) => {
+        const old = authority.principalRule(human, id, version);
+        authority.editPrincipalRule(human, id, {
+          version,
+          expectedVersion: 2,
+          rule: "principal",
+          expectedRuleToken: old.ruleToken,
+          permittedPurposes,
+        });
+      };
+      const prepare = () =>
+        authority.prepareRead(
+          token,
+          "get",
+          { version: 1, purpose: body.purpose },
+          ref,
+        );
+      const noChange = prepare();
+      update([...allowed].reverse());
+      let read: any;
+      authority.releaseRead(noChange, (bytes: string) => {
+        read = JSON.parse(bytes);
+      });
+      expect(read.entry.classification.permittedPurposes).toEqual(allowed);
+      const stale = prepare();
+      update(allowed.slice(0, 1));
+      update(allowed);
+      const delivered = jest.fn();
+      expect(() => authority.releaseRead(stale, delivered)).toThrow(
+        AuthorityError,
+      );
+      expect(delivered).not.toHaveBeenCalled();
+      authority.releaseRead(prepare(), delivered);
+      expect(delivered).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("invalidates changed projection bytes even when the requested purpose stays allowed", () => {
+    const a = issue("a"),
+      allowed = [PURPOSES[0].code, PURPOSES[1].code],
+      body = input(a.grant, { narrowPurposes: allowed });
+    const prepared = commit(a.token, body, "projection"),
+      entry = store
+        .inspectEntries()
+        .find((e) => e.record.provenance.authorizedUnder === a.grant.grantId)!;
+    const update = (permittedPurposes: string[]) => {
+      const view = authority.principalRule(human, entry.id);
+      return authority.editPrincipalRule(human, entry.id, {
+        version: 1,
+        rule: "principal",
+        expectedVersion: 1,
+        expectedRuleToken: view.ruleToken,
+        permittedPurposes,
+      });
+    };
+    const prior = authority.principalRule(human, entry.id);
+    expect(update([...allowed].reverse())).toEqual(prior);
+    expect(
+      release(commit(a.token, body, "projection")).body.classification
+        .permittedPurposes,
+    ).toEqual(allowed);
+    const replay = commit(a.token, body, "projection");
+    update(allowed.slice(0, 1));
+    update(allowed);
+    expect(release(prepared).body).toEqual({
+      outcome: "committed",
+      representation: "not-included",
+    });
+    expect(() => release(replay)).toThrow(AuthorityError);
+    reopen();
+    expect(() => commit(a.token, body, "projection")).toThrow(AuthorityError);
+  });
+  it("keeps per-version policy invalidation after restoration and restart without affecting another purpose", () => {
     const a = issue("a", [
         detail(["read", "write"], { purposes: [PURPOSES[1]] }),
       ]),
@@ -2165,37 +2663,15 @@ describe("C4 durable person writes and original completion", () => {
     });
     authority.releaseRead(read, () => {});
     const preparedReplay = commit(a.token, body, "assertion-purpose");
-    for (const [index, permittedPurposes] of [
-      [PURPOSES[0].code],
-      undefined,
-    ].entries()) {
-      const request = {
-        purpose: PURPOSES[0].code,
-        expectedVersion: index + 1,
-        reason: "Person purpose correction",
-        content: body.content,
-        assertion: {
-          declarationType: "person-declared",
-          ...(permittedPurposes ? { permittedPurposes } : {}),
-        },
-        record: body.record,
-      };
-      const review = authority.reviewPersonWrite(
-        human,
-        "revise",
-        request,
-        entry.id,
-        "browser",
-      );
-      release(
-        authority.commitReviewedPersonWrite(
-          human,
-          review.reviewId,
-          review.csrf,
-          "browser",
-          `purpose-${index}`,
-        ),
-      );
+    for (const permittedPurposes of [[PURPOSES[0].code], null]) {
+      const v = authority.principalRule(human, entry.id);
+      authority.editPrincipalRule(human, entry.id, {
+        version: 1,
+        expectedVersion: 1,
+        rule: "principal",
+        expectedRuleToken: v.ruleToken,
+        permittedPurposes,
+      });
     }
     expect(release(original).body).toEqual({
       outcome: "committed",
@@ -2228,12 +2704,19 @@ describe("C4 durable person writes and original completion", () => {
       const entry = store
         .inspectEntries()
         .find((e) => e.record.provenance.authorizedUnder === grant.grantId)!;
-      authority.editClassification(human, entry.id, kind, {
-        expectedVersion: 1,
-        ...(kind === "categories"
-          ? { categories: ["work_context", "general_preferences"] }
-          : { permittedPurposes: null }),
-      });
+      if (kind === "categories")
+        authority.editClassification(human, entry.id, kind, {
+          expectedVersion: 1,
+          categories: ["work_context", "general_preferences"],
+        });
+      else
+        authority.editPrincipalRule(human, entry.id, {
+          expectedVersion: 1,
+          version: 1,
+          rule: "principal",
+          expectedRuleToken: authority.principalRule(human, entry.id).ruleToken,
+          permittedPurposes: null,
+        });
       reopen();
       expect(release(commit(token, body, "unchanged"))).toEqual(original);
     },
@@ -2267,7 +2750,7 @@ describe("C4 durable person writes and original completion", () => {
 
   it.each(
     ["revise", "relationship"].flatMap((kind) =>
-      ["rejected", "deleted"].flatMap((state) =>
+      ["person-withdrawn", "deleted"].flatMap((state) =>
         ["admission", "handoff"].map((boundary) => ({ kind, state, boundary })),
       ),
     ),
@@ -2327,11 +2810,7 @@ describe("C4 durable person writes and original completion", () => {
       expect((live as Error).message).toBe("idempotency-conflict");
       expect(() => authority.releaseWriteConflict(live)).not.toThrow();
       const prepared = boundary === "handoff" ? conflict() : undefined;
-      if (state === "rejected")
-        authority.confirmEntry(human, id, {
-          expectedVersion: 1,
-          disposition: "rejected",
-        });
+      if (state === "person-withdrawn") personWithdraw(id);
       else
         release(
           commit(
@@ -2357,7 +2836,7 @@ describe("C4 durable person writes and original completion", () => {
   );
 
   it.each(
-    ["rejected", "deleted"].flatMap((state) =>
+    ["person-withdrawn", "deleted"].flatMap((state) =>
       ["admission", "handoff"].map((boundary) => ({ state, boundary })),
     ),
   )(
@@ -2384,11 +2863,7 @@ describe("C4 durable person writes and original completion", () => {
         boundary === "handoff"
           ? commit(token, request, "exact-related")
           : undefined;
-      if (state === "rejected")
-        authority.confirmEntry(human, id, {
-          expectedVersion: 1,
-          disposition: "rejected",
-        });
+      if (state === "person-withdrawn") personWithdraw(id);
       else
         release(
           commit(
@@ -2768,10 +3243,13 @@ describe("C4 durable person writes and original completion", () => {
       expectedVersion: 2,
       disposition: "confirmed",
     });
-    authority.confirmEntry(human, entry.id, {
-      expectedVersion: 2,
-      disposition: "rejected",
-    });
+    expect(() =>
+      authority.confirmEntry(human, entry.id, {
+        expectedVersion: 2,
+        disposition: "rejected",
+      }),
+    ).toThrow(AuthorityError);
+    personWithdraw(entry.id, 2);
     reopen();
     const rejected = authority.managementEntry(human, entry.id);
     expect(rejected.entry.record.status).toBe("deleted");
@@ -2779,14 +3257,14 @@ describe("C4 durable person writes and original completion", () => {
       rejected.entry.record.provenance.confirmations.map(
         (c: any) => c.disposition,
       ),
-    ).toEqual(["confirmed", "rejected"]);
+    ).toEqual(["confirmed"]);
     expect(
       project(
         { entry: rejected.entry, categories: ["general_preferences"] },
         new Map([[entry.id, created.body.ref]]),
         now + 1000,
       ).standing.confirmed,
-    ).toBe(false);
+    ).toBe(true);
     expect(() =>
       authority.confirmEntry(human, entry.id, {
         expectedVersion: 2,
@@ -2806,7 +3284,7 @@ describe("C4 durable person writes and original completion", () => {
       authority
         .audit(human, { entryId: entry.id, limit: 100 })
         .events.filter((e: any) => e.eventType === "context.confirmed"),
-    ).toHaveLength(3);
+    ).toHaveLength(2);
   });
 
   it("rolls back a failed confirmation audit and keeps lifecycle and endorsements together on reopen", () => {
@@ -2819,7 +3297,7 @@ describe("C4 durable person writes and original completion", () => {
     expect(() =>
       authority.confirmEntry(human, entry.id, {
         expectedVersion: 1,
-        disposition: "rejected",
+        disposition: "confirmed",
       }),
     ).toThrow();
     failAt = undefined;

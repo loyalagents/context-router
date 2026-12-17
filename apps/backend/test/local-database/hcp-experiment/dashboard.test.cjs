@@ -184,7 +184,7 @@ test("C6 a client-created model-inferred string can be reviewed as a new person 
     method: "POST",
     json: {
       purpose: "https://example.test/purpose/synthetic-review",
-      schema: "https://hcp.example/spec/entry/2.0",
+      schema: "https://hcp.example/spec/entry/2.0-draft-4",
       subject: grant.subject,
       content: { profile: GENERAL_PROFILE, value },
       classification: { categories: ["general_preferences"] },
@@ -272,6 +272,12 @@ test("C6 string-valued retained unsupported declarations and profiles remain vie
       db.prepare(
         "INSERT INTO entry_versions(entry_id,version,document,valid_until) VALUES(?,?,?,?)",
       ).run(entry.id, entry.record.version, JSON.stringify(entry), null);
+      require("../../../dist/infrastructure/hcp-experiment/use-policy.js").initializePolicy(
+        db,
+        entry.id,
+        entry.record.version,
+        entry.usePolicy,
+      );
     }
     db.exec("COMMIT");
   } finally {
@@ -484,7 +490,17 @@ test("C6 source reviews reject foreign sessions, CSRF, stale versions, expired d
     `/v2/entries/${encodeURIComponent(entry.id)}/purposes`,
     {
       method: "PUT",
-      json: { expectedVersion: entry.record.version, permittedPurposes: [] },
+      json: {
+        version: entry.record.version,
+        rule: "principal",
+        expectedRuleToken: (
+          await f.management(
+            `/v2/entries/${encodeURIComponent(entry.id)}/purposes`,
+          )
+        ).json.ruleToken,
+        expectedVersion: entry.record.version,
+        permittedPurposes: [],
+      },
     },
   );
   assert.equal(policy.status, 200);
@@ -492,7 +508,10 @@ test("C6 source reviews reject foreign sessions, CSRF, stale versions, expired d
     method: "PUT",
     json: {
       expectedVersion: entry.record.version,
-      permittedPurposes: entry.classification.permittedPurposes,
+      version: entry.record.version,
+      rule: "principal",
+      expectedRuleToken: policy.json.ruleToken,
+      permittedPurposes: entry.usePolicy.rules.principal.permittedPurposes,
     },
   });
   assert.equal(

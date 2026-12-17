@@ -121,6 +121,11 @@ function row(event: any, association: AuditAssociation = {}): string {
       list(d.to, "No categories"),
     );
   if (event.eventType === "context.restricted") {
+    if (
+      Number.isSafeInteger(d.version) &&
+      ["principal", "issuer"].includes(d.rule)
+    )
+      summary += `<p>Version ${escape(d.version)} · ${escape(d.rule)} rule</p>`;
     const purposes = (v: any) =>
       v === null
         ? "No principal purpose restriction"

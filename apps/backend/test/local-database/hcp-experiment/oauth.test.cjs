@@ -96,7 +96,7 @@ test("real HTTPS RAR and scope-only affirmative consent, actor isolation, own gr
     method: "DELETE",
   });
   assert.equal(revoke.status, 204);
-  assert.equal(revoke.headers["hcp-version"], "2.0");
+  assert.equal(revoke.headers["hcp-version"], "2.0-draft-4");
   assert.equal(
     (await f.context("/v2/grants", a1.json.access_token)).status,
     401,
@@ -252,7 +252,7 @@ test("selected HCP errors carry pinned status, problem type/detail and version, 
   ]) {
     const r = await f.request(route, options);
     assert.equal(r.status, status);
-    assert.equal(r.headers["hcp-version"], "2.0");
+    assert.equal(r.headers["hcp-version"], "2.0-draft-4");
     assert.equal(r.headers["content-type"], "application/problem+json");
     assert.equal(r.json.type, `https://hcp.example/problems/${type}`);
     assert.equal(r.json.status, status);

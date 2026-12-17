@@ -28,6 +28,7 @@ import {
   privateId,
 } from "./policy";
 import { authorizationProvider, validateAuthorization } from "./oauth";
+import { UnrepresentableExport } from "./portability";
 import { COMPLETION_ONLY, WriteConflict, WriteUnresolved } from "./writes";
 import { CONFLICT_DETECTION } from "./conflicts";
 import { GENERAL_PROFILE } from "./fixtures";
@@ -124,6 +125,14 @@ async function requestBytes(
     chunks.push(b);
   }
   return Buffer.concat(chunks);
+}
+async function strictJsonBody(req: IncomingMessage) {
+  try {
+    return await requestJson(req);
+  } catch (error) {
+    if (error instanceof RequestJsonError) invalid();
+    throw error;
+  }
 }
 async function body(req: IncomingMessage, maximum = 32768): Promise<any> {
   const text = (await requestBytes(req, maximum)).toString();
@@ -238,7 +247,8 @@ export function authorizationHandler(
     res.setHeader("referrer-policy", "strict-origin");
     res.setHeader("x-content-type-options", "nosniff");
     if (req.url?.split("?")[0] === "/v2/mcp") return mcp(req, res);
-    if (req.url?.startsWith("/v2/")) res.setHeader("hcp-version", "2.0");
+    if (req.url?.startsWith("/v2/"))
+      res.setHeader("hcp-version", "2.0-draft-4");
     if (
       req.headers.host !== host ||
       Object.keys(req.headers).some(
@@ -252,10 +262,10 @@ export function authorizationHandler(
       route = url.pathname;
     if (req.url.length > 16384) invalid();
     if (route.startsWith("/v2/")) {
-      res.setHeader("hcp-version", "2.0");
+      res.setHeader("hcp-version", "2.0-draft-4");
       if (
         req.headers["hcp-version"] !== undefined &&
-        req.headers["hcp-version"] !== "2.0"
+        req.headers["hcp-version"] !== "2.0-draft-4"
       )
         throw new UnsupportedVersion();
     }
@@ -303,7 +313,7 @@ export function authorizationHandler(
         200,
         {
           experimental: true,
-          protocolTarget: "HCP 2.0-draft-3",
+          protocolTarget: "HCP 2.0-draft-4",
           operations: [
             "own-grant",
             "relinquish",
@@ -732,6 +742,7 @@ export function authorizationHandler(
           form.reviewCsrf,
           s.token,
         );
+        if (result.policyVersion) currentHuman(s.token);
         if (!result.id)
           return page(
             res,
@@ -741,29 +752,56 @@ export function authorizationHandler(
           );
         res
           .writeHead(303, {
-            location: `/manage/entries/${encodeURIComponent(result.id)}`,
+            location: `/manage/entries/${encodeURIComponent(result.id)}${result.policyVersion ? "?version=" + result.policyVersion : ""}`,
           })
           .end();
         return;
       }
       const classificationEditor =
         /^\/manage\/entries\/([^/]+)\/classification$/.exec(route);
-      if (classificationEditor && !url.search) {
+      if (classificationEditor) {
         const id = decodeURIComponent(classificationEditor[1]);
+        const fields = [...url.searchParams];
+        if (
+          fields.length &&
+          (fields.length !== 1 ||
+            fields[0][0] !== "version" ||
+            !/^[1-9][0-9]*$/.test(fields[0][1]))
+        )
+          invalid();
+        const selected = fields.length ? Number(fields[0][1]) : undefined;
         if (req.method === "POST") {
           const form = await body(req);
-          keys(form, ["csrf", "kind", "expectedVersion", "values", "remove"]);
+          const principal = form.kind === "purposes";
+          keys(form, [
+            "csrf",
+            "kind",
+            "expectedVersion",
+            "values",
+            ...(principal ? ["version", "expectedRuleToken", "remove"] : []),
+          ]);
           csrf(req, form.csrf);
-          const input: any = { expectedVersion: Number(form.expectedVersion) };
-          input[
-            form.kind === "categories" ? "categories" : "permittedPurposes"
-          ] =
-            form.remove === "yes"
-              ? null
-              : form.values
-                  .split(",")
-                  .map((v: string) => v.trim())
-                  .filter(Boolean);
+          if (
+            typeof form.values !== "string" ||
+            (selected !== undefined &&
+              (!principal || Number(form.version) !== selected))
+          )
+            invalid();
+          const values = form.values
+            .split(principal ? /\r?\n/ : ",")
+            .map((v: string) => v.trim())
+            .filter(Boolean);
+          const input = {
+            expectedVersion: Number(form.expectedVersion),
+            ...(principal
+              ? {
+                  version: Number(form.version),
+                  rule: "principal",
+                  expectedRuleToken: form.expectedRuleToken,
+                  permittedPurposes: form.remove === "yes" ? null : values,
+                }
+              : { categories: values }),
+          };
           const review = authority.reviewClassification(
             s.token,
             id,
@@ -771,22 +809,33 @@ export function authorizationHandler(
             input,
             s.token,
           );
+          const change = principal
+            ? `<p>Change the principal rule on version ${review.input.version}. ${review.input.version === review.input.expectedVersion ? "This latest rule also limits disclosure of previous versions." : "The latest version’s rule also applies when this version is read."}</p><p>${review.input.permittedPurposes === null ? "Remove the principal restriction" : values.length ? "Allow only " + escape(values.join(", ")) : "No permitted purposes"}.</p>`
+            : `<p>Set categories for every version to ${escape(values.join(", "))}.</p>`;
           return managementPage(
             s.token,
             res,
             "classification-review",
             "Review classification change",
-            `${reviewEntry(review.entry)}<p>Current content version is unchanged. This affects which clients and purposes can reach all versions of the entry.</p><pre>${escape(JSON.stringify(review.input, null, 2))}</pre><form method="post" action="/manage/classification/approve">${hidden("csrf", s.csrf)}${hidden("reviewId", review.reviewId)}${hidden("reviewCsrf", review.csrf)}<button>Approve classification change</button></form>`,
+            `${reviewEntry(review.entry)}${change}<p>This leaves content and confirmations unchanged.</p><form method="post" action="/manage/classification/approve">${hidden("csrf", s.csrf)}${hidden("reviewId", review.reviewId)}${hidden("reviewCsrf", review.csrf)}<button>Approve classification change</button></form>`,
           );
         }
         if (req.method !== "GET") invalid();
-        const entry = authority.managementEntry(s.token, id).entry;
+        const entry = authority.managementEntry(s.token, id, selected).entry;
+        const view = authority.principalRule(s.token, id, entry.record.version);
+        const guards =
+          hidden("csrf", s.csrf) +
+          hidden("expectedVersion", String(view.latestVersion));
+        const categoryForm =
+          selected === undefined
+            ? `<form method="post">${guards}${hidden("kind", "categories")}<label>Categories for all versions, comma-separated <input name="values" value="${escape(entry.classification.categories.join(","))}"></label><button>Review categories</button></form>`
+            : "";
         return managementPage(
           s.token,
           res,
           "classification-editor",
           "Categories and permitted purposes",
-          `${reviewEntry(entry)}${["categories", "purposes"].map((kind) => `<form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}${hidden("expectedVersion", String(entry.record.version))}<label>${kind === "categories" ? "Categories" : "Principal purpose URI restrictions (blank denies every purpose)"}, comma-separated <input name="values" value="${escape((kind === "categories" ? entry.classification.categories : (entry.classification.permittedPurposes ?? [])).join(","))}"></label>${kind === "purposes" ? '<label><input type="checkbox" name="remove" value="yes">Remove principal restriction; assertion restrictions still apply</label>' : ""}<button>Review ${kind}</button></form>`).join("")}`,
+          `${reviewEntry(entry)}${categoryForm}<form method="post">${guards}${hidden("kind", "purposes")}${hidden("version", String(view.version))}${hidden("expectedRuleToken", view.ruleToken)}<label>Principal purpose URI restrictions for version ${view.version}, one per line (blank denies every purpose)<textarea name="values">${escape((view.rule?.permittedPurposes ?? []).join("\n"))}</textarea></label><label><input type="checkbox" name="remove" value="yes"${view.rule === null ? " checked" : ""}>Remove principal restriction</label><button>Review purposes</button></form>`,
         );
       }
       if (
@@ -868,7 +917,9 @@ export function authorizationHandler(
             const result = JSON.parse(bytes);
             return managementDocument(
               "person-saved",
-              "Statement saved",
+              !result.id && result.status === "deleted"
+                ? "Memory withdrawn"
+                : "Statement saved",
               personSaved(result),
             );
           },
@@ -876,7 +927,8 @@ export function authorizationHandler(
         return;
       }
       if (
-        route === "/manage/person/review" &&
+        (route === "/manage/person/review" ||
+          route === "/manage/person/withdraw") &&
         req.method === "POST" &&
         !url.search
       ) {
@@ -890,36 +942,48 @@ export function authorizationHandler(
           "purpose",
         ]);
         csrf(req, form.csrf);
-        if (typeof form.value !== "string" || !form.value.trim()) invalid();
+        const withdraw = route === "/manage/person/withdraw";
+        if (withdraw) {
+          keys(form, ["csrf", "entryId", "expectedVersion", "purpose"]);
+          if (!form.entryId) invalid();
+        } else if (typeof form.value !== "string" || !form.value.trim())
+          invalid();
         const target = form.entryId || undefined;
         const current = target
           ? authority.managementEntry(s.token, target).entry
           : undefined;
-        if (current && !editableStatement(current)) denied();
-        const request = {
-          purpose: form.purpose,
-          ...(current
-            ? {
-                expectedVersion: Number(form.expectedVersion),
-                reason: "Person edited their statement",
-              }
-            : {
-                schema: "https://hcp.example/spec/entry/2.0",
-                subject: { id: authority.accountId() },
-                classification: { categories: [form.category] },
-              }),
-          content: {
-            ...(current?.content ?? {
-              profile: "https://hcp.example/spec/profiles/general-context/2.0",
-            }),
-            value: form.value,
-          },
-          assertion: { declarationType: "person-declared" },
-          record: { provenance: { source: "person-input" } },
-        };
+        if (!withdraw && current && !editableStatement(current)) denied();
+        const request = withdraw
+          ? {
+              purpose: form.purpose,
+              expectedVersion: Number(form.expectedVersion),
+              reason: "Person withdrew their statement",
+            }
+          : {
+              purpose: form.purpose,
+              ...(current
+                ? {
+                    expectedVersion: Number(form.expectedVersion),
+                    reason: "Person edited their statement",
+                  }
+                : {
+                    schema: "https://hcp.example/spec/entry/2.0-draft-4",
+                    subject: { id: authority.accountId() },
+                    classification: { categories: [form.category] },
+                  }),
+              content: {
+                ...(current?.content ?? {
+                  profile:
+                    "https://hcp.example/spec/profiles/general-context/2.0",
+                }),
+                value: form.value,
+              },
+              assertion: { declarationType: "person-declared" },
+              record: { provenance: { source: "person-input" } },
+            };
         const review = authority.reviewPersonWrite(
           s.token,
-          current ? "revise" : "create",
+          withdraw ? "withdraw" : current ? "revise" : "create",
           request,
           target,
           s.token,
@@ -928,7 +992,7 @@ export function authorizationHandler(
           s.token,
           res,
           "person-review",
-          "Review your statement",
+          withdraw ? "Review withdrawal" : "Review your statement",
           personReview(
             current,
             review,
@@ -1055,7 +1119,13 @@ export function authorizationHandler(
           res,
           "entry",
           "Retained entry and history",
-          entryDetail(result, history, s.csrf, editableStatement(result.entry)),
+          entryDetail(
+            result,
+            history,
+            s.csrf,
+            editableStatement(result.entry),
+            PURPOSES,
+          ),
         );
       }
       if (route === "/manage/entries" && req.method === "GET" && !url.search) {
@@ -1233,10 +1303,7 @@ export function authorizationHandler(
         for (const key of url.searchParams.keys())
           if (url.searchParams.getAll(key).length !== 1) invalid();
         const input = isQuery
-          ? await requestJson(req).catch((error) => {
-              if (error instanceof RequestJsonError) invalid();
-              throw error;
-            })
+          ? await strictJsonBody(req)
           : Object.fromEntries(url.searchParams);
         if (!isQuery && input.version !== undefined) {
           if (!/^[1-9][0-9]*$/.test(input.version)) invalid();
@@ -1374,13 +1441,48 @@ export function authorizationHandler(
       }
       const classificationRoute =
         /^\/v2\/entries\/([^/]+)\/(categories|purposes)$/.exec(route);
-      if (classificationRoute && req.method === "PUT" && !url.search) {
+      if (classificationRoute) {
         let id: string;
         try {
           id = decodeURIComponent(classificationRoute[1]);
         } catch {
           invalid();
         }
+        if (classificationRoute[2] === "purposes") {
+          if (req.headers["idempotency-key"] !== undefined) invalid();
+          if (req.method === "GET") {
+            const fields = [...url.searchParams];
+            if (
+              fields.length &&
+              (fields.length !== 1 ||
+                fields[0][0] !== "version" ||
+                !/^[1-9][0-9]*$/.test(fields[0][1]))
+            )
+              invalid();
+            return managementJson(
+              credential,
+              res,
+              200,
+              authority.principalRule(
+                credential,
+                id!,
+                fields.length ? Number(fields[0][1]) : undefined,
+              ),
+            );
+          }
+          if (req.method !== "PUT" || url.search) invalid();
+          return managementJson(
+            credential,
+            res,
+            200,
+            authority.editPrincipalRule(
+              credential,
+              id!,
+              await strictJsonBody(req),
+            ),
+          );
+        }
+        if (req.method !== "PUT" || url.search) invalid();
         return managementMutationJson(
           credential,
           res,
@@ -1474,6 +1576,11 @@ export function authorizationHandler(
       }
       const hcp = req.url?.startsWith("/v2/");
       const unresolved = error instanceof WriteUnresolved;
+      const policyAuthorityLost =
+        req.method === "PUT" &&
+        /^\/v2\/entries\/[^/]+\/purposes(?:\?|$)/.test(req.url ?? "") &&
+        error instanceof AuthorityError &&
+        ["unauthenticated", "denied"].includes(error.kind);
       const releaseError = () => {
         authority.releaseWriteConflict(error);
         authority.releaseWriteUnresolved(error);
@@ -1493,15 +1600,19 @@ export function authorizationHandler(
                 }[error.kind]
               : undefined;
       const status =
-        error instanceof WriteConflict
-          ? 409
-          : error instanceof UnsupportedVersion
-            ? 400
-            : error instanceof AuthorityError
-              ? { invalid: hcp ? 422 : 400, unauthenticated: 401, denied: 403 }[
-                  error.kind
-                ]
-              : 503;
+        error instanceof UnrepresentableExport
+          ? 500
+          : error instanceof WriteConflict
+            ? 409
+            : error instanceof UnsupportedVersion
+              ? 400
+              : error instanceof AuthorityError
+                ? {
+                    invalid: hcp ? 422 : 400,
+                    unauthenticated: 401,
+                    denied: 403,
+                  }[error.kind]
+                : 503;
       if (status === 401)
         res.setHeader(
           "www-authenticate",
@@ -1528,16 +1639,24 @@ export function authorizationHandler(
               ? `https://hcp.example/problems/${kind}`
               : "about:blank",
           status,
-          title: unresolved
-            ? "Idempotency outcome unresolved"
-            : status === 503
-              ? "Service Unavailable"
-              : "Request refused",
-          detail: unresolved
-            ? "Retry the same request and key after the indicated delay."
-            : status === 503
-              ? "The experiment cannot determine or report this request's outcome."
-              : "The request does not satisfy this operation's authorization or input requirements.",
+          title: policyAuthorityLost
+            ? "Principal rule update outcome unavailable"
+            : status === 500
+              ? "Internal Server Error"
+              : unresolved
+                ? "Idempotency outcome unresolved"
+                : status === 503
+                  ? "Service Unavailable"
+                  : "Request refused",
+          detail: policyAuthorityLost
+            ? "Authenticate with management authority and read the selected version’s principal rule again before deciding whether to submit another update."
+            : status === 500
+              ? "The requested document cannot be represented."
+              : unresolved
+                ? "Retry the same request and key after the indicated delay."
+                : status === 503
+                  ? "The experiment cannot determine or report this request's outcome."
+                  : "The request does not satisfy this operation's authorization or input requirements.",
         },
         "application/problem+json",
         releaseError,

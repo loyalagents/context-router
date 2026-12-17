@@ -1,3 +1,4 @@
+import { permitsPurpose } from "./use-policy";
 /** Bounded experiment policy vocabulary; authority is never inferred from login. */
 import { validCore, validDirectiveInput } from "./core-contract";
 export const CREDENTIAL_FAMILY_SECONDS = 30 * 86400;
@@ -231,16 +232,7 @@ export function evaluateEntry(
     deniedCategories(grant.client, entryCategories, rules).length
   )
     return false;
-  for (const restriction of [
-    entry.assertion?.permittedPurposes,
-    entry.classification?.permittedPurposes,
-  ]) {
-    if (
-      restriction !== undefined &&
-      (!strings(restriction, 0) || !restriction.includes(purpose))
-    )
-      return false;
-  }
+  if (!permitsPurpose(entry, purpose)) return false;
   return grant.access.some((d: any) => {
     // Persisted unsupported or malformed restrictions reach nothing, including future keys.
     try {

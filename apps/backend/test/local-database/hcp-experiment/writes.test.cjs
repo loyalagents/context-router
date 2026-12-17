@@ -19,7 +19,7 @@ async function setup(f) {
   ]);
   const body = {
     purpose: "https://example.test/purpose/synthetic-review",
-    schema: "https://hcp.example/spec/entry/2.0",
+    schema: "https://hcp.example/spec/entry/2.0-draft-4",
     subject: grant.subject,
     content: {
       profile: "https://hcp.example/spec/profiles/general-context/2.0",
@@ -239,6 +239,8 @@ test("C4 actual OAuth/TLS create/revise/withdraw and byte-bound retries", async 
   assert.equal(withdrawal.status, 200);
   validCandidate("operations/withdraw-result.json", withdrawal.json);
   assert.equal(withdrawal.json.status, "deleted");
+  assert.equal(withdrawal.json.ref, first.json.ref);
+  assert.equal(withdrawal.json.entryId, undefined);
   const readToken = await authorize(f);
   assert.equal(
     (await f.context("/v2/entries", readToken, { method: "POST", json: body }))
@@ -370,11 +372,40 @@ test("human inspects retained versions and explicitly reviews a confirmation thr
     method: "POST",
     json: { expectedVersion: 1, disposition: "rejected" },
   });
-  assert.equal(reject.status, 200);
-  assert.equal(reject.json.record.status, "deleted");
-  assert.equal(
-    reject.json.record.provenance.confirmations.at(-1).disposition,
-    "rejected",
+  assert.equal(reject.status, 403);
+  const withdrawal = await browser.request("/manage/person/withdraw", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: {
+      csrf: inputs(details.text).csrf,
+      entryId: decodeURIComponent(id),
+      expectedVersion: "1",
+      purpose: "https://example.test/purpose/synthetic-review",
+    },
+  });
+  assert.equal(withdrawal.status, 200);
+  assert.match(withdrawal.text, /Approve withdrawal/);
+  const withdraw = await browser.request("/manage/person/approve", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: inputs(withdrawal.text),
+  });
+  assert.equal(withdraw.status, 200);
+  assert.match(withdraw.text, /was withdrawn/);
+  assert.ok(
+    withdraw.text.includes("/manage/entries/" + encodeURIComponent(id)),
+  );
+  assert.doesNotMatch(withdraw.text, /r_[a-zA-Z0-9_-]{24}/);
+  const replay = await browser.request("/manage/person/approve", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: inputs(withdrawal.text),
+  });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.text, withdraw.text);
+  assert.match(
+    (await browser.request(`/manage/entries/${id}`)).text,
+    /deleted/,
   );
 });
 
@@ -986,7 +1017,7 @@ for (const expiresAtRelease of [false, true])
 test("C8 no-use create is closed completion on the wire and survives exact recovery", async (t) => {
   const f = await fixture(t, { approveFixtures: true });
   const { token, body, grant } = await setup(f);
-  body.assertion.permittedPurposes = [];
+  body.narrowPurposes = [];
   const post = () =>
     f.context("/v2/entries", token, {
       method: "POST",
@@ -1310,4 +1341,252 @@ test("C8 follow-up: a partially classified readable peer can be referenced witho
     )
   ).json.events;
   assert.equal(events.length, 2);
+});
+
+test("Draft 4 validates version before key use and rejects retired inputs without trusting a missing header", async (t) => {
+  const f = await fixture(t, { approveFixtures: true }),
+    { body, token, grant } = await setup(f);
+  const post = (json, version) =>
+    f.context("/v2/entries", token, {
+      method: "POST",
+      headerless: !version,
+      json,
+      headers: {
+        "idempotency-key": "version-guard",
+        ...(version ? { "hcp-version": version } : {}),
+      },
+    });
+  const wrong = await post(body, "2.0-draft-3");
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.headers["hcp-version"], "2.0-draft-4");
+  for (const patch of [
+    { usePolicy: null },
+    { record: { ...body.record, deprecated: false } },
+    { narrowPurposes: ["not a URI"] },
+    {
+      assertion: { ...body.assertion, permittedPurposes: null },
+      narrowPurposes: [],
+    },
+    { classification: { ...body.classification, permittedPurposes: null } },
+  ]) {
+    const result = await post({ ...body, ...patch });
+    assert.equal(result.status, 422);
+    assert.equal(result.headers["hcp-version"], "2.0-draft-4");
+  }
+  const saved = await post({ ...body, narrowPurposes: [] }, "2.0-draft-4");
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.json, {
+    outcome: "committed",
+    representation: "not-included",
+  });
+  assert.equal(saved.headers.location, undefined);
+  assert.equal(saved.headers.etag, undefined);
+  const events = (
+    await f.management("/v2/audit?grantId=" + grant.grantId)
+  ).json.events.filter((e) => e.eventType === "context.created");
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].data.usePolicy, {
+    rules: { principal: { permittedPurposes: [] } },
+  });
+});
+for (const operation of ["editPrincipalRule", "commitWrite"])
+  for (const point of ["before-commit", "after-data-commit"])
+    test(
+      "Draft 4 crash recovery is atomic for " + operation + " " + point,
+      async (t) => {
+        const f = await fixture(t, {
+            approveFixtures: true,
+            childProcess: true,
+          }),
+          { body, token, grant } = await setup(f);
+        const create = (json, key) =>
+          f.context("/v2/entries", token, {
+            method: "POST",
+            json,
+            headers: { "idempotency-key": key },
+          });
+        const initial = { ...body, narrowPurposes: [body.purpose] };
+        const first = await create(initial, "atomic-initial");
+        const audit = async () =>
+          (await f.management("/v2/audit?limit=100")).json.events;
+        const id = (await audit()).find(
+          (e) =>
+            e.eventType === "context.created" && e.grantId === grant.grantId,
+        ).entryId;
+        const route = "/v2/entries/" + encodeURIComponent(id) + "/purposes",
+          view = (await f.management(route)).json;
+        const replacement = {
+          ...body,
+          content: { ...body.content, value: "A replacement" },
+          record: {
+            ...body.record,
+            relationships: [{ type: "supersedes", target: first.json.ref }],
+          },
+        };
+        const policy = {
+          version: 1,
+          expectedVersion: 1,
+          rule: "principal",
+          expectedRuleToken: view.ruleToken,
+          permittedPurposes: [],
+        };
+        const submit = () =>
+          operation === "commitWrite"
+            ? create(replacement, "atomic-replacement")
+            : f.management(route, { method: "PUT", json: policy });
+        await f.arm({ operation, point, action: "pause" });
+        const lost = submit().catch(() => null);
+        assert.equal(await f.boundary(), point);
+        await f.kill();
+        await lost;
+        await f.restart();
+        const committed = point === "after-data-commit",
+          events = await audit();
+        const records = (await f.management("/v2/export")).json.entries;
+        const current = records.find((e) => e.id === id);
+        if (operation === "commitWrite") {
+          assert.equal(
+            current.record.status,
+            committed ? "deprecated" : "active",
+          );
+          const replacements = records.filter(
+            (e) => e.content.value === "A replacement",
+          );
+          assert.equal(replacements.length, committed ? 1 : 0);
+          if (committed)
+            assert.deepEqual(replacements[0].usePolicy, current.usePolicy);
+          assert.equal(
+            events.filter(
+              (e) =>
+                e.eventType === "context.created" &&
+                e.data.supersedes?.includes(id),
+            ).length,
+            committed ? 1 : 0,
+          );
+          assert.equal((await submit()).status, committed ? 403 : 201);
+        } else {
+          const after = (await f.management(route)).json;
+          assert.equal(after.ruleToken === view.ruleToken, !committed);
+          assert.deepEqual(
+            after.rule.permittedPurposes,
+            committed ? [] : [body.purpose],
+          );
+          assert.equal(
+            events.filter(
+              (e) => e.eventType === "context.restricted" && e.entryId === id,
+            ).length,
+            committed ? 1 : 0,
+          );
+          assert.equal(
+            (await create(initial, "atomic-initial")).status,
+            committed ? 403 : 201,
+          );
+          assert.equal((await submit()).status, committed ? 409 : 200);
+        }
+      },
+    );
+
+test("Draft 4 top-level retired purpose field rejects all content mutations before key or audit effects", async (t) => {
+  const f = await fixture(t, { approveFixtures: true }),
+    { body, token, grant } = await setup(f);
+  const post = (route, json, key) =>
+    f.context(route, token, {
+      method: "POST",
+      json,
+      headers: { "idempotency-key": key },
+    });
+  const history = async () =>
+    (await f.management("/v2/audit?grantId=" + grant.grantId)).json.events;
+  const rejected = async (route, base, key) => {
+    const before = await history();
+    for (const patch of [
+      { permittedPurposes: [] },
+      { permittedPurposes: null },
+      { permittedPurposes: [body.purpose], narrowPurposes: [] },
+    ]) {
+      const result = await post(route, { ...base, ...patch }, key);
+      assert.equal(result.status, 422);
+      assert.doesNotMatch(result.text, /confidential statement|urn:uuid/);
+    }
+    assert.deepEqual(await history(), before);
+  };
+  const domain = {
+    ...body.content,
+    value: { permittedPurposes: [], usePolicy: null },
+  };
+  const valid = { ...body, content: domain };
+  await rejected("/v2/entries", valid, "valid-create");
+  const saved = await post("/v2/entries", valid, "valid-create");
+  assert.equal(saved.status, 201);
+  assert.deepEqual(saved.json.content, domain);
+  const route = "/v2/entries/" + saved.json.ref;
+  const revision = {
+    purpose: body.purpose,
+    expectedVersion: 1,
+    reason: "Correct",
+    content: body.content,
+    record: body.record,
+  };
+  await rejected(route + "/revisions", revision, "valid-revise");
+  const revised = await post(route + "/revisions", revision, "valid-revise");
+  assert.equal(revised.status, 201);
+  assert.equal(revised.json.version, 2);
+  const withdrawal = { purpose: body.purpose, reason: "Withdraw" };
+  await rejected(route + "/withdrawal", withdrawal, "valid-withdraw");
+  const withdrawn = await post(
+    route + "/withdrawal",
+    withdrawal,
+    "valid-withdraw",
+  );
+  assert.equal(withdrawn.status, 200);
+  assert.deepEqual(withdrawn.json, {
+    ref: saved.json.ref,
+    status: "deleted",
+    timestamp: withdrawn.json.timestamp,
+  });
+});
+
+test("Draft 4 category approval cannot treat a submitted policyVersion extension as routing authority", async (t) => {
+  const f = await fixture(t, { approveFixtures: true }),
+    { body, token, grant } = await setup(f);
+  const created = await f.context("/v2/entries", token, {
+    method: "POST",
+    json: { ...body, policyVersion: "not-a-version" },
+  });
+  assert.equal(created.status, 201);
+  const id = (
+    await f.management("/v2/audit?grantId=" + grant.grantId)
+  ).json.events.find((e) => e.eventType === "context.created").entryId;
+  const browser = new OAuthDriver(f, "a"),
+    login = await browser.request("/manage");
+  const post = (route, form) =>
+    browser.request(route, {
+      method: "POST",
+      headers: { origin: f.issuer },
+      form,
+    });
+  await post("/manage/login", {
+    csrf: inputs(login.text).csrf,
+    credential: f.human,
+  });
+  const route = "/manage/entries/" + encodeURIComponent(id),
+    editor = await browser.request(route + "/classification");
+  const review = await post(route + "/classification", {
+    csrf: inputs(editor.text).csrf,
+    expectedVersion: "1",
+    kind: "categories",
+    values: "work_context",
+  });
+  assert.equal(review.status, 200);
+  const approval = await post(
+    "/manage/classification/approve",
+    inputs(review.text),
+  );
+  assert.equal(approval.status, 303);
+  assert.equal(approval.headers.location, route);
+  const entry = (await f.management("/v2/export")).json.entries.find(
+    (e) => e.id === id,
+  );
+  assert.deepEqual(entry.classification.categories, ["work_context"]);
+  assert.equal(entry.policyVersion, "not-a-version");
 });

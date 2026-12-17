@@ -1,6 +1,16 @@
 # HCP Draft 3 Adoption Questions
 
 Current reconciliation and owned dispositions are in the [C8 resolution brief](c8-resolution-brief.md).
+
+**December 16 update.** Spec #49 and CR #221 merged. For CR-Q11, the dependent
+synthetic implementation uses the [#38 proposal in #93](https://github.com/loyalagents/hcp-spec/pull/93)
+at `5b289aed`. A write's execution purpose, version-specific allowed uses and
+authority to release a result are separate. The principal can edit one version's
+rule without revising content. CR retains its bounded person/model roles. The
+[C8 checkpoints](c8-resolution-brief.md#draft-4-use-policy-and-correction-authority-2026-12-16)
+track provisional clarifications and pending formal adoption.
+
+**Earlier reconciliation.**
 On November 25, all published questions remained open and upstream main
 `b790561830702c067cd7810c96ee78dd3d84741c` retained the relevant pinned normative
 clauses and schemas. C8's first proposed fix addresses #36/#34; submission and merge

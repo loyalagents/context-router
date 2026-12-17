@@ -39,6 +39,7 @@ import {
   type AuthorizationConfiguration,
 } from "./authority";
 import { AuthorityError } from "./policy";
+import { UnrepresentableExport } from "./portability";
 import { ReadResultError } from "./core-contract";
 import { insertFixtures } from "./seed";
 
@@ -493,6 +494,7 @@ export class SyntheticExperiment {
           } catch (error) {
             if (
               !(error instanceof AuthorityError) &&
+              !(error instanceof UnrepresentableExport) &&
               !(error instanceof ReadResultError)
             )
               this.#failed = true;

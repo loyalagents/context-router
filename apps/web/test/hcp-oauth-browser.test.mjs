@@ -931,7 +931,7 @@ test(
       });
       const body = {
         purpose: "https://example.test/purpose/synthetic-review",
-        schema: "https://hcp.example/spec/entry/2.0",
+        schema: "https://hcp.example/spec/entry/2.0-draft-4",
         subject: grant.subject,
         content: fact("email"),
         classification: { categories: ["general_preferences"] },
