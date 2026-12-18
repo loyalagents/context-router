@@ -2888,7 +2888,172 @@ describe("C4 durable person writes and original completion", () => {
     },
   );
 
-  it("does not revive an unreadable superseded relationship target through exact retry", () => {
+  function setPrincipal(id: string, permittedPurposes: string[] | null) {
+    const view = authority.principalRule(human, id);
+    authority.editPrincipalRule(human, id, {
+      version: view.version,
+      expectedVersion: view.latestVersion,
+      expectedRuleToken: view.ruleToken,
+      rule: "principal",
+      permittedPurposes,
+    });
+  }
+
+  it("replaces a use-blocked target without disclosing it or relaxing other links", () => {
+    const { grant, token } = issue();
+    const body = input(grant);
+    const target = release(commit(token, body));
+    const id = store
+      .inspectEntries()
+      .find((e) => e.content.value === body.content.value)!.id;
+    const inherited = [PURPOSES[1].code];
+    setPrincipal(id, inherited);
+    const other = issue("b");
+    const replace = { type: "supersedes", target: target.body.ref };
+    const request = (relationships: any[]) =>
+      input(grant, {
+        content: { ...body.content, value: "Restricted replacement" },
+        record: { ...body.record, relationships },
+      });
+    const audit = store.inspectAudit();
+    for (const links of [
+      [{ ...replace, type: "derivedFrom" }],
+      [replace, { ...replace, type: "contradicts" }],
+      [{ ...replace, target: id }],
+    ])
+      expect(() => commit(token, request(links), "restricted")).toThrow(
+        new AuthorityError("denied"),
+      );
+    expect(() =>
+      commit(other.token, {
+        ...request([replace]),
+        subject: other.grant.subject,
+      }),
+    ).toThrow(new AuthorityError("denied"));
+    expect(store.inspectAudit()).toEqual(audit);
+    const attempt = () =>
+      release(commit(token, request([replace]), "restricted"));
+    const result = attempt();
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({
+      outcome: "committed",
+      representation: "not-included",
+    });
+    reopen();
+    expect(attempt()).toEqual(result);
+    expect(store.inspectEntry(id)!.record.status).toBe("deprecated");
+    const replacements = store
+      .inspectEntries()
+      .filter((e) => e.content.value === "Restricted replacement");
+    expect(replacements).toHaveLength(1);
+    expect(replacements[0].usePolicy.rules.principal.permittedPurposes).toEqual(
+      inherited,
+    );
+    expect(
+      store.inspectAudit().filter((e) => e.data.supersedes?.includes(id)),
+    ).toHaveLength(1);
+  });
+
+  it.each(["deprecated", "expired", "conflicted", "deleted"])(
+    "checks a retained %s target separately from disclosure on replacement",
+    (state) => {
+      const { grant, token } = issue();
+      const body = input(grant);
+      const target = release(
+        commit(token, {
+          ...(state === "conflicted" ? modelInput(grant, "email") : body),
+          narrowPurposes: [body.purpose],
+          ...(state === "expired"
+            ? {
+                assertion: {
+                  ...body.assertion,
+                  validUntil: new Date(start + 1000).toISOString(),
+                },
+              }
+            : {}),
+        }),
+      );
+      const id = store
+        .inspectEntries()
+        .find((e) => e.record.provenance.authorizedUnder === grant.grantId)!.id;
+      const linked = (type: string, value: string) =>
+        input(grant, {
+          content: { ...body.content, value },
+          record: {
+            ...body.record,
+            relationships: [{ type, target: target.body.ref }],
+          },
+        });
+      if (state === "expired") now += 1000;
+      else if (state === "deleted") personWithdraw(id);
+      else if (state === "conflicted")
+        release(commit(token, modelInput(grant, "phone", "two")));
+      else release(commit(token, linked("supersedes", "Earlier peer")));
+      expect(store.inspectEntry(id)!.record.status).toBe(state);
+      const attempt = () =>
+        commit(
+          token,
+          linked("supersedes", "Fresh replacement"),
+          "replace-held",
+        );
+      if (state === "deleted") {
+        expect(attempt).toThrow(new AuthorityError("denied"));
+        return;
+      }
+      const result = release(attempt());
+      expect(result.body.classification.permittedPurposes).toEqual([
+        body.purpose,
+      ]);
+      reopen();
+      expect(release(attempt())).toEqual(result);
+      if (state === "expired")
+        expect(store.inspectEntry(id)!.record.deprecated).toBe(true);
+      else expect(store.inspectEntry(id)!.record.status).toBe("deprecated");
+    },
+  );
+
+  it.each([false, true])(
+    "keeps informational expiry on a replacement only when also cited (mixed=%s)",
+    (mixed) => {
+      const { grant, token } = issue();
+      const body = input(grant);
+      const peer = release(
+        commit(
+          token,
+          input(grant, {
+            assertion: {
+              ...body.assertion,
+              validUntil: new Date(start + 500).toISOString(),
+            },
+          }),
+        ),
+      );
+      const target = peer.body.ref;
+      const request = input(grant, {
+        content: { ...body.content, value: "Time-limited peer" },
+        record: {
+          ...body.record,
+          relationships: [
+            ...(mixed ? [{ type: "derivedFrom", target }] : []),
+            { type: "supersedes", target },
+          ],
+        },
+      });
+      const attempt = () => commit(token, request, "expiry");
+      if (!mixed) clockBeforeCommit = start + 500;
+      const first = release(attempt());
+      expect(first.status).toBe(201);
+      expect(release(attempt())).toEqual(first);
+      if (mixed) {
+        const prepared = attempt();
+        now = start + 500;
+        expect(() => release(prepared)).toThrow(new AuthorityError("denied"));
+        expect(attempt).toThrow(new AuthorityError("denied"));
+      }
+    },
+  );
+
+  it("recovers a committed replacement until current target authority is lost", () => {
     const { grant, token } = issue(),
       body = input(grant);
     const target = release(commit(token, body, "superseded-target"));
@@ -2899,15 +3064,66 @@ describe("C4 durable person writes and original completion", () => {
         relationships: [{ type: "supersedes", target: target.body.ref }],
       },
     });
-    expect(release(commit(token, request, "exact-supersedes")).status).toBe(
-      201,
-    );
+    const attempt = () => commit(token, request, "exact-supersedes");
+    const changed = () => commit(token, body, "exact-supersedes");
+    const original = release(attempt());
+    expect(original.status).toBe(201);
     const audit = store.inspectAudit();
-    expect(() => commit(token, request, "exact-supersedes")).toThrow(
-      new AuthorityError("denied"),
-    );
+    reopen();
+    expect(release(attempt())).toEqual(original);
+    expect(changed).toThrow("idempotency-conflict");
     expect(store.inspectAudit()).toEqual(audit);
+    const queued = attempt();
+    const id = store
+      .inspectEntries()
+      .find((e) => e.content.value === body.content.value)!.id;
+    authority.editClassification(human, id, "categories", {
+      expectedVersion: 1,
+      categories: ["work_context"],
+    });
+    expect(() => release(queued)).toThrow(new AuthorityError("denied"));
+    expect(changed).toThrow(new AuthorityError("denied"));
+    expect(attempt).toThrow(new AuthorityError("denied"));
   });
+
+  it.each([false, true])(
+    "checks withdrawal permission without projecting a list (loss=%s)",
+    (loss) => {
+      const { grant, token } = issue();
+      const body = input(grant);
+      const first = release(commit(token, body));
+      const id = store
+        .inspectEntries()
+        .find((e) => e.content.value === body.content.value)!.id;
+      const attempt = () =>
+        commit(
+          token,
+          { purpose: body.purpose, reason: "Withdraw" },
+          "withdraw-list",
+          "withdraw",
+          first.body.ref,
+        );
+      const ticket = attempt();
+      if (loss) setPrincipal(id, []);
+      setPrincipal(id, [body.purpose]);
+      const result = release(ticket);
+      reopen();
+      if (loss) {
+        expect(result.body).toEqual({
+          outcome: "committed",
+          representation: "not-included",
+        });
+        expect(attempt).toThrow(new AuthorityError("denied"));
+      } else {
+        expect(result.body).toEqual({
+          ref: first.body.ref,
+          status: "deleted",
+          timestamp: new Date(start).toISOString(),
+        });
+        expect(release(attempt())).toEqual(result);
+      }
+    },
+  );
 
   it("authorizes the original receipt before revealing a changed-body key conflict", () => {
     const a = issue("a", [

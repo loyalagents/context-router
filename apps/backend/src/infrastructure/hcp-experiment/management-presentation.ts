@@ -243,9 +243,23 @@ export function personSaved(result: {
   entryId?: string;
   status?: string;
 }): string {
-  if (!result.id && result.entryId && result.status === "deleted")
-    return `<p class="success">The selected memory was withdrawn. Its history is retained.</p><a href="/manage/entries/${encodeURIComponent(result.entryId)}">Inspect the entry and history</a>`;
-  return `<p class="success">Your approved statement was committed.</p>${result.id ? `<p><a class="button" href="/manage/entries/${encodeURIComponent(result.id)}">Inspect the entry and history</a></p>` : '<p>The entry representation is unavailable under the current permission. Sign in again to inspect retained history.</p><p><a href="/manage/entries">Sign in and inspect memories</a></p>'}<p>Do not repeat an uncertain save. Inspect current state and history through a separate request.</p>`;
+  if (result.id)
+    return managementDocument(
+      "person-saved",
+      "Statement saved",
+      `<p class="success">Your approved statement was committed.</p><p><a class="button" href="/manage/entries/${encodeURIComponent(result.id)}">Inspect the entry and history</a></p><p>Do not repeat an uncertain save. Inspect current state and history through a separate request.</p>`,
+    );
+  if (result.entryId && result.status === "deleted")
+    return managementDocument(
+      "person-saved",
+      "Memory withdrawn",
+      `<p class="success">The selected memory was withdrawn. Its history is retained.</p><a href="/manage/entries/${encodeURIComponent(result.entryId)}">Inspect the entry and history</a>`,
+    );
+  return managementDocument(
+    "person-saved",
+    "Change committed",
+    '<p class="success">Your approved change was committed.</p><p>Sign in again to inspect retained history.</p><p><a href="/manage/entries">Sign in and inspect memories</a></p>',
+  );
 }
 
 export function historySummary(history: HistoryPage): string {

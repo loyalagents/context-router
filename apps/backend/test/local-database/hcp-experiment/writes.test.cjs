@@ -1053,7 +1053,7 @@ for (const boundary of [
   "replace-data",
   "remove-data",
 ])
-  test(`C8 review: uncertain outcome stays opaque after ${boundary}`, async (t) => {
+  test(`C8 review: uncertain outcome rechecks authority after ${boundary}`, async (t) => {
     const f = await fixture(t, { approveFixtures: true, childProcess: true });
     const { token, body } = await setup(f);
     const deadline = Date.now() + 60_000;
@@ -1109,6 +1109,24 @@ for (const boundary of [
       json: request,
       headers: { "idempotency-key": "review-uncertain" },
     });
+    if (boundary === "supersedes") {
+      assert.equal(result.status, 503);
+      assert.equal(
+        result.json.type,
+        "https://hcp.example/problems/idempotency-unresolved",
+      );
+      assert.equal(result.headers["retry-after"], "1");
+      validCandidate("problem.json", result.json);
+      await f.restart();
+      const recovered = await f.context("/v2/entries", token, {
+        method: "POST",
+        json: request,
+        headers: { "idempotency-key": "review-uncertain" },
+      });
+      assert.equal(recovered.status, 201);
+      assert.equal(recovered.json.content.value, request.content.value);
+      return;
+    }
     // Restore only this synthetic fixture's path so ordinary cleanup can verify
     // its pinned file after the disclosure boundary has been exercised.
     if (["replace-data", "remove-data"].includes(boundary)) {
@@ -1463,7 +1481,14 @@ for (const operation of ["editPrincipalRule", "commitWrite"])
             ).length,
             committed ? 1 : 0,
           );
-          assert.equal((await submit()).status, committed ? 403 : 201);
+          const recovered = await submit();
+          assert.equal(recovered.status, 201);
+          assert.equal(recovered.json.content.value, replacement.content.value);
+          assert.equal(
+            (await audit()).filter((e) => e.data.supersedes?.includes(id))
+              .length,
+            1,
+          );
         } else {
           const after = (await f.management(route)).json;
           assert.equal(after.ruleToken === view.ruleToken, !committed);

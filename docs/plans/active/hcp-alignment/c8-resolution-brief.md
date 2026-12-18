@@ -82,8 +82,8 @@ a historical read, changes and restores the effective list on either the selecte
 or latest version, and proves the old ticket remains unusable even when the
 purpose stayed allowed. A set-order-only change preserves the ticket. The same
 suite checks matching retained writes across restart and unrelated grants.
-A retry that cannot re-establish current access to a peer it superseded still
-gets an opaque denial. C8 owns any future change to that recovery rule.
+At the initial review, the read check on a superseded peer denied every
+Context Client retry after deprecation. The amendment below corrects that.
 
 The first seven-suite iteration passed 204 tests and failed 19 while imported
 policy rows, old fixtures and selective invalidation were incomplete. The next
@@ -130,9 +130,41 @@ despite waiting beyond its final second. Its fixture now uses a complete fixed
 historical validity interval and a distinct serial. The isolated TLS test passed
 with the exact CA, hostname and expiry errors, zero HTTP requests to invalid
 servers, and the valid-provider and owned-profile controls unchanged. No
-production TLS behavior or assertion was relaxed. Exact-candidate CI must be
-renewed for this test correction. No live host, model, installed artifact or
-personal-data trial ran.
+production TLS behavior or assertion was relaxed.
+[Product CI run 50000574104](https://github.com/loyalagents/context-router/actions/runs/50000574104)
+passed on `5d7b8e8f` (test merge `fa33aea4`), including all 179 browser cases.
+No live host, model, installed artifact or personal-data trial ran.
+
+### CR #226 review amendment
+
+Lucas authorized a CR-only correction after two external reviews of `5d7b8e8f`.
+One independent plan reviewer checked authority and recovery. The requested
+efforts were extra high for that review and the fresh authority review, and
+high for the fresh consumer review, all using the inherited model. Actual model
+and effort settings were unobservable. The C8 owner is the sole writer.
+
+- For `supersedes`, check the grant-local ref, category read scope, standing
+  rules and named write authority across every current category. At commit,
+  inherit each known principal restriction even when it prevents disclosure.
+  A client can replace an expired, conflicted or deprecated target. CR continues
+  to refuse deleted targets for Context Clients. C8 will check that limit at
+  adoption.
+- Recheck current authority on recovery without requiring the peer to remain
+  active after replacement. A separate informational link or proposal still
+  requires use permission and a valid deadline, even for the same peer.
+  Preserve the original result, copy limits and permanent invalidation.
+- The withdrawal acknowledgement contains no purpose list. A change to the
+  list alone preserves the acknowledgement while a loss of permission still
+  blocks it. Management completion without an entry now says “Change committed”
+  and links only to general navigation.
+
+Before the fixes, eight focused SQLite cases and four compiled HTTPS cases
+reproduced the failures. All ten SQLite and eight HTTPS cases then passed,
+including loss of permission, uncertain commit, crash recovery and HTML expiry.
+The [draft PR](https://github.com/loyalagents/context-router/pull/226) tracks
+the amended head, independent reviews and renewed Product CI. Earlier evidence
+applies only to unchanged paths.
+
 A human #93 merge, deliberate target selection and renewal of affected evidence
 are still required for formal adoption.
 

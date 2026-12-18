@@ -1,10 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
-import { denied, evaluateEntry, invalid, object, strings } from "./policy";
+import {
+  denied,
+  evaluateEntry,
+  hasReadReach,
+  invalid,
+  object,
+  strings,
+} from "./policy";
 import { mutationPurpose, storedEntry } from "./writes";
 import { effectivePurposes, intersect, principalPolicy } from "./use-policy";
 
-/** A grant-local reference needs current read eligibility, not permission to
- * disclose every stored category of the target in a whole write result. */
+/** Only a validated receipt can supply replacements already made by this write. */
 export function relationshipResolver(
   db: DatabaseSync,
   grant: any,
@@ -13,8 +19,9 @@ export function relationshipResolver(
   rules: any[],
   now: number,
   management: boolean,
-): (name: any) => any {
-  return (name: any) => {
+  replayedReplacements?: ReadonlySet<string>,
+) {
+  return (name: any, type?: string) => {
     if (typeof name !== "string" || !name) invalid();
     const id = management
       ? name
@@ -22,12 +29,27 @@ export function relationshipResolver(
           .prepare("SELECT entry_id FROM grant_refs WHERE grant_id=? AND ref=?")
           .get(grant.grantId, name)?.entry_id;
     const target = id && storedEntry(db, String(id));
-    if (
-      !target ||
-      target.id === document.id ||
-      (!management && !evaluateEntry(grant, target, purpose, rules, now))
-    )
-      denied();
+    if (!target || target.id === document.id) denied();
+    if (type === "supersedes") {
+      // Replacement edits the peer. Its content need not be usable for this purpose.
+      if (
+        !management &&
+        (!["active", "conflicted", "expired", "deprecated"].includes(
+          target.record.status,
+        ) ||
+          !hasReadReach(grant, target, purpose, rules))
+      )
+        denied();
+      mutationPurpose(grant, purpose, target.classification, rules, target);
+    } else if (!management) {
+      // A second, informational link to the same peer still needs permission
+      // to use it. Ignore only the deprecation this receipt already caused.
+      const peer =
+        replayedReplacements?.has(name) && target.record.status === "deprecated"
+          ? { ...target, record: { ...target.record, status: "active" } }
+          : target;
+      if (!evaluateEntry(grant, peer, purpose, rules, now)) denied();
+    }
     return target;
   };
 }
@@ -69,9 +91,8 @@ export function relationships(
       )
     )
       invalid();
-    const target = resolve(item.target);
+    const target = resolve(item.target, item.type);
     if (item.type === "supersedes") {
-      mutationPurpose(grant, purpose, target.classification, rules, target);
       const inherited = effectivePurposes(target),
         own = effectivePurposes(document);
       if (inherited === undefined || own === undefined) return denied();

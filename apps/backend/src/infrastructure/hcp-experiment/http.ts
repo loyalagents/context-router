@@ -915,16 +915,7 @@ export function authorizationHandler(
             pageHeaders(res);
             res.end(bytes);
           },
-          (bytes) => {
-            const result = JSON.parse(bytes);
-            return managementDocument(
-              "person-saved",
-              !result.id && result.status === "deleted"
-                ? "Memory withdrawn"
-                : "Statement saved",
-              personSaved(result),
-            );
-          },
+          (bytes) => personSaved(JSON.parse(bytes)),
         );
         return;
       }

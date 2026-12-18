@@ -395,6 +395,7 @@ for (const [stage, title] of [
   ["editor", "Edit as your own statement"],
   ["review", "Review your statement"],
   ["saved", "Statement saved"],
+  ["withdrawn", "Memory withdrawn"],
   ["grants", "Human grant controls"],
   ["audit", "Activity"],
 ])
@@ -409,8 +410,24 @@ for (const [stage, title] of [
       stage === "grants"
         ? (await f.context("/v2/grants", await authorize(f))).json.grants[0]
         : undefined;
-    const reviewed =
-      stage === "saved" ? await review(f, browser, entry) : undefined;
+    let reviewed;
+    if (stage === "saved") reviewed = await review(f, browser, entry);
+    if (stage === "withdrawn") {
+      const details = await browser.request(
+        `/manage/entries/${encodeURIComponent(entry.id)}`,
+      );
+      reviewed = await browser.request("/manage/person/withdraw", {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form: {
+          csrf: inputs(details.text).csrf,
+          entryId: entry.id,
+          expectedVersion: entry.record.version,
+          purpose: "https://example.test/purpose/synthetic-review",
+        },
+      });
+      assert.equal(reviewed.status, 200);
+    }
     await f.arm({
       operation: "c6-render",
       point: "during-management-page-render",
@@ -418,27 +435,26 @@ for (const [stage, title] of [
       action: "advance",
       now: Date.now() + 12 * 3600_000 + 1000,
     });
-    const response =
-      stage === "saved"
-        ? await browser.request("/manage/person/approve", {
-            method: "POST",
-            headers: { origin: f.issuer },
-            form: inputs(reviewed.text),
-          })
-        : stage === "review"
-          ? await review(f, browser, entry)
-          : await browser.request(
-              stage === "grants"
-                ? "/manage"
-                : stage === "audit"
-                  ? "/manage/audit"
-                  : stage === "entries"
-                    ? "/manage/entries"
-                    : stage === "entry"
-                      ? `/manage/entries/${encodeURIComponent(entry.id)}`
-                      : `/manage/person/${encodeURIComponent(entry.id)}`,
-            );
-    assert.equal(response.status, stage === "saved" ? 200 : 401);
+    const response = reviewed
+      ? await browser.request("/manage/person/approve", {
+          method: "POST",
+          headers: { origin: f.issuer },
+          form: inputs(reviewed.text),
+        })
+      : stage === "review"
+        ? await review(f, browser, entry)
+        : await browser.request(
+            stage === "grants"
+              ? "/manage"
+              : stage === "audit"
+                ? "/manage/audit"
+                : stage === "entries"
+                  ? "/manage/entries"
+                  : stage === "entry"
+                    ? `/manage/entries/${encodeURIComponent(entry.id)}`
+                    : `/manage/person/${encodeURIComponent(entry.id)}`,
+          );
+    assert.equal(response.status, reviewed ? 200 : 401);
     assert.ok(!response.text.includes(entry.id));
     assert.ok(!response.text.includes(encodeURIComponent(entry.id)));
     assert.doesNotMatch(
@@ -451,7 +467,19 @@ for (const [stage, title] of [
         !response.text.includes(encodeURIComponent(protectedGrant.grantId)),
       );
     }
-    if (stage === "saved") assert.match(response.text, /committed/);
+    if (reviewed) {
+      assert.match(response.text, /Change committed/);
+      assert.match(response.text, /Your approved change was committed/);
+      assert.doesNotMatch(
+        response.text,
+        /Statement saved|approved statement|Memory withdrawn|href="\/manage\/entries\//,
+      );
+    }
+    if (stage === "withdrawn")
+      assert.equal(
+        (await entries(f)).entries.find((e) => e.id === entry.id).record.status,
+        "deleted",
+      );
   });
 test("C6 source reviews reject foreign sessions, CSRF, stale versions, expired deadlines and policy changes restored to the same value", async (t) => {
   const f = await sourceFixture(t),

@@ -1681,7 +1681,7 @@ export class AuthorizationRepository {
             fingerprint,
             representation: ordinary ? "ordinary" : "completion",
             projectedPurposes:
-              ordinary && capacity === "context"
+              ordinary && capacity === "context" && operation !== "withdraw"
                 ? effectivePurposes(written)
                 : undefined,
             candidateClassification:
@@ -1801,8 +1801,7 @@ export class AuthorizationRepository {
             throw new AuthorityError("unauthenticated");
           if (this.kernel.now() >= commitDisclosureUntil) denied();
           // An indeterminate native COMMIT must be safe in either possible state.
-          // The operation itself can remove recovery authority (e.g. superseding
-          // a required peer). Such outcomes use the generic unavailable response.
+          // If current recovery authority cannot be proved, use generic unavailability.
           if (keyHash) {
             try {
               const prospective = this.writeRepresentation(
@@ -1887,10 +1886,11 @@ export class AuthorizationRepository {
             return (
               !!current &&
               !!selected &&
-              samePurposes(
-                binding.projectedPurposes,
-                effectivePurposes(selected, current),
-              ) &&
+              (binding.operation === "withdraw" ||
+                samePurposes(
+                  binding.projectedPurposes,
+                  effectivePurposes(selected, current),
+                )) &&
               [current, selected].every((entry) =>
                 canDiscloseMutation(
                   grant,
@@ -1973,6 +1973,7 @@ export class AuthorizationRepository {
       ? Infinity
       : Math.min(
           ...assertions.map((r) => {
+            if (r.type === "supersedes") return Infinity;
             const target = storedEntry(db, r.target);
             return target.assertion.validUntil == null
               ? Infinity
@@ -1985,7 +1986,6 @@ export class AuthorizationRepository {
     db: DatabaseSync,
     grant: any,
     binding: any,
-    input: any,
     now: number,
   ): number {
     if (binding.operation === "withdraw") return Infinity;
@@ -1994,26 +1994,30 @@ export class AuthorizationRepository {
     // and authority without treating old deadlines or one-use effects as a new write.
     const document = storedEntry(db, binding.entryId, binding.version);
     if (!document) denied();
+    const links: {
+      type: string;
+      target: string;
+      proposal?: { entry: string };
+    }[] = binding.relationshipInput.record.relationships;
+    const replaced = new Set(
+      links.filter((r) => r.type === "supersedes").map((r) => r.target),
+    );
     const resolve = relationshipResolver(
       db,
       grant,
       document,
       binding.purpose,
-      managed ? [] : policies(db, "rules"),
+      policies(db, "rules"),
       now,
       managed,
+      replaced,
     );
-    const targets = (input.record?.relationships ?? []).flatMap((item: any) => {
-      const target = resolve(item.target);
-      if (item.type === "supersedes")
-        mutationPurpose(
-          grant,
-          binding.purpose,
-          target.classification,
-          policies(db, "rules"),
-          target,
-        );
-      return [target, ...(item.proposal ? [resolve(item.proposal.entry)] : [])];
+    const targets = links.flatMap((item) => {
+      const target = resolve(item.target, item.type);
+      return [
+        ...(item.type === "supersedes" ? [] : [target]),
+        ...(item.proposal ? [resolve(item.proposal.entry)] : []),
+      ];
     });
     return managed
       ? Infinity
@@ -2066,13 +2070,7 @@ export class AuthorizationRepository {
       managed && original ? Infinity : grantExpiry(grant),
     );
     const relatedUntil = !original
-      ? this.replayRelationships(
-          db,
-          grant,
-          binding,
-          binding.relationshipInput,
-          now,
-        )
+      ? this.replayRelationships(db, grant, binding, now)
       : Infinity;
     if (!original)
       mutationPurpose(
