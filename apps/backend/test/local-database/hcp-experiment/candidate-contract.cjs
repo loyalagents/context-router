@@ -1,12 +1,11 @@
-// Validate observed transport responses independently against the #93 candidate.
+// Validate candidate transport payloads against an independent copy of the adopted schemas.
 const assert = require("node:assert/strict");
 const Ajv2020 = require("ajv/dist/2020").default;
 const addFormats = require("ajv-formats");
-const candidate = require("./fixtures/spec-93-schemas.json");
+const { schemas } = require("./fixtures/spec-93-schemas.json");
 const validator = new Ajv2020({ strict: false, allErrors: true });
 addFormats(validator);
-for (const schema of Object.values(candidate.schemas))
-  validator.addSchema(schema);
+for (const schema of Object.values(schemas)) validator.addSchema(schema);
 function validCandidate(name, value) {
   const check = validator.getSchema(
     "https://hcp.example/schemas/2.0-draft-4/" + name,

@@ -1,4 +1,4 @@
-/** Pure offline candidate Core validation and bounded read contracts, shared by both bindings. */
+/** Offline Core validation and bounded read contracts shared by HTTP and MCP. */
 import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 import core from "./mcp-core-schemas.json";
@@ -21,7 +21,8 @@ function bundle(
     for (const [key, item] of Object.entries(value)) {
       if (key === "$schema") continue;
       if (key === "$id") {
-        result.$comment = `Source: ${item}; candidate ${core.sourceRevision}. ${value.$comment ?? ""}`;
+        result.$comment =
+          `HCP schema ${item} at ${core.sourceRevision}. ${value.$comment ?? ""}`.trimEnd();
       } else if (key === "$comment" && value.$id) continue;
       else if (key === "$ref") {
         const url = new URL(String(item), origin),

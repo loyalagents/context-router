@@ -4,10 +4,11 @@
 - This command uses synthetic data only. Do not paste personal information. A real host is permitted only within the separately reviewed and approved C7b trial.
 - This is separate from the installed Mac application, its documents, identities, models and client settings. It does not establish HCP conformance or complete the C6 roadmap.
 
-The source implements the candidate [spec #93](https://github.com/loyalagents/hcp-spec/pull/93)
-at `5b289aeded3a1212a73f99266e0459dcebb1585a`, retaining the merged #49
-completion and recovery behavior. Formal adoption is pending. Use a **new,
-empty synthetic sandbox**. This build refuses prior store formats. Leave all
+The source targets [HCP Draft 4](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5)
+at the #93 merge, including #49 completion and recovery. See the
+[bounded adoption record](../plans/active/hcp-alignment/c8-resolution-brief.md#draft-4-adoption-2026-12-18)
+and [remaining requirements](../plans/active/hcp-alignment/gap-analysis.md#draft-4-adoption).
+Use a **new, empty synthetic sandbox**. This build refuses prior store formats. Leave all
 existing stores and receipts in place, including earlier trial roots.
 
 Send `HCP-Version: 2.0-draft-4` on HTTP operations. The content entry schema is
@@ -32,7 +33,7 @@ retry instructions and do not establish the earlier outcome. Older saved write
 receipts lacking the current recovery proof receive an opaque denial; their keys
 remain consumed, while unrelated requests remain usable. The browser
 continues to require an explicit action and never automatically resends a save.
-No MCP write tools or hard-delete support are added by this candidate.
+MCP exposes query and get only. Hard deletion remains unavailable.
 
 Use Node **24.21.0**, pnpm **10.25.0**, the repository's frozen dependencies,
 OpenSSL, and the existing Playwright **1.63.0 / Chromium 153.0.8010.12** prerequisite.
@@ -402,9 +403,9 @@ restart. Governance/revocation is outside this limiter.
 
 One integrator owns `http.ts`, `authority.ts`, `disclosure.ts`, `mcp.ts`,
 `mcp-contract.ts`, `core-contract.ts`, `request-json.ts`, schemas and shared fixtures. The nine bundled
-Core schemas and 19 independent test schemas come from the #93 candidate
-`5b289aeded3a1212a73f99266e0459dcebb1585a`. The adopted normative baseline remains
-`2e2939c9bebcefb3bed7bb3522231c0e4d65a315` pending explicit adoption.
+Core schemas and 19 independent test schemas are pinned to
+`ae20d35c95ebbd53c5b29956b11cdebcf80475c5`. MCP tool schema comments
+identify the source documents and this revision.
 Source IDs are retained and descriptor references are local. Runtime/build never
 reads the sibling repository or fetches schemas. Preserve structured/text equality,
 hidden-entry denials and the whole-envelope release boundary.

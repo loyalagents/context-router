@@ -96,10 +96,11 @@ and trial evidence. C8 uses fresh managed spec and CR worktrees; the completed C
 branch and separately owned spec encryption work remain untouched. No full C6,
 artifact or conformance claim is made.
 
-C4/C5 upstream issue submissions are proposals, not adopted normative resolutions.
-C6 implementation leaves `hcp-spec` unchanged locally and remotely; prior publication
-permissions do not carry forward. Normative and adoption pins, the assisted pilot's
-priority and the user's installed app remain unchanged.
+[CR #226](https://github.com/loyalagents/context-router/pull/226) selects
+[merged HCP Draft 4](active/hcp-alignment/c8-resolution-brief.md#draft-4-adoption-2026-12-18)
+for the synthetic source and its adoption materials. The [requirements matrix](active/hcp-alignment/gap-analysis.md#draft-4-adoption)
+tracks remaining capabilities and earlier data gates. The assisted pilot's
+priority and the installed app remain unchanged.
 
 `active/` contains currently coordinated work. `backlog/` holds useful but
 unactivated briefs; promotion requires an explicit scope/owner/acceptance decision.

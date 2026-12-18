@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { fixture } = require("./authorization-fixture.cjs");
+const { sourceRevision } = require("./fixtures/spec-93-schemas.json");
 const { authorize, query, purpose, detail } = require("./read-helpers.cjs");
 const {
   PURPOSES,
@@ -48,6 +49,22 @@ test("C7 modern public discovery, protected descriptors, query/get and JSON text
     assert.equal(tool.outputSchema.type, "object");
     assert.equal(tool.inputSchema.additionalProperties, false);
     assert.ok(tool.outputSchema.anyOf);
+    // Check the published descriptors against the independently pinned fixtures.
+    for (const schema of [
+      tool.inputSchema,
+      ...tool.outputSchema.anyOf,
+      ...Object.values(tool.inputSchema.$defs),
+      ...Object.values(tool.outputSchema.$defs),
+    ]) {
+      assert.match(
+        schema.$comment,
+        /https:\/\/hcp\.example\/schemas\/2\.0-draft-4\//,
+      );
+      assert.ok(
+        schema.$comment.includes(`at ${sourceRevision}.`),
+        schema.$comment,
+      );
+    }
     const checkRefs = (value, root = false) => {
       if (!value || typeof value !== "object") return;
       if (!root) assert.equal(value.$schema, undefined);

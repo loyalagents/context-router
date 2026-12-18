@@ -1,6 +1,6 @@
 {
-  "sourceRevision": "5b289aeded3a1212a73f99266e0459dcebb1585a",
-  "status": "PR #93 Draft 4 candidate for isolated CR evaluation. Formal adoption pending merge verification.",
+  "sourceRevision": "ae20d35c95ebbd53c5b29956b11cdebcf80475c5",
+  "status": "Adopted HCP 2.0-draft-4 schemas for the bounded synthetic Context Router source.",
   "schemas": {
     "operations/query-request.json": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -18,9 +18,13 @@ status and checkpoint map supersede their routing; old “C8 qualification” me
 current C9. Historical C7 references retain their original bounded MCP/host scope.
 
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
-[spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged. C8 is now
-implementing the [dependent Draft 4 use-policy and correction change](c8-resolution-brief.md#draft-4-use-policy-and-correction-authority-2026-12-16)
-against the open #93 candidate. Adopted pins remain unchanged.
+[spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged.
+[CR #226](https://github.com/loyalagents/context-router/pull/226) selects
+[spec #93](https://github.com/loyalagents/hcp-spec/pull/93) merge
+`ae20d35c95ebbd53c5b29956b11cdebcf80475c5` for both the normative
+`2.0-draft-4` target and matching adoption materials. This supersedes the two
+C0 pins for the synthetic source. See the [C8 adoption decision](c8-resolution-brief.md#draft-4-adoption-2026-12-18)
+and [remaining requirements](gap-analysis.md#draft-4-adoption).
 
 Current candidate validation follows the [Product CI policy](../../../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles)
 adopted in PR #219. Earlier checkpoint references to separate standard CI and
@@ -633,10 +637,9 @@ change the chosen spec revision.
 
 ## Test The Current Adoption Experience
 
-Start from the reviewed hcp-spec revision recorded in the [gap analysis](gap-analysis.md):
-`b764a058eac15a4cd843892e60473089b2e835bb`, with Draft 3 normative content pinned at
-`2e2939c9bebcefb3bed7bb3522231c0e4d65a315`. Keep it as the first adoption baseline;
-any later target change must be explicit and preserve the earlier observations.
+Use the [current C8 target](c8-resolution-brief.md#draft-4-adoption-2026-12-18).
+The [initial assessment](gap-analysis.md#baseline-and-method) preserves the
+Draft 3 baseline. Record each later target change explicitly and retain earlier observations.
 No new hcp-spec documentation, tooling, or skills are prerequisites for beginning
 the bounded adoption exercise when runtime work is authorized.
 
