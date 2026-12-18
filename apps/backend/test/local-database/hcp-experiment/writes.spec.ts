@@ -334,6 +334,54 @@ describe("C4 durable person writes and original completion", () => {
     reopen();
     expect(store.inspectEntry(targets[0].id)!.record.status).toBe("deprecated");
   });
+  it("permanently retires a reviewed replacement receipt after a peer loses category coverage", () => {
+    const { grant, token } = issue();
+    const body = input(grant);
+    release(commit(token, body));
+    const peer = store
+      .inspectEntries()
+      .find((e) => e.content.value === body.content.value)!;
+    const review = authority.reviewPersonWrite(
+      human,
+      "create",
+      input(
+        { subject: { id: authority.accountId() } },
+        {
+          content: { ...body.content, value: "Reviewed replacement" },
+          record: {
+            ...body.record,
+            relationships: [{ type: "supersedes", target: peer.id }],
+          },
+        },
+      ),
+      undefined,
+      "browser",
+    );
+    const attempt = () =>
+      authority.commitReviewedPersonWrite(
+        human,
+        review.reviewId,
+        review.csrf,
+        "browser",
+        "reviewed-replacement",
+      );
+    const first = release(attempt());
+    expect(first.status).toBe(201);
+    setPrincipal(peer.id, []);
+    expect(release(attempt())).toEqual(first);
+    const prepared = attempt();
+    const change = (category: string) =>
+      authority.editClassification(human, peer.id, "categories", {
+        expectedVersion: 1,
+        categories: [category],
+      });
+    change("work_context");
+    expect(attempt).toThrow(new AuthorityError("denied"));
+    change("general_preferences");
+    expect(() => release(prepared)).toThrow(new AuthorityError("denied"));
+    reopen();
+    expect(attempt).toThrow(new AuthorityError("denied"));
+  });
   it("keeps an unrelated conflict quarantined when the asserted replacement pair is settled", () => {
     const a = issue();
     const first = release(commit(a.token, modelInput(a.grant, "email", "one")));
@@ -2954,6 +3002,44 @@ describe("C4 durable person writes and original completion", () => {
     ).toHaveLength(1);
   });
 
+  it("requires known peer policy for new inheritance without recomputing a committed replacement", () => {
+    const { grant, token } = issue();
+    const body = input(grant);
+    const target = release(commit(token, body)).body.ref;
+    const peer = store
+      .inspectEntries()
+      .find((e) => e.content.value === body.content.value)!;
+    const request = input(grant, {
+      content: { ...body.content, value: "Originally unrestricted" },
+      record: {
+        ...body.record,
+        relationships: [{ type: "supersedes", target }],
+      },
+    });
+    const first = release(commit(token, request, "original"));
+    expect(first.status).toBe(201);
+    store.close();
+    const db = new DatabaseSync(path.join(paths().root, "entries.sqlite"));
+    try {
+      expect(
+        db
+          .prepare(
+            "DELETE FROM version_policies WHERE entry_id=? AND version=1",
+          )
+          .run(peer.id).changes,
+      ).toBe(1);
+    } finally {
+      db.close();
+    }
+    reopen();
+    const before = store.inspectAudit();
+    expect(() => commit(token, request, "fresh")).toThrow(
+      new AuthorityError("denied"),
+    );
+    expect(release(commit(token, request, "original"))).toEqual(first);
+    expect(store.inspectAudit()).toEqual(before);
+  });
+
   it.each(["deprecated", "expired", "conflicted", "deleted"])(
     "checks a retained %s target separately from disclosure on replacement",
     (state) => {
@@ -3049,6 +3135,61 @@ describe("C4 durable person writes and original completion", () => {
         now = start + 500;
         expect(() => release(prepared)).toThrow(new AuthorityError("denied"));
         expect(attempt).toThrow(new AuthorityError("denied"));
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "does not excuse a later version's deprecation for an informational link (mixed=%s)",
+    (mixed) => {
+      const { grant, token } = issue();
+      const body = input(grant);
+      const target = release(commit(token, body)).body.ref;
+      const replacement = (value: string, cite: boolean) =>
+        input(grant, {
+          content: { ...body.content, value },
+          record: {
+            ...body.record,
+            relationships: [
+              { type: "supersedes", target },
+              ...(cite ? [{ type: "derivedFrom", target }] : []),
+            ],
+          },
+        });
+      const original = replacement("Replaces version one", mixed);
+      const attempt = () => commit(token, original, "earlier");
+      const changed = () => commit(token, body, "earlier");
+      const first = release(attempt());
+      expect(first.status).toBe(201);
+      expect(release(attempt())).toEqual(first);
+      release(
+        commit(
+          token,
+          {
+            purpose: body.purpose,
+            expectedVersion: 1,
+            reason: "New statement",
+            content: { ...body.content, value: "Version two" },
+            record: body.record,
+          },
+          undefined,
+          "revise",
+          target,
+        ),
+      );
+      const prepared = attempt();
+      expect(changed).toThrow("idempotency-conflict");
+      release(commit(token, replacement("Replaces version two", false)));
+      if (mixed)
+        expect(() => release(prepared)).toThrow(new AuthorityError("denied"));
+      else expect(release(prepared)).toEqual(first);
+      reopen();
+      if (mixed) {
+        expect(attempt).toThrow(new AuthorityError("denied"));
+        expect(changed).toThrow(new AuthorityError("denied"));
+      } else {
+        expect(release(attempt())).toEqual(first);
+        expect(changed).toThrow("idempotency-conflict");
       }
     },
   );

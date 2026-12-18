@@ -43,11 +43,24 @@ export function relationshipResolver(
       mutationPurpose(grant, purpose, target.classification, rules, target);
     } else if (!management) {
       // A second, informational link to the same peer still needs permission
-      // to use it. Ignore only the deprecation this receipt already caused.
-      const peer =
-        replayedReplacements?.has(name) && target.record.status === "deprecated"
-          ? { ...target, record: { ...target.record, status: "active" } }
-          : target;
+      // to use it. A ref survives revision, so require the original version pair.
+      const ownDeprecation =
+        replayedReplacements?.has(name) &&
+        target.record.status === "deprecated" &&
+        db
+          .prepare(
+            `SELECT 1 FROM relations WHERE type='supersedes'
+           AND left_id=? AND left_version=? AND right_id=? AND right_version=?`,
+          )
+          .get(
+            document.id,
+            document.record.version,
+            target.id,
+            target.record.version,
+          );
+      const peer = ownDeprecation
+        ? { ...target, record: { ...target.record, status: "active" } }
+        : target;
       if (!evaluateEntry(grant, peer, purpose, rules, now)) denied();
     }
     return target;

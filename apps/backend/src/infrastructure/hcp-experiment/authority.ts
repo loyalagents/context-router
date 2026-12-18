@@ -1621,9 +1621,15 @@ export class AuthorizationRepository {
             },
           );
           const written = storedEntry(db, (document ?? current).id);
-          db.prepare(
+          // Context peers already have grant-local refs. Management used stable
+          // IDs, so index those write dependencies too for permanent invalidation.
+          const track = db.prepare(
             "INSERT INTO grant_refs VALUES(?,?,?) ON CONFLICT(grant_id,entry_id) DO NOTHING",
-          ).run(grant.grantId, written.id, "r_" + random());
+          );
+          track.run(grant.grantId, written.id, "r_" + random());
+          if (capacity === "management")
+            for (const id of supersedes)
+              track.run(grant.grantId, id, "r_" + random());
           const resultRef = String(
             db
               .prepare(

@@ -161,6 +161,16 @@ and effort settings were unobservable. The C8 owner is the sole writer.
 Before the fixes, eight focused SQLite cases and four compiled HTTPS cases
 reproduced the failures. All ten SQLite and eight HTTPS cases then passed,
 including loss of permission, uncertain commit, crash recovery and HTML expiry.
+
+Both independent reviewers identified a mixed-link retry at `59a4a2f0` that
+could overlook a later version's independent deprecation. The authority reviewer
+also found that restoring a peer's category could revive a reviewed management
+replacement receipt. Tests reproduced both before correction. Recovery now
+checks the recorded source and target versions before excusing deprecation for
+an informational link. Reviewed replacements track their peers in the existing
+grant reference index for permanent invalidation. All 14 focused SQLite cases
+passed, including unknown policy at fresh replacement versus recovery.
+
 The [draft PR](https://github.com/loyalagents/context-router/pull/226) tracks
 the amended head, independent reviews and renewed Product CI. Earlier evidence
 applies only to unchanged paths.
