@@ -5,14 +5,34 @@
 - Plan and decisions: [HCP alignment brief](README.md)
 - Relationship: [HCP integration reference](../../../useful/HCP_INTEGRATION.md)
 
-**Current C8 candidate:** [CR #221](https://github.com/loyalagents/context-router/pull/221)
-is being aligned with unmerged spec #49 at `be930499`. This addresses the selected
-G02/G10/G14 write-purpose, completion and recovery cases; the
-[C8 brief](c8-resolution-brief.md#updated-49-application-plan-2026-11-27) records
-tests and independent review. Runtime/adoption pins remain unchanged. Full grant
-issuance breadth, MCP writes, §18.3 Provider Interop and profile qualification remain
-C9 obligations; remaining #38 correction restrictions, D3 erasure and CR-Q9 data
-gates are unchanged. The historical assessment below is not rewritten by this patch.
+## Draft 4 adoption
+
+[CR #226](https://github.com/loyalagents/context-router/pull/226) selects the
+[merged Draft 4 snapshot](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5)
+for requirements and adoption materials. See the [C8 decision and evidence](c8-resolution-brief.md#draft-4-adoption-2026-12-18).
+The original assessment below remains a Draft 3 record.
+
+| Affected requirements | Bounded source evidence | Retained obligations |
+| --- | --- | --- |
+| G02–G05, G09 · authority and disclosure | `writes.spec.ts`, `read.test.cjs`, `mcp-parity.test.cjs` and `governance.test.cjs` separate all-category execution, versioned rules and selected/latest projection. | C9 owns grant breadth, bindings, profiles and §18.3 Provider Interop. No delegated or issuer policy administration or attested writes. |
+| G10–G11 · replacement (§§4.2.4, 4.2.6.4, 9.6) | `writes.spec.ts` and `writes.test.cjs` cover conflicted, expired and deprecated targets, inherited restrictions, exact recovery after restart and permanent invalidation. | CR conservatively refuses fresh Context Client replacement of a retained deleted target. The text retains role access and requires coverage whatever the status. C8 must review this limit before broadening replacement. It does not block eligible withdrawal retries. |
+| G10–G11, G15 · governance (§§3.8, 4.7.3, 5.4) | `conflict-graph.spec.ts` and `hcp-source-browser.test.mjs` exercise conflict decisions, corrections and policy editing. Explicit withdrawal requires write authority. | Rejection outside a conflict should record the decision without withdrawing the entry. C9 owns this missing capability and evidence before qualification. |
+| G14–G16 · audit, retention and transfer | `activity.test.cjs`, `read-contract.test.cjs` and `portability.spec.ts` cover versioned audit, fail-closed export and held-history comparison. | C8 and C5 retain the #90 differences below. CR-Q9 must be resolved and adopted before sensitive real data. |
+
+### Intervening Draft 4 requirements
+
+[Spec #90](https://github.com/loyalagents/hcp-spec/pull/90) resolved the upstream
+questions below. C8 and the C5 capability owners will close remaining application
+gaps and test them before C9 qualification. Earlier gates still apply.
+
+| Requirement | Comparison and next check |
+| --- | --- |
+| Read release (#2, §6.2.2) | `releaseRead` serializes and orders authority checks with revocation, then checks deadlines before transport handoff. `read-recovery.test.cjs` and `mcp-release.test.cjs` cover both orderings and deadline crossings. Recheck any future cached read path. |
+| Dormant expiry (#3, §§8.1–8.2) | Expiry still takes effect on time. The recording window counts 24 running hours, with overdue work committed before serving after restart. CR reconciles on startup but records `effectiveAt`. Implement and verify `grant.expired.data.expiredAt` and `context.expired.data.validUntil` with actual append timestamps and the first-access deadline. |
+| Hard deletion (#23, #39, §§5.4.2, 8.7, 9.6) | D3 must remove disclosing results, retain content-free duplicate protection, deny retries, redact copied audit content and reasons as prescribed, and preserve other entries' facts. Verify restart and shared events before **any personal-data extension**. Withdrawal retains history. |
+| Notifications (#41, §9.9) | CR caches the signed token. Sign each attempt with fresh `iat`, stable `jti` and event. Test receiver deduplication, retry duration, actual attempt count and resumption before independent receivers. |
+| Sharing reports (#42, §§5.2.8, 8.2) | CR requires active read authority and records prohibited reports. Before real sharing, support report-only authentication through the last copy deadline, evaluate terms at `sharedAt`, record receipt time, deduplicate and prove access stays revoked. |
+| Revocation (#58, §§6.2–6.4, 9.9) | Management retries of revoked grants already avoid duplicate events. CR can still revoke an expired grant. Implement the required no-op for expired grants, check unknown IDs, combined standing rules, relinquishment load isolation and notice reasons. Review delegation end rules before enabling delegation. |
 
 ## Baseline And Method
 
@@ -465,9 +485,9 @@ C8 is now active under its [resolution/adoption brief](c8-resolution-brief.md).
 Batch A renews C4-R07 and C5-R11/R12/R14 for completion, duplicate suppression,
 current authority and consumed-import recovery. It does not qualify write-only
 grants, hard deletion, the full MCP binding or additional governance completion
-contracts. Both pins remain unchanged pending an explicitly recorded upstream
-merge and adoption. The matrix's historical evidence is not relabelled against an
-unmerged revision; C9 retains every mandatory selected capability/profile gap.
+contracts. The [Draft 4 adoption](#draft-4-adoption) supersedes the C0 pins.
+Earlier evidence keeps its original scope. C9 retains the remaining mandatory
+capability and profile work.
 
 The [alignment plan](README.md) owns architecture choices, activation decisions,
 checkpoint order, adoption evaluation, and validation. The [local question record][questions]

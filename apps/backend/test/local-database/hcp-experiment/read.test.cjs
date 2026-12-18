@@ -24,7 +24,7 @@ test("C3 actual HTTP: seed approval, A1/A2/B query/get, allowlist, history and r
   const result = await query(f, a1);
   assert.equal(result.status, 200);
   assert.equal(result.headers["content-type"], "application/ld+json");
-  assert.equal(result.headers["hcp-version"], "2.0");
+  assert.equal(result.headers["hcp-version"], "2.0-draft-4");
   assert.deepEqual(result.json.minimization, { method: "lexical" });
   assert.deepEqual(result.json.categoriesSearched, ["general_preferences"]);
   assert.equal(result.json.entries.length, 1);
@@ -376,14 +376,71 @@ test("C3 pending approval cannot serve and simulated C1 fixtures cannot become p
   );
 });
 
+test("Draft 4 projects only the intersection of selected and latest policy on actual reads", async (t) => {
+  const fixtures = syntheticFixtures(),
+    chosen = PURPOSES[0].code;
+  fixtures[0].versions[0].usePolicy.rules.principal.permittedPurposes = [
+    chosen,
+    "urn:example:earlier",
+  ];
+  fixtures[0].versions[1].usePolicy.rules.principal.permittedPurposes = [
+    chosen,
+    "urn:example:latest",
+  ];
+  const f = await fixture(t, { approveFixtures: true, fixtures }),
+    token = await authorize(f);
+  const current = (await query(f, token)).json.entries.find(
+    (e) => e.version === 2,
+  );
+  assert.deepEqual(current.classification.permittedPurposes, [
+    chosen,
+    "urn:example:latest",
+  ]);
+  const earlier = await get(f, token, current.ref, { version: 1 });
+  assert.equal(earlier.status, 200);
+  assert.deepEqual(earlier.json.entry.classification.permittedPurposes, [
+    chosen,
+  ]);
+  for (const entry of [current, earlier.json.entry]) {
+    assert.equal(entry.assertion.permittedPurposes, undefined);
+    assert.doesNotMatch(
+      JSON.stringify(entry),
+      /usePolicy|ruleToken|principal_token/,
+    );
+  }
+  const entry = (await f.management("/v2/export")).json.entries.find(
+    (e) => e.record.version === 2,
+  );
+  const route = "/v2/entries/" + encodeURIComponent(entry.id) + "/purposes";
+  const latest = (await f.management(route)).json;
+  assert.equal(
+    (
+      await f.management(route, {
+        method: "PUT",
+        json: {
+          rule: "principal",
+          version: 2,
+          expectedVersion: 2,
+          expectedRuleToken: latest.ruleToken,
+          permittedPurposes: [],
+        },
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await get(f, token, current.ref, { version: 1 })).status, 403);
+  assert.equal((await get(f, token, current.ref)).status, 403);
+});
 test("C3 historical purposes and deadlines use both current and selected assertions", async (t) => {
   const fixtures = syntheticFixtures(),
     now = Date.now();
-  fixtures[0].versions[0].assertion.permittedPurposes = [PURPOSES[1].code];
+  fixtures[0].versions[0].usePolicy.rules.principal.permittedPurposes = [
+    PURPOSES[1].code,
+  ];
   fixtures[0].versions[1].assertion.validUntil = new Date(
     now + 120_000,
   ).toISOString();
-  fixtures[1].versions[0].assertion.permittedPurposes = [];
+  fixtures[1].versions[0].usePolicy.rules.principal.permittedPurposes = [];
   const f = await fixture(t, { approveFixtures: true, fixtures }),
     token = await authorize(f);
   const r = await query(f, token),

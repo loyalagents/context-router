@@ -153,12 +153,12 @@ test("C5 exact raw history retries and re-exported history remain duplicates aft
   entry.record.relationships = [];
   entry.record.version = 1;
   entry.classification.categories = ["general_preferences"];
-  entry.classification.permittedPurposes = ["urn:purpose:previous"];
+  entry.usePolicy.rules.principal.permittedPurposes = ["urn:purpose:previous"];
   const previous = structuredClone(entry);
   previous.content.value = "previous private wording";
   entry.record.version = 2;
   entry.classification.categories = ["work_context"];
-  entry.classification.permittedPurposes = ["urn:purpose:current"];
+  entry.usePolicy.rules.principal.permittedPurposes = ["urn:purpose:current"];
   bundle.entries = [entry];
   bundle.versions = [previous];
   const raw = JSON.stringify(bundle);

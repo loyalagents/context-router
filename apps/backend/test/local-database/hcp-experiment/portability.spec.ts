@@ -203,7 +203,10 @@ describe("C5 bounded v2 portability", () => {
       expectedVersion: e.record.version,
       categories: ["work_context"],
     });
-    a.editClassification(human, e.id, "purposes", {
+    a.editPrincipalRule(human, e.id, {
+      version: e.record.version,
+      rule: "principal",
+      expectedRuleToken: a.principalRule(human, e.id).ruleToken,
       expectedVersion: e.record.version,
       permittedPurposes: [],
     });
@@ -213,8 +216,14 @@ describe("C5 bounded v2 portability", () => {
     ).toEqual({
       ...e.classification,
       categories: ["work_context"],
-      permittedPurposes: [],
     });
+    expect(exported.versions.find((v: any) => v.id === e.id).usePolicy).toEqual(
+      e.usePolicy,
+    );
+    expect(
+      exported.entries.find((v: any) => v.id === e.id).usePolicy.rules.principal
+        .permittedPurposes,
+    ).toEqual([]);
     exported.entries = exported.entries.filter((v: any) => v.id === e.id);
     expect(
       a.previewImport(human, { export: exported }).outcomes[0],
@@ -377,7 +386,7 @@ describe("C5 bounded v2 portability", () => {
       "expired",
     );
   });
-  it("rejects ambiguous imported assertion chronology during later recategorization", () => {
+  it("applies ordinary conflict rules to same-model imported assertions on recategorization", () => {
     const bundle = foreign();
     const base = bundle.entries[0];
     base.classification.categories = ["general_preferences"];
@@ -401,12 +410,12 @@ describe("C5 bounded v2 portability", () => {
     other.classification.categories = ["work_context"];
     bundle.entries.push(other);
     apply(bundle);
-    expect(() =>
-      a.editClassification(human, other.id, "categories", {
-        expectedVersion: 1,
-        categories: base.classification.categories,
-      }),
-    ).toThrow();
+    a.editClassification(human, other.id, "categories", {
+      expectedVersion: 1,
+      categories: base.classification.categories,
+    });
+    expect(store.inspectEntry(other.id)!.record.status).toBe("conflicted");
+    expect(store.inspectEntry(base.id)!.record.status).toBe("conflicted");
   });
   it("rejects policy IDs repeated across rule/directive kinds in the preview", () => {
     const bundle = foreign(),
@@ -459,6 +468,16 @@ describe("C5 bounded v2 portability", () => {
     const result = a.previewImport(human, { export: incoming });
     expect(result.outcomes[0].outcome).toBe("imported");
     expect(result.effects).toEqual([]);
+  });
+  it("still blocks a history with no current member in the transfer envelope", () => {
+    const bundle = foreign(),
+      orphan = structuredClone(bundle.entries[0]);
+    orphan.id = `urn:uuid:${randomUUID()}`;
+    bundle.versions = [orphan];
+    const preview = a.previewImport(human, { export: bundle });
+    expect(preview.blockers).toContain("history has no current entry");
+    expect(() => apply(bundle)).toThrow();
+    expect(store.inspectEntry(bundle.entries[0].id)).toBeUndefined();
   });
   it("blocks repeated current IDs regardless of array order", () => {
     const bundle = foreign(),
@@ -714,13 +733,15 @@ describe("C5 bounded v2 portability", () => {
       previous.content.value = "previous private wording";
       previous.classification.categories =
         mapping !== "none" ? ["urn:foreign:previous"] : ["general_preferences"];
-      previous.classification.permittedPurposes = ["urn:purpose:previous"];
+      previous.usePolicy.rules.principal.permittedPurposes = [
+        "urn:purpose:previous",
+      ];
       e.record.version = 2;
       e.classification.categories =
         mapping === "current-and-history"
           ? ["urn:foreign:current"]
           : ["work_context"];
-      e.classification.permittedPurposes = ["urn:purpose:current"];
+      e.usePolicy.rules.principal.permittedPurposes = ["urn:purpose:current"];
       bundle.versions = [previous];
       const input = {
         export: bundle,
@@ -767,7 +788,7 @@ describe("C5 bounded v2 portability", () => {
           v.classification.categories = ["general_preferences", "work_context"];
         },
         (v: any) => {
-          v.classification.permittedPurposes = [];
+          v.usePolicy.rules.principal.permittedPurposes = [];
         },
       ]) {
         for (const request of [input, { export: exported }]) {
@@ -781,6 +802,114 @@ describe("C5 bounded v2 portability", () => {
       }
     },
   );
+  it.each(["schema", "policy"])(
+    "rejects one malformed current %s and its history without blocking an unrelated import",
+    (kind) => {
+      const bundle = foreign(),
+        valid = bundle.entries[0],
+        previous = structuredClone(valid);
+      previous.id = `urn:uuid:${randomUUID()}`;
+      const rejected = structuredClone(previous);
+      rejected.record.version = 2;
+      if (kind === "schema")
+        rejected.schema = "https://hcp.example/spec/entry/2.0";
+      else
+        rejected.usePolicy = { rules: { future: { permittedPurposes: [] } } };
+      bundle.entries = [rejected, valid];
+      bundle.versions = [previous];
+      const before = store.inspectAudit();
+      const preview = a.previewImport(human, { export: bundle });
+      expect(preview.blockers).toEqual([]);
+      expect(preview.outcomes.map((e: any) => e.outcome)).toEqual([
+        "rejected",
+        "imported",
+      ]);
+      expect(store.inspectAudit()).toEqual(before);
+      const result = apply(bundle);
+      expect(result.outcomes).toEqual(preview.outcomes);
+      expect(store.inspectEntry(valid.id)!.id).toBe(valid.id);
+      expect(store.inspectEntry(rejected.id)).toBeUndefined();
+      expect(store.inspectEntry(rejected.id, 1)).toBeUndefined();
+      const imports = store
+        .inspectAudit()
+        .filter((e) => e.eventType === "context.imported");
+      expect(imports).toHaveLength(1);
+      expect(imports[0].data.outcomes).toEqual(result.outcomes);
+    },
+  );
+  it("preserves retained deprecation beneath a higher status, rejecting missing or unrepresentable policies", () => {
+    const transfer = foreign(),
+      e = transfer.entries[0];
+    e.record.status = "deleted";
+    e.record.deprecated = true;
+    const before = store.inspectAudit();
+    for (const change of [
+      { usePolicy: undefined },
+      { schema: "https://hcp.example/spec/entry/2.0" },
+      { usePolicy: { rules: { issuer: { permittedPurposes: [] } } } },
+      { usePolicy: { rules: { thirdParty: { permittedPurposes: [] } } } },
+      { classification: { ...e.classification, permittedPurposes: null } },
+    ]) {
+      const altered = structuredClone(transfer);
+      Object.assign(altered.entries[0], change);
+      expect(
+        a.previewImport(human, { export: altered }).outcomes[0].outcome,
+      ).toBe("rejected");
+    }
+    expect(store.inspectAudit()).toEqual(before);
+    expect(apply(transfer).outcomes[0].outcome).toBe("imported");
+    const exported = a
+      .exportContext(human, {})
+      .entries.find((v: any) => v.id === e.id);
+    expect(exported.record).toMatchObject({
+      status: "deleted",
+      deprecated: true,
+    });
+    expect(exported.usePolicy).toEqual(e.usePolicy);
+    expect(JSON.stringify(exported)).not.toMatch(/ruleToken|principal_token/);
+    expect(
+      a.previewImport(human, { export: transfer }).outcomes[0].outcome,
+    ).toBe("skipped");
+    delete e.record.deprecated;
+    expect(
+      a.previewImport(human, { export: transfer }).outcomes[0].outcome,
+    ).toBe("rejected");
+  });
+  it("Draft 4 compares effective stored rule sets even after editing imported history", () => {
+    const bundle = foreign(),
+      current = bundle.entries[0];
+    const earlier = structuredClone(current);
+    current.record.version = 2;
+    earlier.usePolicy.rules.principal.permittedPurposes = [
+      "urn:test:one",
+      "urn:test:two",
+    ];
+    bundle.versions = [earlier];
+    expect(apply(bundle).outcomes[0].outcome).toBe("imported");
+    earlier.usePolicy.rules.principal.permittedPurposes.reverse();
+    expect(a.previewImport(human, { export: bundle }).outcomes[0].outcome).toBe(
+      "skipped",
+    );
+    const view = a.principalRule(human, current.id, 1);
+    a.editPrincipalRule(human, current.id, {
+      version: 1,
+      rule: "principal",
+      expectedVersion: 2,
+      expectedRuleToken: view.ruleToken,
+      permittedPurposes: [],
+    });
+    expect(a.previewImport(human, { export: bundle }).outcomes[0].outcome).toBe(
+      "rejected",
+    );
+    delete bundle.versions;
+    expect(a.previewImport(human, { export: bundle }).outcomes[0].outcome).toBe(
+      "skipped",
+    );
+    expect(
+      store.inspectEntry(current.id, 1)!.usePolicy.rules.principal
+        .permittedPurposes,
+    ).toEqual([]);
+  });
   it("agrees on elapsed held duplicates before and after reconciliation", () => {
     const bundle = foreign();
     bundle.entries[0].assertion.validUntil = new Date(now + 1000).toISOString();

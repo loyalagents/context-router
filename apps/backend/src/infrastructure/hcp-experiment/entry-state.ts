@@ -1,7 +1,14 @@
+import { policyState } from "./use-policy";
 import type { DatabaseSync } from "node:sqlite";
 
 /** Immutable assertion documents plus append-only, version-bound endorsements. */
 export function withConfirmations(db: DatabaseSync, entry: any): any {
+  const state = policyState(db, entry.id, entry.record.version);
+  const deprecated = db
+    .prepare("SELECT 1 FROM retained_deprecations WHERE entry_id=?")
+    .get(entry.id);
+  // A historical document cannot overwrite current entry lifecycle or policy.
+  const { deprecated: _marker, ...record } = entry.record;
   const appended = db
     .prepare(
       "SELECT document FROM confirmations WHERE entry_id=? AND version=? ORDER BY sequence",
@@ -10,8 +17,13 @@ export function withConfirmations(db: DatabaseSync, entry: any): any {
     .map((row) => JSON.parse(String(row.document)));
   return {
     ...entry,
+    usePolicy: state?.policy,
     record: {
-      ...entry.record,
+      ...record,
+      ...(deprecated &&
+      !["active", "conflicted", "deprecated"].includes(record.status)
+        ? { deprecated: true }
+        : {}),
       relationships: [
         ...(entry.record.relationships ?? []),
         ...db

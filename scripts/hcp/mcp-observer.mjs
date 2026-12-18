@@ -85,7 +85,6 @@ function expectedEntry(entry) {
     }) &&
     equal(entry.assertion, {
       declarationType: "person-declared",
-      permittedPurposes: [PURPOSE],
     }) &&
     equal(entry.classification, {
       categories: ["general_preferences"],

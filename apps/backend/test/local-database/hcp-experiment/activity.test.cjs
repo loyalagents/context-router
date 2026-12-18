@@ -70,7 +70,17 @@ test("C7c durable Activity joins exact grants, policy scopes and readable change
   for (const permittedPurposes of [[], null])
     await f.management(`/v2/entries/${encodeURIComponent(entry.id)}/purposes`, {
       method: "PUT",
-      json: { expectedVersion: entry.record.version, permittedPurposes },
+      json: {
+        version: entry.record.version,
+        rule: "principal",
+        expectedRuleToken: (
+          await f.management(
+            `/v2/entries/${encodeURIComponent(entry.id)}/purposes`,
+          )
+        ).json.ruleToken,
+        expectedVersion: entry.record.version,
+        permittedPurposes,
+      },
     });
   const revoked = await f.management(`/v2/grants/${grant.grantId}`, {
     method: "DELETE",
@@ -146,6 +156,11 @@ test("C7c durable Activity joins exact grants, policy scopes and readable change
     "/manage/audit?eventType=context.restricted",
   );
   assert.match(purposes.text, /No permitted purposes/);
+  assert.match(
+    purposes.text,
+    new RegExp("Version " + entry.record.version + " · principal rule"),
+  );
+  assert.doesNotMatch(purposes.text, /ruleToken|expectedRuleToken/);
   assert.match(purposes.text, /No principal purpose restriction/);
   assert.doesNotMatch(
     (await browser.request("/manage/audit?client=b")).text,
@@ -371,7 +386,7 @@ test("C7c write-result disclosure is presented separately from a read and omits 
     method: "POST",
     json: {
       purpose: "https://example.test/purpose/synthetic-review",
-      schema: "https://hcp.example/spec/entry/2.0",
+      schema: "https://hcp.example/spec/entry/2.0-draft-4",
       subject: grant.subject,
       content: {
         profile: "https://hcp.example/spec/profiles/general-context/2.0",

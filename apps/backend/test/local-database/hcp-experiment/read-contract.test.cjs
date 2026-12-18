@@ -5,6 +5,10 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { fixture } = require("./authorization-fixture.cjs");
 const {
+  initializePolicy,
+  policyState,
+} = require("../../../dist/infrastructure/hcp-experiment/use-policy.js");
+const {
   authorize,
   detail,
   query,
@@ -72,7 +76,7 @@ test("C7 invalid and provider-owned writes reject before persistence while valid
   const grant = (await f.context("/v2/grants", writer)).json.grants[0];
   const body = {
     purpose: "https://example.test/purpose/synthetic-review",
-    schema: "https://hcp.example/spec/entry/2.0",
+    schema: "https://hcp.example/spec/entry/2.0-draft-4",
     subject: grant.subject,
     content: {
       profile: "https://hcp.example/spec/profiles/general-context/2.0",
@@ -174,6 +178,13 @@ test("C7 policy and classification ingress reject Core-invalid identifiers witho
             method: "PUT",
             json: {
               expectedVersion: entry.record.version,
+              version: entry.record.version,
+              rule: "principal",
+              expectedRuleToken: (
+                await f.management(
+                  `/v2/entries/${encodeURIComponent(entry.id)}/purposes`,
+                )
+              ).json.ruleToken,
               permittedPurposes: [purpose, action],
             },
           },
@@ -273,6 +284,7 @@ test("C7 retained evidence revealed metadata is omitted from current/history rea
         version,
         stored.at(-1),
       );
+      initializePolicy(db, id, version, policyState(db, id, 2).policy);
     }
     db.prepare("UPDATE entries SET current_version=4 WHERE id=?").run(id);
   } finally {
@@ -380,6 +392,7 @@ for (const retained of ["current", "historical", "directive"])
           3,
           JSON.stringify(doc),
         );
+        initializePolicy(db, row.id, 3, policyState(db, row.id, 2).policy);
         if (retained === "historical") {
           original.record.version = 4;
           db.prepare("INSERT INTO entry_versions VALUES(?,?,?,NULL)").run(
@@ -387,6 +400,7 @@ for (const retained of ["current", "historical", "directive"])
             4,
             JSON.stringify(original),
           );
+          initializePolicy(db, row.id, 4, policyState(db, row.id, 2).policy);
         }
         db.prepare("UPDATE entries SET current_version=? WHERE id=?").run(
           retained === "historical" ? 4 : 3,
@@ -517,7 +531,9 @@ test("C7 scope hints contain only requested advertised read scopes", async (t) =
 
 test("C7 stored-rule and historical-purpose denials never challenge for more OAuth scope", async (t) => {
   const fixtures = syntheticFixtures();
-  fixtures[0].versions[0].assertion.permittedPurposes = [PURPOSES[1].code];
+  fixtures[0].versions[0].usePolicy.rules.principal.permittedPurposes = [
+    PURPOSES[1].code,
+  ];
   const f = await fixture(t, { approveFixtures: true, fixtures }),
     token = await authorize(f, "a", [
       detail(["general_preferences", "work_context"]),
@@ -573,3 +589,72 @@ test("C7 modern-only initialize refusals identify the supported protocol", async
   assert.equal(r.status, 400);
   assert.deepEqual(r.json.error.data.supported, [VERSION]);
 });
+
+for (const version of [1, 2])
+  test(
+    "Draft 4 cannot export or disclose unknown policy for included version " +
+      version,
+    async (t) => {
+      const f = await fixture(t, { approveFixtures: true, childProcess: true });
+      const token = await authorize(f),
+        prior = (await query(f, token)).json.entries[0];
+      const entry = (await f.management("/v2/export")).json.entries.find(
+        (e) => e.record.version === 2,
+      );
+      await f.close();
+      const db = new DatabaseSync(
+        path.join(f.sandbox, "experiment", "entries.sqlite"),
+      );
+      try {
+        if (version === 1)
+          db.prepare(
+            "DELETE FROM version_policies WHERE entry_id=? AND version=1",
+          ).run(entry.id);
+        else
+          db.prepare(
+            "UPDATE version_policies SET document=? WHERE entry_id=? AND version=2",
+          ).run(
+            JSON.stringify({
+              rules: { futureRule: { permittedPurposes: [] } },
+            }),
+            entry.id,
+          );
+      } finally {
+        db.close();
+      }
+      await f.restart();
+      const before = (await audit(f)).filter(
+        (e) => e.eventType === "context.exported",
+      );
+      const refused = await f.management("/v2/export?include=versions");
+      assert.equal(refused.status, 500);
+      assert.equal(refused.json.type, "about:blank");
+      assert.match(
+        refused.headers["content-type"],
+        /^application\/problem\+json/,
+      );
+      assert.doesNotMatch(
+        refused.text,
+        /entries|usePolicy|ruleToken|urn:uuid|futureRule/,
+      );
+      assert.deepEqual(
+        (await audit(f)).filter((e) => e.eventType === "context.exported"),
+        before,
+      );
+      assert.equal(
+        (await f.management("/v2/export")).status,
+        version === 1 ? 200 : 500,
+      );
+      const view = await f.management(
+        "/v2/entries/" +
+          encodeURIComponent(entry.id) +
+          "/purposes?version=" +
+          version,
+      );
+      assert.equal(view.status, 403);
+      const denied = await get(f, token, prior.ref, { version });
+      assert.equal(denied.status, 403);
+      if (version === 2)
+        assert.deepEqual((await query(f, token)).json.entries, []);
+    },
+  );

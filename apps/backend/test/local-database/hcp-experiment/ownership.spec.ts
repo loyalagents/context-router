@@ -124,7 +124,7 @@ describe("HCP C1 owned synthetic store", () => {
     expect(() => store!.inspectEntries()).toThrow();
   });
 
-  it.each([1, 999])(
+  it.each([1, 3, 999])(
     "refuses obsolete or foreign format %s without writing even the ownership record",
     (version) => {
       store = createSyntheticExperiment(options());

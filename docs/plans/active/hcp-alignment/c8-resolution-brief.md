@@ -1,14 +1,247 @@
 # C8 Protocol Resolution And Context Router Adoption
 
-- Status: dependent CR adaptation to updated spec #49 in progress; spec merge and explicit adoption pending
+- [CR #226](https://github.com/loyalagents/context-router/pull/226) adopts Draft 4 for the bounded synthetic source. C8 continues. C9 owns qualification.
 - Owner: C8 step chat is sole writer in each isolated checkout; the original
   orchestrator `01a1b827-ae7c-7b23-9160-d7b69d0ee2b0` retains sequencing
-- Source base: CR `98fe60ffb21c678b0d955a042ccd034db49299dd` (merged C7c #218)
-- Verified upstream spec base: `b790561830702c067cd7810c96ee78dd3d84741c`
-- Current CR targets: normative Draft 3 `2e2939c9bebcefb3bed7bb3522231c0e4d65a315`;
-  adoption materials `b764a058eac15a4cd843892e60473089b2e835bb`
+- Initial C8 source base: CR `98fe60ffb21c678b0d955a042ccd034db49299dd` (merged C7c #218)
+- Initial C8 upstream spec base: `b790561830702c067cd7810c96ee78dd3d84741c`
+- The normative and adoption-material pins both select HCP `2.0-draft-4` at
+  [`ae20d35c95ebbd53c5b29956b11cdebcf80475c5`](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5).
 - Parent: [alignment plan](README.md), [questions](spec-questions.md),
   [requirement/evidence matrix](gap-analysis.md), [integration reference](../../../useful/HCP_INTEGRATION.md)
+
+## Draft 4 adoption (2026-12-18)
+
+Lucas authorized the final pin change in #226. [Spec #93](https://github.com/loyalagents/hcp-spec/pull/93)
+merged at `ae20d35c95ebbd53c5b29956b11cdebcf80475c5` on December 18.
+This PR selects that exact snapshot for both the requirements and the matching
+guides and schemas. It replaces the Draft 3 normative pin
+`2e2939c9bebcefb3bed7bb3522231c0e4d65a315` and materials pin
+`b764a058eac15a4cd843892e60473089b2e835bb`. The change reaches CR main only
+when a human merges #226. There is no new installed release or conformance claim.
+
+The scope is the synthetic SQLite source, its bounded HTTP and OAuth flows,
+General Context person/model entries, management UI and MCP query/get tools.
+Agent Interop and Memory Manager remain qualification targets. §18.3 requires
+Provider Interop for independent client operators even with a local bridge.
+
+### Verified upstream changes
+
+- #20 updated partner guidance. #49 introduced current write purposes, completion
+  and authorized retries, implemented in CR #221. #67 carried these into Draft 4
+  and froze Draft 3. #84 marked changes and updated the changelog. The wire
+  identifier is `2.0-draft-4`, including the entry schema suffix.
+- #90 changed release, expiry, erasure, revocation, notification and reporting
+  rules. The [requirements matrix](gap-analysis.md#draft-4-adoption) records
+  the handoff checks and assigns the remaining differences. The pin selects
+  those requirements even where implementation remains incomplete.
+  [#75](https://github.com/loyalagents/hcp-spec/issues/75) remains separate
+  work on what write, import and preview outcomes can reveal.
+- #93 includes #51's use-policy work. Final head `b07932a5` merged over
+  `622d6765`. Both head and merge have the same Git tree
+  `f031d0ca87c785e0bb91b7f126cf862d31be3410` as reviewed `418e5c7f`.
+  Relative to the initial CR candidate `5b289aed`, the changes are confined
+  to §§4, 5 and 17 and the generated specification.
+
+Narrowing someone else's rule transfers no control. A delegate may undo its
+own narrowing only back to the prior value while nobody else has intervened.
+It cannot remove that person's rule. C8 will revisit the delegate-created rule
+later tightened by the person before enabling delegation. Ordinary revisions
+omitting `issuerPurposes` avoid the issuer-specific inherited-type check.
+A new attested version starts unconfirmed, inherits the principal restriction
+and has no mandatory Core confirmation gate. Issuer writes, issuer and
+delegated policy administration and attested imports remain unsupported.
+
+### Evidence for the pin change
+
+The merged schema tree `3c27a80f483ec372143efe648a89acac022fd95c`
+matches the original candidate. All nine runtime and 19 independently bundled
+test schemas matched the corresponding Draft 4 documents by JSON value.
+Only their provenance changed. A new test of the actual MCP tool list first
+found the old candidate comment. It now checks both inputs, success and error
+branches and referenced definitions against the independently pinned revision.
+The rebuilt backend passed 77 MCP and HTTP contract cases plus 26 focused
+HTTPS cases for writes, recovery, governance and import. No write, disclosure,
+storage or authorization rule changed during finalization.
+
+The independent plan review approved this scope. Requested reviewer efforts
+were high for the plan, extra high for protocol and authority, and high for
+consumers and tests, using the inherited model. Actual settings were
+unobservable. [PR #226](https://github.com/loyalagents/context-router/pull/226)
+records the final head, independent dispositions and Product CI test merge.
+Previous reviews and runs apply only to unaffected behavior.
+
+The dated checkpoints below preserve the targets, decisions and evidence at
+the time. This adoption supersedes their pending-merge and pin instructions.
+
+## Draft 4 use policy and correction authority (2026-12-16)
+
+Lucas authorized one source-only CR PR from `d7003662a2c6d01dc5b0128a79383b9212b7d915`.
+[CR #221](https://github.com/loyalagents/context-router/pull/221) merged at
+`6c2897bf1e1f8d955ca03f97dc490a3bc250c303` with final review and Product CI
+on `13cee6d`. [Spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged
+at `324c4ee` with the reviewed `be93049` tree. Earlier freeze notes below are
+historical. Both merges preceded the change to the Draft 4 pins.
+
+The dependent implementation initially used [#93](https://github.com/loyalagents/hcp-spec/pull/93)
+at `5b289aeded3a1212a73f99266e0459dcebb1585a`, over `622d676` after #67,
+#84 and #90. This candidate includes #51 through `9d3a4da`. Assume provisionally
+that narrowing another person's rule transfers no control, the inherited-type
+issuer check applies when supplying issuer terms, and re-attestation carries no
+endorsement and creates no mandatory confirmation gate. Keep issuer writes,
+issuer/delegated administration and attested imports unsupported.
+
+The independent authority/persistence and adoption/consumer plan reviewers
+approved the sequence below with refinements. One CR writer owns the checkout.
+Requested settings were Astra 6.3/xhigh for authority planning and implementation,
+Astra 6.3/high for consumer planning, Astra 6.3/xhigh for the fresh authority
+review and Astra 6.3/high for the fresh architecture and consumer review.
+Actual model and effort settings were unobservable. Reviewers remained read-only.
+
+1. Test first, use a fresh isolated SQLite instance, preserve immutable versions,
+   add version-specific rule state and opaque tokens, and retain masked deprecation.
+   Refuse prior formats without reset. No legacy upgrade or retained-root trial.
+2. Share selected/latest policy evaluation across HTTP and MCP reads, write
+   results and retries. Keep projection distinct from stored policy and preserve
+   permanent invalidation, including changes to the projected list.
+3. Require exact write coverage for corrections, ordinary withdrawals and all
+   replacement targets. Inherit principal restrictions and settle replacement
+   pairs atomically. Keep conflict rejection a governance act.
+4. Select a version for principal administration in HTTP and the source UI.
+   Compare latest version and rule token after authorization. Reconcile a lost
+   result by rereading. Category management remains entry-wide.
+5. Verify portability, activity, audit, recovery, original versus retry release,
+   and real transport and browser consumers. No live host or personal data.
+6. Freeze the dependent CR candidate for fresh complete-diff reviews and
+   exact-candidate Product CI while #93 is open. After a human upstream merge,
+   verify its actual content and intervening changes against the assumptions,
+   select old/new normative and material targets explicitly, update artifacts
+   and renew every affected test, review and CI result before final adoption.
+
+C8 retains the intervening #90 notification, reporting and expiry audit comparison
+with the C5 capability owners before C9 qualification. #75 remains separate.
+D3 erasure precedes personal-data extension and CR-Q9 precedes sensitive real
+data. C9 retains Provider Interop and remaining binding/profile evidence.
+
+The first focused Jest run reproduced four failures before runtime changes.
+The old implementation accepted the retired entry schema, refused the Draft 4
+write, lacked a version-specific principal read and automatically deprecated a
+contradictory same-model assertion.
+
+### Dependent source candidate evidence (2026-12-16)
+
+The application uses fresh schema version 4 synthetic stores. Tests cover refusal
+of old formats without modification, per-version rules and persisted tokens,
+guarded read/modify/write, blocked-use corrections and withdrawals, exact
+replacement authority, masked deprecation and atomic audit/receipt recovery.
+Export includes current rules for each supplied version. Nonempty imported
+relationships are still rejected, including in history. Exported links preserve
+evidence and never authorize a fresh replacement. C5/C8 portability owners must
+revisit that limit when relationship import is activated, before C9 claims.
+
+For the #90 read boundary, `read-recovery.test.cjs` and `mcp-release.test.cjs`
+check revocation and policy ordering, deadlines across commit and serialization,
+and handoff without waiting for a slow recipient. `writes.spec.ts` also prepares
+a historical read, changes and restores the effective list on either the selected
+or latest version, and proves the old ticket remains unusable even when the
+purpose stayed allowed. A set-order-only change preserves the ticket. The same
+suite checks matching retained writes across restart and unrelated grants.
+At the initial review, the read check on a superseded peer denied every
+Context Client retry after deprecation. The amendment below corrects that.
+
+The first seven-suite iteration passed 204 tests and failed 19 while imported
+policy rows, old fixtures and selective invalidation were incomplete. The next
+passed 222. A later transport pass exposed three retained-evidence fixtures
+missing separate policy rows. Those fixtures now copy actual held policy before
+appending synthetic evidence versions. One browser startup SIGTERM case failed
+once, then passed alone and in the combined rerun. After the compiled backend
+build, the first review candidate passed all 345 tests across 27 HCP suites
+(`pnpm --filter backend exec jest --selectProjects local-database --maxWorkers=2 --testPathPattern='hcp-experiment/'`)
+and all 15 isolated OAuth and source browser tests. The nine runtime and 19
+independent fixture schemas were JSON-equal to the named #93 source.
+
+Both fresh complete-diff reviews requested changes. Regression tests reproduced
+all seven findings before the corrections. Management withdrawal now returns
+the original stable ID on first delivery and keyed recovery. Context withdrawal
+keeps its grant-local ref. Content mutations refuse the retired top-level purpose
+field, including null. Principal PUT authority failures direct the caller to a
+fresh read without asserting an outcome. Approval uses one post-commit clock
+decision and a trusted result envelope, so a category extension cannot control
+routing. A replacement that reopens a dismissed conflict records detection and
+resolution without quarantine. A malformed current entry and its associated
+history are rejected together without blocking unrelated valid imports.
+
+After those changes the rebuilt backend passed 202 tests across the six affected
+Jest suites (writes, governance, conflict rules/graph, write result and
+portability), 17 compiled HTTPS cases including crash/restart, and three
+affected Chromium journeys. Unchanged evidence above carries forward only for
+unaffected paths. Markdown links, checker tests, changed-source formatting and
+whitespace passed. Both reviewers approved `092c6ae1` in
+[draft CR #226](https://github.com/loyalagents/context-router/pull/226).
+
+A final authority review note exposed different error handling for principal
+PUT paths containing dot segments. Two raw HTTPS regressions reproduced the
+misleading refusal and HTML response after commit. The error path now shares
+the normalized endpoint match with dispatch. The rebuilt backend passed nine
+focused governance HTTPS cases, including both post-commit expiry paths and
+subsequent authenticated reads after restart. Both reviewers approved that
+delta at `e7ba744c`, carrying forward their unaffected complete-diff coverage.
+
+[Product CI run 49998040696](https://github.com/loyalagents/context-router/actions/runs/49998040696)
+then passed backend and native checks but its browser suite passed 178 of 179.
+The existing expiry-negative test unexpectedly accepted a zero-day certificate
+despite waiting beyond its final second. Its fixture now uses a complete fixed
+historical validity interval and a distinct serial. The isolated TLS test passed
+with the exact CA, hostname and expiry errors, zero HTTP requests to invalid
+servers, and the valid-provider and owned-profile controls unchanged. No
+production TLS behavior or assertion was relaxed.
+[Product CI run 50000574104](https://github.com/loyalagents/context-router/actions/runs/50000574104)
+passed on `5d7b8e8f` (test merge `fa33aea4`), including all 179 browser cases.
+No live host, model, installed artifact or personal-data trial ran.
+
+### CR #226 review amendment
+
+Lucas authorized a CR-only correction after two external reviews of `5d7b8e8f`.
+One independent plan reviewer checked authority and recovery. The requested
+efforts were extra high for that review and the fresh authority review, and
+high for the fresh consumer review, all using the inherited model. Actual model
+and effort settings were unobservable. The C8 owner is the sole writer.
+
+- For `supersedes`, check the grant-local ref, category read scope, standing
+  rules and named write authority across every current category. At commit,
+  inherit each known principal restriction even when it prevents disclosure.
+  A client can replace an expired, conflicted or deprecated target. CR continues
+  to refuse deleted targets for Context Clients. C8 will check that limit at
+  adoption.
+- Recheck current authority on recovery without requiring the peer to remain
+  active after replacement. A separate informational link or proposal still
+  requires use permission and a valid deadline, even for the same peer.
+  Preserve the original result, copy limits and permanent invalidation.
+- The withdrawal acknowledgement contains no purpose list. A change to the
+  list alone preserves the acknowledgement while a loss of permission still
+  blocks it. Management completion without an entry now says “Change committed”
+  and links only to general navigation.
+
+Before the fixes, eight focused SQLite cases and four compiled HTTPS cases
+reproduced the failures. All ten SQLite and eight HTTPS cases then passed,
+including loss of permission, uncertain commit, crash recovery and HTML expiry.
+
+Both independent reviewers identified a mixed-link retry at `59a4a2f0` that
+could overlook a later version's independent deprecation. The authority reviewer
+also found that restoring a peer's category could revive a reviewed management
+replacement receipt. Tests reproduced both before correction. Recovery now
+checks the recorded source and target versions before excusing deprecation for
+an informational link. Reviewed replacements track their peers in the existing
+grant reference index for permanent invalidation. All 14 focused SQLite cases
+passed, including unknown policy at fresh replacement versus recovery.
+
+The [PR](https://github.com/loyalagents/context-router/pull/226) tracks
+the amended head, independent reviews and renewed Product CI. Earlier evidence
+applies only to unchanged paths.
+
+The amendment at `ee53013e` received both approvals. [Product CI run 50397975876](https://github.com/loyalagents/context-router/actions/runs/50397975876)
+passed on test merge `20e6e376` after retrying a Node download timeout in the
+aggregate. The [pin change](#draft-4-adoption-2026-12-18) requires fresh evidence.
 
 ## External Review Follow-up
 

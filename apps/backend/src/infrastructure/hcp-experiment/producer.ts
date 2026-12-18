@@ -41,7 +41,7 @@ export function controlledProposal(input: any, now: number): any {
     createdAt: new Date(now).toISOString(),
     request: {
       purpose: input.purpose,
-      schema: "https://hcp.example/spec/entry/2.0",
+      schema: "https://hcp.example/spec/entry/2.0-draft-4",
       content: structuredClone(input.content),
       classification: structuredClone(input.classification),
       assertion: {

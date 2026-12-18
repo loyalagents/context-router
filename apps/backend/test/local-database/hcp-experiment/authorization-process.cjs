@@ -31,6 +31,8 @@ for (const name of [
   "audit",
   "disclosures",
   "editClassification",
+  "editPrincipalRule",
+  "principalRule",
   "listPolicy",
   "setPolicy",
   "exportContext",

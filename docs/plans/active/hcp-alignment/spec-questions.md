@@ -1,6 +1,26 @@
 # HCP Draft 3 Adoption Questions
 
 Current reconciliation and owned dispositions are in the [C8 resolution brief](c8-resolution-brief.md).
+
+**December 18 disposition.** [CR #226](https://github.com/loyalagents/context-router/pull/226)
+adopts [Draft 4 at the #93 merge](c8-resolution-brief.md#draft-4-adoption-2026-12-18)
+for the synthetic source. Earlier Draft 3 findings, submissions and dated
+decisions below describe the contracts in use at the time.
+
+- CR-Q11 (#38) separates the named write purpose, version-specific use rules
+  and release authority. An authorized correction or withdrawal can proceed
+  when use is blocked. The principal can edit one version's rule independently.
+  Issuer and delegated operations remain outside this implementation.
+- CR-Q1 and CR-Q2 use the merged #49 completion and retry rules and #90 read
+  handoff boundary. CR-Q3's stopped-time question and CR-Q12–Q14 now have
+  upstream requirements. See [#90 implementation gaps and owners](gap-analysis.md#intervening-draft-4-requirements)
+  for expiry, erasure, notification and sharing reports.
+- C8 retains CR-Q7 descriptor work, the CR-Q8 whole-query denial when an
+  omitted category set would include a denied grant category, and N4 parsing
+  until deliberately changed. CR-Q9 must be resolved and adopted before
+  sensitive real data. #75 remains separate.
+
+**Earlier reconciliation (Draft 3).**
 On November 25, all published questions remained open and upstream main
 `b790561830702c067cd7810c96ee78dd3d84741c` retained the relevant pinned normative
 clauses and schemas. C8's first proposed fix addresses #36/#34; submission and merge
@@ -22,14 +42,14 @@ supersede the older blanket expired-copy denial and precise-only retained-result
 rules for the planned revision; they do not revise historical observations or
 claim implementation, upstream merge or CR adoption.
 
-**Dependent implementation:** CR #221 now targets the still-unmerged #49 candidate
+**November 27 implementation plan.** CR #221 targeted the then-unmerged #49 candidate
 `be930499` under the [updated application plan](c8-resolution-brief.md#updated-49-application-plan-2026-11-27).
 It requires current purpose and POST soft withdrawal, distinguishes completion from
 role-specific content disclosure, and applies the selected copy-expiry and affected-
-grant rules. Current tests/reviews are recorded in that brief; no adopted pin has
-changed. Management disclosure remains independently authorized, so an authorized
+grant rules. The brief records tests and reviews before the pin change.
+Management disclosure remains independently authorized, so an authorized
 person's no-use assertion can have a full management result even when the UI shows
-only a saved message. #38's other target/correction/category questions stay open.
+only a saved message. At that point #38's other correction questions remained open.
 
 - Status: CR read-revocation contract selected; dormant-expiry deadline discrepancy open; C1 evidence/guidance and later portability issues submitted; no adopted spec resolutions
 - Recorded: 2026-11-07

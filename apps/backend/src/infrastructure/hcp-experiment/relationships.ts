@@ -1,9 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
-import { denied, evaluateEntry, invalid, object, strings } from "./policy";
-import { storedEntry } from "./writes";
+import {
+  denied,
+  evaluateEntry,
+  hasReadReach,
+  invalid,
+  object,
+  strings,
+} from "./policy";
+import { mutationPurpose, storedEntry } from "./writes";
+import { effectivePurposes, intersect, principalPolicy } from "./use-policy";
 
-/** A grant-local reference needs current read eligibility, not permission to
- * disclose every stored category of the target in a whole write result. */
+/** Only a validated receipt can supply replacements already made by this write. */
 export function relationshipResolver(
   db: DatabaseSync,
   grant: any,
@@ -12,8 +19,9 @@ export function relationshipResolver(
   rules: any[],
   now: number,
   management: boolean,
-): (name: any) => any {
-  return (name: any) => {
+  replayedReplacements?: ReadonlySet<string>,
+) {
+  return (name: any, type?: string) => {
     if (typeof name !== "string" || !name) invalid();
     const id = management
       ? name
@@ -21,12 +29,40 @@ export function relationshipResolver(
           .prepare("SELECT entry_id FROM grant_refs WHERE grant_id=? AND ref=?")
           .get(grant.grantId, name)?.entry_id;
     const target = id && storedEntry(db, String(id));
-    if (
-      !target ||
-      target.id === document.id ||
-      (!management && !evaluateEntry(grant, target, purpose, rules, now))
-    )
-      denied();
+    if (!target || target.id === document.id) denied();
+    if (type === "supersedes") {
+      // Replacement edits the peer. Its content need not be usable for this purpose.
+      if (
+        !management &&
+        (!["active", "conflicted", "expired", "deprecated"].includes(
+          target.record.status,
+        ) ||
+          !hasReadReach(grant, target, purpose, rules))
+      )
+        denied();
+      mutationPurpose(grant, purpose, target.classification, rules, target);
+    } else if (!management) {
+      // A second, informational link to the same peer still needs permission
+      // to use it. A ref survives revision, so require the original version pair.
+      const ownDeprecation =
+        replayedReplacements?.has(name) &&
+        target.record.status === "deprecated" &&
+        db
+          .prepare(
+            `SELECT 1 FROM relations WHERE type='supersedes'
+           AND left_id=? AND left_version=? AND right_id=? AND right_version=?`,
+          )
+          .get(
+            document.id,
+            document.record.version,
+            target.id,
+            target.record.version,
+          );
+      const peer = ownDeprecation
+        ? { ...target, record: { ...target.record, status: "active" } }
+        : target;
+      if (!evaluateEntry(grant, peer, purpose, rules, now)) denied();
+    }
     return target;
   };
 }
@@ -68,7 +104,13 @@ export function relationships(
       )
     )
       invalid();
-    const target = resolve(item.target);
+    const target = resolve(item.target, item.type);
+    if (item.type === "supersedes") {
+      const inherited = effectivePurposes(target),
+        own = effectivePurposes(document);
+      if (inherited === undefined || own === undefined) return denied();
+      document.usePolicy = principalPolicy(intersect(own, inherited));
+    }
     let proposal: any;
     if (item.proposal !== undefined) {
       const p = item.proposal;
@@ -106,12 +148,6 @@ export function relationships(
       assertedBy: actor,
       recordedAt: new Date(now).toISOString(),
       ...(proposal ? { proposal } : {}),
-      // Never treat another client's claimed asserter name as that asserter's authority.
-      maySupersede:
-        management ||
-        (target.record.provenance.submittedByClient.id === grant.client.id &&
-          target.record.provenance.assertedBy.id ===
-            document.record.provenance.assertedBy.id),
     };
   });
 }

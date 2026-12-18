@@ -6,7 +6,6 @@ import path from "node:path";
 import net from "node:net";
 import https from "node:https";
 import { X509Certificate } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
@@ -209,6 +208,52 @@ test(
     assert.match(
       await page.locator("body").innerText(),
       /current lifecycle and classification/,
+    );
+    await page
+      .getByRole("link", { name: "Edit purposes for version 1" })
+      .click();
+    assert.equal(
+      await page.getByRole("button", { name: "Review categories" }).count(),
+      0,
+    );
+    await page.getByLabel("Remove principal restriction").check();
+    await page.getByRole("button", { name: "Review purposes" }).click();
+    await page
+      .getByRole("button", { name: "Approve classification change" })
+      .click();
+    await page
+      .getByRole("link", { name: "Edit purposes for version 1" })
+      .click();
+    assert.equal(
+      await page.getByLabel("Remove principal restriction").isChecked(),
+      true,
+    );
+    await page.getByLabel("Remove principal restriction").uncheck();
+    await page.getByLabel("Principal purpose URI restrictions").fill("");
+    await page.getByRole("button", { name: "Review purposes" }).click();
+    assert.match(
+      await page.locator("body").innerText(),
+      /No permitted purposes/,
+    );
+    await page
+      .getByRole("button", { name: "Approve classification change" })
+      .click();
+    assert.match(page.url(), /version=1/);
+    const rulesRoute =
+      "/v2/entries/" + encodeURIComponent(selected.id) + "/purposes";
+    const oldPolicy = (await managed(rulesRoute + "?version=1")).json;
+    assert.deepEqual(oldPolicy.rule, { permittedPurposes: [] });
+    assert.equal(oldPolicy.latestVersion, selected.record.version + 1);
+    await page
+      .getByRole("link", { name: "Edit purposes for version 1" })
+      .click();
+    assert.equal(
+      await page.getByLabel("Remove principal restriction").isChecked(),
+      false,
+    );
+    assert.equal(
+      (await managed(rulesRoute)).json.version,
+      oldPolicy.latestVersion,
     );
     await navigation.getByRole("link", { name: "Grants", exact: true }).click();
     await page
@@ -470,47 +515,74 @@ test(
           `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:${kind === "hostname" ? "wrong.hcp.test" : "as.hcp.test"}\n`,
           { mode: 0o600 },
         );
+        const expired = kind === "expiry";
+        if (expired) {
+          fs.writeFileSync(path.join(invalid, "index"), "", { mode: 0o600 });
+          fs.writeFileSync(path.join(invalid, "serial"), "007C\n", {
+            mode: 0o600,
+          });
+          fs.writeFileSync(
+            path.join(invalid, "openssl.cnf"),
+            "[ca]\ndefault_ca=c\n[c]\ndatabase=index\nnew_certs_dir=.\nserial=serial\ndefault_md=sha256\npolicy=p\n[p]\ncommonName=supplied\n",
+            { mode: 0o600 },
+          );
+        }
         execFileSync(
           "openssl",
-          [
-            "x509",
-            "-req",
-            "-in",
-            path.join(sandbox, "tls/leaf.csr"),
-            "-CA",
-            path.join(sandbox, "tls/ca.pem"),
-            "-CAkey",
-            path.join(sandbox, "tls/ca.key"),
-            "-set_serial",
-            "123",
-            "-days",
-            kind === "expiry" ? "0" : "1",
-            "-sha256",
-            "-extfile",
-            "test.ext",
-            "-out",
-            "test.pem",
-          ],
+          expired
+            ? [
+                "ca",
+                "-batch",
+                "-config",
+                "openssl.cnf",
+                "-cert",
+                path.join(sandbox, "tls/ca.pem"),
+                "-keyfile",
+                path.join(sandbox, "tls/ca.key"),
+                "-notext",
+                "-in",
+                path.join(sandbox, "tls/leaf.csr"),
+                "-out",
+                "test.pem",
+                "-startdate",
+                "200101000000Z",
+                "-enddate",
+                "200102000000Z",
+                "-extfile",
+                "test.ext",
+              ]
+            : [
+                "x509",
+                "-req",
+                "-in",
+                path.join(sandbox, "tls/leaf.csr"),
+                "-CA",
+                path.join(sandbox, "tls/ca.pem"),
+                "-CAkey",
+                path.join(sandbox, "tls/ca.key"),
+                "-set_serial",
+                "123",
+                "-days",
+                "1",
+                "-sha256",
+                "-extfile",
+                "test.ext",
+                "-out",
+                "test.pem",
+              ],
           { cwd: invalid, stdio: "ignore" },
         );
         tls = {
           key: source.tls.key,
           cert: fs.readFileSync(path.join(invalid, "test.pem")),
         };
-        if (kind === "expiry") {
-          // X.509 timestamps have second precision. A zero-day leaf can still
-          // be accepted during its final second by a fast browser launch.
-          const notAfter = Date.parse(new X509Certificate(tls.cert).validTo);
-          assert.ok(Number.isFinite(notAfter) && notAfter <= Date.now());
-          // A timer firing does not prove the wall clock crossed that boundary.
-          const waitDeadline = performance.now() + 5_000;
-          while (
-            Date.now() < notAfter + 1_000 &&
-            performance.now() < waitDeadline
-          ) {
-            await delay(25);
-          }
-          assert.ok(Date.now() >= notAfter + 1_000);
+        if (expired) {
+          // Use a complete historical validity interval, not a just-expired
+          // leaf whose outcome depends on browser/runner clock boundaries.
+          const certificate = new X509Certificate(tls.cert);
+          assert.equal(Date.parse(certificate.validFrom), Date.UTC(2020, 0, 1));
+          assert.equal(Date.parse(certificate.validTo), Date.UTC(2020, 0, 2));
+          assert.ok(Date.now() > Date.parse(certificate.validTo));
         }
       }
       let hits = 0;

@@ -1,3 +1,4 @@
+import { deprecate } from "./use-policy";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { authoritative } from "./entry-state";
@@ -127,7 +128,7 @@ function end(
   before = states(db, relation),
 ) {
   db.prepare("UPDATE relations SET disposition=? WHERE id=?").run(
-    transition === "asserter-superseded" ? "superseded" : "ended",
+    transition === "superseded" ? "superseded" : "ended",
     relation.id,
   );
   db.prepare("DELETE FROM quarantine_reasons WHERE relation_id=?").run(
@@ -149,7 +150,6 @@ function end(
 function consequences(
   db: DatabaseSync,
   relation: any,
-  newestId: string,
   now: number,
   actor: any,
   emit: Emit,
@@ -158,7 +158,7 @@ function consequences(
   const a = storedEntry(db, relation.left_id),
     b = storedEntry(db, relation.right_id);
   const before = states(db, relation);
-  const effects = conflictEffects(a, b, newestId);
+  const effects = conflictEffects(a, b);
   db.prepare("DELETE FROM quarantine_reasons WHERE relation_id=?").run(
     relation.id,
   );
@@ -167,10 +167,6 @@ function consequences(
       db.prepare("INSERT OR IGNORE INTO quarantine_reasons VALUES(?,?)").run(
         entry.id,
         relation.id,
-      );
-    if (effects.deprecate.includes(entry.id))
-      db.prepare("UPDATE entries SET status='deprecated' WHERE id=?").run(
-        entry.id,
       );
   }
   refresh(db, a.id);
@@ -186,29 +182,11 @@ function consequences(
       emit,
       before,
     );
-  if (effects.deprecate.length) {
-    db.prepare("UPDATE relations SET disposition='superseded' WHERE id=?").run(
-      relation.id,
-    );
-    audit(
-      db,
-      relation,
-      "conflict.resolved",
-      "asserter-superseded",
-      now,
-      actor,
-      emit,
-      before,
-      { effects },
-    );
-    for (const id of effects.deprecate)
-      evaluateWrite(db, id, id === a.id ? a : b, now, actor, emit);
-  }
 }
 
 /** Called inside the content/lifecycle transaction. Capture all live peers before
  * effects: quarantine must not hide a later assertion or its reviewed conflicts.
- * Reactivation is not a new write and must not change same-asserter ordering. */
+ * Reactivation is not a fresh assertion and confers no replacement authority. */
 export function evaluateWrite(
   db: DatabaseSync,
   id: string,
@@ -216,35 +194,10 @@ export function evaluateWrite(
   now: number,
   actor: any,
   emit: Emit,
-  preserveAuthoredOrder = false,
+  recategorizing = false,
+  replacementTargets: ReadonlySet<string> = new Set(),
 ): void {
   const current = storedEntry(db, id);
-  const newest = (other: any) => {
-    if (!preserveAuthoredOrder) return id;
-    const order = (entry: any) =>
-      Number(
-        db
-          .prepare(
-            `SELECT coalesce(max(sequence),0) n FROM audit_events
-      WHERE json_extract(event,'$.eventType') IN ('context.created','context.revised')
-      AND json_extract(event,'$.entryId')=? AND json_extract(event,'$.data.version')=?`,
-          )
-          .get(entry.id, entry.record.version).n,
-      );
-    const currentOrder = order(current),
-      otherOrder = order(other);
-    if (
-      [current, other].every(
-        (e) =>
-          e.assertion.declarationType === "model-inferred" && !authoritative(e),
-      ) &&
-      current.record.provenance.assertedBy.id ===
-        other.record.provenance.assertedBy.id &&
-      (!currentOrder || !otherOrder || currentOrder === otherOrder)
-    )
-      denied();
-    return currentOrder > otherOrder ? id : other.id;
-  };
   const old: any[] = db
     .prepare(
       `SELECT * FROM relations WHERE (left_id=? OR right_id=?)
@@ -274,8 +227,17 @@ export function evaluateWrite(
         );
       continue;
     }
+    // The caller commits the replacement and settles this existing pair
+    // after all assertions are known. Do not re-quarantine either endpoint.
+    if (
+      replacementTargets.has(other.id) &&
+      relation.disposition !== "dismissed"
+    ) {
+      retained.add(other.id);
+      continue;
+    }
     // Classification changes do not retract an explicit contradiction.
-    if (preserveAuthoredOrder && relation.origin !== "provider" && !revised) {
+    if (recategorizing && relation.origin !== "provider" && !revised) {
       retained.add(other.id);
       continue;
     }
@@ -413,10 +375,23 @@ export function evaluateWrite(
     );
     relation.left_version = storedEntry(db, relation.left_id).record.version;
     relation.right_version = storedEntry(db, relation.right_id).record.version;
+    if (replacementTargets.has(other.id)) {
+      // A revision can reopen a previously dismissed detector edge. Record
+      // the new disagreement but let the authorized replacement settle it.
+      audit(
+        db,
+        relation,
+        "conflict.detected",
+        "re-evaluated",
+        now,
+        actor,
+        emit,
+      );
+      continue;
+    }
     consequences(
       db,
       relation,
-      newest(other),
       now,
       actor,
       emit,
@@ -450,7 +425,9 @@ export function evaluateWrite(
     db.prepare("INSERT INTO relations VALUES(?,?,?,?,?,?,?,?,?,?)").run(
       ...Object.values(relation),
     );
-    consequences(db, relation, newest(other), now, actor, emit, "detected");
+    if (replacementTargets.has(other.id))
+      audit(db, relation, "conflict.detected", "detected", now, actor, emit);
+    else consequences(db, relation, now, actor, emit, "detected");
   }
 }
 
@@ -465,6 +442,8 @@ export function resolveEntry(
   previous?: any,
 ): void {
   const current = previous ?? storedEntry(db, id);
+  if (current?.record.status === "deprecated" && disposition === "confirmed")
+    return;
   if (!current || !live(current)) denied();
   // An ordinary endorsement of an active statement is not acceptance of a
   // quarantined alternative, and cannot deprecate a surfaced authoritative peer.
@@ -517,10 +496,7 @@ export function resolveEntry(
       authoritative(other) &&
       other.assertion.declarationType !== "issuer-attested"
     ) {
-      if (live(other))
-        db.prepare("UPDATE entries SET status='deprecated' WHERE id=?").run(
-          other.id,
-        );
+      deprecate(db, other.id);
       end(db, relation, "accepted", now, actor, emit, before);
       if (live(other)) evaluateWrite(db, other.id, other, now, actor, emit);
     } else {
@@ -582,8 +558,13 @@ export function assertRelationships(
   actor: any,
   emit: Emit,
 ): void {
+  // Resolve every pair after collecting both detector and client assertions.
+  // Input ordering must never decide which contradictions remain quarantined.
+  const replacements = new Set<string>(
+    assertions.filter((r) => r.type === "supersedes").map((r) => r.target),
+  );
   for (const item of assertions) {
-    const { target, type, maySupersede, ...document } = item;
+    const { target, type, ...document } = item;
     const current = storedEntry(db, id),
       other = storedEntry(db, target);
     const [left, right] =
@@ -606,27 +587,12 @@ export function assertRelationships(
       ...Object.values(relation),
     );
     if (type === "contradicts") {
-      if (!live(current) || !live(other)) {
-        // Targets were admitted before this atomic write. Earlier detector or
-        // client edges may already have superseded one of them; retain the new
-        // assertion's attribution without exposing an unresolvable open edge.
-        const superseded = db
-          .prepare(
-            `SELECT id FROM relations WHERE type='contradicts'
-          AND left_id=? AND right_id=? AND left_version=? AND right_version=?
-          AND disposition='superseded' LIMIT 1`,
-          )
-          .get(left.id, right.id, left.record.version, right.record.version);
+      if (replacements.has(target)) {
         audit(db, relation, "conflict.detected", "asserted", now, actor, emit);
-        end(
-          db,
-          relation,
-          superseded ? "asserter-superseded" : "ended",
-          now,
-          actor,
-          emit,
-        );
-      } else consequences(db, relation, id, now, actor, emit, "asserted");
+      } else if (!live(current) || !live(other)) {
+        audit(db, relation, "conflict.detected", "asserted", now, actor, emit);
+        end(db, relation, "ended", now, actor, emit);
+      } else consequences(db, relation, now, actor, emit, "asserted");
       if (document.proposal)
         audit(
           db,
@@ -644,13 +610,23 @@ export function assertRelationships(
             proposedBy: document.proposal.proposedBy,
           },
         );
-    } else if (type === "supersedes" && maySupersede && live(other)) {
-      db.prepare("UPDATE entries SET status='deprecated' WHERE id=?").run(
-        other.id,
-      );
-      // The revision/create audit carries the asserting relation; retained graph
-      // holds prevent a superseded opponent from implicitly endorsing its peers.
-      evaluateWrite(db, other.id, other, now, actor, emit);
     }
+  }
+  for (const target of replacements) {
+    const before = storedEntry(db, target);
+    deprecate(db, target);
+    for (const relation of incident(db, id)) {
+      if (peer(relation, id) === target)
+        end(
+          db,
+          relation,
+          "superseded",
+          now,
+          actor,
+          emit,
+          states(db, relation, before),
+        );
+    }
+    if (live(before)) evaluateWrite(db, target, before, now, actor, emit);
   }
 }

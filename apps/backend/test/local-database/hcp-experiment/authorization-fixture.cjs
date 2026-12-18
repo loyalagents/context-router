@@ -93,7 +93,12 @@ const close = (server) =>
   });
 function request(url, tls, options = {}) {
   return new Promise((resolve, reject) => {
-    const headers = { ...options.headers };
+    const headers = {
+      ...(new URL(url).pathname.startsWith("/v2/") && !options.headerless
+        ? { "hcp-version": "2.0-draft-4" }
+        : {}),
+      ...options.headers,
+    };
     let body;
     if (options.raw !== undefined) body = options.raw;
     if (options.json !== undefined) {
@@ -109,6 +114,8 @@ function request(url, tls, options = {}) {
       url,
       {
         method: options.method ?? "GET",
+        // URL construction normalizes dot segments before the server sees them.
+        ...(options.rawPath === undefined ? {} : { path: options.rawPath }),
         headers,
         ca: tls.ca,
         agent: false,

@@ -23,7 +23,6 @@ const entry = {
   },
   assertion: {
     declarationType: "person-declared",
-    permittedPurposes: [PURPOSE],
   },
   classification: {
     categories: ["general_preferences"],

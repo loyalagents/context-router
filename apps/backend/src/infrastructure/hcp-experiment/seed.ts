@@ -1,3 +1,4 @@
+import { initializePolicy, deprecate } from "./use-policy";
 /** Closed fixture initializer only: never a Context Client write operation. */
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -36,13 +37,14 @@ export function insertFixtures(
       JSON.stringify(fixture.classification),
       fixture.status,
     );
+    if (fixture.status === "deprecated") deprecate(db, id);
     for (const [index, v] of fixture.versions.entries()) {
       const at = new Date(clock()).toISOString(),
         version = index + 1;
       const document = {
         ...v.extensions,
         "@context": ["https://hcp.example/contexts/v2"],
-        schema: "https://hcp.example/spec/entry/2.0",
+        schema: "https://hcp.example/spec/entry/2.0-draft-4",
         type: ["ContextEntry"],
         id,
         subject,
@@ -92,6 +94,7 @@ export function insertFixtures(
         hasRevealedEvidence(document.evidence) ||
         !validCore("entry.json", {
           ...document,
+          usePolicy: v.usePolicy,
           classification: fixture.classification,
           record: { ...document.record, status: fixture.status },
         })
@@ -105,6 +108,7 @@ export function insertFixtures(
           ? Date.parse(v.assertion.validUntil)
           : null,
       );
+      initializePolicy(db, id, version, v.usePolicy);
       append({
         eventId: uuid(),
         eventType: index === 0 ? "context.created" : "context.revised",
@@ -128,8 +132,10 @@ export function insertFixtures(
         relatedEntryId: null,
         categories: fixture.classification.categories,
         grantId: approval ? bootstrapId : null,
+        purpose: approval?.grant.access[0].purposes[0].code ?? null,
         data: {
           version,
+          usePolicy: v.usePolicy,
           ...(index
             ? { reason: "Explicit synthetic fixture version sequence" }
             : {}),

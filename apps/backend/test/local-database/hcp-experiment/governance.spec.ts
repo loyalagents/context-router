@@ -29,7 +29,9 @@ describe("C5 exact governance and immutable disclosure facts", () => {
     now: number,
     failAt: string | undefined,
     clockAtCommit: number | undefined,
-    clockAfterCommit: number | undefined;
+    clockAfterCommit: number | undefined,
+    stepOnCommit = false,
+    stepping = false;
   beforeEach(() => {
     sandbox = fs.realpathSync(
       fs.mkdtempSync(path.join(os.tmpdir(), "hcp-c5-governance-")),
@@ -40,11 +42,12 @@ describe("C5 exact governance and immutable disclosure facts", () => {
     failAt = undefined;
     clockAtCommit = undefined;
     clockAfterCommit = undefined;
+    stepOnCommit = stepping = false;
     store = SyntheticExperiment.create(
       { sandbox, root: path.join(sandbox, "experiment") },
       {
         pendingApproval: true,
-        clock: () => now,
+        clock: () => (stepping ? now++ : now),
         fault: (point) => {
           if (point === failAt) throw new Error("injected audit failure");
           if (point === "before-commit" && clockAtCommit !== undefined) {
@@ -53,6 +56,7 @@ describe("C5 exact governance and immutable disclosure facts", () => {
           }
           if (point === "after-data-commit" && clockAfterCommit !== undefined) {
             now = clockAfterCommit;
+            stepping = stepOnCommit;
             clockAfterCommit = undefined;
           }
         },
@@ -174,7 +178,7 @@ describe("C5 exact governance and immutable disclosure facts", () => {
         .events,
     ).toEqual([]);
   });
-  it("changes classification without a version, preserves assertion restrictions and rejects wrong versions atomically", () => {
+  it("changes categories and principal policy without a version, preserves assertion and rejects wrong versions atomically", () => {
     const e = entry(),
       before = store.inspectAudit().length;
     expect(() =>
@@ -191,19 +195,23 @@ describe("C5 exact governance and immutable disclosure facts", () => {
     expect(changed.record.version).toBe(e.record.version);
     expect(changed.classification.categories).toEqual(["work_context"]);
     expect(
-      a.editClassification(human, e.id, "purposes", {
+      a.editPrincipalRule(human, e.id, {
+        version: e.record.version,
+        rule: "principal",
+        expectedRuleToken: a.principalRule(human, e.id).ruleToken,
         expectedVersion: e.record.version,
         permittedPurposes: [],
-      }).classification.permittedPurposes,
+      }).rule.permittedPurposes,
     ).toEqual([]);
-    const unrestricted = a.editClassification(human, e.id, "purposes", {
+    const unrestricted = a.editPrincipalRule(human, e.id, {
+      version: e.record.version,
+      rule: "principal",
+      expectedRuleToken: a.principalRule(human, e.id).ruleToken,
       expectedVersion: e.record.version,
       permittedPurposes: null,
     });
-    expect(unrestricted.classification.permittedPurposes).toBeUndefined();
-    expect(unrestricted.assertion.permittedPurposes).toEqual(
-      e.assertion.permittedPurposes,
-    );
+    expect(unrestricted.rule).toBeNull();
+    expect(store.inspectEntry(e.id)!.assertion).toEqual(e.assertion);
     expect(
       store
         .inspectAudit()
@@ -211,6 +219,44 @@ describe("C5 exact governance and immutable disclosure facts", () => {
         .map((e) => e.data.to),
     ).toEqual([[], null]);
   });
+  it.each([0, 1])(
+    "never falls back to content completion for a principal approval crossing expiry after %i milliseconds",
+    (remaining) => {
+      const e = entry(),
+        login = a.beginBrowserSession(),
+        session = a.loginBrowser(login.token, login.csrf, human);
+      const view = a.principalRule(session.token, e.id);
+      const review = a.reviewClassification(
+        session.token,
+        e.id,
+        "purposes",
+        {
+          expectedVersion: view.latestVersion,
+          version: view.version,
+          expectedRuleToken: view.ruleToken,
+          rule: "principal",
+          permittedPurposes: [],
+        },
+        "browser",
+      );
+      clockAfterCommit = now + 12 * 3600_000 - remaining;
+      stepOnCommit = true;
+      const approve = () =>
+        a.approveClassification(
+          session.token,
+          review.reviewId,
+          review.csrf,
+          "browser",
+        );
+      if (remaining === 0) expect(approve).toThrow();
+      else expect(approve()).toEqual({ id: e.id, policyVersion: view.version });
+      // Final browser handoff must still reject the expired session.
+      expect(a.isManagement(session.token)).toBe(false);
+      expect(a.principalRule(human, e.id).rule).toEqual({
+        permittedPurposes: [],
+      });
+    },
+  );
   it("never revives reviewed approvals after same-version restriction restoration or unrelated semantic changes", () => {
     const e = entry(),
       input = {
@@ -224,13 +270,19 @@ describe("C5 exact governance and immutable disclosure facts", () => {
       input,
       "browser",
     );
-    a.editClassification(human, e.id, "purposes", {
+    a.editPrincipalRule(human, e.id, {
+      version: e.record.version,
+      rule: "principal",
+      expectedRuleToken: a.principalRule(human, e.id).ruleToken,
       expectedVersion: e.record.version,
       permittedPurposes: [],
     });
-    a.editClassification(human, e.id, "purposes", {
+    a.editPrincipalRule(human, e.id, {
+      version: e.record.version,
+      rule: "principal",
+      expectedRuleToken: a.principalRule(human, e.id).ruleToken,
       expectedVersion: e.record.version,
-      permittedPurposes: e.classification.permittedPurposes,
+      permittedPurposes: e.usePolicy.rules.principal.permittedPurposes,
     });
     expect(() =>
       a.approveClassification(human, review.reviewId, review.csrf, "browser"),
@@ -378,7 +430,7 @@ describe("C5 exact governance and immutable disclosure facts", () => {
     const create = (category: string, value: string) => {
       const input = {
         purpose: "https://example.test/purpose/synthetic-review",
-        schema: "https://hcp.example/spec/entry/2.0",
+        schema: "https://hcp.example/spec/entry/2.0-draft-4",
         subject: g.subject,
         content: {
           profile: "https://hcp.example/spec/profiles/general-context/2.0",
@@ -412,8 +464,8 @@ describe("C5 exact governance and immutable disclosure facts", () => {
       expectedVersion: 1,
       categories: ["work_context"],
     });
-    expect(store.inspectEntry(old.id)!.record.status).toBe("deprecated");
-    expect(store.inspectEntry(latest.id)!.record.status).toBe("active");
+    expect(store.inspectEntry(old.id)!.record.status).toBe("conflicted");
+    expect(store.inspectEntry(latest.id)!.record.status).toBe("conflicted");
   });
   it("rolls classification and review generation back when audit persistence fails", () => {
     const e = entry(),
@@ -490,7 +542,7 @@ describe("C5 exact governance and immutable disclosure facts", () => {
     const { g, t } = grant();
     const input = {
       purpose: "https://example.test/purpose/synthetic-review",
-      schema: "https://hcp.example/spec/entry/2.0",
+      schema: "https://hcp.example/spec/entry/2.0-draft-4",
       subject: g.subject,
       content: {
         profile: "https://hcp.example/spec/profiles/general-context/2.0",
@@ -545,7 +597,7 @@ describe("C5 exact governance and immutable disclosure facts", () => {
     const create = (category: string, value: string, expires: boolean) => {
       const input = {
         purpose: "https://example.test/purpose/synthetic-review",
-        schema: "https://hcp.example/spec/entry/2.0",
+        schema: "https://hcp.example/spec/entry/2.0-draft-4",
         subject: g.subject,
         content: {
           profile: "https://hcp.example/spec/profiles/general-context/2.0",
@@ -597,7 +649,7 @@ describe("C5 exact governance and immutable disclosure facts", () => {
     const create = (model: boolean, target?: string) => {
       const input = {
         purpose: "https://example.test/purpose/synthetic-review",
-        schema: "https://hcp.example/spec/entry/2.0",
+        schema: "https://hcp.example/spec/entry/2.0-draft-4",
         subject: g.subject,
         content: {
           profile: "https://hcp.example/spec/profiles/general-context/2.0",

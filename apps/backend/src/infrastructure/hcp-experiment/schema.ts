@@ -2,9 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 
 export const DATA_APPLICATION_ID = 0x48435031;
 export const LEASE_APPLICATION_ID = 0x48434c31;
-// Earlier experiments lack persistent-grant/disclosure contracts. Refuse admission;
+// Earlier experiments lack version-specific use policies. Refuse admission;
 // the isolated experiment has no in-place migration or automatic reset.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const DATA_SCHEMA = [
   `CREATE TABLE store_metadata (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), root_id TEXT NOT NULL,
@@ -27,6 +27,16 @@ export const DATA_SCHEMA = [
     entry_id TEXT NOT NULL REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED,
     version INTEGER NOT NULL CHECK(version>=1), document TEXT NOT NULL CHECK(json_valid(document)),
     valid_until INTEGER, PRIMARY KEY(entry_id,version)
+  ) STRICT`,
+  `CREATE TABLE version_policies (
+    entry_id TEXT NOT NULL, version INTEGER NOT NULL,
+    document TEXT NOT NULL CHECK(json_valid(document)),
+    principal_token TEXT NOT NULL, issuer_token TEXT NOT NULL,
+    PRIMARY KEY(entry_id,version),
+    FOREIGN KEY(entry_id,version) REFERENCES entry_versions(entry_id,version)
+  ) STRICT`,
+  `CREATE TABLE retained_deprecations (
+    entry_id TEXT PRIMARY KEY REFERENCES entries(id)
   ) STRICT`,
   `CREATE TABLE audit_events (
     sequence INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE,

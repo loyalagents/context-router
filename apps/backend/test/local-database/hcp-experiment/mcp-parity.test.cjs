@@ -34,7 +34,7 @@ async function core(response) {
       headers: {
         ...r.headers,
         "content-type": "application/ld+json",
-        "hcp-version": "2.0",
+        "hcp-version": "2.0-draft-4",
       },
     };
   }

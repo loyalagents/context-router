@@ -184,7 +184,7 @@ test("C6 a client-created model-inferred string can be reviewed as a new person 
     method: "POST",
     json: {
       purpose: "https://example.test/purpose/synthetic-review",
-      schema: "https://hcp.example/spec/entry/2.0",
+      schema: "https://hcp.example/spec/entry/2.0-draft-4",
       subject: grant.subject,
       content: { profile: GENERAL_PROFILE, value },
       classification: { categories: ["general_preferences"] },
@@ -272,6 +272,12 @@ test("C6 string-valued retained unsupported declarations and profiles remain vie
       db.prepare(
         "INSERT INTO entry_versions(entry_id,version,document,valid_until) VALUES(?,?,?,?)",
       ).run(entry.id, entry.record.version, JSON.stringify(entry), null);
+      require("../../../dist/infrastructure/hcp-experiment/use-policy.js").initializePolicy(
+        db,
+        entry.id,
+        entry.record.version,
+        entry.usePolicy,
+      );
     }
     db.exec("COMMIT");
   } finally {
@@ -389,6 +395,7 @@ for (const [stage, title] of [
   ["editor", "Edit as your own statement"],
   ["review", "Review your statement"],
   ["saved", "Statement saved"],
+  ["withdrawn", "Memory withdrawn"],
   ["grants", "Human grant controls"],
   ["audit", "Activity"],
 ])
@@ -403,8 +410,24 @@ for (const [stage, title] of [
       stage === "grants"
         ? (await f.context("/v2/grants", await authorize(f))).json.grants[0]
         : undefined;
-    const reviewed =
-      stage === "saved" ? await review(f, browser, entry) : undefined;
+    let reviewed;
+    if (stage === "saved") reviewed = await review(f, browser, entry);
+    if (stage === "withdrawn") {
+      const details = await browser.request(
+        `/manage/entries/${encodeURIComponent(entry.id)}`,
+      );
+      reviewed = await browser.request("/manage/person/withdraw", {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form: {
+          csrf: inputs(details.text).csrf,
+          entryId: entry.id,
+          expectedVersion: entry.record.version,
+          purpose: "https://example.test/purpose/synthetic-review",
+        },
+      });
+      assert.equal(reviewed.status, 200);
+    }
     await f.arm({
       operation: "c6-render",
       point: "during-management-page-render",
@@ -412,27 +435,26 @@ for (const [stage, title] of [
       action: "advance",
       now: Date.now() + 12 * 3600_000 + 1000,
     });
-    const response =
-      stage === "saved"
-        ? await browser.request("/manage/person/approve", {
-            method: "POST",
-            headers: { origin: f.issuer },
-            form: inputs(reviewed.text),
-          })
-        : stage === "review"
-          ? await review(f, browser, entry)
-          : await browser.request(
-              stage === "grants"
-                ? "/manage"
-                : stage === "audit"
-                  ? "/manage/audit"
-                  : stage === "entries"
-                    ? "/manage/entries"
-                    : stage === "entry"
-                      ? `/manage/entries/${encodeURIComponent(entry.id)}`
-                      : `/manage/person/${encodeURIComponent(entry.id)}`,
-            );
-    assert.equal(response.status, stage === "saved" ? 200 : 401);
+    const response = reviewed
+      ? await browser.request("/manage/person/approve", {
+          method: "POST",
+          headers: { origin: f.issuer },
+          form: inputs(reviewed.text),
+        })
+      : stage === "review"
+        ? await review(f, browser, entry)
+        : await browser.request(
+            stage === "grants"
+              ? "/manage"
+              : stage === "audit"
+                ? "/manage/audit"
+                : stage === "entries"
+                  ? "/manage/entries"
+                  : stage === "entry"
+                    ? `/manage/entries/${encodeURIComponent(entry.id)}`
+                    : `/manage/person/${encodeURIComponent(entry.id)}`,
+          );
+    assert.equal(response.status, reviewed ? 200 : 401);
     assert.ok(!response.text.includes(entry.id));
     assert.ok(!response.text.includes(encodeURIComponent(entry.id)));
     assert.doesNotMatch(
@@ -445,7 +467,19 @@ for (const [stage, title] of [
         !response.text.includes(encodeURIComponent(protectedGrant.grantId)),
       );
     }
-    if (stage === "saved") assert.match(response.text, /committed/);
+    if (reviewed) {
+      assert.match(response.text, /Change committed/);
+      assert.match(response.text, /Your approved change was committed/);
+      assert.doesNotMatch(
+        response.text,
+        /Statement saved|approved statement|Memory withdrawn|href="\/manage\/entries\//,
+      );
+    }
+    if (stage === "withdrawn")
+      assert.equal(
+        (await entries(f)).entries.find((e) => e.id === entry.id).record.status,
+        "deleted",
+      );
   });
 test("C6 source reviews reject foreign sessions, CSRF, stale versions, expired deadlines and policy changes restored to the same value", async (t) => {
   const f = await sourceFixture(t),
@@ -484,7 +518,17 @@ test("C6 source reviews reject foreign sessions, CSRF, stale versions, expired d
     `/v2/entries/${encodeURIComponent(entry.id)}/purposes`,
     {
       method: "PUT",
-      json: { expectedVersion: entry.record.version, permittedPurposes: [] },
+      json: {
+        version: entry.record.version,
+        rule: "principal",
+        expectedRuleToken: (
+          await f.management(
+            `/v2/entries/${encodeURIComponent(entry.id)}/purposes`,
+          )
+        ).json.ruleToken,
+        expectedVersion: entry.record.version,
+        permittedPurposes: [],
+      },
     },
   );
   assert.equal(policy.status, 200);
@@ -492,7 +536,10 @@ test("C6 source reviews reject foreign sessions, CSRF, stale versions, expired d
     method: "PUT",
     json: {
       expectedVersion: entry.record.version,
-      permittedPurposes: entry.classification.permittedPurposes,
+      version: entry.record.version,
+      rule: "principal",
+      expectedRuleToken: policy.json.ruleToken,
+      permittedPurposes: entry.usePolicy.rules.principal.permittedPurposes,
     },
   });
   assert.equal(

@@ -29,6 +29,7 @@ const entry = (
   },
   classification: { categories: ["general_preferences"] },
   assertion: { declarationType: type },
+  usePolicy: { rules: {} },
   record: {
     status: "active",
     version: 1,
@@ -135,7 +136,7 @@ describe("C4 persistent conflict graph", () => {
     ["a-old", "z-new"],
     ["z-old", "a-new"],
   ])(
-    "keeps original write ordering when a quarantined %s is superseded by %s",
+    "quarantines both same-model candidates %s and %s without explicit replacement",
     (oldId, newId) => {
       write(entry("person", "email", "person-declared"));
       write(
@@ -144,7 +145,7 @@ describe("C4 persistent conflict graph", () => {
       write(
         entry(newId, "fax", "model-inferred", "unverified", "urn:model:same"),
       );
-      expect(get(oldId).record.status).toBe("deprecated");
+      expect(get(oldId).record.status).toBe("conflicted");
       expect(get(newId).record.status).toBe("conflicted");
       expect(get("person").record.status).toBe("conflicted");
       expect(
@@ -153,18 +154,18 @@ describe("C4 persistent conflict graph", () => {
     },
   );
 
-  it("orders same-asserter supersession by write transaction even with equal timestamps", () => {
+  it("never treats arrival order as replacement authority", () => {
     write(
       entry("z-old", "email", "model-inferred", "unverified", "urn:model:same"),
     );
     write(
       entry("a-new", "phone", "model-inferred", "unverified", "urn:model:same"),
     );
-    expect(get("z-old").record.status).toBe("deprecated");
-    expect(get("a-new").record.status).toBe("active");
-    expect(events.at(-1).data.transition).toBe("asserter-superseded");
-    expect(revise("z-old", "email").record.status).toBe("active");
-    expect(get("a-new").record.status).toBe("deprecated");
+    expect(get("z-old").record.status).toBe("conflicted");
+    expect(get("a-new").record.status).toBe("conflicted");
+    expect(events.at(-1).eventType).toBe("conflict.detected");
+    expect(revise("z-old", "email").record.status).toBe("conflicted");
+    expect(get("a-new").record.status).toBe("conflicted");
   });
 
   it.each(["same-model", "explicit-supersedes"])(
@@ -194,17 +195,14 @@ describe("C4 persistent conflict graph", () => {
         db,
         "new",
         [
-          ...(model
-            ? []
-            : [
-                {
-                  target: "old",
-                  type: "supersedes",
-                  maySupersede: true,
-                  assertedBy: client,
-                  recordedAt: new Date(now).toISOString(),
-                },
-              ]),
+          ...[
+            {
+              target: "old",
+              type: "supersedes",
+              assertedBy: client,
+              recordedAt: new Date(now).toISOString(),
+            },
+          ],
           {
             target: "old",
             type: "contradicts",
@@ -225,7 +223,7 @@ describe("C4 persistent conflict graph", () => {
           "SELECT * FROM relations WHERE type='contradicts' AND origin='client'",
         )
         .get();
-      expect(row.disposition).toBe(model ? "superseded" : "ended");
+      expect(row.disposition).toBe("superseded");
       expect(JSON.parse(row.document)).toMatchObject({
         assertedBy: client,
         extension: "retained",
@@ -233,7 +231,7 @@ describe("C4 persistent conflict graph", () => {
       expect(
         events.filter((e) => e.eventType === "conflict.resolved").at(-1).data
           .transition,
-      ).toBe(model ? "asserter-superseded" : "ended");
+      ).toBe("superseded");
     },
   );
 

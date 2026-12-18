@@ -1,6 +1,8 @@
 /** Pure, bounded read selection and public projection. No transport or authority issuance. */
 import type { DatabaseSync } from "node:sqlite";
-import { withConfirmations, confirmed } from "./entry-state";
+import { effectivePurposes } from "./use-policy";
+import { storedEntry } from "./writes";
+import { confirmed } from "./entry-state";
 import { validCore } from "./core-contract";
 import {
   denied,
@@ -148,21 +150,8 @@ export function selectRead(
   } else rows = db.prepare("SELECT * FROM entries ORDER BY id").all();
   const selected: any[] = [];
   for (const row of rows) {
-    const current = JSON.parse(
-      String(
-        db
-          .prepare(
-            "SELECT document FROM entry_versions WHERE entry_id=? AND version=?",
-          )
-          .get(row.id, row.current_version).document,
-      ),
-    );
-    const classification = JSON.parse(row.classification);
-    const currentEntry = withConfirmations(db, {
-      ...current,
-      classification,
-      record: { ...current.record, status: row.status },
-    });
+    const currentEntry = storedEntry(db, row.id);
+    const classification = currentEntry.classification;
     if (!evaluateEntry(grant, currentEntry, request.purpose, rules, now))
       continue;
     if (
@@ -170,18 +159,11 @@ export function selectRead(
       !classification.categories.some((c: string) => searched.includes(c))
     )
       continue;
-    const version: any = db
-      .prepare(
-        "SELECT document FROM entry_versions WHERE entry_id=? AND version=?",
-      )
-      .get(row.id, request.version ?? row.current_version);
-    if (!version) continue;
-    const document = JSON.parse(version.document);
-    const entry = withConfirmations(db, {
-      ...document,
-      classification,
-      record: { ...document.record, status: row.status },
-    });
+    const entry =
+      request.version === undefined
+        ? currentEntry
+        : storedEntry(db, row.id, request.version);
+    if (!entry) continue;
     if (!evaluateEntry(grant, entry, request.purpose, rules, now)) continue;
     // Category disclosure requires a detail that actually reaches this entry.
     const covered = new Set<string>(
@@ -267,9 +249,11 @@ export function project(
         return stored;
       })
     : e.evidence;
-  for (const field of ["dimension", "permittedPurposes"])
-    if (e.classification[field] !== undefined)
-      classification[field] = e.classification[field];
+  if (e.classification.dimension !== undefined)
+    classification.dimension = e.classification.dimension;
+  const permitted = effectivePurposes(e, item.current);
+  if (permitted === undefined || permitted?.length === 0) denied();
+  if (permitted !== null) classification.permittedPurposes = permitted;
   return {
     ref: refs.get(e.id),
     version: e.record.version,

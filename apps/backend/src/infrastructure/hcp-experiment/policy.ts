@@ -1,3 +1,4 @@
+import { permitsPurpose } from "./use-policy";
 /** Bounded experiment policy vocabulary; authority is never inferred from login. */
 import { validCore, validDirectiveInput } from "./core-contract";
 export const CREDENTIAL_FAMILY_SECONDS = 30 * 86400;
@@ -225,22 +226,23 @@ export function evaluateEntry(
         Date.parse(entry.assertion.validUntil) <= now))
   )
     return false;
+  return (
+    permitsPurpose(entry, purpose) && hasReadReach(grant, entry, purpose, rules)
+  );
+}
+/** Grant scope and standing rules only. This never authorizes disclosing content. */
+export function hasReadReach(
+  grant: any,
+  entry: any,
+  purpose: string,
+  rules: any[],
+): boolean {
   const entryCategories = entry.classification?.categories;
   if (
     !strings(entryCategories) ||
     deniedCategories(grant.client, entryCategories, rules).length
   )
     return false;
-  for (const restriction of [
-    entry.assertion?.permittedPurposes,
-    entry.classification?.permittedPurposes,
-  ]) {
-    if (
-      restriction !== undefined &&
-      (!strings(restriction, 0) || !restriction.includes(purpose))
-    )
-      return false;
-  }
   return grant.access.some((d: any) => {
     // Persisted unsupported or malformed restrictions reach nothing, including future keys.
     try {

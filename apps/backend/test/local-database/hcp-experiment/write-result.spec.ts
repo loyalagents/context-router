@@ -20,6 +20,7 @@ it("authorizes mutation representation with read authority, including historical
     id: "urn:uuid:00000000-0000-4000-8000-000000000001",
     classification: { categories: ["general_preferences"] },
     assertion: {},
+    usePolicy: { rules: {} },
     record: { status: "active" },
   };
   const allows = (e: any, operation: string, rules = []) =>
@@ -31,6 +32,16 @@ it("authorizes mutation representation with read authority, including historical
       1000,
       operation,
     );
+  expect(allows({ ...entry, usePolicy: undefined }, "create")).toBe(false);
+  expect(
+    allows(
+      {
+        ...entry,
+        usePolicy: { rules: { principal: { permittedPurposes: [] } } },
+      },
+      "revise",
+    ),
+  ).toBe(false);
   expect(allows(entry, "create")).toBe(true);
   expect(allows(entry, "revise")).toBe(true);
   const deleted = {

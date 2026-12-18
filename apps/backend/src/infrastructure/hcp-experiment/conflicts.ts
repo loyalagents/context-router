@@ -31,12 +31,8 @@ export function contradicts(a: any, b: any): boolean {
     left.value !== right.value
   );
 }
-export function conflictEffects(
-  a: any,
-  b: any,
-  newestId: string,
-): { quarantine: string[]; deprecate: string[] } {
-  const result = { quarantine: [] as string[], deprecate: [] as string[] };
+export function conflictEffects(a: any, b: any): { quarantine: string[] } {
+  const result = { quarantine: [] as string[] };
   if (![a, b].every((e) => ["active", "conflicted"].includes(e.record.status)))
     return result;
   const modelA = a.assertion.declarationType === "model-inferred",
@@ -46,28 +42,13 @@ export function conflictEffects(
     authoritative(a) || a.assertion.declarationType === "issuer-attested";
   const strongB =
     authoritative(b) || b.assertion.declarationType === "issuer-attested";
-  if (
-    modelA &&
-    modelB &&
-    !strongA &&
-    !strongB &&
-    a.record.provenance.assertedBy.id === b.record.provenance.assertedBy.id
-  ) {
-    result.deprecate.push(newestId === a.id ? b.id : a.id);
-    return result;
-  }
   if (!strongA) result.quarantine.push(a.id);
   if (!strongB) result.quarantine.push(b.id);
   return result;
 }
-export function conflictOutcome(
-  a: any,
-  b: any,
-  newestId: string,
-): Record<string, string> {
+export function conflictOutcome(a: any, b: any): Record<string, string> {
   const result = { [a.id]: a.record.status, [b.id]: b.record.status };
-  const effects = conflictEffects(a, b, newestId);
+  const effects = conflictEffects(a, b);
   for (const id of effects.quarantine) result[id] = "conflicted";
-  for (const id of effects.deprecate) result[id] = "deprecated";
   return result;
 }

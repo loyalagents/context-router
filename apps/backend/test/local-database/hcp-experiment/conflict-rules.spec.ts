@@ -78,11 +78,11 @@ describe("C4 bounded structural conflict rules", () => {
   it("uses standing rather than asserted person type or cross-model confidence in both arrival orders", () => {
     const model = entry("model"),
       person = entry("person", "person-declared", "authenticated", "phone");
-    expect(rules.conflictOutcome(model, person, "model")).toEqual({
+    expect(rules.conflictOutcome(model, person)).toEqual({
       model: "conflicted",
       person: "active",
     });
-    expect(rules.conflictOutcome(person, model, "person")).toEqual({
+    expect(rules.conflictOutcome(person, model)).toEqual({
       person: "active",
       model: "conflicted",
     });
@@ -92,13 +92,13 @@ describe("C4 bounded structural conflict rules", () => {
       "unverified",
       "phone",
     );
-    expect(rules.conflictOutcome(model, unverified, "model")).toEqual({
+    expect(rules.conflictOutcome(model, unverified)).toEqual({
       model: "conflicted",
       person: "conflicted",
     });
     const low = entry("low");
     low.assertion.confidence = "low";
-    expect(rules.conflictOutcome(model, low, "model")).toEqual({
+    expect(rules.conflictOutcome(model, low)).toEqual({
       model: "conflicted",
       low: "conflicted",
     });
@@ -106,7 +106,7 @@ describe("C4 bounded structural conflict rules", () => {
     confirmed.record.provenance.confirmations = [
       { disposition: "confirmed" },
     ] as any;
-    expect(rules.conflictOutcome(confirmed, person, "model")).toEqual({
+    expect(rules.conflictOutcome(confirmed, person)).toEqual({
       model: "active",
       person: "active",
     });
@@ -114,27 +114,26 @@ describe("C4 bounded structural conflict rules", () => {
       rules.conflictOutcome(
         person,
         entry("second", "person-declared", "unverified"),
-        "person",
       ),
     ).toEqual({ person: "active", second: "active" });
   });
 
-  it("allows only same-asserter unconfirmed inference supersession and respects retained lifecycle precedence", () => {
+  it("requires explicit replacement even for same-asserter inferences and respects retained lifecycle precedence", () => {
     const old = entry("old"),
       newer = entry("new");
     newer.record.provenance.assertedBy.id = old.record.provenance.assertedBy.id;
-    expect(rules.conflictOutcome(old, newer, "new")).toEqual({
-      old: "deprecated",
-      new: "active",
+    expect(rules.conflictOutcome(old, newer)).toEqual({
+      old: "conflicted",
+      new: "conflicted",
     });
     old.record.provenance.confirmations = [{ disposition: "confirmed" }] as any;
-    expect(rules.conflictOutcome(old, newer, "new")).toEqual({
+    expect(rules.conflictOutcome(old, newer)).toEqual({
       old: "active",
       new: "conflicted",
     });
     for (const status of ["expired", "deleted", "deprecated"]) {
       old.record.status = status;
-      expect(rules.conflictOutcome(old, newer, "new")[old.id]).toBe(status);
+      expect(rules.conflictOutcome(old, newer)[old.id]).toBe(status);
     }
   });
 });
