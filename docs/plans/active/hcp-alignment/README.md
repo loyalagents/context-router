@@ -19,8 +19,9 @@ current C9. Historical C7 references retain their original bounded MCP/host scop
 
 The focused [CR-Q7/Q8 implementation plan](q7q8-implementation-plan.md) is active
 for local work. It records the agreed query defaults, MCP result/error contracts,
-upstream coordination and six checkpoints. Draft routing, publication and later
-pin adoption remain separate gates; broader C8 ownership is unchanged.
+upstream coordination and six checkpoints. Local work proceeds as an unadopted
+candidate without waiting for upstream coordination. Publication, pushes and
+later pin adoption remain approval gates; broader C8 ownership is unchanged.
 
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged.

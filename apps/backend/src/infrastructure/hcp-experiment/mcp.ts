@@ -1,8 +1,8 @@
 /** Bounded synthetic read adapter; no SDK response queue after authorization. */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AuthorizationRepository } from "./authority";
-import { AuthorityError, invalid, object } from "./policy";
-import { ReadScopeError } from "./disclosure";
+import { AuthorityError, object } from "./policy";
+import { ReadScopeError, ReadValidationError } from "./disclosure";
 import { requestJson, RequestJsonError } from "./request-json";
 import {
   MCP_VERSION,
@@ -244,7 +244,8 @@ export function mcpHandler(authority: AuthorizationRepository) {
       let request = input,
         ref: string | undefined;
       if (!isQuery) {
-        if (typeof input.ref !== "string" || !input.ref) invalid();
+        if (typeof input.ref !== "string" || !input.ref)
+          throw new ReadValidationError("ref");
         ({ ref, ...request } = input);
       }
       let ticket: object;
@@ -296,9 +297,11 @@ export function mcpHandler(authority: AuthorizationRepository) {
         if (tool)
           return coreError(
             error.kind === "invalid" ? "malformed-request" : "scope-denied",
-            error.kind === "invalid"
-              ? "Invalid HCP request."
-              : "Entry not available under this grant.",
+            error instanceof ReadValidationError
+              ? error.detail
+              : error.kind === "invalid"
+                ? "Invalid HCP request."
+                : "Entry not available under this grant.",
           );
       }
       const failure =

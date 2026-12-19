@@ -1,7 +1,7 @@
 # CR-Q7/Q8 Implementation Plan
 
-- Status: activated for local implementation; checkpoint 1 packet prepared;
-  upstream publication, draft routing and later adoption remain pending.
+- Status: local candidate implementation active; upstream publication, final draft
+  routing and CR pin adoption remain pending approval, not local-work prerequisites.
 - Activation: Lucas requested implementation and recording of the reviewed plan
   on 2026-12-18 (local date; 2026-12-19 UTC). Earlier discussion-only restrictions
   are superseded for local work. No publication, merge, live trial, installed-app
@@ -28,9 +28,14 @@ Preserve C7's N4 parser decisions and query/get-only MCP exposure. Publishing
 reusable six-tool descriptors in hcp-spec does not activate six tools in CR.
 
 One cohesive change per repository, with internal checkpoints, is the intended
-delivery. Land upstream first, then explicitly adopt its verified merged revision
-and qualify affected CR consumers. Independent preparatory artifacts may proceed
-without moving pins. Do not call a local proposal an adopted protocol contract.
+delivery. Lucas explicitly authorized continued local implementation without
+waiting for upstream coordination or editor routing. Work against the reviewed
+Draft 4 tree as an **unadopted local candidate**, with no new Draft 5 tree. Local
+implementation, checks and independent review may proceed in both repos. Upstream
+coordination can happen later through a proposal/PR; publication, pushes and CR
+normative/materials pin changes still require approval. Before eventual adoption,
+verify the actual upstream merge and intervening requirements, then qualify
+affected CR consumers. Do not call candidate compatibility an adopted contract.
 
 D3 must be implemented before any personal-data expansion. CR-Q9 must be resolved
 and explicitly adopted before sensitive real data. #90 application follow-through,
@@ -111,7 +116,8 @@ what every host renders to a model.
 Record the accepted plan, review dispositions and baseline in CR. Prepare a
 reusable, non-normative hcp-spec packet with the concrete cases, proposed clauses,
 artifact changes and acceptance matrix. Prepare exact issue/comment text for review.
-Do not edit official draft sources or seed Draft 5 before routing is confirmed.
+Local edits to the current Draft 4 sources/schemas are an unadopted candidate;
+do not seed Draft 5 or claim the editor has assigned the contribution to Draft 4.
 
 | Upstream work | Coordination and decision needed |
 | --- | --- |
@@ -131,14 +137,14 @@ complete six-tool authorization claims and runtime reporting must wait for an
 accepted upstream resolution and explicit adoption. This does not block Q8 or
 query/get packaging and does not silently activate broader #90 implementation.
 
-**Exit:** reviewed packet; confirmed target/base, owners and acceptance cases;
-explicit reporting dependency. External coordination remains pending publication
-authorization and editor response. Checkpoint 2's draft-specific changes depend
-on this exit; preparation is not fulfillment of that dependency.
+**Local exit:** reviewed packet, exact local base, sole-writer ownership and
+acceptance cases; explicit reporting dependency. This permits checkpoint 2.
+External coordination and eventual publication/routing remain pending approval
+and editor response; they do not block local implementation or validation.
 
 ### 2. Implement The Scoped Spec Change
 
-Edit the selected draft's owning §§5, 6, 10 and Appendix A as needed. Use existing
+Edit the current Draft 4 candidate's owning §§5, 6, 10 and Appendix A as needed. Use existing
 schema generation in `tools/make_schemas.py`, example validation in
 `tools/check_schemas.py`, and generated reading pages. Keep reusable tool-descriptor
 and exchange artifacts separate from Core schema documents; record canonical
@@ -177,8 +183,9 @@ review and all applicable exact-candidate CI. Publish only when authorized;
 human merge is separate. Reporting limitations remain explicit if delivered
 scope is partial.
 
-**Exit:** verified upstream merge, exact artifact inventory, resolved delivered-scope
-review findings, CI evidence and documented limitations.
+**Local exit:** checked candidate, exact artifact inventory, independent review
+and documented limitations. Publication/CI/human merge are a later landing gate;
+no waiting for them before independently authorized CR candidate work.
 
 ### 4. Reconcile And Explicitly Adopt In CR
 
@@ -198,11 +205,14 @@ restrictions. Do not replace its descriptors wholesale with reusable six-tool
 descriptors. Upstream extension-positive cases and CR unsupported-field negatives
 serve different contracts and need separate checks.
 
-**Exit:** reviewed adoption delta, exact provenance and consumer/test inventory;
-pin change only to a verified merge with explicit adoption authorization.
+**Local exit:** candidate delta, unchanged-pin provenance and consumer/test
+inventory. Proceed with unaffected CR work; do not replace bundles or pins with
+unmerged spec artifacts. After upstream landing, repeat the merged-content delta
+and adopt only with explicit approval. Changed definitions can broaden validation.
 
 ### 5. Implement Bounded CR Changes, Tests First
 
+This bounded local checkpoint may run before upstream coordination/landing.
 Write failing regressions before backend edits. Introduce read-specific, typed,
 static validation guidance if required; do not expose `AuthorityError.message`
 through the shared HTTP handler. Update exact-message assertions only for the
@@ -229,8 +239,11 @@ validation named. Report: "Targeted checks passed; final validation pending."
 
 ### 6. Freeze, Qualify And Hand Off
 
-Finalization milestone: verified upstream merge and explicit adoption selected,
-bounded implementation/docs complete, known delivered-scope blockers resolved.
+Local finalization milestone: bounded candidate implementation/docs complete,
+focused checks passed and known delivered-scope findings resolved, with independent
+complete-diff review. Upstream publication/merge, exact-candidate CI and explicit
+pin adoption are separate later qualification gates, not blockers to this local
+milestone. They must complete before an adoption/merge-ready claim.
 Any reporting limitation has an explicit owner and scoped acceptance; do not
 describe partial delivery as complete CR-Q7 authorization resolution.
 
@@ -248,11 +261,18 @@ merge, release or conformance claim.
 ## Review Dispositions And Execution Record
 
 Sensitive/quality-first profile: authorization, information disclosure and consumer
-contracts justify focused independent review. The coordinator is sole writer;
-reviewers are read-only. Requested plan-review efforts were `xhigh` for
+contracts justify focused independent review. The coordinator owns CR writing;
+the separately assigned spec writer owns all edits in the spec candidate checkout.
+Reviewers are read-only. Requested plan-review efforts were `xhigh` for
 `q7q8_protocol_privacy_review` and `high` for `q7q8_consumer_review`, using the
 inherited model. Actual model/effort were unobservable, not verified by the request.
 Writer runtime model/effort are also unverified; no tier change is claimed.
+
+For local implementation, `q7q8_spec_writer` is the sole writer of the isolated
+spec candidate (requested inherited model / `xhigh`, actual settings unobservable).
+The root coordinator remains the sole CR writer. No cross-repository generated
+inputs or pins are shared; spec artifacts and CR's bounded diagnostics can be
+developed independently and reviewed together.
 
 | Review finding | Disposition |
 | --- | --- |
@@ -275,9 +295,10 @@ These are local candidate artifacts, not published links or accepted draft sourc
 
 ### Checkpoint 1 Local Packet Verification (2026-12-19 UTC)
 
-The five-file packet is prepared and independently reviewed; checkpoint 1's
-publication/routing exit remains open. Checkpoints 2–6 are pending. No runtime,
-official draft, schema generator, bundled schema, pin or retained evidence changed.
+At the initial packet checkpoint, the five-file packet was prepared and independently
+reviewed; checkpoint 1's publication/routing exit remained open and checkpoints
+2–6 were pending. No runtime, official draft, schema generator, bundled schema,
+pin or retained evidence had changed at that checkpoint.
 
 - CR's full Markdown link check passed across 174 files. Explicit checks of its
   three changed/new documents and the two spec proposal documents also passed.
@@ -306,4 +327,84 @@ Targeted documentation checks passed; final validation remains pending. No spec
 `make check`/`make pages`, backend runtime suite, package or live trial was run for
 this docs-only checkpoint. Exact-candidate CI awaits authorized publication.
 The next external actions are the prepared #82/#62 coordination comments; the
-reporting issue is prepared for editor routing. None has been posted.
+reporting issue is prepared for editor routing. None has been posted. The later
+local-implementation authorization below supersedes that checkpoint's waiting gate.
+
+### Local Candidate Implementation And Validation (2026-12-19 UTC)
+
+Lucas explicitly instructed this chat to revise the plan and continue local
+implementation without waiting for upstream coordination. Publication, pushes
+and CR normative/materials pin changes remain pending approval. The work is an
+unadopted candidate; upstream routing is a later coordination/landing step.
+
+**CR candidate.** The shared read validator now throws a dedicated typed error
+whose public guidance comes only from a fixed field-to-message map. HTTP and MCP
+expose that advice for read validation while keeping other authority/input failures
+generic. A malformed write control verifies that the shared HTTP refusal handler
+does not expose general exception messages. No query selection, grant/rule check,
+entry projection, release transaction, normalization or accepted-input predicate
+changed. Both MCP tools remain query/get.
+
+Descriptors now explain the existing runtime UTF-16 length limits. JSON Schema
+`maxLength` still counts code points; descriptor acceptance is not a guarantee of
+request admission. Tests exercise both sides of the query and purpose-description
+supplementary-character boundaries without broadening acceptance. Common query
+validation advice matches across HTTP/MCP; malformed HTTP URL versions can retain
+generic N4 parser refusals while MCP supplies static version guidance. This is
+semantic parity, not a claim of universal error-text equality.
+
+**Consumer and provenance assessment.** All nine runtime schemas in
+`mcp-core-schemas.json` and all 19 independent test schemas in
+`fixtures/spec-93-schemas.json` were compared by parsed JSON value to each original
+file obtained with `git show ae20d35…:schemas/2.0-draft-4/<name>`. Both inventories
+and revision fields match the adopted merge. Neither bundle changed. Therefore
+no new Core definition flows into write/policy/directive/import/management consumers
+in this candidate. The affected runtime paths are shared read validation, its
+HTTP/MCP refusal adapters and descriptor annotations. Future upstream adoption
+still requires the full merged-definition consumer inventory in checkpoint 4.
+
+**Tests-first evidence.** Before source edits, the new field-guidance assertion
+failed against the old generic message and the UTF-16 descriptor assertion failed
+against a missing description. The new Q8 empty-selection admission/revocation
+control already passed. It verifies full empty result/audit, unapproved-purpose and
+invalid-token refusal, and refusal after combined rules cover the entire grant.
+Existing mixed-category and omitted/explicit denial tests are preserved.
+
+**Validation completed:**
+
+- Frozen backend dependencies installed in this isolated worktree; Node 24.21.0,
+  pnpm 10.25.0, Prisma generation and backend build passed. No package manifest or
+  lockfile changed. A cached matching Prisma engine was copied to task-owned
+  temporary storage to avoid writing the shared cache.
+- Four focused Node tests passed after the fix: transport errors; raw query/get
+  bounds, safe diagnostics and HTTP query parity; Unicode length boundaries;
+  Q8 empty-selection admission. Negative cases retain no echoed canaries, revealing
+  challenge, false successful-read audit or new tool exposure.
+- The existing `mcp.spec.ts` Jest wrapper passed in 80.993 seconds. It runs
+  `query-json`, `read-wire`, `read-contract`, `mcp`, `mcp-parity` and `mcp-release`;
+  parity also loads the established read and read-recovery scenarios. Coverage
+  includes the pinned official MCP 2.4.0 test peer, full JSON copies, schema/role
+  checks, denial boundaries, recovery and final release. This is controlled peer
+  evidence, not another live-host trial or all-six-tool runtime qualification.
+- The full Markdown link check passed across 174 files; whitespace checks passed.
+  The original packet's non-runtime baseline comparison remains unaffected.
+
+Initial attempts blocked by missing offline packages, shared Prisma-cache access,
+unbuilt output and sandbox loopback admission were prerequisite failures, not
+behavioral regression evidence. Dependencies and isolated engine setup resolved
+them; the successful HTTPS tests used disposable loopback/SQLite fixtures under
+approved execution. No installed app, personal state or retained evidence changed.
+
+Fresh independent reviewer `q7q8_cr_candidate_review` approved the complete CR
+base-to-candidate source/test/docs diff with no blocking findings. Requested
+inherited model / `xhigh`; actual settings unobservable. The reviewer confirmed
+unchanged admission predicates, limits, authorization/release and pins, scoped
+shared-handler behavior, and the intentionally generic HTTP URL-parser limitation.
+Only this evidence appendix was added after that review, with explicit permission
+to carry its findings forward. Substantive fixes require affected re-review.
+
+Targeted checks passed; final validation pending. CR publication, exact-candidate
+Product CI, upstream resolution/merge and explicit pin adoption are not complete.
+Spec candidate validation and review are recorded in its proposal; the expired-token
+reporting conflict remains unresolved. No full migration gate, package build,
+live/model trial, additional MCP runtime tool or personal-data expansion is selected.

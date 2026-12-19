@@ -212,6 +212,8 @@ test("C7 transport errors, request-only scope challenges and generic hidden-entr
     { headers: { origin: "https://evil.test" } },
   );
   assert.equal(origin.status, 403);
+  assert.equal(origin.headers["www-authenticate"], undefined);
+  assert.equal(origin.json.result, undefined);
   for (const method of ["GET", "DELETE"])
     assert.equal((await f.request("/v2/mcp", { method })).status, 405);
 });
@@ -530,12 +532,25 @@ test("C7 malformed categories never become OAuth scope challenges", async (t) =>
 test("C7 raw MCP query/get enforce Core argument bounds before reading", async (t) => {
   const f = await fixture(t, { approveFixtures: true }),
     token = await authorize(f);
+  const guidance = {
+    query:
+      "query must contain non-whitespace text and be at most 8192 UTF-16 code units.",
+    purpose:
+      "purpose must be a valid absolute URI of at most 512 UTF-16 code units.",
+    purposeDescription:
+      "purposeDescription must contain non-whitespace text and be at most 2048 UTF-16 code units.",
+    categories:
+      "categories must be an array of at most 100 valid category codes, each at most 512 UTF-16 code units.",
+    maxEntries: "maxEntries must be a positive safe integer.",
+  };
   for (const extra of [
     { query: "" },
+    { query: undefined },
     { query: "  " },
     { query: 7 },
     { query: "x".repeat(8193) },
     { purpose: "not a URI" },
+    { purpose: undefined },
     { purposeDescription: "" },
     { purposeDescription: "x".repeat(2049) },
     { categories: "general_preferences" },
@@ -547,30 +562,102 @@ test("C7 raw MCP query/get enforce Core argument bounds before reading", async (
     { maxEntries: 1.5 },
     { maxEntries: Number.MAX_SAFE_INTEGER + 1 },
     { entryId: "private-canary" },
+    { "private-property-canary": "private-value-canary" },
   ]) {
     const r = await mcpQuery(f, token, extra);
     assert.equal(r.status, 200);
     assert.equal(r.json.result.isError, true);
     assert.deepEqual(r.json.result.structuredContent, {
       type: "malformed-request",
-      detail: "Invalid HCP request.",
+      detail:
+        guidance[Object.keys(extra)[0]] ??
+        "Read arguments must be an object containing only supported fields.",
     });
     assert.deepEqual(
       JSON.parse(r.json.result.content[0].text),
       r.json.result.structuredContent,
     );
     assert.equal(r.headers["www-authenticate"], undefined);
+    const http = await query(f, token, extra);
+    assert.equal(http.status, 422);
+    assert.equal(http.json.detail, r.json.result.structuredContent.detail);
+    assert.equal(http.headers["www-authenticate"], undefined);
+    assert.doesNotMatch(
+      JSON.stringify([r.json, http.json]),
+      /private-(?:property|value)?-?canary/,
+    );
   }
   for (const version of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
     const r = await mcpGet(f, token, "unknown", { version });
     assert.equal(r.status, 200);
     assert.equal(r.json.result.isError, true);
     assert.equal(r.json.result.structuredContent.type, "malformed-request");
+    assert.equal(
+      r.json.result.structuredContent.detail,
+      "version must be a positive safe integer.",
+    );
   }
+  for (const ref of [undefined, "", 17]) {
+    const r = await call(f, token, "hcp_getEntry", { ref, purpose });
+    assert.equal(
+      r.json.result.structuredContent.detail,
+      "ref must be a nonempty string.",
+    );
+    assert.equal(r.headers["www-authenticate"], undefined);
+  }
+  const write = await f.context("/v2/entries", token, {
+    method: "POST",
+    json: { "private-property-canary": "private-value-canary" },
+  });
+  assert.equal(write.status, 422);
+  assert.equal(
+    write.json.detail,
+    "The request does not satisfy this operation's authorization or input requirements.",
+  );
+  assert.doesNotMatch(
+    JSON.stringify(write.json),
+    /private-|Invalid experiment request/,
+  );
   assert.equal(
     (await f.management("/v2/audit")).json.events.filter(
       (event) => event.eventType === "context.read",
     ).length,
     0,
   );
+});
+
+test("CR-Q7 schema and runtime length units are explicit without broadening acceptance", async (t) => {
+  const f = await fixture(t, { approveFixtures: true }),
+    token = await authorize(f);
+  const listed = await rpc(f, token, "tools/list");
+  const input = listed.json.result.tools[0].inputSchema;
+  const Ajv = require("ajv/dist/2020").default;
+  const ajv = new Ajv({ strict: false });
+  require("ajv-formats").default(ajv);
+  const valid = ajv.compile(input);
+  for (const [field, size] of [
+    ["query", 4096],
+    ["purposeDescription", 1024],
+  ]) {
+    assert.match(input.properties[field].description, /UTF-16 code units/);
+    const accepted = { [field]: "😀".repeat(size) };
+    assert.equal(
+      (await mcpQuery(f, token, accepted)).json.result.isError,
+      false,
+    );
+    assert.equal((await query(f, token, accepted)).status, 200);
+    const rejected = { [field]: "😀".repeat(size + 1) };
+    // JSON Schema counts code points; the advertised runtime constraint is stricter.
+    assert.equal(valid({ query: "notes", purpose, ...rejected }), true);
+    const mcp = await mcpQuery(f, token, rejected),
+      http = await query(f, token, rejected);
+    assert.equal(mcp.json.result.isError, true);
+    assert.equal(http.status, 422);
+    assert.equal(http.json.detail, mcp.json.result.structuredContent.detail);
+    assert.doesNotMatch(JSON.stringify([mcp.json, http.json]), /😀/);
+  }
+  const reads = (await f.management("/v2/audit?limit=100")).json.events.filter(
+    (e) => e.eventType === "context.read",
+  );
+  assert.equal(reads.length, 4); // Rejected requests produce no successful read audit.
 });
