@@ -408,3 +408,56 @@ Product CI, upstream resolution/merge and explicit pin adoption are not complete
 Spec candidate validation and review are recorded in its proposal; the expired-token
 reporting conflict remains unresolved. No full migration gate, package build,
 live/model trial, additional MCP runtime tool or personal-data expansion is selected.
+
+### Local Handoff
+
+The CR implementation is saved in `e23c454812632a1b5501c90613b4d9b1d72173dd`,
+following the initial recorded plan in `dbfa573a`. The spec implementation is
+saved locally in `024a873dee6a5fc42443478e155926e2cf9bc2c7`; subsequent handoff or
+authorization-wording records are documentation only. Both use their separately
+owned `codex/hcp-q7q8` branches. Neither branch has been pushed or published.
+
+The spec candidate adds owning-source Q8 clarification, role-specific reusable
+descriptors for all six tools and 17 complete response examples, matching JSON
+success/error copies, exact reporting `{}`, and selected artifact/CI checks.
+Core schemas remain unchanged. Projected disclosure containers are closed under
+§7.4 while public content/assertion/evidence extensions and authorized provenance
+remain supported. Selected checks reject malformed/missing artifacts, invalid
+branches/flags, unequal JSON values and nonfinite non-JSON constants. CI checks
+include untracked regenerated files so a missing committed artifact cannot be
+silently repaired into a pass.
+
+Fresh spec reviewer `q7q8_spec_candidate_review` found three P2 defects: inherited
+MCP input snippets omitted existing Core constraints; query examples used get's
+`none` minimization method; and inferred artifact directories could escape an
+arbitrary schema output directory. All were fixed with failing-first regressions
+and re-reviewed. Inputs now follow existing Core constraints without adopting a
+new ceiling or recipient contract; query examples use `lexical` and get uses
+`none`; an explicit optional artifact-output argument preserves the existing
+Core-only CLI behavior. The final review approved the scoped candidate, carrying
+forward unaffected protocol/privacy/output/CI coverage. Requested inherited model
+and `xhigh`; actual settings unobservable.
+
+Spec validation: 463 checks and 18 focused tests passed; the reviewer independently
+ran the 18 tests and explicit-artifact checker and verified all 22 freeze-file
+digests. Draft 2/3 checks passed 36/42 assertions with identical generated schemas.
+All 51 generated schema/artifact/page files reproduced identically; 81 affected
+Markdown links and whitespace passed. Commands and detailed findings are recorded
+in the spec proposal. Evidence-only review records and clarification that routing
+may be sought through an authorized proposal/PR do not change tested technical
+inputs. No additional backend run is required for those doc-only updates.
+
+| Checkpoint | Local status | Remaining external gate |
+| --- | --- | --- |
+| 1 | Reviewed plan and coordination packet recorded | Approval to publish; coordinate ownership/routing through the authorized proposal/PR or issue discussion |
+| 2 | Scoped spec candidate implemented | Final target and intervening #95/#98 changes reconciled before landing/adoption |
+| 3 | Spec local checks and independent review passed | Authorized publication, exact-candidate CI and human upstream merge |
+| 4 | Existing CR bundles verified unchanged against adopted merge | Verify actual future merged delta and obtain explicit pin-adoption approval |
+| 5 | Bounded CR diagnostics and regressions implemented and locally validated | No additional local implementation selected at this checkpoint |
+| 6 | Both local candidates independently approved | Exact-candidate CI, upstream landing and explicit CR adoption before merge/adoption readiness |
+
+Upstream coordination is not a prerequisite to local work or to preparing a PR.
+Once Lucas authorizes publication, a proposal/draft PR can itself request routing;
+editor acceptance of the target belongs before landing/adoption. The expired-token
+reporting conflict is still open. The unchanged D3, CR-Q9 and C9 gates continue to
+apply; no app, demo, personal-state, retained-evidence or live-host changes occurred.
