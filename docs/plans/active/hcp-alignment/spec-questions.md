@@ -634,6 +634,14 @@ reporting that the current disclosure contract does not authorize.
 
 ## CR-Q7: Complete MCP Outputs And No-Result Success
 
+**Current implementation routing (2026-12-18):** Lucas selected exact `{}` for
+successful reporting, role-specific Core results, identical structured/JSON-text
+copies and safe static field validation with generic authorization denials.
+The reviewed [CR-Q7/Q8 implementation plan](q7q8-implementation-plan.md) is active
+locally against the adopted Draft 4 baseline. Its checkpoints supersede the
+proposal-era choices below; upstream routing, reporting-auth resolution and
+explicit adoption remain pending. CR still exposes only query/get.
+
 **Sources:** [§10.3 and §10.4](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/s10.md),
 [§5.2.8](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/s5.md#528-report-onward-sharing), and
 [Appendix A.2](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/appa.md).
@@ -1035,6 +1043,14 @@ owns all proposal follow-through; hcp-spec is unchanged locally and remotely.
 <a id="cr-q8"></a>
 
 ## CR-Q8: Omitted Query Categories After A Partial Standing Rule
+
+**Current implementation routing (2026-12-18):** Lucas reaffirmed whole-query
+denial after omitted categories expand to the purpose-approved set, allowed-only
+controls, admitted audited empty success for `[]`, and generic client denials
+with category-specific explanations confined to authorized management. The
+[CR-Q7/Q8 implementation plan](q7q8-implementation-plan.md) owns the upstream
+clarification and affected tests. This is a selected application contract and
+upstream proposal, not a newly adopted HCP requirement.
 
 **Sources:** [§5.2.1, query defaults](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/s5.md#521-query),
 [§6.3, standing rules](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/s6.md#63-standing-rules).

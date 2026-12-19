@@ -17,6 +17,11 @@ writer, pending/draft and freeze-time passages below are historical. The current
 status and checkpoint map supersede their routing; old “C8 qualification” means
 current C9. Historical C7 references retain their original bounded MCP/host scope.
 
+The focused [CR-Q7/Q8 implementation plan](q7q8-implementation-plan.md) is active
+for local work. It records the agreed query defaults, MCP result/error contracts,
+upstream coordination and six checkpoints. Draft routing, publication and later
+pin adoption remain separate gates; broader C8 ownership is unchanged.
+
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged.
 [CR #226](https://github.com/loyalagents/context-router/pull/226) selects
