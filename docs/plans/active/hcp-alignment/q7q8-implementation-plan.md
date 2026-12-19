@@ -1,12 +1,20 @@
 # CR-Q7/Q8 Implementation Plan
 
-- Status: local candidate implementation active; upstream publication, final draft
-  routing and CR pin adoption remain pending approval, not local-work prerequisites.
+- Status: **Context Router only** is active. The bounded CR candidate is implemented
+  and locally validated; draft PR publication and required CI are authorized and
+  pending execution. **hcp-spec is
+  parked**, including its local candidate, coordination and proposed adoption work.
 - Activation: Lucas requested implementation and recording of the reviewed plan
   on 2026-12-18 (local date; 2026-12-19 UTC). Earlier discussion-only restrictions
   are superseded for local work. No publication, merge, live trial, installed-app
   change, personal-state change or evidence cleanup is authorized here.
-- Owner: this focused CR-Q7/Q8 chat is sole writer in its isolated checkouts.
+- Scope correction: Lucas subsequently directed this chat to keep hcp-spec parked
+  and update this plan to make the active scope Context Router only. This direction
+  supersedes the earlier authorization to continue local work in both repositories.
+- Publication authorization: Lucas authorized pushing the CR candidate, opening a
+  draft PR and running required CI. Keep hcp-spec parked and HCP pins unchanged;
+  do not merge. This supersedes the earlier CR publication hold only.
+- Owner: this focused CR-Q7/Q8 chat is sole writer in its isolated CR checkout.
   The original orchestrator `01a1b827-ae7c-7b23-9160-d7b69d0ee2b0` retains sequencing;
   C8 chat `01a2153f-fefa-70b3-8d89-a76fff0ae2ba` retains broader C8 and its checkouts.
 - Parent: [C8](c8-resolution-brief.md), [alignment](README.md),
@@ -24,18 +32,30 @@ on the activation check. Older Draft 3 and pending-#49 adoption notes are histor
 Preserve #221/#226's known committed completion, authorized retry, permanent
 invalidation, named write purpose, version-specific use policy, protected
 replacement and authorized correction/withdrawal independent of disclosure.
-Preserve C7's N4 parser decisions and query/get-only MCP exposure. Publishing
-reusable six-tool descriptors in hcp-spec does not activate six tools in CR.
+Preserve C7's N4 parser decisions and query/get-only MCP exposure. The parked
+reusable six-tool descriptors do not activate additional tools in CR.
 
-One cohesive change per repository, with internal checkpoints, is the intended
-delivery. Lucas explicitly authorized continued local implementation without
-waiting for upstream coordination or editor routing. Work against the reviewed
-Draft 4 tree as an **unadopted local candidate**, with no new Draft 5 tree. Local
-implementation, checks and independent review may proceed in both repos. Upstream
-coordination can happen later through a proposal/PR; publication, pushes and CR
-normative/materials pin changes still require approval. Before eventual adoption,
-verify the actual upstream merge and intervening requirements, then qualify
-affected CR consumers. Do not call candidate compatibility an adopted contract.
+The active delivery is one cohesive **CR-only change using the current HCP pin**:
+safe static read-validation guidance in HTTP/MCP, descriptions of the existing
+UTF-16 runtime limits, and affected Q7/Q8 regression coverage and documentation.
+Query selection, authorization rules, accepted inputs, Core schema bundles and
+normative/materials pins remain unchanged. Existing role-specific read results,
+matching JSON copies and Q8 denial behavior are preserved, not newly introduced.
+No management-interface implementation or additional runtime tool is selected.
+
+This CR candidate can proceed independently through review, authorized publication
+and applicable CI. Upstream coordination, draft routing, spec merge, resolution of
+reporting authorization and a pin change are **not prerequisites for this CR change**.
+CR publication and CI are now authorized; merge remains unauthorized. Local
+validation does not make the candidate merge-ready or establish a new HCP
+conformance claim.
+
+Preserve the hcp-spec candidate and its evidence as parked local work. Do not edit,
+publish or advance it unless Lucas explicitly resumes that scope. Any future
+upstream proposal and explicit CR adoption are separate decisions: verify the
+actual upstream merge and intervening requirements, obtain pin-change approval,
+and qualify affected consumers then. The historical cross-repository checkpoints
+below record that possible work; they are not the active CR delivery sequence.
 
 D3 must be implemented before any personal-data expansion. CR-Q9 must be resolved
 and explicitly adopted before sensitive real data. #90 application follow-through,
@@ -44,6 +64,11 @@ remain separately owned. Existing app, demo, C7 host receipts and retained evide
 are outside this work.
 
 ## Agreed Decisions
+
+These decisions preserve the discussion record. The active CR scope above covers
+query/get and their affected validation and regression tests. Six-tool reusable
+descriptors, write/report examples and exact reporting `{}` belong to the parked
+spec candidate; they do not authorize new CR tools or settle reporting credentials.
 
 ### CR-Q8
 
@@ -110,6 +135,27 @@ errors to the model, but may also forward protocol failures. Do not promise exac
 what every host renders to a model.
 
 ## Checkpoints
+
+These are the active **Context Router-only** checkpoints. Each preserves the
+current Draft 4 pins and the query/get-only MCP surface.
+
+| Checkpoint | Work and validation | Status |
+| --- | --- | --- |
+| A. Confirm scope and baseline | Record the CR-only boundary; verify runtime and independent fixture schema contents against the adopted merge; check the amended plan and routing links. | Schema provenance verified; this scope amendment supersedes the former cross-repository sequence. |
+| B. Implement and validate the bounded CR change | Tests first for static read diagnostics; document existing UTF-16 limits; protect empty-query admission, generic denials, result packaging and the two-tool surface. Run focused tests, the affected MCP wrapper and independent complete-diff review. | Implementation, local checks and independent review complete; evidence below. No further runtime change is selected. |
+| C. Review the local CR handoff | Inspect the final CR-only diff and this plan. Run documentation checks for this scope amendment; carry forward runtime evidence only while its inputs remain unchanged. Any substantive fix needs affected tests and review. | Lucas authorized a CR-only push and draft PR; local checks passed. |
+| D. Qualify CR; keep the PR in draft | Freeze the publication candidate and run all applicable exact-candidate Product CI under the validation policy. Record PR head and test-merge identities; resolve findings and renew affected evidence. | Publication and CI authorized; human merge approval remains separate. No merge, release or live trial. |
+
+The unresolved expired/revoked-token reporting conflict stays open and outside
+this delivery. No credential workaround is selected. D3, CR-Q9, C9 and the app,
+personal-state and retained-evidence boundaries above remain in force.
+
+## Historical Cross-Repository Checkpoints — Parked
+
+The original six checkpoints below are retained for traceability. Spec work,
+upstream coordination and pin adoption are parked; their instructions and gates
+do not activate work or block the CR-only checkpoints above. Resuming them requires
+an explicit scope decision, including a fresh assessment of upstream changes.
 
 ### 1. Record Scope And Coordinate Upstream
 
@@ -260,19 +306,23 @@ merge, release or conformance claim.
 
 ## Review Dispositions And Execution Record
 
+This section records the earlier cross-repository round. Its spec assignments and
+proposed external actions are historical; only the CR-only checkpoints above are
+active now.
+
 Sensitive/quality-first profile: authorization, information disclosure and consumer
-contracts justify focused independent review. The coordinator owns CR writing;
-the separately assigned spec writer owns all edits in the spec candidate checkout.
-Reviewers are read-only. Requested plan-review efforts were `xhigh` for
+contracts justified focused independent review. The coordinator owned CR writing;
+the separately assigned spec writer owned edits in the spec candidate checkout.
+Reviewers were read-only. Requested plan-review efforts were `xhigh` for
 `q7q8_protocol_privacy_review` and `high` for `q7q8_consumer_review`, using the
 inherited model. Actual model/effort were unobservable, not verified by the request.
 Writer runtime model/effort are also unverified; no tier change is claimed.
 
-For local implementation, `q7q8_spec_writer` is the sole writer of the isolated
-spec candidate (requested inherited model / `xhigh`, actual settings unobservable).
+For that local implementation round, `q7q8_spec_writer` was the sole writer of the
+isolated spec candidate (requested inherited model / `xhigh`, actual settings unobservable).
 The root coordinator remains the sole CR writer. No cross-repository generated
-inputs or pins are shared; spec artifacts and CR's bounded diagnostics can be
-developed independently and reviewed together.
+inputs or pins were shared. The spec assignment is now parked; its previous review
+and validation are retained as evidence, not authorization to resume work.
 
 | Review finding | Disposition |
 | --- | --- |
@@ -287,7 +337,7 @@ developed independently and reviewed together.
 | Raw shared validation messages | Accepted; typed read-only safe messages; shared authorization handler stays opaque |
 | Official peer mistaken for full host/qualification evidence | Accepted; bounded query/get scope, no live trial or migration gate by default |
 
-Activation work uses `codex/hcp-q7q8` in isolated CR and spec worktrees, based on
+Activation work used `codex/hcp-q7q8` in isolated CR and spec worktrees, based on
 the exact commits above. Shared checkouts and C8 branches are unchanged. The
 hcp-spec packet is `docs/proposals/mcp-results-and-query-categories.md`; its
 publication text is `docs/proposals/mcp-results-and-query-categories-coordination.md`.
@@ -403,13 +453,14 @@ shared-handler behavior, and the intentionally generic HTTP URL-parser limitatio
 Only this evidence appendix was added after that review, with explicit permission
 to carry its findings forward. Substantive fixes require affected re-review.
 
-Targeted checks passed; final validation pending. CR publication, exact-candidate
-Product CI, upstream resolution/merge and explicit pin adoption are not complete.
-Spec candidate validation and review are recorded in its proposal; the expired-token
-reporting conflict remains unresolved. No full migration gate, package build,
+Targeted checks passed; final validation pending. CR publication and exact-candidate
+Product CI are not complete. Upstream resolution/merge and explicit pin adoption
+are parked work, not gates for this CR candidate. Spec candidate validation and
+review are recorded in its proposal; the expired-token reporting conflict remains
+unresolved. No full migration gate, package build,
 live/model trial, additional MCP runtime tool or personal-data expansion is selected.
 
-### Local Handoff
+### Historical Local Handoff And Parked Spec Evidence
 
 The CR implementation is saved in `e23c454812632a1b5501c90613b4d9b1d72173dd`,
 following the initial recorded plan in `dbfa573a`. The spec implementation is
@@ -447,17 +498,34 @@ in the spec proposal. Evidence-only review records and clarification that routin
 may be sought through an authorized proposal/PR do not change tested technical
 inputs. No additional backend run is required for those doc-only updates.
 
-| Checkpoint | Local status | Remaining external gate |
-| --- | --- | --- |
-| 1 | Reviewed plan and coordination packet recorded | Approval to publish; coordinate ownership/routing through the authorized proposal/PR or issue discussion |
-| 2 | Scoped spec candidate implemented | Final target and intervening #95/#98 changes reconciled before landing/adoption |
-| 3 | Spec local checks and independent review passed | Authorized publication, exact-candidate CI and human upstream merge |
-| 4 | Existing CR bundles verified unchanged against adopted merge | Verify actual future merged delta and obtain explicit pin-adoption approval |
-| 5 | Bounded CR diagnostics and regressions implemented and locally validated | No additional local implementation selected at this checkpoint |
-| 6 | Both local candidates independently approved | Exact-candidate CI, upstream landing and explicit CR adoption before merge/adoption readiness |
+### Current CR-Only Handoff
 
-Upstream coordination is not a prerequisite to local work or to preparing a PR.
-Once Lucas authorizes publication, a proposal/draft PR can itself request routing;
-editor acceptance of the target belongs before landing/adoption. The expired-token
-reporting conflict is still open. The unchanged D3, CR-Q9 and C9 gates continue to
-apply; no app, demo, personal-state, retained-evidence or live-host changes occurred.
+The active candidate contains the bounded CR diagnostics, descriptor descriptions,
+regression tests and documentation already described above. It uses the existing
+HCP pin and schema bundles. Lucas authorized its push, draft PR and required CI.
+Its remaining landing gates are all applicable exact-candidate Product CI and
+human merge approval. Keep the PR in draft and do not merge in this task.
+Upstream resolution, spec landing and explicit pin adoption are not part of this
+candidate's landing gates.
+
+The spec candidate, proposal text, generated artifacts and prior evidence remain
+parked and unpublished. No coordination or editor-routing action is selected now.
+Future resumption must reconcile the actual upstream state, including #95/#98 and
+the unresolved reporting-auth conflict, before any adoption claim. The unchanged
+D3, CR-Q9 and C9 gates continue to apply; no app, demo, personal-state,
+retained-evidence or live-host changes occurred.
+
+The CR-only scope amendment changes this plan, the alignment index and the Q7/Q8
+routing notes only. The full Markdown link check passed across 174 files and
+whitespace checks passed; no direct script/app/CI readers of these plan paths were
+found. Runtime, test, dependency, schema and pin inputs are unchanged, so the
+existing focused-test and technical-review evidence carries forward. That earlier
+review did not review this later documentation amendment. No backend rerun, spec
+edit, push or publication was performed for the scope correction.
+
+For the subsequently authorized publication round, main was fetched and remains
+`bfcc96a7c12bfe0c1356752313feee447b5c5dd1`. The runtime/test inputs reviewed and
+tested above remain unchanged; only scope and authorization documentation changed.
+The PR will retain exact-candidate CI results and both head/test-merge identities,
+without another evidence-only commit invalidating those results. hcp-spec stays
+parked; its files and refs are outside the publication operation.

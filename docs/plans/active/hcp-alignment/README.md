@@ -18,10 +18,13 @@ status and checkpoint map supersede their routing; old “C8 qualification” me
 current C9. Historical C7 references retain their original bounded MCP/host scope.
 
 The focused [CR-Q7/Q8 implementation plan](q7q8-implementation-plan.md) is active
-for local work. It records the agreed query defaults, MCP result/error contracts,
-upstream coordination and six checkpoints. Local work proceeds as an unadopted
-candidate without waiting for upstream coordination. Publication, pushes and
-later pin adoption remain approval gates; broader C8 ownership is unchanged.
+for **Context Router only**. Its bounded diagnostics, descriptor descriptions and
+regression tests use the current HCP pins and preserve query/get-only exposure.
+The hcp-spec candidate and upstream coordination are **parked**; spec landing,
+reporting-auth resolution and pin adoption are not prerequisites for this CR change.
+Lucas authorized a CR-only push, draft PR and required CI. Applicable exact-candidate
+Product CI and human merge approval remain landing gates; keep the PR in draft and
+do not merge in this task. Broader C8 ownership is unchanged.
 
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged.
