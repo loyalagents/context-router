@@ -562,6 +562,58 @@ for (const categories of [["general_preferences", "work_context"], undefined])
     ]);
   });
 
+test("CR-Q8 empty categories require purpose admission and active grant authority", async (t) => {
+  const f = await fixture(t, { approveFixtures: true });
+  const token = await authorize(f, "a", [
+    detail(["general_preferences", "work_context"]),
+  ]);
+  await f.management("/experiment/policy", {
+    method: "PUT",
+    json: {
+      rules: [{ operators: ["example.test"], categories: ["work_context"] }],
+      directives: [],
+    },
+  });
+  const empty = await query(f, token, { categories: [] });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.json.entries, []);
+  assert.deepEqual(empty.json.categoriesSearched, []);
+  assert.ok(empty.json.retrievalId);
+  assert.ok(empty.json.timestamp);
+  assert.ok(empty.json.minimization);
+  assert.ok(Array.isArray(empty.json.directives));
+  assert.equal(
+    (
+      await query(f, token, {
+        categories: [],
+        purpose: "https://purposes.example/unapproved",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await query(f, "invalid-token", { categories: [] })).status,
+    401,
+  );
+  // The combined rules now cover the whole grant; [] must not restore authority.
+  await f.management("/experiment/policy", {
+    method: "PUT",
+    json: {
+      rules: [
+        { operators: ["example.test"], categories: ["work_context"] },
+        { operators: ["example.test"], categories: ["general_preferences"] },
+      ],
+      directives: [],
+    },
+  });
+  assert.equal((await query(f, token, { categories: [] })).status, 401);
+  const reads = (await f.management("/v2/audit?limit=100")).json.events.filter(
+    (e) => e.eventType === "context.read",
+  );
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].participants.retrievalId, empty.json.retrievalId);
+});
+
 test("C3 relationships expose only same-response targets as grant refs", async (t) => {
   const fixtures = syntheticFixtures();
   fixtures[0].versions[1].relationships = [

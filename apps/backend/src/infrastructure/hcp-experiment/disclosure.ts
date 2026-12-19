@@ -8,14 +8,37 @@ import {
   denied,
   deniedCategories,
   evaluateEntry,
-  invalid,
-  keys,
+  object,
   matchesOperator,
   purposeCode,
   CATEGORIES,
   validateAccess,
   AuthorityError,
 } from "./policy";
+// Public advice is selected from fixed requirements, never exception messages,
+// submitted values/property names, retained data or authorization policy.
+const READ_VALIDATION = {
+  arguments:
+    "Read arguments must be an object containing only supported fields.",
+  purpose:
+    "purpose must be a valid absolute URI of at most 512 UTF-16 code units.",
+  purposeDescription:
+    "purposeDescription must contain non-whitespace text and be at most 2048 UTF-16 code units.",
+  query:
+    "query must contain non-whitespace text and be at most 8192 UTF-16 code units.",
+  categories:
+    "categories must be an array of at most 100 valid category codes, each at most 512 UTF-16 code units.",
+  maxEntries: "maxEntries must be a positive safe integer.",
+  version: "version must be a positive safe integer.",
+  ref: "ref must be a nonempty string.",
+} as const;
+export class ReadValidationError extends AuthorityError {
+  readonly detail: string;
+  constructor(field: keyof typeof READ_VALIDATION) {
+    super("invalid");
+    this.detail = READ_VALIDATION[field];
+  }
+}
 /** Only request-versus-grant failures carry a challenge; stored policy never does. */
 export class ReadScopeError extends AuthorityError {
   constructor(
@@ -40,41 +63,51 @@ export function readRequest(
   input: any,
   ref?: string,
 ): ReadRequest {
-  keys(
-    input,
+  const allowed =
     kind === "query"
       ? ["query", "purpose", "purposeDescription", "categories", "maxEntries"]
-      : ["purpose", "purposeDescription", "version"],
-  );
+      : ["purpose", "purposeDescription", "version"];
   if (
-    !purposeCode(input.purpose) ||
-    (input.purposeDescription !== undefined &&
-      (typeof input.purposeDescription !== "string" ||
-        !input.purposeDescription.trim() ||
-        input.purposeDescription.length > 2048))
+    !object(input) ||
+    Object.keys(input).some((key) => !allowed.includes(key))
   )
-    invalid();
+    throw new ReadValidationError("arguments");
+  if (!purposeCode(input.purpose)) throw new ReadValidationError("purpose");
+  if (
+    input.purposeDescription !== undefined &&
+    (typeof input.purposeDescription !== "string" ||
+      !input.purposeDescription.trim() ||
+      input.purposeDescription.length > 2048)
+  )
+    throw new ReadValidationError("purposeDescription");
   if (kind === "query") {
     if (
       typeof input.query !== "string" ||
       !input.query.trim() ||
-      input.query.length > 8192 ||
-      (input.categories !== undefined &&
-        (!Array.isArray(input.categories) ||
-          input.categories.length > 100 ||
-          input.categories.some(
-            (v: any) =>
-              typeof v !== "string" ||
-              !v ||
-              v.length > 512 ||
-              !validCore("common.json#/$defs/category", v),
-          ))) ||
-      (input.maxEntries !== undefined &&
-        (!Number.isSafeInteger(input.maxEntries) || input.maxEntries < 1))
+      input.query.length > 8192
     )
-      invalid();
+      throw new ReadValidationError("query");
+    if (
+      input.categories !== undefined &&
+      (!Array.isArray(input.categories) ||
+        input.categories.length > 100 ||
+        input.categories.some(
+          (v: any) =>
+            typeof v !== "string" ||
+            !v ||
+            v.length > 512 ||
+            !validCore("common.json#/$defs/category", v),
+        ))
+    )
+      throw new ReadValidationError("categories");
+    if (
+      input.maxEntries !== undefined &&
+      (!Number.isSafeInteger(input.maxEntries) || input.maxEntries < 1)
+    )
+      throw new ReadValidationError("maxEntries");
     return {
       ...input,
+      purpose: input.purpose,
       kind,
       maxEntries: Math.min(input.maxEntries ?? 5, 20),
       ...(input.categories === undefined
@@ -86,8 +119,8 @@ export function readRequest(
     input.version !== undefined &&
     (!Number.isSafeInteger(input.version) || input.version < 1)
   )
-    invalid();
-  return { ...input, kind, ref };
+    throw new ReadValidationError("version");
+  return { ...input, purpose: input.purpose, kind, ref };
 }
 const tokens = (s: string): Set<string> =>
   new Set(

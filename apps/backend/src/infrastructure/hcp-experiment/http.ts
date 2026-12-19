@@ -34,6 +34,7 @@ import { CONFLICT_DETECTION } from "./conflicts";
 import { GENERAL_PROFILE } from "./fixtures";
 import { requestJson, RequestJsonError } from "./request-json";
 import { mcpHandler } from "./mcp";
+import { ReadValidationError } from "./disclosure";
 const COOKIE = "__Host-hcp-human";
 class UnsupportedVersion extends Error {}
 const editableStatement = (entry: any) =>
@@ -1652,7 +1653,9 @@ export function authorizationHandler(
                 ? "Retry the same request and key after the indicated delay."
                 : status === 503
                   ? "The experiment cannot determine or report this request's outcome."
-                  : "The request does not satisfy this operation's authorization or input requirements.",
+                  : error instanceof ReadValidationError
+                    ? error.detail
+                    : "The request does not satisfy this operation's authorization or input requirements.",
         },
         "application/problem+json",
         releaseError,
