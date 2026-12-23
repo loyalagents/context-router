@@ -370,6 +370,16 @@
           "consumerId": "ref:docs/useful/MCP_LOCAL_SETUP.md:mcp:resource:schema://graphql",
           "path": "docs/useful/MCP_LOCAL_SETUP.md",
           "outcome": "migrated"
+        },
+        {
+          "consumerId": "ref:apps/web/components/local/access-levels.ts:mcp:tool:searchPreferences",
+          "path": "apps/web/components/local/access-levels.ts",
+          "outcome": "verified-unaffected"
+        },
+        {
+          "consumerId": "ref:apps/web/components/local/access-levels.ts:mcp:tool:smartSearchPreferences",
+          "path": "apps/web/components/local/access-levels.ts",
+          "outcome": "verified-unaffected"
         }
       ]
     },
@@ -615,8 +625,8 @@
           "outcome": "migrated"
         },
         {
-          "consumerId": "ref:apps/web/components/local/PreferenceSearch.tsx:http:route:/graphql",
-          "path": "apps/web/components/local/PreferenceSearch.tsx",
+          "consumerId": "ref:apps/web/components/local/useSmartSearch.ts:http:route:/graphql",
+          "path": "apps/web/components/local/useSmartSearch.ts",
           "outcome": "migrated"
         },
         {
@@ -958,6 +968,16 @@
           "consumerId": "ref:test-vertex-ai.sh:http:route:/graphql",
           "path": "test-vertex-ai.sh",
           "outcome": "verified-unaffected"
+        },
+        {
+          "consumerId": "ref:apps/web/components/local/useAssistantAccess.ts:http:route:/api/local/mcp/inspect",
+          "path": "apps/web/components/local/useAssistantAccess.ts",
+          "outcome": "migrated"
+        },
+        {
+          "consumerId": "ref:apps/web/components/local/useAssistantAccess.ts:http:route:/api/local/mcp/list",
+          "path": "apps/web/components/local/useAssistantAccess.ts",
+          "outcome": "migrated"
         }
       ]
     },
@@ -1072,8 +1092,8 @@
           "outcome": "verified-unaffected"
         },
         {
-          "consumerId": "ref:apps/web/components/local/PreferenceSearch.tsx:mcp:tool:smartSearchPreferences",
-          "path": "apps/web/components/local/PreferenceSearch.tsx",
+          "consumerId": "ref:apps/web/components/local/useSmartSearch.ts:mcp:tool:smartSearchPreferences",
+          "path": "apps/web/components/local/useSmartSearch.ts",
           "outcome": "verified-unaffected"
         },
         {
@@ -1299,6 +1319,16 @@
         {
           "consumerId": "ref:scripts/local-migration/restart-smoke.mjs:mcp:tool:listPreferenceSlugs",
           "path": "scripts/local-migration/restart-smoke.mjs",
+          "outcome": "verified-unaffected"
+        },
+        {
+          "consumerId": "ref:apps/web/components/local/access-levels.ts:mcp:tool:searchPreferences",
+          "path": "apps/web/components/local/access-levels.ts",
+          "outcome": "verified-unaffected"
+        },
+        {
+          "consumerId": "ref:apps/web/components/local/access-levels.ts:mcp:tool:smartSearchPreferences",
+          "path": "apps/web/components/local/access-levels.ts",
           "outcome": "verified-unaffected"
         }
       ],
@@ -4288,7 +4318,7 @@
       ]
     },
     {
-      "path": "apps/web/components/local/PreferenceSearch.tsx",
+      "path": "apps/web/components/local/useSmartSearch.ts",
       "kind": "query",
       "operation": "LocalSmartSearch",
       "rootFields": [
@@ -4443,6 +4473,15 @@
       "operation": "HostedBaselinePublic",
       "rootFields": [
         "__typename"
+      ]
+    },
+    {
+      "path": "apps/web/components/local/DemoAccessGrid.tsx",
+      "kind": "query",
+      "operation": "DemoAccessGrid",
+      "rootFields": [
+        "activePreferences",
+        "preferenceCatalog"
       ]
     }
   ],
@@ -4778,13 +4817,13 @@
       "reference": "/api/local/mcp/targets"
     },
     {
-      "path": "apps/web/components/local/PreferenceSearch.tsx",
+      "path": "apps/web/components/local/useSmartSearch.ts",
       "contract": "http",
       "kind": "route",
       "reference": "/graphql"
     },
     {
-      "path": "apps/web/components/local/PreferenceSearch.tsx",
+      "path": "apps/web/components/local/useSmartSearch.ts",
       "contract": "mcp",
       "kind": "tool",
       "reference": "smartSearchPreferences"
@@ -5598,6 +5637,30 @@
       "contract": "http",
       "kind": "route",
       "reference": "/graphql"
+    },
+    {
+      "path": "apps/web/components/local/access-levels.ts",
+      "contract": "mcp",
+      "kind": "tool",
+      "reference": "searchPreferences"
+    },
+    {
+      "path": "apps/web/components/local/access-levels.ts",
+      "contract": "mcp",
+      "kind": "tool",
+      "reference": "smartSearchPreferences"
+    },
+    {
+      "path": "apps/web/components/local/useAssistantAccess.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/inspect"
+    },
+    {
+      "path": "apps/web/components/local/useAssistantAccess.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/list"
     }
   ],
   "outboundSinkInventory": [
