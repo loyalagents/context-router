@@ -122,3 +122,4 @@
 .demo-access-cell[data-partial]{background:#fff;box-shadow:inset 0 0 0 1px currentColor}
 
 .demo-activity-guide{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:14px;padding:14px 18px;border-radius:10px;background:#eaf0fc;font-size:14px}.demo-activity-guide span{display:block;margin-top:4px;color:var(--demo-muted);font-size:13px}.demo-nothing-yet{padding:28px 20px;text-align:center;color:var(--demo-muted);font-size:14px}
+.demo-examples{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 14px;font-size:13px;color:var(--demo-muted)}.demo-app .demo-examples button{padding:5px 14px;border:1px solid var(--demo-line);border-radius:999px;background:#fff;color:inherit;color:#1f2430;font-size:13px}.demo-app .demo-examples button:hover:not(:disabled){border-color:var(--demo-accent);color:var(--demo-accent)}.demo-app .demo-examples button:disabled{opacity:.5}

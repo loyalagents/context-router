@@ -9,6 +9,9 @@ import OriginChip, { OriginStory } from './OriginChip';
 import { useAssistantAccess, type AssistantAccess } from './useAssistantAccess';
 import { useSmartSearch } from './useSmartSearch';
 
+/** One-click tasks that show what local AI search is for. */
+const EXAMPLE_TASKS = ['plan my morning routine', 'order takeout', 'plan a family trip'];
+
 export function contextText(value: unknown): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
@@ -64,11 +67,12 @@ export default function DemoContextLibrary({ preferences, definitions, accessTok
   return <main className={`demo-page demo-context-page${toolsOpen ? ' demo-tools-open' : ''}`}>
     <header className="demo-page-header"><div><h1>Your context</h1><p>Memories your connected assistants can read, within the access you allow.</p></div><Link prefetch={false} className="demo-button demo-primary" href="/dashboard/permissions"><DemoIcon name="connections"/>Connect to AI</Link></header>
     <div className="demo-toolbar">
-      <label className="demo-search"><DemoIcon name="search"/><input aria-label="Search your context" placeholder="Search, or describe a task such as &quot;plan a workout&quot;" maxLength={4000} value={search} disabled={interacting} onChange={event => { smart.reset(); setSearch(event.target.value); setSelectedId(null); }}/></label>
+      <label className="demo-search"><DemoIcon name="search"/><input aria-label="Search your context" placeholder="Search, or describe a task such as &quot;order takeout&quot;" maxLength={4000} value={search} disabled={interacting} onChange={event => { smart.reset(); setSearch(event.target.value); setSelectedId(null); }}/></label>
       <button type="button" className="demo-button demo-primary" disabled={interacting || searching || !search.trim() || !smart.operation.available} title={smart.operation.available ? 'Runs on this Mac' : 'Local AI is not ready'} onClick={() => askAi()}>Ask local AI</button>
       <select className="demo-category-select" aria-label="Context category" value={category} disabled={interacting} onChange={event => {smart.reset();setCategory(event.target.value);setSelectedId(null);}}><option value="">All categories</option>{categories.map(name => <option key={name} value={name}>{name}</option>)}</select>
       <button className="demo-button" aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}><DemoIcon name="plus"/>Add or import</button>
     </div>
+    <div className="demo-examples" role="group" aria-label="Example tasks"><span>Try:</span>{EXAMPLE_TASKS.map(text => <button type="button" key={text} disabled={interacting || searching || !smart.operation.available} onClick={() => { setSearch(text); askAi(text); }}>{text}</button>)}</div>
     {searching ? <div role="status" className="demo-ai-status"><span><strong>Local AI is reading your context…</strong> {seconds}s. It runs on this Mac and can take 20 seconds or more.</span><button type="button" className="demo-link" onClick={smart.cancel}>Cancel</button></div>
       : smart.error ? <div role="alert" className="demo-ai-status demo-ai-error"><span><strong>Local AI did not finish.</strong> {smart.error} Your memories are unchanged.</span><span>{task && smart.operation.available && <button type="button" className="demo-link" disabled={interacting} onClick={() => askAi(task)}>Try again</button>} <button type="button" className="demo-link" disabled={interacting} onClick={showEverything}>Show everything</button></span></div>
       : matched ? <div role="status" className="demo-ai-status"><span><strong>{matched.length ? `${matched.length} ${matched.length === 1 ? 'memory matches' : 'memories match'} “${task}”` : `Local AI found no memories for “${task}”`}</strong>{readable(smart.result!.queryInterpretation) && ` ${readable(smart.result!.queryInterpretation)}`}</span><button type="button" className="demo-link" disabled={interacting} onClick={showEverything}>Show everything</button></div>

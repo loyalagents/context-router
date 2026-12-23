@@ -874,6 +874,8 @@ test('demo context explains origin and per-assistant access, and local AI narrow
  interpretation='Reference 5 applies';await input.fill('plan another trip');await ask.click();await f.page.getByText('1 memory matches “plan another trip”',{exact:true}).waitFor();
  assert.equal(await f.page.getByText('Reference 5 applies').count(),0,'private prompt row numbers are not shown');
  await f.page.getByRole('button',{name:'Show everything',exact:true}).click();assert.equal(await list.getByRole('button').count(),192);
+ const examples=f.page.getByRole('group',{name:'Example tasks'});await examples.getByRole('button',{name:'order takeout',exact:true}).click();
+ await f.page.getByText('1 memory matches “order takeout”',{exact:true}).waitFor();assert.equal(await input.inputValue(),'order takeout');
  f.peer.state.tokens=12001;await input.fill('too much context');await ask.click();
  const alert=f.page.getByRole('alert').filter({hasText:'Local AI did not finish.'});await alert.getByText(/context limit/).waitFor();
  assert.equal(await list.getByRole('button').count(),192,'a failed task sentence does not filter the list');
