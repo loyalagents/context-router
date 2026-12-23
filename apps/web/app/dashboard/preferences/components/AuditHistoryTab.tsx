@@ -1,7 +1,8 @@
 'use client';
 
 import { authenticatedFetch } from '@/lib/authenticated-fetch';
-import { ClientName } from '@/components/local/ClientNames';
+import { ClientName, useIsSampleImporter } from '@/components/local/ClientNames';
+import { DemoBeforeAfter, renderWithSetupGroups } from '@/components/local/DemoSetupGroup';
 import { useLocalSession } from '@/components/local/LocalSession';
 
 import { gql } from '@apollo/client';
@@ -235,6 +236,7 @@ export default function AuditHistoryTab({
   showHeader = true,
 }: AuditHistoryTabProps) {
   const demo = useLocalSession()?.capabilities.runtime?.mode === 'demo';
+  const isSample = useIsSampleImporter();
   const FilterContainer = demo ? 'details' : 'div';
   const [draftFilters, setDraftFilters] = useState<HistoryFilters>({...DEFAULT_FILTERS, actorClientKey: clientFilter ?? ''});
   const [appliedFilters, setAppliedFilters] = useState<HistoryFilters>({...DEFAULT_FILTERS, actorClientKey: clientFilter ?? ''});
@@ -696,11 +698,12 @@ export default function AuditHistoryTab({
           </div>
         ) : items.length === 0 ? (
           <div className="p-10 text-center text-gray-500">
-            {isFiltered ? 'No events match the current filters.' : 'No audit history yet.'}
+            {isFiltered ? 'No events match the current filters.' : demo ? 'No changes yet. Edit a memory in Context to see it here.' : 'No audit history yet.'}
           </div>
         ) : (
           <div className="divide-y divide-gray-200">
-            {items.map((item) => {
+            {demo && !isFiltered && items.every(item => isSample(item.actorClientKey)) && <p className="demo-nothing-yet">Nothing changed by you or your assistants yet. The only changes so far are from loading the sample data.</p>}
+            {renderWithSetupGroups(items, item => demo && isSample(item.actorClientKey) && sanitizedAppliedFilters.actorClientKey !== item.actorClientKey, item => item.id, (item) => {
               const isExpanded = Boolean(expandedIds[item.id]);
               const isSensitive = item.sensitivity !== 'NON_SENSITIVE';
 
@@ -776,6 +779,7 @@ export default function AuditHistoryTab({
                     </div>                    </>}
                   </button>
 
+                  {demo && (!isSensitive || showSensitiveValues) && item.targetType === 'PREFERENCE' && <DemoBeforeAfter before={item.beforeState} after={item.afterState}/>}
                   {isExpanded && (
                     <div className="mt-5 space-y-4">
                       {demo && <p className="text-xs break-all">Memory field: <code>{item.subjectSlug}</code> · {ORIGIN_LABELS[item.origin] || item.origin} · {formatAbsoluteTimestamp(item.occurredAt)}{item.correlationId ? ` · Correlation ID: ${item.correlationId}` : ''}</p>}

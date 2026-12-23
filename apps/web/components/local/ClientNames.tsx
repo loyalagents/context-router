@@ -15,10 +15,17 @@ import { localClientId, usableClientName } from "@/lib/local-client-name";
 
 type Names = {
   codexId?: string;
+  importerId?: string;
   names: Record<string, string>;
   register: (id: string) => () => void;
 };
 const Context = createContext<Names | null>(null);
+/** Labels given to the client that loads the bundled sample: installed app, then terminal demo. */
+const SAMPLE_IMPORTERS = ["Demo historical sample importer", "demo preparation"];
+const displayName = (id: string, label: string, codexId?: string) =>
+  id === codexId && label === "Demo agent A — writer" ? "Codex — writer" : label;
+/** "Claude Code — reader" reads as "Claude Code" wherever space is tight. */
+export const shortClientName = (name: string) => name.split(" — ")[0].trim() || name;
 
 /** A cache owned by this authenticated page; never shared across sessions. */
 export function ClientNamesProvider({ children }: { children: ReactNode }) {
@@ -34,6 +41,8 @@ export function ClientNamesProvider({ children }: { children: ReactNode }) {
     return()=>controller.abort();
   },[demo]);
   const [names, setNames] = useState<Record<string, string>>({});
+  // Kept across name refreshes so sample rows do not regroup on every focus.
+  const [importerId, setImporterId] = useState<string>();
   const [failed, setFailed] = useState(false);
   const state = useRef({
     consumers: new Map<string, number>(),
@@ -70,6 +79,10 @@ export function ClientNamesProvider({ children }: { children: ReactNode }) {
             for (const item of data.items)
               if (batch.includes(item.id) && usableClientName(item.label))
                 labels[item.id] = item.label;
+            if (demo) {
+              const importer = data.items.find((item) => SAMPLE_IMPORTERS.includes(item.label));
+              if (importer) setImporterId(importer.id);
+            }
             setNames((previous) => ({ ...previous, ...labels }));
           })
           .catch(() => {
@@ -79,7 +92,7 @@ export function ClientNamesProvider({ children }: { children: ReactNode }) {
           .finally(() => s.controllers.delete(controller));
       }
     });
-  }, []);
+  }, [demo]);
   const register = useCallback(
     (id: string) => {
       const consumers = state.current.consumers;
@@ -126,7 +139,7 @@ export function ClientNamesProvider({ children }: { children: ReactNode }) {
     };
   }, [flush, invalidate]);
   return (
-    <Context.Provider value={{ names, register, codexId }}>
+    <Context.Provider value={{ names, register, codexId, importerId }}>
       {failed && (
         <p role="status" className="px-10 pt-4">
           Client names unavailable; instance IDs remain visible.{" "}
@@ -138,6 +151,25 @@ export function ClientNamesProvider({ children }: { children: ReactNode }) {
       {children}
     </Context.Provider>
   );
+}
+
+/** Current plain-text name for one client; the last known name survives a refresh. */
+export function useClientLabel(clientKey: string | null | undefined): string | undefined {
+  const context = useContext(Context), id = localClientId(clientKey);
+  const register = context?.register;
+  const last = useRef<{ id: string; name: string } | null>(null);
+  useEffect(() => { if (id && register) return register(id); }, [id, register]);
+  const name = id ? context?.names[id] : undefined;
+  if (id && usableClientName(name)) last.current = { id, name };
+  return id && last.current?.id === id ? displayName(id, last.current.name, context?.codexId) : undefined;
+}
+export function useClientDisplayName() {
+  const codexId = useContext(Context)?.codexId;
+  return useCallback((id: string, label: string) => displayName(id, label, codexId), [codexId]);
+}
+export function useIsSampleImporter() {
+  const importerId = useContext(Context)?.importerId;
+  return useCallback((clientKey: string | null | undefined) => !!importerId && localClientId(clientKey) === importerId, [importerId]);
 }
 
 /** Plain text is safe inside expandable row buttons; the complete key stays accessible. */
@@ -167,7 +199,7 @@ export function ClientName({
     );
   return (
     <span title={clientKey} className="[overflow-wrap:anywhere]">
-      <bdi dir="auto">{id===context?.codexId&&name==="Demo agent A — writer"?"Codex — writer":name}</bdi>{" "}
+      <bdi dir="auto">{displayName(id, name, context?.codexId)}</bdi>{" "}
       <code aria-hidden="true" hidden={!showId}>
         <bdi dir="ltr">· {id.slice(-8)}</bdi>
       </code>

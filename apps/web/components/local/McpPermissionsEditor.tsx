@@ -1,5 +1,6 @@
 "use client";
 
+import { scopeTargets } from "./access-levels";
 import DemoSensitiveAccess from "./DemoSensitiveAccess";
 
 import { useEffect, useRef, useState } from "react";
@@ -154,12 +155,15 @@ export default function McpPermissionsEditor({
   onChanged,
   drawer = false,
   assistantName,
+  category,
 }: {
   client: Client;
   onClose: () => void;
   onChanged: () => void;
   drawer?: boolean;
   assistantName?: string;
+  /** Opens with a plain-language control for one category's rule prefix. */
+  category?: { name: string; target: string };
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [policy, setPolicy] = useState<McpPolicy | null>(null);
@@ -390,21 +394,25 @@ export default function McpPermissionsEditor({
     change(policy, next);
   }
   function preset() {
+    applyScope(scopeTarget, scopeLevel);
+  }
+  function applyScope(target: string, level: string, includeInScope = false) {
     if (!policy) return;
-    const rank = levels.indexOf(scopeLevel);
+    const rank = levels.indexOf(level);
     const next = edits.filter(
       (row) =>
-        row.target !== scopeTarget ||
+        row.target !== target ||
         !["READ", "SUGGEST", "WRITE"].includes(row.action),
     );
     ["READ", "SUGGEST", "WRITE"].forEach((action, index) =>
       next.push({
-        target: scopeTarget,
+        target,
         action,
         effect: rank > index ? "ALLOW" : "DENY",
       }),
     );
-    change(policy, next);
+    const targets = includeInScope ? scopeTargets(policy.targets, snapshot!.client.policy.targets, target, rank) : policy.targets;
+    change(targets === policy.targets ? policy : { ...policy, targets }, next);
   }
   function proposedBody() {
     return {
@@ -560,6 +568,9 @@ export default function McpPermissionsEditor({
     if (edit.effect !== "REMOVE")
       rules.push({ ...edit, id: "draft:" + edit.target + edit.action });
   }
+  const categoryRules = category ? ["READ", "SUGGEST", "WRITE"].map((action) => rules.find((row) => row.target === category.target && row.action === action)?.effect) : [];
+  const categoryLevel = categoryRules.every(Boolean) && category ? levels[categoryRules.lastIndexOf("ALLOW") + 1] : undefined;
+  const maximumRank = policy ? levels.indexOf(maximumValueLevel(policy)) : 0;
   const ScopeControls = drawer ? "details" : "div";
   const body = <>
       <h2 ref={title} tabIndex={-1} className="text-xl font-semibold">
@@ -589,6 +600,24 @@ export default function McpPermissionsEditor({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
+          {category && policy && (
+            <fieldset disabled={!valid || saving || sensitiveBusy}><section aria-label={`Access to ${category.name}`} className="demo-category-access">
+              <h3 className="font-semibold">Access to <span className="demo-category-name">{category.name}</span></h3>
+              <div className="flex flex-wrap gap-2" role="group" aria-label={`Level for ${category.name}`}>
+                {levels.map((level, rank) => (
+                  <button key={level} type="button" className={button} aria-pressed={categoryLevel === level}
+                    disabled={rank > maximumRank} onClick={() => applyScope(category.target, level, true)}>
+                    {level}
+                  </button>
+                ))}
+              </div>
+              <p className="text-sm">
+                Applies to <code>{category.target}</code>, including future fields. More specific rules are kept.
+                {maximumRank < 3 && " Raise the maximum below to offer higher levels."}
+                {!policy.allowSensitive && " Sensitive memories stay blocked until you allow sensitive data below, which applies to every category this assistant can use."}
+              </p>
+            </section></fieldset>
+          )}
       {demo && <DemoSensitiveAccess key={client.id} clientId={client.id} disabled={busy || saving || !valid} onBusy={setSensitiveBusy} onChanged={() => { onChanged(); void readCurrent(); }} />}
       {snapshot && (
         <div className="rounded bg-slate-50 p-3">

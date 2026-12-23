@@ -498,12 +498,12 @@ test('demo session permission change links to Activity without requests, survive
  assert.equal(await panel.locator('.demo-history-row').count(),0,'permission changes appear even before any assistant request');
  await f.page.reload();await row.waitFor();assert.equal(await row.count(),1);
  const denied=await peer.callTool({name:'searchPreferences',arguments:{query:'travel.demo001.'}});assert.equal(denied.isError,true);
- await panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await panel.locator('.demo-history-meta').filter({hasText:'Denied'}).waitFor();
+ await panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await panel.locator('.demo-outcome').filter({hasText:'Blocked'}).waitFor();
  assert.equal(await row.count(),1);const order=await panel.locator('[data-permission-change], .demo-history-row').evaluateAll(nodes=>nodes.map(n=>n.hasAttribute('data-permission-change')?'change':'request'));assert.deepEqual(order,['request','change']);
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();await f.page.waitForFunction(()=>location.hash==='');await f.page.goBack();await row.waitFor();assert.equal(new URL(f.page.url()).hash,href.slice(href.indexOf('#')));
  if(process.env.ACTIVITY_DEMO_SCREENSHOT)await f.page.screenshot({path:process.env.ACTIVITY_DEMO_SCREENSHOT,fullPage:true});
  await f.page.getByText('History maintenance',{exact:true}).click();f.page.once('dialog',dialog=>dialog.accept());await f.page.getByRole('button',{name:'Clear session permission changes',exact:true}).click();await f.page.getByText('Session permission changes cleared. New changes may appear.',{exact:true}).waitFor();
- await row.waitFor({state:'hidden'});await panel.getByText('This permission change is no longer available in this app session.',{exact:true}).waitFor();assert.equal(await panel.locator('.demo-history-meta').filter({hasText:'Denied'}).count(),1);
+ await row.waitFor({state:'hidden'});await panel.getByText('This permission change is no longer available in this app session.',{exact:true}).waitFor();assert.equal(await panel.locator('.demo-outcome').filter({hasText:'Blocked'}).count(),1);
 });
 
 test('demo session permission rows respect client and request filters and remain after a lost Save response', {timeout:60000},async t=>{
@@ -520,7 +520,7 @@ test('demo session permission rows respect client and request filters and remain
 
 test('passive context refresh keeps automatic selection and layout stable through reorder and removal', {timeout:60000},async t=>{
  const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
- const list=f.page.getByRole('region',{name:'Saved context'}),selected=()=>list.locator('[aria-pressed="true"]');
+ const list=f.page.getByRole('region',{name:'Saved context'}),selected=()=>list.locator('[aria-pressed="true"] .demo-context-value');
  const firstId=await f.page.locator('.demo-inspector details code').nth(1).textContent();
  const first=await selected().innerText(),before=(await list.boundingBox()).y;let release,seen,remove=false;
  let waiting=new Promise(resolve=>seen=resolve),hold=new Promise(resolve=>release=resolve);t.after(()=>release());
@@ -529,7 +529,7 @@ test('passive context refresh keeps automatic selection and layout stable throug
  assert.equal(await f.page.getByText('Refreshing saved preferences…',{exact:true}).count(),0);assert.equal((await list.boundingBox()).y,before);
  release();await f.page.waitForTimeout(300);assert.equal(await selected().innerText(),first);
  // A removed selected item gets a new pinned fallback; later reorder cannot move it.
- remove=true;await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForFunction(value=>document.querySelector('.demo-context-row[aria-pressed="true"]')?.textContent!==value,first);
+ remove=true;await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForFunction(value=>document.querySelector('.demo-context-row[aria-pressed="true"] .demo-context-value')?.textContent!==value,first);
  const fallback=await selected().innerText();assert.notEqual(fallback,first);assert.equal(await list.locator('[tabindex="0"]').count(),1);
  await f.page.unroute('**/graphql');await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForTimeout(300);assert.equal(await selected().innerText(),fallback);
  await f.page.getByLabel('Search your context').fill('work.demo001.');const filtered=await selected().innerText();await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForTimeout(300);assert.equal(await selected().innerText(),filtered);
@@ -845,4 +845,90 @@ for(const action of ['collapse','clear','lock'])test('delayed demo exchange cann
   await f.page.getByText('Stored history cleared; session permission changes remain.',{exact:false}).waitFor();
  }
  gate.release();await settled;await f.page.waitForTimeout(100);assert.equal(await f.page.getByLabel('Response JSON',{exact:true}).count(),0);
+});
+
+test('demo context explains origin and per-assistant access, and local AI narrows the list', {timeout:90000},async t=>{
+ const f=await browserFixture(t,{demo:true,model:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const list=f.page.getByRole('region',{name:'Saved context'}),details=f.page.getByRole('complementary',{name:'Context details'});
+ await list.getByText('Sample import',{exact:true}).first().waitFor();
+ await f.page.getByLabel('Context category').selectOption('health');
+ await list.getByText('Claude Code: Blocked',{exact:true}).first().waitFor();
+ assert.equal(await list.getByText('Claude Code: Blocked',{exact:true}).count(),25);assert.equal(await list.locator('.demo-row-access [data-level="Unknown"]').count(),0);
+ await details.getByRole('region',{name:'Who can see it'}).getByText('Claude Code:',{exact:true}).waitFor();
+ await f.page.getByRole('button',{name:'Edit context',exact:true}).click();await f.page.locator('.demo-inspector textarea').fill('Synthetic owner-entered note');
+ await f.page.getByRole('button',{name:'Save changes',exact:true}).click();await details.getByText('You entered',{exact:true}).waitFor();
+ const data=await f.graphql('query { activePreferences { slug value } }'),chosen=data.activePreferences.find(p=>p.slug.startsWith('travel.demo001.'));
+ let interpretation='Synthetic trip match',release;
+ f.peer.state.hook=async(request,_response,body)=>{
+  if(request.url==='/completion'){
+   const row=JSON.parse(JSON.parse(body).prompt.split('\n').find(line=>line.startsWith('[['))).find(row=>row[6].includes(chosen.value));
+   f.peer.state.reply=JSON.stringify({relevantReferences:row?[row[0]]:[],queryInterpretation:interpretation});await release;
+  }return false;
+ };
+ const ask=f.page.getByRole('button',{name:'Ask local AI',exact:true}),input=f.page.getByLabel('Search your context');
+ assert.equal(await ask.isDisabled(),true);await input.fill('plan a trip');
+ let open;release=new Promise(resolve=>open=resolve);await ask.click();
+ await f.page.getByText('Local AI is reading your context…',{exact:true}).waitFor();open();
+ await f.page.getByText('1 memory matches “plan a trip”',{exact:true}).waitFor();await f.page.getByText('Synthetic trip match').waitFor();
+ assert.equal(await list.getByRole('button').count(),1);assert.equal(await list.locator('.demo-context-value').innerText(),chosen.value);
+ interpretation='Reference 5 applies';await input.fill('plan another trip');await ask.click();await f.page.getByText('1 memory matches “plan another trip”',{exact:true}).waitFor();
+ assert.equal(await f.page.getByText('Reference 5 applies').count(),0,'private prompt row numbers are not shown');
+ await f.page.getByRole('button',{name:'Show everything',exact:true}).click();assert.equal(await list.getByRole('button').count(),192);
+ f.peer.state.tokens=12001;await input.fill('too much context');await ask.click();
+ const alert=f.page.getByRole('alert').filter({hasText:'Local AI did not finish.'});await alert.getByText(/context limit/).waitFor();
+ assert.equal(await list.getByRole('button').count(),192,'a failed task sentence does not filter the list');
+ await f.page.getByRole('button',{name:'Edit context',exact:true}).click();
+ for(const name of ['Try again','Show everything'])assert.equal(await alert.getByRole('button',{name,exact:true}).isDisabled(),true,name+' cannot replace an open draft');
+ await f.page.getByRole('button',{name:'Cancel',exact:true}).click();
+ f.peer.state.tokens=10;await alert.getByRole('button',{name:'Try again',exact:true}).click();await f.page.getByText('1 memory matches “too much context”',{exact:true}).waitFor();
+});
+
+test('demo access grid drafts one category and saves only after preview', {timeout:90000},async t=>{
+ const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
+ const grid=f.page.getByRole('region',{name:'Who can see what',exact:true}),cell=(who,name)=>grid.getByRole('button',{name:new RegExp(`^${who}.*, ${name}: `)});
+ await cell('Claude Code','health').waitFor();assert.match(await cell('Claude Code','health').innerText(),/Blocked[\s\S]*all sensitive/);
+ assert.equal(await grid.locator('[data-level="Unknown"]').count(),0);
+ const before=await cell('Claude Code','travel').innerText();assert.match(before,/^Partial read/);
+ await cell('Claude Code','travel').click();
+ const editor=f.page.getByRole('region',{name:'Edit permissions',exact:true}),control=editor.getByRole('region',{name:'Access to travel',exact:true});
+ assert.equal(await control.getByRole('button',{name:'Write',exact:true}).isDisabled(),true,'levels above the maximum are not offered');
+ await control.getByText('travel.demo001.*',{exact:true}).waitFor();
+ await control.getByRole('button',{name:'Blocked',exact:true}).click();
+ assert.equal(await control.getByRole('button',{name:'Blocked',exact:true}).getAttribute('aria-pressed'),'true');
+ assert.equal(await editor.getByRole('button',{name:'Save permissions',exact:true}).isDisabled(),true);
+ await editor.getByRole('button',{name:'Preview resulting access',exact:true}).click();await editor.getByRole('region',{name:'Resulting access preview'}).waitFor();
+ await editor.getByRole('button',{name:'Save permissions',exact:true}).click();await editor.getByText('Permissions saved',{exact:true}).waitFor();
+ await f.page.getByRole('button',{name:'Close access controls',exact:true}).click();
+ await grid.getByRole('button',{name:/^Claude Code.*, travel: Blocked\. /}).waitFor();
+ for(const width of [1280,375]){await f.page.setViewportSize({width,height:900});assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);}
+ await f.page.route('**/api/local/mcp/inspect',route=>route.fulfill({status:503,json:{}}));await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await grid.getByRole('alert').getByText(/could not be loaded/).waitFor();assert.equal(await grid.getByRole('table').count(),0,'stale access is not shown as current');
+});
+
+test('demo recognizes the terminal demo loader as the sample import', {timeout:60000},async t=>{
+ const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);
+ await f.page.route('**/api/local/mcp/list',async route=>{const response=await route.fetch(),body=await response.json();
+  for(const item of body.items??[])if(item.label==='Demo historical sample importer')item.label='demo preparation';await route.fulfill({response,json:body});});
+ await openDemo(f);const list=f.page.getByRole('region',{name:'Saved context'});
+ await list.getByText('Sample import',{exact:true}).first().waitFor();assert.equal(await list.getByText('Changed by demo preparation').count(),0);
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();
+ await f.page.getByRole('tab',{name:'Context changes',exact:true}).click();
+ await f.page.getByRole('tabpanel',{name:'Context changes',exact:true}).getByText(/^Nothing changed by you or your assistants yet/).waitFor();
+});
+
+test('demo activity collapses sample loading and shows values before and after a change', {timeout:60000},async t=>{
+ const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);
+ const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
+ const catalog=(slug)=>({operation:'SET_PREFERENCE',preference:{slug,value:JSON.stringify('Changed by the writer')}});
+ await openDemo(f);const fields=(await f.graphql('query { preferenceCatalog { slug isSensitive } activePreferences { slug value } }'));
+ const target=fields.activePreferences.find(p=>typeof p.value==='string'&&p.slug.startsWith('home.')&&fields.preferenceCatalog.some(d=>d.slug===p.slug&&!d.isSensitive));
+ const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-a.token');try{await call(peer,'mutatePreferences',catalog(target.slug));}finally{await peer.close();}
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();
+ const access=f.page.getByRole('tabpanel',{name:'Assistant access',exact:true});
+ await access.locator('.demo-outcome').filter({hasText:'Allowed'}).first().waitFor();await access.getByText(/^Demo setup: \d+ events from loading the sample$/).waitFor();
+ assert.equal(await access.getByRole('button',{name:/Demo historical sample importer/}).first().isVisible(),false);
+ await access.getByText(/^Demo setup/).click();await access.getByRole('button',{name:/Demo historical sample importer/}).first().waitFor();
+ await f.page.getByRole('tab',{name:'Context changes',exact:true}).click();const changes=f.page.getByRole('tabpanel',{name:'Context changes',exact:true});
+ const change=changes.locator('.demo-change').first();await change.waitFor();assert.ok((await change.innerText()).includes(target.value));assert.match(await change.innerText(),/Changed by the writer/);
 });
