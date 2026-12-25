@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { fixture } = require("./authorization-fixture.cjs");
 const { sourceRevision } = require("./fixtures/spec-93-schemas.json");
-const { authorize, query, purpose, detail } = require("./read-helpers.cjs");
+const { authorize, query, get, purpose, detail } = require("./read-helpers.cjs");
 const {
   PURPOSES,
 } = require("../../../dist/infrastructure/hcp-experiment/policy.js");
@@ -204,16 +204,26 @@ test("C7 transport errors, request-only scope challenges and generic hidden-entr
     assert.equal(r.status, 400);
     assert.equal(r.json.error.code, -32020);
   }
-  const origin = await rpc(
-    f,
-    token,
-    "tools/list",
-    {},
-    { headers: { origin: "https://evil.test" } },
-  );
-  assert.equal(origin.status, 403);
-  assert.equal(origin.headers["www-authenticate"], undefined);
-  assert.equal(origin.json.result, undefined);
+  for (const [method, params] of [
+    ["tools/list", {}],
+    [
+      "tools/call",
+      {
+        name: "hcp_queryContext",
+        // Without the invalid Origin, this request would get a scope challenge.
+        arguments: { query: "notes", purpose, categories: ["work_context"] },
+      },
+    ],
+  ]) {
+    const origin = await rpc(f, token, method, params, {
+      headers: { origin: "https://evil.test" },
+    });
+    assert.equal(origin.status, 403);
+    assert.equal(origin.headers["www-authenticate"], undefined);
+    assert.equal(origin.json.error.code, -32600);
+    assert.equal(origin.json.result, undefined);
+    assert.doesNotMatch(JSON.stringify(origin.json), /insufficient_scope/);
+  }
   for (const method of ["GET", "DELETE"])
     assert.equal((await f.request("/v2/mcp", { method })).status, 405);
 });
@@ -591,19 +601,60 @@ test("C7 raw MCP query/get enforce Core argument bounds before reading", async (
     const r = await mcpGet(f, token, "unknown", { version });
     assert.equal(r.status, 200);
     assert.equal(r.json.result.isError, true);
+    assert.equal(r.json.result.resultType, "complete");
     assert.equal(r.json.result.structuredContent.type, "malformed-request");
     assert.equal(
       r.json.result.structuredContent.detail,
       "version must be a positive safe integer.",
     );
+    assert.deepEqual(
+      JSON.parse(r.json.result.content[0].text),
+      r.json.result.structuredContent,
+    );
+    assert.equal(r.headers["www-authenticate"], undefined);
   }
-  for (const ref of [undefined, "", 17]) {
+  for (const ref of [
+    undefined,
+    "",
+    17,
+    { "private-ref-canary": "private-value-canary" },
+  ]) {
     const r = await call(f, token, "hcp_getEntry", { ref, purpose });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.result.isError, true);
+    assert.equal(r.json.result.resultType, "complete");
+    assert.equal(r.json.result.structuredContent.type, "malformed-request");
     assert.equal(
       r.json.result.structuredContent.detail,
       "ref must be a nonempty string.",
     );
+    assert.deepEqual(
+      JSON.parse(r.json.result.content[0].text),
+      r.json.result.structuredContent,
+    );
     assert.equal(r.headers["www-authenticate"], undefined);
+    assert.doesNotMatch(JSON.stringify(r.json), /private-/);
+  }
+  for (const [extra, expectedDetail] of [
+    [
+      { "private-property-canary": "private-value-canary" },
+      "Read arguments must be an object containing only supported fields.",
+    ],
+    [
+      { version: "99999999999999999999" },
+      "version must be a positive safe integer.",
+    ],
+    [
+      { version: "private-version-canary" },
+      "The request does not satisfy this operation's authorization or input requirements.",
+    ],
+  ]) {
+    const r = await get(f, token, "private-ref-canary", extra);
+    assert.equal(r.status, 422);
+    assert.equal(r.json.type, "https://hcp.example/problems/malformed-request");
+    assert.equal(r.json.detail, expectedDetail);
+    assert.equal(r.headers["www-authenticate"], undefined);
+    assert.doesNotMatch(JSON.stringify(r.json), /private-|99999999999999999999/);
   }
   const write = await f.context("/v2/entries", token, {
     method: "POST",
@@ -631,6 +682,26 @@ test("CR-Q7 schema and runtime length units are explicit without broadening acce
     token = await authorize(f);
   const listed = await rpc(f, token, "tools/list");
   const input = listed.json.result.tools[0].inputSchema;
+  for (const tool of listed.json.result.tools) {
+    const properties = tool.inputSchema.properties;
+    assert.match(properties.purpose.description, /512 UTF-16 code units/);
+    assert.match(
+      properties.purposeDescription.description,
+      /must contain at least one non-whitespace character/i,
+    );
+    assert.match(
+      properties.purposeDescription.description,
+      /2048 UTF-16 code units/,
+    );
+  }
+  assert.match(
+    input.properties.query.description,
+    /must contain at least one non-whitespace character/i,
+  );
+  assert.match(
+    input.properties.categories.items.description,
+    /512 UTF-16 code units/,
+  );
   const Ajv = require("ajv/dist/2020").default;
   const ajv = new Ajv({ strict: false });
   require("ajv-formats").default(ajv);

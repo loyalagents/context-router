@@ -1,9 +1,10 @@
 # CR-Q7/Q8 Implementation Plan
 
-- Status: **Context Router only** is active. The bounded CR candidate is implemented
-  and locally validated; draft PR publication and required CI are authorized and
-  pending execution. **hcp-spec is
-  parked**, including its local candidate, coordination and proposed adoption work.
+- Status: **Context Router only** is active in draft
+  [PR #227](https://github.com/loyalagents/context-router/pull/227). The initial
+  candidate passed local checks and Product CI; Lucas authorized the review cleanup
+  below and renewed validation. **hcp-spec is parked**, including its local
+  candidate, coordination and proposed adoption work. Do not merge.
 - Activation: Lucas requested implementation and recording of the reviewed plan
   on 2026-12-18 (local date; 2026-12-19 UTC). Earlier discussion-only restrictions
   are superseded for local work. No publication, merge, live trial, installed-app
@@ -142,7 +143,7 @@ current Draft 4 pins and the query/get-only MCP surface.
 | Checkpoint | Work and validation | Status |
 | --- | --- | --- |
 | A. Confirm scope and baseline | Record the CR-only boundary; verify runtime and independent fixture schema contents against the adopted merge; check the amended plan and routing links. | Schema provenance verified; this scope amendment supersedes the former cross-repository sequence. |
-| B. Implement and validate the bounded CR change | Tests first for static read diagnostics; document existing UTF-16 limits; protect empty-query admission, generic denials, result packaging and the two-tool surface. Run focused tests, the affected MCP wrapper and independent complete-diff review. | Implementation, local checks and independent review complete; evidence below. No further runtime change is selected. |
+| B. Implement and validate the bounded CR change | Tests first for static read diagnostics; document existing UTF-16 limits; protect empty-query admission, generic denials, result packaging and the two-tool surface. Run focused tests, the affected MCP wrapper and independent complete-diff review. | Initial implementation, local checks and independent review complete; authorized review cleanup and renewed validation are recorded below. |
 | C. Review the local CR handoff | Inspect the final CR-only diff and this plan. Run documentation checks for this scope amendment; carry forward runtime evidence only while its inputs remain unchanged. Any substantive fix needs affected tests and review. | Lucas authorized a CR-only push and draft PR; local checks passed. |
 | D. Qualify CR; keep the PR in draft | Freeze the publication candidate and run all applicable exact-candidate Product CI under the validation policy. Record PR head and test-merge identities; resolve findings and renew affected evidence. | Publication and CI authorized; human merge approval remains separate. No merge, release or live trial. |
 
@@ -529,3 +530,42 @@ tested above remain unchanged; only scope and authorization documentation change
 The PR will retain exact-candidate CI results and both head/test-merge identities,
 without another evidence-only commit invalidating those results. hcp-spec stays
 parked; its files and refs are outside the publication operation.
+
+### Authorized Review Cleanup
+
+Lucas authorized the accepted review corrections, affected tests, fresh CI and an
+update to the existing draft PR. The prior candidate `709b4f59` passed
+[Product CI run 50446858234](https://github.com/loyalagents/context-router/actions/runs/50446858234)
+on test-merge `65df8aea89b836ff296e5a797bcaa23cbc8d18c9` against `bfcc96a7`:
+nine jobs passed and three were skipped by the affected-suite selector. This is
+historical evidence; a changed candidate requires its own CI.
+
+The old system-temporary worktree became unavailable. Its committed source remains
+in Git; the cause of the missing checkout is unverified. The same CR branch was
+restored in an isolated, ignored worktree outside system `/tmp`, with separate
+dependencies and build outputs. No old remnants, app state or evidence were removed.
+
+| Review item | Disposition |
+| --- | --- |
+| Ambiguous non-whitespace wording | Clarify query/purpose-description text to require at least one non-whitespace character; keep all acceptance predicates and limits. |
+| Empty-query audit assertions | Check empty searched/disclosed arrays, purpose and lexical minimization in the existing scenario. Its parity wrapper already exercises MCP and validates matching JSON copies; do not duplicate that scenario. |
+| Invalid-Origin call ordering | Add a tools/call that would otherwise get a request-only scope challenge; require the Origin protocol refusal without that challenge. |
+| Get validation coverage | Strengthen ref/version envelopes and JSON-copy checks; add HTTP get no-echo cases for unknown fields, unsafe integer versions and malformed URL versions. Check descriptor guidance on both tools. |
+| Explicit purpose property | Retain it: object validation narrows the input to a generic record, whose spread alone does not establish the required TypeScript property. |
+| CI record | Update the draft PR description with the final head, test-merge and run results; avoid a pass-only commit. |
+
+Tests were extended before the descriptor edit. The focused pre-fix run passed
+four checks (including the empty-category scenario over both bindings) and failed
+only the new wording assertion. Frozen dependencies, Prisma generation and the
+initial backend build used Node 24.21.0 / pnpm 10.25.0.
+
+Finalization for this cleanup is the small source/test/docs diff, the affected
+`mcp.spec.ts` and `read.spec.ts` wrappers, documentation checks, independent review
+and all applicable exact-candidate Product CI. No full local migration gate,
+installed artifact or live host trial is selected. A focused independent reviewer
+will inspect the complete candidate, concentrating on the cleanup delta; requested
+inherited model / `high`, actual settings unverified. The coordinator remains sole
+writer. Unchanged authorization/release, input limits, pins and schema bundles keep
+their prior review coverage; new wording and assertions require renewed evidence.
+Results and review disposition belong in the PR description. Keep hcp-spec parked,
+query/get-only exposure and both HCP pins unchanged, and do not merge.

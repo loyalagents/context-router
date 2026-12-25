@@ -580,7 +580,7 @@ test("CR-Q8 empty categories require purpose admission and active grant authorit
   assert.deepEqual(empty.json.categoriesSearched, []);
   assert.ok(empty.json.retrievalId);
   assert.ok(empty.json.timestamp);
-  assert.ok(empty.json.minimization);
+  assert.deepEqual(empty.json.minimization, { method: "lexical" });
   assert.ok(Array.isArray(empty.json.directives));
   assert.equal(
     (
@@ -612,6 +612,9 @@ test("CR-Q8 empty categories require purpose admission and active grant authorit
   );
   assert.equal(reads.length, 1);
   assert.equal(reads[0].participants.retrievalId, empty.json.retrievalId);
+  assert.deepEqual(reads[0].data.categoriesSearched, []);
+  assert.deepEqual(reads[0].disclosed, []);
+  assert.equal(reads[0].purpose, purpose);
 });
 
 test("C3 relationships expose only same-response targets as grant refs", async (t) => {

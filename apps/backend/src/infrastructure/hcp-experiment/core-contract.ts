@@ -60,7 +60,7 @@ function input(kind: "query" | "get-entry"): any {
     maxLength: 2048,
     pattern: "\\S",
     description:
-      "Non-whitespace text; runtime limit is 2048 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
+      "Must contain at least one non-whitespace character; runtime limit is 2048 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
   };
   if (kind === "query") {
     schema.properties.query = {
@@ -69,7 +69,7 @@ function input(kind: "query" | "get-entry"): any {
       maxLength: 8192,
       pattern: "\\S",
       description:
-        "Non-whitespace text; runtime limit is 8192 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
+        "Must contain at least one non-whitespace character; runtime limit is 8192 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
     };
     schema.properties.categories = {
       type: "array",
