@@ -7,7 +7,14 @@
 
 ## Draft 4 adoption
 
-[CR #226](https://github.com/loyalagents/context-router/pull/226) selects the
+[C8a](c8a-draft4-adoption.md) selects the [December 25 working revision](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad)
+for both pins. The plan maps all 32 review items, including the existing
+OAuth and audit gaps and the new #103 read and grant contracts. The
+synthetic source keeps its experimental discovery pointer and makes no
+binding or interoperability claim. C8b owns grant lifecycle and audit
+navigation. C8c and C8d own the installed connection and fresh rehearsal.
+
+Previously [CR #226](https://github.com/loyalagents/context-router/pull/226) selected the
 [merged Draft 4 snapshot](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5)
 for requirements and adoption materials. See the [C8 decision and evidence](c8-resolution-brief.md#draft-4-adoption-2026-12-18).
 The original assessment below remains a Draft 3 record.

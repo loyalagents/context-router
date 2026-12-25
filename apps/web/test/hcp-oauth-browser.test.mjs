@@ -34,7 +34,7 @@ test(
     const token = await authorize(f, "a", [
       detail(["general_preferences", "work_context"]),
     ]);
-    const grant = (await f.context("/v2/grants", token)).json.grants[0];
+    const grant = (await f.context("/v2/grants", token)).json.grant;
     assert.equal(
       (await query(f, token, { categories: ["general_preferences"] })).status,
       200,
@@ -692,8 +692,7 @@ for (const approvedFixtures of [false, true])
             (c) => c.domain === "as.hcp.test" && c.secure && c.httpOnly,
           ),
         );
-        const grantId = (await f.context("/v2/grants", a1)).json.grants[0]
-          .grantId;
+        const grantId = (await f.context("/v2/grants", a1)).json.grant.grantId;
         const read = (token) =>
           f.context("/v2/entries/query", token, {
             method: "POST",
@@ -858,7 +857,7 @@ test(
       });
       assert.equal(exchange.status, 200);
       const token = exchange.json.access_token,
-        grant = (await f.context("/v2/grants", token)).json.grants[0];
+        grant = (await f.context("/v2/grants", token)).json.grant;
       assert.deepEqual(grant.access[0].actions, ["read", "write"]);
 
       await page.goto(f.issuer + "/manage/person/new");

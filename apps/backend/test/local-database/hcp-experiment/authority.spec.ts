@@ -323,8 +323,8 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     const publicA1 = authority.ownGrant(a1.grantId, "a");
     const refs = [a1, a2, b].map(
       (g) =>
-        authority.ownGrant(g.grantId, g.client.id).grants[0].access[0]
-          .narrowedTo.entryIds[0],
+        authority.ownGrant(g.grantId, g.client.id).grant.access[0].narrowedTo
+          .entryIds[0],
     );
     expect(new Set(refs).size).toBe(3);
     expect(refs.every((r) => /^r_[A-Za-z0-9_-]{32}$/.test(r))).toBe(true);
@@ -342,8 +342,8 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     expect(authority.ownGrant(a1.grantId, "a")).toEqual(publicA1);
     authority.revoke(human, a1.grantId);
     expect(() => authority.ownGrant(a1.grantId, "a")).toThrow();
-    expect(authority.ownGrant(a2.grantId, "a").grants).toHaveLength(1);
-    expect(authority.ownGrant(b.grantId, "b").grants).toHaveLength(1);
+    expect(authority.ownGrant(a2.grantId, "a").grant.grantId).toBe(a2.grantId);
+    expect(authority.ownGrant(b.grantId, "b").grant.grantId).toBe(b.grantId);
     expect(authority.listGrants(human)).toHaveLength(2);
     expect(authority.listGrants(human, "all")).toHaveLength(3);
     authority.relinquish(b.grantId, "b", b.grantId);
@@ -355,7 +355,7 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     ).toBe("context-client");
     reopen();
     expect(() => authority.ownGrant(a1.grantId, "a")).toThrow();
-    expect(authority.ownGrant(a2.grantId, "a").grants).toHaveLength(1);
+    expect(authority.ownGrant(a2.grantId, "a").grant.grantId).toBe(a2.grantId);
   });
 
   it.each(["before-audit", "before-commit"])(
@@ -396,7 +396,9 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     authority.revoke(human, revoked.grantId);
     now += 60_000;
     expect(() => authority.ownGrant(expired.grantId, "a")).toThrow();
-    expect(authority.ownGrant(later.grantId, "b").grants).toHaveLength(1);
+    expect(authority.ownGrant(later.grantId, "b").grant.grantId).toBe(
+      later.grantId,
+    );
     store.close();
     now += 48 * 3600_000;
     store = SyntheticExperiment.open(paths(), options());
@@ -459,7 +461,7 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
 
   it("binds protocol objects to durable authority, consumes codes once and retains replay revocation", () => {
     const grant = issue(),
-      projected = authority.ownGrant(grant.grantId, "a").grants[0];
+      projected = authority.ownGrant(grant.grantId, "a").grant;
     const source = {
       kind: "AuthorizationCode",
       jti: "private-code",
@@ -635,7 +637,9 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
       expect(() => authority.ownGrant(grant.grantId, "a")).toThrow(); // failed handle latches closed
       failAt = undefined;
       reopen();
-      expect(authority.ownGrant(grant.grantId, "a").grants).toHaveLength(1);
+      expect(authority.ownGrant(grant.grantId, "a").grant.grantId).toBe(
+        grant.grantId,
+      );
       expect(
         store.inspectAudit().filter((e) => e.eventType === "grant.revoked"),
       ).toHaveLength(0);
@@ -661,7 +665,9 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     ).toThrow();
     failAt = undefined;
     reopen();
-    expect(authority.ownGrant(grant.grantId, "a").grants).toHaveLength(1);
+    expect(authority.ownGrant(grant.grantId, "a").grant.grantId).toBe(
+      grant.grantId,
+    );
     expect(
       store
         .inspectAudit()

@@ -2,7 +2,7 @@
 
 - Status: relationship and design reference; source gaps documented, conformance not established
 - Read when: planning HCP alignment or changing an HCP mapping or conformance claim
-- Last reviewed: 2026-12-18
+- Last reviewed: 2026-12-25
 
 ## Relationship And Ownership
 
@@ -25,20 +25,23 @@ current app implements it. The spec's implementation list links here for details
 
 ## Reference Baseline
 
-[CR #226](https://github.com/loyalagents/context-router/pull/226) adopts HCP
-**`2.0-draft-4`** for the synthetic source. Both the normative requirements and
-the adoption materials are pinned to [spec #93](https://github.com/loyalagents/hcp-spec/pull/93)
-merge [`ae20d35c95ebbd53c5b29956b11cdebcf80475c5`](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5).
-Use the [specification](https://github.com/loyalagents/hcp-spec/blob/ae20d35c95ebbd53c5b29956b11cdebcf80475c5/spec/2.0-draft-4/specification.md)
-and [schemas](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5/schemas/2.0-draft-4)
+[C8a](../plans/active/hcp-alignment/c8a-draft4-adoption.md) advances the
+synthetic source from [CR #226](https://github.com/loyalagents/context-router/pull/226)
+to the December 25 working revision of **`2.0-draft-4`**. Both the normative
+requirements and adoption materials use
+[`3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad`](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad).
+Use the [specification](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/spec/2.0-draft-4/specification.md)
+and [schemas](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/schemas/2.0-draft-4)
 at this commit. The draft can change. Select later revisions explicitly.
 
 The synthetic source keeps the completion and retry behavior from
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49). It separates
 authority to edit content, administer one version's principal rule and release
-results. The [C8 adoption decision](../plans/active/hcp-alignment/c8-resolution-brief.md#draft-4-adoption-2026-12-18)
-records the pin transition. The [matrix](../plans/active/hcp-alignment/gap-analysis.md#draft-4-adoption)
+results. The [first Draft 4 adoption](../plans/active/hcp-alignment/c8-resolution-brief.md#draft-4-adoption-2026-12-18)
+records the earlier pin. The [source runbook](HCP_SOURCE.md) covers the
+singular client grant, distinct management list, invalid empty categories,
+private audit snapshots, resource validation and experimental discovery. The [matrix](../plans/active/hcp-alignment/gap-analysis.md#draft-4-adoption)
 tracks remaining Draft 4 requirements, including #90.
 The repositories can be checked out independently. Build and runtime use
 bundled schemas and require no sibling checkout.
@@ -117,7 +120,9 @@ independently operated clients, so the bounded C7 experiment is incomplete again
 that requirement. “No claim” does not satisfy it, and a local bridge does not make
 a host first-party. C9 closes the gap before qualification.
 
-C8 retains CR-Q7, CR-Q8 and feature-relevant follow-up. Review concrete cases,
+[CR #227](https://github.com/loyalagents/context-router/pull/227) delivered
+the bounded CR-Q7/Q8 diagnostics and regressions. C8a keeps whole-query denial
+on an omitted set containing a denied category. Review concrete cases,
 select a bounded fix, verify any upstream merge, adopt the target explicitly
 and renew affected evidence. D3 erasure resolution and implementation precede **any personal-data
 extension**; CR-Q9 resolution and explicit adoption precede sensitive real data.
@@ -154,7 +159,7 @@ stay in Context Router while the upgrade tests the current HCP specification,
 schemas, guides, and tooling. The plan's [adoption approach](../plans/active/hcp-alignment/README.md#test-the-current-adoption-experience)
 records what works, unanswered questions, and manual work before proposing focused
 upstream improvements. C2 uses issue-first handoffs to separately owned spec work;
-no hcp-spec source changes or target adoption are assigned here.
+reusable protocol work stays separate from adoption in this repository.
 
 The notes do not amend the pinned requirements. Local deployment does not establish
 first-party operation; accepting inferred entries requires Memory Manager; whole
@@ -184,7 +189,7 @@ As alignment proceeds, classify findings by where they belong:
   changes and adopt a new target revision explicitly.
 
 Use synthetic, reproducible examples for shared feedback. The
-[HCP pilot guide](https://github.com/loyalagents/hcp-spec/blob/ae20d35c95ebbd53c5b29956b11cdebcf80475c5/spec/2.0-draft-4/guides.md)
+[HCP pilot guide](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/spec/2.0-draft-4/guides.md)
 distinguishes protocol conformance from memory quality and task outcomes; retain
 that distinction when using Context Router's evaluations as evidence.
 

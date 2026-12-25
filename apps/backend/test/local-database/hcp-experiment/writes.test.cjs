@@ -12,7 +12,7 @@ async function setup(f) {
   const token = await authorize(f, "a", [writeDetail()]);
   const own = await f.context("/v2/grants", token);
   assert.equal(own.status, 200);
-  const grant = own.json.grants[0];
+  const grant = own.json.grant;
   assert.deepEqual(grant.scopes, [
     "hcp:general_preferences:read",
     "hcp:general_preferences:write",
@@ -1253,7 +1253,7 @@ test("C8 follow-up: a partially classified readable peer can be referenced witho
       actions: ["read", "write"],
     }),
   ]);
-  const creatorGrant = (await f.context("/v2/grants", creator)).json.grants[0];
+  const creatorGrant = (await f.context("/v2/grants", creator)).json.grant;
   const peerBody = {
     ...body,
     subject: creatorGrant.subject,

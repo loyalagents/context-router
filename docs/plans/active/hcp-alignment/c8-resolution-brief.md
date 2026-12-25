@@ -6,9 +6,24 @@
 - Initial C8 source base: CR `98fe60ffb21c678b0d955a042ccd034db49299dd` (merged C7c #218)
 - Initial C8 upstream spec base: `b790561830702c067cd7810c96ee78dd3d84741c`
 - The normative and adoption-material pins both select HCP `2.0-draft-4` at
-  [`ae20d35c95ebbd53c5b29956b11cdebcf80475c5`](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5).
+  [`3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad`](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad).
 - Parent: [alignment plan](README.md), [questions](spec-questions.md),
   [requirement/evidence matrix](gap-analysis.md), [integration reference](../../../useful/HCP_INTEGRATION.md)
+
+## C8a working revision (2026-12-25)
+
+The [reviewed implementation plan](c8a-draft4-adoption.md) records the
+39-commit comparison, both review dispositions and checkpoint evidence.
+This synthetic slice updates query/get, client grant projection, OAuth errors,
+private disclosure history and experimental discovery. The December 18 record
+below describes the prior revision. [CR #227](https://github.com/loyalagents/context-router/pull/227)
+has also merged. Its explicit empty-category result is superseded by #103.
+
+C8b owns grant lifecycle, audit filters and pagination, copy deadlines and
+consistent Activity. C8c connects the installed demo and Claude Code. C8d
+requires fresh evidence. C9 owns broader capabilities and qualification.
+Keep #75 and Provider Interop separate. D3 remains required before personal
+data and CR-Q9 before sensitive real data.
 
 ## Draft 4 adoption (2026-12-18)
 

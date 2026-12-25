@@ -28,7 +28,7 @@ for (const [operation, point] of [
       }),
       token = await authorize(f);
     await query(f, token);
-    const id = (await f.context("/v2/grants", token)).json.grants[0].grantId,
+    const id = (await f.context("/v2/grants", token)).json.grant.grantId,
       audit = (await f.management("/v2/audit?eventType=context.read")).json
         .events;
     const lastUseUntil = audit
@@ -69,7 +69,7 @@ test("C5 a stalled receiver never delays a later human revocation", async (t) =>
   const ids = await Promise.all(
     [one, two].map(
       async (token) =>
-        (await f.context("/v2/grants", token)).json.grants[0].grantId,
+        (await f.context("/v2/grants", token)).json.grant.grantId,
     ),
   );
   await f.management(`/v2/grants/${ids[0]}`, { method: "DELETE" });
@@ -127,7 +127,7 @@ for (const failure of ["untrusted-ca", "wrong-hostname", "redirect"])
         cert: fs.readFileSync(path.join(dir, "wrong.pem")),
       });
     }
-    const id = (await f.context("/v2/grants", token)).json.grants[0].grantId;
+    const id = (await f.context("/v2/grants", token)).json.grant.grantId;
     await f.management(`/v2/grants/${id}`, { method: "DELETE" });
     await waitFor(() => {
       const db = new DatabaseSync(
@@ -163,7 +163,7 @@ for (const status of [202, 400])
       });
       const token = await authorize(f);
       await query(f, token);
-      const id = (await f.context("/v2/grants", token)).json.grants[0].grantId;
+      const id = (await f.context("/v2/grants", token)).json.grant.grantId;
       await f.management(`/v2/grants/${id}`, { method: "DELETE" });
       const event = await waitFor(
         async () =>
@@ -188,7 +188,7 @@ for (const strict of [false, true])
     });
     const token = await authorize(f);
     await query(f, token);
-    const grant = (await f.context("/v2/grants", token)).json.grants[0];
+    const grant = (await f.context("/v2/grants", token)).json.grant;
     assert.equal(grant.client.legalRetention.period, "7 years");
     assert.equal(
       (await f.management(`/v2/grants/${grant.grantId}`, { method: "DELETE" }))

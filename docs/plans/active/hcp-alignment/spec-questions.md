@@ -2,6 +2,10 @@
 
 Current reconciliation and owned dispositions are in the [C8 resolution brief](c8-resolution-brief.md).
 
+**December 25 update.** [C8a](c8a-draft4-adoption.md) selects a later
+Draft 4 working revision. It supersedes the earlier empty-category success
+case. Reusable spec work remains parked.
+
 **December 18 disposition.** [CR #226](https://github.com/loyalagents/context-router/pull/226)
 adopts [Draft 4 at the #93 merge](c8-resolution-brief.md#draft-4-adoption-2026-12-18)
 for the synthetic source. Earlier Draft 3 findings, submissions and dated
@@ -1049,7 +1053,12 @@ owns all proposal follow-through; hcp-spec is unchanged locally and remotely.
 
 ## CR-Q8: Omitted Query Categories After A Partial Standing Rule
 
-**Current implementation routing (2026-12-18):** Lucas reaffirmed whole-query
+**Current behavior (2026-12-25).** Omission still expands to the approved
+categories and denies the whole query on partial standing-rule denial. An
+explicit empty array is malformed under #103. A valid search finding nothing
+still records a successful empty read.
+
+**Prior implementation (2026-12-18).** Lucas reaffirmed whole-query
 denial after omitted categories expand to the purpose-approved set, allowed-only
 controls, admitted audited empty success for `[]`, and generic client denials
 with category-specific explanations confined to authorized management. The

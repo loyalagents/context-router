@@ -102,8 +102,7 @@ describe("C4 durable person writes and original completion", () => {
         clientId: grant.client.id,
         accountId: authority.accountId(),
         grantId: grant.grantId,
-        rar: authority.ownGrant(grant.grantId, grant.client.id).grants[0]
-          .access,
+        rar: authority.ownGrant(grant.grantId, grant.client.id).grant.access,
         scope: grant.scopes.join(" "),
         aud: config.resource,
         exp: Math.floor(now / 1000) + seconds,
@@ -1392,7 +1391,7 @@ describe("C4 durable person writes and original completion", () => {
       const grant = authority.ownGrant(
         written.record.provenance.authorizedUnder,
         "urn:context-router:synthetic-management",
-      ).grants[0];
+      ).grant;
       expect(grant.access[0].purposes).toEqual([PURPOSES[1]]);
       expect(written.usePolicy.rules.principal.permittedPurposes).toEqual([
         PURPOSES[1].code,

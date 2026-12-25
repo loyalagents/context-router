@@ -1,8 +1,14 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { fixture } = require("./authorization-fixture.cjs");
-const { sourceRevision } = require("./fixtures/spec-93-schemas.json");
-const { authorize, query, get, purpose, detail } = require("./read-helpers.cjs");
+const { sourceRevision } = require("./fixtures/draft4-schemas.json");
+const {
+  authorize,
+  query,
+  get,
+  purpose,
+  detail,
+} = require("./read-helpers.cjs");
 const {
   PURPOSES,
 } = require("../../../dist/infrastructure/hcp-experiment/policy.js");
@@ -74,6 +80,8 @@ test("C7 modern public discovery, protected descriptors, query/get and JSON text
     checkRefs(tool.inputSchema, true);
     checkRefs(tool.outputSchema, true);
   }
+  assert.equal(tools[0].inputSchema.properties.categories.minItems, 1);
+  assert.match(tools[0].description, /empty categories are invalid/i);
   const result = await mcpQuery(f, token);
   assert.equal(result.status, 200);
   assert.equal(result.json.result.isError, false);
@@ -132,7 +140,11 @@ test("C7 modern public discovery, protected descriptors, query/get and JSON text
   );
   const get = await mcpGet(f, token, value.entries[0].ref, { version: 1 });
   assert.equal(get.json.result.structuredContent.entry.version, 1);
-  const empty = await mcpQuery(f, token, { categories: [] });
+  const invalid = await mcpQuery(f, token, { categories: [] });
+  assert.equal(invalid.status, 200);
+  assert.equal(invalid.json.result.isError, true);
+  assert.equal(invalid.json.result.structuredContent.type, "malformed-request");
+  const empty = await mcpQuery(f, token, { query: "no-match" });
   assert.equal(empty.json.result.isError, false);
   assert.deepEqual(empty.json.result.structuredContent.entries, []);
   const audit = (await f.management("/v2/audit?limit=100")).json.events.filter(
@@ -485,7 +497,7 @@ test("C7 client invocation limit survives fresh grants and never limits revocati
   assert.equal(limited.json.result.isError, true);
   assert.equal(limited.json.result.structuredContent.type, "rate-limited");
   assert.equal((await mcpQuery(f, b)).json.result.isError, false);
-  const grant = (await f.context("/v2/grants", a)).json.grants[0];
+  const grant = (await f.context("/v2/grants", a)).json.grant;
   assert.equal(
     (await f.management(`/v2/grants/${grant.grantId}`, { method: "DELETE" }))
       .status,
@@ -512,6 +524,8 @@ test("C7 malformed categories never become OAuth scope challenges", async (t) =>
   const f = await fixture(t, { approveFixtures: true }),
     token = await authorize(f);
   for (const category of [
+    "urn:",
+    "https:",
     "😀",
     "\ud800",
     "\udc00",
@@ -550,7 +564,7 @@ test("C7 raw MCP query/get enforce Core argument bounds before reading", async (
     purposeDescription:
       "purposeDescription must contain non-whitespace text and be at most 2048 UTF-16 code units.",
     categories:
-      "categories must be an array of at most 100 valid category codes, each at most 512 UTF-16 code units.",
+      "categories must be an array of 1 to 100 valid category codes, each at most 512 UTF-16 code units.",
     maxEntries: "maxEntries must be a positive safe integer.",
   };
   for (const extra of [
@@ -563,6 +577,9 @@ test("C7 raw MCP query/get enforce Core argument bounds before reading", async (
     { purpose: undefined },
     { purposeDescription: "" },
     { purposeDescription: "x".repeat(2049) },
+    { categories: [] },
+    { categories: null },
+    { maxEntries: null },
     { categories: "general_preferences" },
     { categories: [""] },
     { categories: [7] },
@@ -597,7 +614,7 @@ test("C7 raw MCP query/get enforce Core argument bounds before reading", async (
       /private-(?:property|value)?-?canary/,
     );
   }
-  for (const version of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
+  for (const version of [null, 0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
     const r = await mcpGet(f, token, "unknown", { version });
     assert.equal(r.status, 200);
     assert.equal(r.json.result.isError, true);
@@ -654,7 +671,10 @@ test("C7 raw MCP query/get enforce Core argument bounds before reading", async (
     assert.equal(r.json.type, "https://hcp.example/problems/malformed-request");
     assert.equal(r.json.detail, expectedDetail);
     assert.equal(r.headers["www-authenticate"], undefined);
-    assert.doesNotMatch(JSON.stringify(r.json), /private-|99999999999999999999/);
+    assert.doesNotMatch(
+      JSON.stringify(r.json),
+      /private-|99999999999999999999/,
+    );
   }
   const write = await f.context("/v2/entries", token, {
     method: "POST",
@@ -731,4 +751,70 @@ test("CR-Q7 schema and runtime length units are explicit without broadening acce
     (e) => e.eventType === "context.read",
   );
   assert.equal(reads.length, 4); // Rejected requests produce no successful read audit.
+});
+
+test("C8a read inputs advertise null descriptions and exact Core category syntax", async (t) => {
+  const { validCandidate } = require("./candidate-contract.cjs");
+  const { schemas } = require("./fixtures/draft4-schemas.json");
+  const f = await fixture(t, { approveFixtures: true }),
+    token = await authorize(f);
+  const tools = (await rpc(f, token, "tools/list")).json.result.tools;
+  const Ajv = require("ajv/dist/2020").default,
+    ajv = new Ajv({ strict: false });
+  require("ajv-formats")(ajv);
+  const args = { purpose, query: "written notes" };
+  validCandidate("operations/query-request.json", args);
+  assert.throws(() =>
+    validCandidate("operations/query-request.json", {
+      ...args,
+      categories: [],
+    }),
+  );
+  const client = {
+    id: "x",
+    name: "Demo",
+    operator: { id: "urn:test:operator", name: "Example" },
+  };
+  validCandidate("common.json#/$defs/clientDescription", client);
+  assert.throws(() =>
+    validCandidate("common.json#/$defs/clientDescription", {
+      ...client,
+      name: "",
+    }),
+  );
+  assert.equal(
+    schemas["common.json"].$defs.clientDescription.properties.name.minLength,
+    1,
+  );
+  for (const [i, tool] of tools.entries()) {
+    const valid = ajv.compile(tool.inputSchema);
+    const input = i ? { ref: "example", purpose } : args;
+    assert.equal(valid({ ...input, purposeDescription: null }), true);
+    assert.equal(
+      valid({ ...input, ...(i ? { version: null } : { categories: [] }) }),
+      false,
+    );
+  }
+  const entry = (await mcpQuery(f, token)).json.result.structuredContent
+    .entries[0];
+  const retrieved = await mcpGet(f, token, entry.ref, {
+    purposeDescription: null,
+  });
+  assert.equal(retrieved.json.result.isError, false);
+  validCandidate("operations/get-entry-request.json", {
+    ref: entry.ref,
+    purpose,
+  });
+  const literal = await get(f, token, entry.ref, {
+    purposeDescription: "null",
+  });
+  assert.equal(literal.status, 200);
+  const events = (await f.management("/v2/audit")).json.events;
+  const description = (id) =>
+    events.find((e) => e.participants.retrievalId === id).purposeDescription;
+  assert.equal(
+    description(retrieved.json.result.structuredContent.retrievalId),
+    undefined,
+  );
+  assert.equal(description(literal.json.retrievalId), "null");
 });

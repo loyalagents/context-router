@@ -27,7 +27,7 @@ import {
   validateAccess,
   privateId,
 } from "./policy";
-import { authorizationProvider, validateAuthorization } from "./oauth";
+import { authorizationError, authorizationProvider } from "./oauth";
 import { UnrepresentableExport } from "./portability";
 import { COMPLETION_ONLY, WriteConflict, WriteUnresolved } from "./writes";
 import { CONFLICT_DETECTION } from "./conflicts";
@@ -35,6 +35,7 @@ import { GENERAL_PROFILE } from "./fixtures";
 import { requestJson, RequestJsonError } from "./request-json";
 import { mcpHandler } from "./mcp";
 import { ReadValidationError } from "./disclosure";
+const HCP_VERSION = "2.0-draft-4";
 const COOKIE = "__Host-hcp-human";
 class UnsupportedVersion extends Error {}
 const editableStatement = (entry: any) =>
@@ -250,8 +251,7 @@ export function authorizationHandler(
     res.setHeader("referrer-policy", "strict-origin");
     res.setHeader("x-content-type-options", "nosniff");
     if (req.url?.split("?")[0] === "/v2/mcp") return mcp(req, res);
-    if (req.url?.startsWith("/v2/"))
-      res.setHeader("hcp-version", "2.0-draft-4");
+    if (req.url?.startsWith("/v2/")) res.setHeader("hcp-version", HCP_VERSION);
     if (
       req.headers.host !== host ||
       Object.keys(req.headers).some(
@@ -265,20 +265,17 @@ export function authorizationHandler(
       route = url.pathname;
     if (req.url.length > 16384) invalid();
     if (route.startsWith("/v2/")) {
-      res.setHeader("hcp-version", "2.0-draft-4");
+      res.setHeader("hcp-version", HCP_VERSION);
       if (
         req.headers["hcp-version"] !== undefined &&
-        req.headers["hcp-version"] !== "2.0-draft-4"
+        req.headers["hcp-version"] !== HCP_VERSION
       )
         throw new UnsupportedVersion();
     }
     if (route === "/auth") {
       if (req.method !== "GET" || req.headers.authorization) invalid();
-      try {
-        validateAuthorization(url.searchParams, authority);
-      } catch {
-        invalid();
-      }
+      const error = authorizationError(url.searchParams, authority);
+      if (error) return json(res, 400, { error }, "application/json");
       return oauth(req, res);
     }
     if (
@@ -316,7 +313,33 @@ export function authorizationHandler(
         200,
         {
           experimental: true,
-          protocolTarget: "HCP 2.0-draft-4",
+          protocolTarget: `HCP ${HCP_VERSION}`,
+          hcp_version: HCP_VERSION,
+          provider: issuer,
+          protected_resource_metadata:
+            issuer + "/.well-known/oauth-protected-resource",
+          entries_endpoint: issuer + "/v2/entries",
+          grants_endpoint: issuer + "/v2/grants",
+          audit_endpoint: issuer + "/v2/audit",
+          mcp_endpoint: issuer + "/v2/mcp",
+          minimization_method: "lexical",
+          category_registry: "2",
+          supported_categories: [
+            {
+              id: "general_preferences",
+              name: "General preferences",
+              description: CATEGORIES.general_preferences,
+              sensitivity: "low",
+              registry: "2",
+            },
+            {
+              id: "work_context",
+              name: "Work context",
+              description: CATEGORIES.work_context,
+              sensitivity: "medium",
+              registry: "2",
+            },
+          ],
           operations: [
             "own-grant",
             "relinquish",
@@ -479,7 +502,7 @@ export function authorizationHandler(
       });
       grant.addResourceScope(issuer, committed.scopes.join(" "));
       for (const d of authority.ownGrant(committed.grantId, committed.client.id)
-        .grants[0].access)
+        .grant.access)
         grant.addRar(d);
       await grant.save();
       authority.ownGrant(committed.grantId, committed.client.id);
@@ -1330,22 +1353,27 @@ export function authorizationHandler(
       );
       if (grantMatch) {
         if (req.method === "GET" && !grantMatch[1]) {
-          const result = human
-            ? {
-                grants: authority.listGrants(
-                  credential,
-                  url.searchParams.get("status") ?? "active",
-                ),
-              }
-            : contextOperation(credential, () =>
-                authority.ownGrant(token.grantId, token.clientId),
-              );
-          if (!human && !authority.protocolFind("AccessToken", credential))
-            throw new AuthorityError("unauthenticated");
-          if (!human && url.search) denied();
-          return human
-            ? managementJson(credential, res, 200, result)
-            : json(res, 200, result);
+          if (human) {
+            const grants = authority.listGrants(
+              credential,
+              url.searchParams.get("status") ?? "active",
+            );
+            return managementJson(credential, res, 200, { grants });
+          }
+          if (url.search) denied();
+          const result = contextOperation(credential, () =>
+            authority.ownGrant(token.grantId, token.clientId),
+          );
+          return json(res, 200, result, "application/ld+json", () => {
+            // Serialization can cross either the token or grant deadline.
+            const current = authority.protocolFind("AccessToken", credential);
+            if (
+              !current ||
+              current.grantId !== token.grantId ||
+              current.clientId !== token.clientId
+            )
+              throw new AuthorityError("unauthenticated");
+          });
         }
         if (req.method === "DELETE" && grantMatch[1] && !url.search) {
           if (human) authority.revoke(credential, grantMatch[1]);

@@ -2,10 +2,13 @@
 const assert = require("node:assert/strict");
 const Ajv2020 = require("ajv/dist/2020").default;
 const addFormats = require("ajv-formats");
-const { schemas } = require("./fixtures/spec-93-schemas.json");
+const { schemas } = require("./fixtures/draft4-schemas.json");
 const validator = new Ajv2020({ strict: false, allErrors: true });
 addFormats(validator);
 for (const schema of Object.values(schemas)) validator.addSchema(schema);
+// Compile every bundled document, including the branches our fixtures do not emit.
+for (const schema of Object.values(schemas))
+  assert.ok(validator.getSchema(schema.$id));
 function validCandidate(name, value) {
   const check = validator.getSchema(
     "https://hcp.example/schemas/2.0-draft-4/" + name,

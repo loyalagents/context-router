@@ -338,24 +338,65 @@ test("callback checks exact form POST, host, origin, state, issuer and duplicate
 test("launch inspects actual token and own-grant, refuses wider or persistent human selection", () => {
   const now = Date.now(),
     token = {
+      authorization_details: [ACCESS],
       access_token: "temporary-token",
       token_type: "Bearer",
       expires_in: 899,
       scope: "hcp:general_preferences:read",
     };
   const grant = {
-    grantId: "urn:uuid:fixture",
+    grantId: "urn:uuid:00000000-0000-4000-8000-000000000001",
     status: "active",
-    client: { id: "claude-code-c7b" },
+    subject: { id: "urn:uuid:00000000-0000-4000-8000-000000000002" },
+    authorizingPrincipal: {
+      id: "urn:uuid:00000000-0000-4000-8000-000000000002",
+    },
+    client: {
+      id: "claude-code-c7b",
+      name: "Claude Code C7b synthetic trial",
+      operator: { id: "https://www.anthropic.com", name: "Anthropic" },
+    },
     grantType: "temporary",
     issuedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + 899000).toISOString(),
     scopes: ["hcp:general_preferences:read"],
     access: [ACCESS],
   };
-  const own = { grants: [grant], directives: [] };
-  assert.equal(validateGrant(token, own, now), grant.grantId);
+  const own = { grant, directives: [] };
+  const directive = {
+    directiveId: "urn:uuid:00000000-0000-4000-8000-000000000003",
+    action: "share",
+    effect: "deny",
+    text: "Do not share.",
+    setBy: grant.subject.id,
+    createdAt: grant.issuedAt,
+  };
+  const withDirective = { grant, directives: [directive] };
+  const { validCandidate } = require("./candidate-contract.cjs");
+  for (const valid of [own, withDirective]) {
+    validCandidate("operations/read-own-grant-result.json", valid);
+    assert.equal(validateGrant(token, valid, now), grant.grantId);
+  }
+  for (const bad of [
+    { ...own, directives: [{ ...directive, text: "" }] },
+    { ...own, directives: [null] },
+    { ...own, grant: { ...grant, grantId: grant.grantId.toUpperCase() } },
+    { grants: [grant], directives: [] },
+    { ...own, grants: [grant] },
+    { grant },
+    { ...own, grant: null },
+    { ...own, grant: { ...grant, grantId: "invalid" } },
+    { ...own, grant: { ...grant, grantId: undefined } },
+  ])
+    assert.throws(
+      () => validateGrant(token, bad, now),
+      /protocol boundary refused/,
+    );
   for (const patch of [
+    { authorization_details: undefined },
+    { authorization_details: [ACCESS, ACCESS] },
+    { authorization_details: [{ ...ACCESS, actions: ["read", "write"] }] },
+    { authorization_details: [{ ...ACCESS, purposes: [] }] },
     { refresh_token: "forbidden" },
     { expires_in: 901 },
     { token_type: "Other" },
@@ -363,14 +404,36 @@ test("launch inspects actual token and own-grant, refuses wider or persistent hu
   ])
     assert.throws(() => validateGrant({ ...token, ...patch }, own, now));
   for (const patch of [
+    { subject: undefined },
+    { authorizingPrincipal: undefined },
+    { authorizingPrincipal: { id: "different" } },
+    {
+      authorizingPrincipal: {
+        ...grant.authorizingPrincipal,
+        delegation: "other",
+      },
+    },
+    { client: { id: grant.client.id } },
+    { client: { ...grant.client, name: "" } },
+    { client: { ...grant.client, operator: undefined } },
+    {
+      client: {
+        ...grant.client,
+        operator: { ...grant.client.operator, name: "Other" },
+      },
+    },
+    { issuedAt: [grant.issuedAt] },
+    { expiresAt: [grant.expiresAt] },
     { grantType: "persistent", expiresAt: null },
     { status: "revoked" },
+    { expiresAt: new Date(now).toISOString() },
+    { access: [{ ...ACCESS, narrowedTo: { entryIds: ["private-id"] } }] },
     { expiresAt: new Date(now + 3600000).toISOString() },
     { access: [{ ...ACCESS, actions: ["read", "write"] }] },
     { access: [{ ...ACCESS, categories: ["work_context"] }] },
   ])
     assert.throws(() =>
-      validateGrant(token, { ...own, grants: [{ ...grant, ...patch }] }, now),
+      validateGrant(token, { ...own, grant: { ...grant, ...patch } }, now),
     );
 });
 test("model guard scans decoded complete payload and all non-auth headers before forwarding", () => {

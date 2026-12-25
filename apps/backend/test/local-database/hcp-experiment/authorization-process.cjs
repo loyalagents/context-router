@@ -112,6 +112,14 @@ for (const name of [
     }
   };
 }
+// Advance time after a selected token binding, including the final lookup
+// after an own-grant response has already been serialized.
+const protocolBinding = AuthorizationRepository.prototype.protocolBinding;
+AuthorizationRepository.prototype.protocolBinding = function (...args) {
+  const result = protocolBinding.apply(this, args);
+  if (phase === "protocolFind:AccessToken") fault("after-binding");
+  return result;
+};
 // Exercise the final HTML render boundary separately from result JSON serialization.
 const replace = String.prototype.replace;
 String.prototype.replace = function (...args) {
@@ -193,6 +201,10 @@ function fault(point) {
     (armed.operation && armed.operation !== phase)
   )
     return;
+  if (armed.skip > 0) {
+    armed.skip--;
+    return;
+  }
   const action = armed;
   armed = undefined;
   if (action.action === "uncertain-commit") {

@@ -54,13 +54,14 @@ function input(kind: "query" | "get-entry"): any {
     description:
       "Absolute URI under the runtime URI checks; at most 512 UTF-16 code units. Schema acceptance does not guarantee admission.",
   };
+  // §4.1.1 treats a null optional description as omitted on JSON inputs.
   schema.properties.purposeDescription = {
-    type: "string",
+    type: ["string", "null"],
     minLength: 1,
     maxLength: 2048,
     pattern: "\\S",
     description:
-      "Must contain at least one non-whitespace character; runtime limit is 2048 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
+      "Null is equivalent to omission. Text must contain at least one non-whitespace character. Runtime limit is 2048 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
   };
   if (kind === "query") {
     schema.properties.query = {
@@ -72,7 +73,7 @@ function input(kind: "query" | "get-entry"): any {
         "Must contain at least one non-whitespace character; runtime limit is 8192 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
     };
     schema.properties.categories = {
-      type: "array",
+      ...schema.properties.categories,
       maxItems: 100,
       items: {
         ...schema.properties.categories.items,

@@ -94,6 +94,21 @@ export interface ClientRegistration {
   notificationEndpoint?: string;
   legalRetention?: { record: string; obligation: string; period: string };
 }
+// Keep client projection separate from the management list at the type boundary.
+interface OwnGrantResult {
+  grant: {
+    grantId: string;
+    client: ReturnType<typeof clientDocument>;
+    status: "active";
+    grantType: "temporary" | "persistent";
+    access: ReturnType<typeof validateAccess>;
+    scopes: string[];
+    issuedAt: string;
+    expiresAt: string | null;
+    subject: { id: string };
+  };
+  directives: ReturnType<typeof matchingDirectives>;
+}
 export interface AuthorizationConfiguration {
   issuer: string;
   resource: string;
@@ -774,10 +789,15 @@ export class AuthorizationRepository {
         if (e instanceof AuthorityError) return undefined;
         throw e;
       }
-      return {
+      const result = {
         ...p,
         ...(row.consumed !== null ? { consumed: row.consumed } : {}),
       };
+      // Binding can cross a deadline while resolving narrowed references.
+      // The persisted token deadline is capped by both token and grant expiry.
+      if (model === "AccessToken" && row.expires_at <= this.kernel.now())
+        return undefined;
+      return result;
     });
   }
   protocolConsume(model: string, id: string): void {
@@ -1172,11 +1192,11 @@ export class AuthorizationRepository {
         .map(assembled);
     });
   }
-  ownGrant(id: string, clientId: string): any {
+  ownGrant(id: string, clientId: string): OwnGrantResult {
     return this.kernel.read((db) => {
       const grant = this.active(db, id, clientId);
       return {
-        grants: [this.publicGrant(db, grant)],
+        grant: this.publicGrant(db, grant),
         directives: matchingDirectives(grant, policies(db, "directives")),
       };
     });
@@ -2397,7 +2417,9 @@ export class AuthorizationRepository {
         entryId: e.entry.id,
         version: e.entry.record.version,
         useUntil: iso(useUntil[i]),
-        categories: entries[i].classification.categories,
+        // §8.2 records membership at disclosure, including on historical gets.
+        // The client receives only the covered categories from project().
+        categories: e.current.classification.categories,
       }));
       const value = {
         ...(prepared.request.kind === "query"

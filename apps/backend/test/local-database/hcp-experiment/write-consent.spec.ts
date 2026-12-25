@@ -89,10 +89,10 @@ describe("C4 fresh, bounded write consent", () => {
       root: path.join(sandbox, "experiment"),
     });
     authority = store.authorization(configuration, human);
-    expect(authority.ownGrant(read.grantId, "a").grants[0].access).toEqual([
+    expect(authority.ownGrant(read.grantId, "a").grant.access).toEqual([
       detail(["read"]),
     ]);
-    expect(authority.ownGrant(write.grantId, "a").grants[0].access).toEqual([
+    expect(authority.ownGrant(write.grantId, "a").grant.access).toEqual([
       detail(),
     ]);
     const events = store
