@@ -634,6 +634,19 @@ reporting that the current disclosure contract does not authorize.
 
 ## CR-Q7: Complete MCP Outputs And No-Result Success
 
+**Current implementation routing (2026-12-18):** Lucas selected exact `{}` for
+successful reporting, role-specific Core results, identical structured/JSON-text
+copies and safe static field validation with generic authorization denials.
+The reviewed [CR-Q7/Q8 implementation plan](q7q8-implementation-plan.md) is active
+for **Context Router only**, using the adopted Draft 4 pins. Its active scope is
+safe read-validation guidance, descriptions of existing runtime limits and affected
+regression coverage; CR still exposes only query/get. The six-tool/reporting spec
+candidate and upstream coordination are **parked**. Reporting-auth resolution and
+future explicit adoption remain separate, not prerequisites for the bounded CR
+change. These selected decisions supersede the proposal-era choices below; they
+do not establish new adopted HCP requirements. The plan records Lucas's subsequent
+authorization for a CR-only draft PR and CI; hcp-spec publication stays parked.
+
 **Sources:** [§10.3 and §10.4](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/s10.md),
 [§5.2.8](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/s5.md#528-report-onward-sharing), and
 [Appendix A.2](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/appa.md).
@@ -1035,6 +1048,16 @@ owns all proposal follow-through; hcp-spec is unchanged locally and remotely.
 <a id="cr-q8"></a>
 
 ## CR-Q8: Omitted Query Categories After A Partial Standing Rule
+
+**Current implementation routing (2026-12-18):** Lucas reaffirmed whole-query
+denial after omitted categories expand to the purpose-approved set, allowed-only
+controls, admitted audited empty success for `[]`, and generic client denials
+with category-specific explanations confined to authorized management. The
+[CR-Q7/Q8 implementation plan](q7q8-implementation-plan.md) now covers only CR's
+affected regression tests and documentation; the upstream clarification candidate
+is **parked**. The selected application behavior is preserved with unchanged HCP
+pins, not presented as a newly adopted HCP requirement. No management-interface
+implementation is selected; publication authorization covers only the CR draft PR.
 
 **Sources:** [§5.2.1, query defaults](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/s5.md#521-query),
 [§6.3, standing rules](https://github.com/loyalagents/hcp-spec/blob/2e2939c9bebcefb3bed7bb3522231c0e4d65a315/spec/2.0-draft-3/source/s6.md#63-standing-rules).

@@ -48,12 +48,19 @@ function input(kind: "query" | "get-entry"): any {
   const source = `operations/${kind}-request.json`,
     schema = copy(source);
   schema.additionalProperties = false;
-  schema.properties.purpose = { ...schema.properties.purpose, maxLength: 512 };
+  schema.properties.purpose = {
+    ...schema.properties.purpose,
+    maxLength: 512,
+    description:
+      "Absolute URI under the runtime URI checks; at most 512 UTF-16 code units. Schema acceptance does not guarantee admission.",
+  };
   schema.properties.purposeDescription = {
     type: "string",
     minLength: 1,
     maxLength: 2048,
     pattern: "\\S",
+    description:
+      "Must contain at least one non-whitespace character; runtime limit is 2048 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
   };
   if (kind === "query") {
     schema.properties.query = {
@@ -61,6 +68,8 @@ function input(kind: "query" | "get-entry"): any {
       minLength: 1,
       maxLength: 8192,
       pattern: "\\S",
+      description:
+        "Must contain at least one non-whitespace character; runtime limit is 8192 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
     };
     schema.properties.categories = {
       type: "array",
@@ -69,6 +78,8 @@ function input(kind: "query" | "get-entry"): any {
         ...schema.properties.categories.items,
         minLength: 1,
         maxLength: 512,
+        description:
+          "Category code; runtime limit is 512 UTF-16 code units. JSON Schema maxLength counts Unicode code points.",
       },
     };
     schema.properties.maxEntries.maximum = Number.MAX_SAFE_INTEGER;
