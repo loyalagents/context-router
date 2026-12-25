@@ -409,7 +409,7 @@ export function authorizationHandler(
             (c) => c.id === params.client_id,
           )!;
         const requested = params.authorization_details
-          ? validateAccess(JSON.parse(params.authorization_details), true)
+          ? validateAccess(JSON.parse(params.authorization_details))
           : scopeAccess(params.scope);
         const purposesMissing = requested.some((d) => !d.purposes);
         const available = purposesMissing

@@ -58,6 +58,7 @@ export function authorizationResponse({
         "invalid_target",
         "invalid_scope",
         "invalid_request",
+        "invalid_authorization_details",
         "access_denied",
       ].includes(error)
     )

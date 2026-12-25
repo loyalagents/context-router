@@ -197,6 +197,16 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     expect(() => authority.listGrants(grant.grantId)).toThrow();
   });
 
+  it("rejects a structured detail missing purposes even when a person supplies a selection", () => {
+    const req = request("a", [
+      detail(["general_preferences"], { purposes: undefined }),
+    ]);
+    expect(() =>
+      authority.review(human, req, { purposes: [PURPOSES[0].code] }, "binding"),
+    ).toThrow();
+    expect(authority.listGrants(human)).toEqual([]);
+  });
+
   it("scope-only requests require human purposes, while consent never widens requested details", () => {
     const req = {
       ...request(),

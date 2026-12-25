@@ -171,6 +171,8 @@ test("C8a unsafe or ambiguous authorization destinations stay local", async (t) 
     { redirect_uri: "https://foreign.test" },
     { state: "unsafe" },
     { state: null },
+    { response_type: "token" },
+    { response_type: null },
     { response_mode: "query" },
     { response_mode: null },
   ])
@@ -193,7 +195,13 @@ test("C8a unsafe or ambiguous authorization destinations stay local", async (t) 
     code_challenge_method: "S256",
     code_challenge: "c".repeat(43),
   });
-  for (const field of ["client_id", "redirect_uri", "state", "response_mode"]) {
+  for (const field of [
+    "client_id",
+    "redirect_uri",
+    "state",
+    "response_type",
+    "response_mode",
+  ]) {
     const duplicate = new URL(url);
     duplicate.searchParams.append(field, url.searchParams.get(field));
     localError(await f.request(duplicate.href), "invalid_request");
@@ -239,30 +247,51 @@ test("C8a verified scope and detail errors post only error, state and issuer", a
       { client_name: "spoof" },
       { operator: "spoof" },
       { operator_name: "spoof" },
+      { code_challenge: null },
+      { code_challenge: "too-short" },
+      { code_challenge_method: null },
+      { code_challenge_method: "plain" },
     ])
       await reject(patch, "invalid_request");
     if (scopeOnly) {
+      await reject({ scope: null }, "invalid_request");
       for (const category of ["purchase_history_preferences", "unknown"])
         await reject({ scope: `hcp:${category}:read` }, "invalid_scope");
     } else {
+      await reject(
+        { scope: "hcp:general_preferences:read" },
+        "invalid_request",
+      );
+      await reject(
+        { authorization_details: "{" },
+        "invalid_authorization_details",
+      );
+      const detail = {
+        type: ACCESS_TYPE,
+        actions: ["read"],
+        categories: ["general_preferences"],
+        purposes: [PURPOSES[0]],
+      };
+      const missingPurposes = { ...detail, purposes: undefined };
+      await reject(
+        { authorization_details: JSON.stringify([detail, missingPurposes]) },
+        "invalid_authorization_details",
+      );
       for (const extra of [
+        { type: "https://example.test/unknown" },
+        { actions: undefined },
+        missingPurposes,
+        { purposes: [] },
+        { categories: "general_preferences" },
         { categories: ["purchase_history_preferences"] },
         { client_name: "spoof" },
         { operator: { name: "spoof" } },
       ])
         await reject(
           {
-            authorization_details: JSON.stringify([
-              {
-                type: ACCESS_TYPE,
-                actions: ["read"],
-                categories: ["general_preferences"],
-                purposes: [PURPOSES[0]],
-                ...extra,
-              },
-            ]),
+            authorization_details: JSON.stringify([{ ...detail, ...extra }]),
           },
-          "invalid_request",
+          "invalid_authorization_details",
         );
     }
   }
@@ -315,6 +344,28 @@ test("C8a scope-only requires a purpose and preserves the exact choice and regis
   assert.equal(issued[0].grantId, grant.grantId);
   assert.deepEqual(issued[0].data.access, access);
   assert.deepEqual(issued[0].data.client, grant.client);
+});
+
+test("C8a malformed token details return a local error without spending the code", async (t) => {
+  const f = await fixture(t);
+  const a = new OAuthDriver(f, "a");
+  await a.begin();
+  await a.login();
+  await a.consent();
+  for (const purposes of [[], undefined]) {
+    const refused = await a.exchange({
+      authorization_details: JSON.stringify([
+        {
+          type: ACCESS_TYPE,
+          actions: ["read"],
+          categories: ["general_preferences"],
+          purposes,
+        },
+      ]),
+    });
+    localError(refused, "invalid_authorization_details");
+  }
+  assert.equal((await a.exchange()).status, 200);
 });
 
 test("C8a a bad target cannot spend the code or weaken replay protection", async (t) => {

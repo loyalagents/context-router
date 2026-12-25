@@ -324,6 +324,7 @@ test("callback checks exact form POST, host, origin, state, issuer and duplicate
     "invalid_target",
     "invalid_scope",
     "invalid_request",
+    "invalid_authorization_details",
     "access_denied",
   ])
     assert.deepEqual(response({ error }), { error });

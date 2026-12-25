@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { AuthorizationRepository, random } from "./authority";
 import {
   ACCESS_TYPE,
+  AuthorityError,
   CREDENTIAL_FAMILY_SECONDS,
   CONTEXT_SCOPES,
   denied,
@@ -199,7 +200,14 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
         types: {
           [ACCESS_TYPE]: {
             validate: (_ctx: any, detail: any) => {
-              validateAccess([detail], true);
+              // The provider also calls this hook on /token before lookup.
+              try {
+                validateAccess([detail]);
+              } catch (error) {
+                if (error instanceof AuthorityError && error.kind === "invalid")
+                  throw new errors.InvalidAuthorizationDetails();
+                throw error;
+              }
             },
           },
         },
@@ -257,6 +265,7 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
 }
 
 type AuthorizationErrorCode =
+  | "invalid_authorization_details"
   | "invalid_request"
   | "invalid_target"
   | "invalid_scope";
@@ -323,9 +332,11 @@ export function authorizationError(
     return refuse("invalid_request");
   try {
     if (params.has("authorization_details"))
-      validateAccess(JSON.parse(params.get("authorization_details")!), true);
+      validateAccess(JSON.parse(params.get("authorization_details")!));
     else scopeAccess(params.get("scope"));
   } catch {
-    return refuse(params.has("scope") ? "invalid_scope" : "invalid_request");
+    return refuse(
+      params.has("scope") ? "invalid_scope" : "invalid_authorization_details",
+    );
   }
 }

@@ -962,7 +962,7 @@ export class AuthorizationRepository {
     if (request.access !== undefined && request.scope !== undefined) invalid();
     const access =
       request.access !== undefined
-        ? validateAccess(request.access, true)
+        ? validateAccess(request.access)
         : scopeAccess(request.scope);
     const duration = selection.durationSeconds ?? 4 * 3600;
     if (!Number.isSafeInteger(duration) || duration < 1 || duration > 86400)

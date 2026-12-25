@@ -15,6 +15,9 @@ reviews and the remaining landing gates. Exact-candidate Product CI and
 human merge review remain pending. The installed demo and live Claude
 Code have not been switched. The [correction round](#checkpoint-7--return-oauth-failures-to-verified-clients)
 for PR #229 passed its [local checks and re-review](#correction-round-evidence).
+The [OAuth follow-up](#checkpoint-11--distinguish-invalid-authorization-details)
+addresses both Claude Code reviews of `edf03e9e` and passed its
+[local validation and independent review](#oauth-follow-up-evidence).
 
 See the [C8 brief](c8-resolution-brief.md), [gap analysis](gap-analysis.md),
 [Q7/Q8 plan](q7q8-implementation-plan.md), [HCP integration reference](../../../useful/HCP_INTEGRATION.md),
@@ -774,17 +777,20 @@ Preserve the existing Code + PKCE implementation and correct specific error mapp
 | Foreign resource | `invalid_target` |
 | Unsupported category scope | `invalid_scope` |
 | Retired category scope | `invalid_scope` |
+| Invalid `authorization_details`, including a retired category | `invalid_authorization_details` |
+| Both request forms, neither form or invalid PKCE challenge | `invalid_request` |
+| Person declines consent | `access_denied` |
 | Unsupported grant type | `unsupported_grant_type` |
 | Invalid PKCE verifier | Exchange rejected |
 | Replayed authorization code | Exchange rejected |
-| Missing requested purpose | Explicit selection or refusal |
+| Scope-only request without purposes | Explicit selection or refusal |
 | Unauthorized widening | Rejected |
 
 Test both request forms at authorization and fresh real credentials for code
 exchange and refresh. Use the configured provider resource at each step.
 Missing or foreign resource gives `invalid_target`. Retired
 `purchase_history_preferences` gives `invalid_scope` as a scope and
-`invalid_request` in authorization details. Validate the exact callback and
+`invalid_authorization_details` in authorization details. Validate the exact callback and
 state before any redirect. Use safe local errors for untrusted requests.
 Post authorization failures for verified clients as specified in checkpoint 7.
 Never echo unsafe input or leak tokens. Check persisted state and replay after
@@ -1213,6 +1219,88 @@ of formatting, whitespace, all nine affected Markdown files and contract
 references passed. The loopback TLS fixture still emits Node's IP
 server-name deprecation warning. Exact-candidate CI and human review
 remain open. No installed app, live Claude Code session or model was used.
+
+### Checkpoint 11 — Distinguish invalid authorization details
+
+The [pinned draft §4.5](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/spec/2.0-draft-4/specification.md#45-category-vocabulary)
+classifies a retired category in an authorization detail as a Core invalid
+request (§5.5). The [OAuth profile §13.3](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/spec/2.0-draft-4/specification.md#133-grant-request)
+uses [RFC 9396 §5](https://www.rfc-editor.org/rfc/rfc9396.html#section-5)
+for the OAuth error code. This corrects the earlier mapping at `edf03e9e`.
+
+- First exercise the provider and helper against unknown types, extra
+  fields, missing required fields, wrong types and invalid values. Use
+  `invalid_authorization_details` for these errors and for unparseable JSON.
+  Accept that exact code in the verified callback. Keep the strict field
+  set, origin, issuer, state and single-use checks.
+- Require a nonempty `purposes` list on every [structured detail](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/schemas/2.0-draft-4/common.json#L520-L526),
+  including a mixed request. Only scope strings proceed to purpose selection.
+  Verify that direct review cannot supply a missing list for a client.
+- At the token endpoint, map malformed details to a direct JSON 400
+  with the same error code under [RFC 9396 §8](https://www.rfc-editor.org/rfc/rfc9396.html#section-8).
+  Preserve the original code for a valid retry. Keep the existing limits
+  on accepted token parameters.
+- Test both request forms and neither form as envelope errors. Verify the
+  exact form POST for missing or invalid PKCE, and local refusal for wrong,
+  missing or duplicated `response_type`. Preserve resource and scope errors.
+  No grant, code exchange or context read may result from a refusal.
+
+### Checkpoint 12 — Exercise a person declining access
+
+Use a fresh synthetic source, owned browser and real loopback authorization
+helper. Sign in and press **Decline**. Exercise the provider's consent path
+through [RFC 6749 §4.1.2.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2.1).
+Require exactly one callback with `error=access_denied`, matching state and
+issuer only. Confirm prompt helper refusal and no token request at the server.
+Compare all grant history before and after decline. Only the existing revoked
+fixture initializer grant may appear. No live Claude or model is needed.
+
+### Checkpoint 13 — Review and publish the follow-up
+
+Run the affected backend and browser tests plus the document, contract,
+formatting and whitespace checks. Have two fresh reviewers check the
+complete PR and the follow-up since `edf03e9e`. Resolve findings, repeat
+affected checks and re-review any corrections before committing to the
+existing draft. Leave exact-candidate CI and human merge review open.
+
+| Follow-up owner | Decision |
+|---|---|
+| C8b | New policy writes and imports reject empty selectors. Retained directives are validated after matching. Corrupt `categories: []` or `operators: []` can bypass that check by matching nothing. Decide how to fail safely across grant, query and get without unnecessarily blocking unrelated clients. Test both selectors and preserve management and revocation. |
+| C8c | Show only a fixed, allowlisted refusal reason in the terminal. Check the launcher's navigation timing on an immediate form POST and verify cleanup. The possible navigation race is unconfirmed. |
+| Future client claims support | This synthetic profile rejects nonempty registered claims. Cover their projection when introducing support. |
+| Sharing and C9 | Resolving the sharing-report incompatibility in checkpoint 9 is an entry condition for sharing or C9 qualification. |
+
+#### OAuth follow-up evidence
+
+The original provider returned `invalid_request` and the helper refused the
+new code. Both regressions were reproduced before the fix. The first eight
+focused cases and three browser cases then passed. Two fresh reviewers
+examined the complete PR from `a9168aed`, including the six-path follow-up
+to `edf03e9e` at `3923559da11d2f593cde14f69ae0fe3184422bcf2477d093b236c4fd9c8c65f0`.
+Both were requested on the inherited model at extra high effort. Actual
+settings were unverified. The coordinator remained the sole writer.
+
+| Review finding | Resolution and evidence |
+|---|---|
+| Structured requests missing purposes reached consent | Reproduced a 303 for a mixed request and acceptance at direct review. Explicit details now require purposes at every stage. The scope-only chooser still works. |
+| Invalid details at token exchange produced a 500 | Reproduced the error. The OAuth hook maps expected detail validation failures to a 400 JSON error. Retrying with the original code and correct parameters succeeds. |
+| The decline test bounded navigation only | Added a five-second deadline for helper refusal and clear the timer during cleanup. The signed-in browser delivered one verified refusal. The server received no token request and the complete grant history stayed unchanged. |
+
+Both reviewers rechecked the revised nine-path follow-up at
+`7dea5642160d1a2b2ce977a600b6a40bdc734d8bd5b5a3bf0941cc31eccc1f38`
+and reported no blockers. This evidence note is the only subsequent change.
+The eight non-document paths remain at
+`34d299b77eaab932d4cf6439dcd71533edc09b728b9f1a9edbb724910f432973`.
+Digests use the checkpoint 6 method relative to `edf03e9e`.
+
+The rebuild and 13 focused checks passed. Final local runs passed six
+affected Jest suites (71 tests), 17 pinned browser cases, 13 persistence
+cases and four additional read and write checks. Counts overlap across
+layers. Toolchain, formatting, whitespace, links in all nine PR documents
+and contract references passed. Unchanged schema and MCP evidence carries
+forward. The loopback TLS fixture still reports Node's IP server-name
+deprecation warning. No live host, model or installed app was exercised.
+Exact-candidate CI and human merge review remain outstanding.
 
 ## 5. Implementation schedule
 
