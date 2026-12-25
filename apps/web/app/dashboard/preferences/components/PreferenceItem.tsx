@@ -2,7 +2,7 @@
 
 import { authenticatedFetch } from '@/lib/authenticated-fetch';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useDemoDraft } from '@/components/local/DemoDrafts';
 import { ClientName } from '@/components/local/ClientNames';
 import { useLocalSession } from '@/components/local/LocalSession';
@@ -38,6 +38,7 @@ interface PreferenceItemProps {
   demoDetail?: boolean;
   definition?: PreferenceDefinition;
   onInteractionChange?: (active: boolean) => void;
+  detailSections?: ReactNode;
 }
 
 const SET_PREFERENCE_MUTATION = `
@@ -102,6 +103,7 @@ export default function PreferenceItem({
   demoDetail = false,
   definition,
   onInteractionChange,
+  detailSections,
 }: PreferenceItemProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editAsString, setEditAsString] = useState(false);
@@ -234,6 +236,7 @@ export default function PreferenceItem({
       <button className="demo-button" onClick={startEditing} disabled={isDeleting}>Edit context</button>
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
     </>}
+    {detailSections}
     <dl className="demo-detail-meta"><div><dt>Source</dt><dd>{preference.sourceType === 'INFERRED' ? 'Inferred' : preference.sourceType.toLowerCase().replace(/_/g, ' ')}</dd></div><div><dt>Updated</dt><dd>{new Date(preference.updatedAt).toLocaleDateString()}</dd></div>{lastModifiedLabel && <div><dt>Last changed</dt><dd>{namedClient ? <ClientName clientKey={clientKey!} showId={false}/> : lastModifiedLabel.replace(/^Modified by /, '')}</dd></div>}<div><dt>Sensitivity</dt><dd>{definition ? definition.isSensitive ? 'Sensitive' : 'Standard' : 'Unknown'}</dd></div></dl>
     <details><summary>Technical details</summary><p>Field: <code>{preference.slug}</code></p><p>Memory ID: <code>{preference.id}</code></p>{clientKey && <p>Client key: <code>{clientKey}</code></p>}{preference.locationId && <p>Location: {preference.locationId}</p>}<p>{preference.description}</p></details><button className="demo-button demo-quiet demo-danger mt-4" onClick={handleDelete} disabled={isDeleting || isEditing}>{isDeleting ? 'Deleting…' : 'Delete memory'}</button>
   </div>;

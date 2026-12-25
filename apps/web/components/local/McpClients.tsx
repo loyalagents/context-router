@@ -8,6 +8,7 @@ import { usableClientName } from '@/lib/local-client-name';
 import { useLocalSession } from './LocalSession';
 import Link from 'next/link';
 import DemoGuide from './DemoGuide';
+import DemoAccessGrid, { type AccessCategory } from './DemoAccessGrid';
 import DemoClaudeConnect from './DemoClaudeConnect';
 import { useDemoDraft } from './DemoDrafts';
 
@@ -74,6 +75,7 @@ export default function McpClients() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [editing,setEditing]=useState<Client|null>(null);
   const [assistantName,setAssistantName]=useState<string|undefined>();
+  const [accessCategory,setAccessCategory]=useState<AccessCategory|undefined>();
   const permissionTrigger=useRef<{id:string;button:HTMLButtonElement}|null>(null);
   const editButtons=useRef(new Map<string,HTMLButtonElement>());
   const [items, setItems] = useState<Client[]>([]);
@@ -381,8 +383,8 @@ export default function McpClients() {
         </div>
       </form>;
   const editableClient = (id:string) => !busy&&!editing&&(!demo||!renameDraft) ? items.find(client=>client.id===id&&!client.revoked) : undefined;
-  const openPermissions = (id:string,trigger:HTMLButtonElement,name?:string) => {const client=editableClient(id);if(client){permissionTrigger.current={id,button:trigger};setAssistantName(name);setEditing(client);}};
-  const permissionsPanel = editing&&<McpPermissionsEditor key={editing.id} client={editing} drawer={demo} assistantName={assistantName} onChanged={()=>{channel.current?.postMessage('invalidate');invalidate();}} onClose={()=>setEditing(null)}/>;
+  const openPermissions = (id:string,trigger:HTMLButtonElement,name?:string,category?:AccessCategory) => {const client=editableClient(id);if(client){permissionTrigger.current={id,button:trigger};setAssistantName(name);setAccessCategory(category);setEditing(client);}};
+  const permissionsPanel = editing&&<McpPermissionsEditor key={editing.id} client={editing} drawer={demo} assistantName={assistantName} category={accessCategory} onChanged={()=>{channel.current?.postMessage('invalidate');invalidate();}} onClose={()=>setEditing(null)}/>;
   const authorityPanel = snapshot && (
         <section
           className="space-y-4 border-t pt-4"
@@ -538,6 +540,7 @@ export default function McpClients() {
       );
   return (
     <div className="space-y-6">
+      {demo && <DemoAccessGrid canEdit={id=>!!editableClient(id)} edit={openPermissions}/>}
       {demo && <DemoClaudeConnect reviewAccess={openPermissions} canReviewAccess={id=>!!editableClient(id)}/>}
       {!demo && <>
       <p>
