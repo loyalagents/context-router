@@ -994,23 +994,18 @@ test(
     assert.equal(callbacks.length, 0);
     const state = randomBytes(32).toString("base64url"),
       verifier = randomBytes(32).toString("base64url");
-    await page.goto(
-      issuer +
-        "/auth?" +
-        new URLSearchParams({
-          client_id: "claude-code-c7b",
-          redirect_uri: redirect,
-          response_type: "code",
-          response_mode: "form_post",
-          resource: issuer,
-          state,
-          code_challenge_method: "S256",
-          code_challenge: createHash("sha256")
-            .update(verifier)
-            .digest("base64url"),
-          scope: "hcp:general_preferences:read",
-        }),
-    );
+    const params = new URLSearchParams({
+      client_id: "claude-code-c7b",
+      redirect_uri: redirect,
+      response_type: "code",
+      response_mode: "form_post",
+      resource: issuer,
+      state,
+      code_challenge_method: "S256",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      scope: "hcp:general_preferences:read",
+    });
+    await page.goto(issuer + "/auth?" + params);
     if (await page.getByLabel("Human management credential").count()) {
       await page
         .getByLabel("Human management credential")
@@ -1043,5 +1038,33 @@ test(
       await page.locator("body").innerText(),
       /concise written summary/,
     );
+
+    // Exercise the refusal with an authenticated provider session and the
+    // trial browser's actual cross-origin POST allowlist.
+    const failedState = randomBytes(32).toString("base64url");
+    params.set("state", failedState);
+    params.delete("resource");
+    let tokenRequests = 0;
+    browser.context.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/token") tokenRequests++;
+    });
+    await page.goto(issuer + "/auth?" + params, { waitUntil: "commit" });
+    await page.waitForURL(redirect, { timeout: 5000 });
+    assert.equal(callbacks.length, 2);
+    const failure = callbacks[1];
+    assert.equal(failure.cookie, undefined);
+    assert.equal(failure.origin, issuer);
+    assert.equal(failure.host, `127.0.0.1:${callbackPort}`);
+    assert.equal(failure.method, "POST");
+    assert.equal(failure.path, "/callback");
+    assert.deepEqual([...failure.form.keys()].sort(), [
+      "error",
+      "iss",
+      "state",
+    ]);
+    assert.equal(failure.form.get("error"), "invalid_target");
+    assert.equal(failure.form.get("state"), failedState);
+    assert.equal(failure.form.get("iss"), issuer);
+    assert.equal(tokenRequests, 0);
   },
 );

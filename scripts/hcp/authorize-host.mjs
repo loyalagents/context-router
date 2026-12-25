@@ -1,7 +1,11 @@
 // Owned C7b human Code+PKCE callback. Never logs in or consents for the human.
 import https from "node:https";
 import { randomBytes, createHash } from "node:crypto";
-import { ACCESS, callbackCode, validateGrant } from "./trial-protocol.mjs";
+import {
+  ACCESS,
+  authorizationResponse,
+  validateGrant,
+} from "./trial-protocol.mjs";
 
 export async function sourceJson(source, route, { form, token } = {}) {
   const protocol = route.startsWith("/v2/");
@@ -127,7 +131,7 @@ export async function openAuthorization(source) {
           chunks.push(chunk);
         }
         if (consumed) throw new Error();
-        const code = callbackCode({
+        const { code, error } = authorizationResponse({
           method: req.method,
           url: req.url,
           headers: req.headers,
@@ -140,6 +144,17 @@ export async function openAuthorization(source) {
         });
         consumed = true;
         clearTimeout(deadline); // Single transition before any asynchronous exchange.
+        if (error) {
+          res
+            .writeHead(200, { "content-type": "text/plain" })
+            .end("Authorization refused. Return to the trial terminal.");
+          reject(
+            new Error(
+              `C7b authorization refused (${error}). No code exchanged.`,
+            ),
+          );
+          return;
+        }
         const token = await sourceJson(source, "/token", {
           form: {
             grant_type: "authorization_code",

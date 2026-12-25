@@ -13,7 +13,8 @@ the main checkout. Checkpoints 1–5 passed locally. The [checkpoint 6
 record](#local-validation-and-review) covers the controlled journey, both
 reviews and the remaining landing gates. Exact-candidate Product CI and
 human merge review remain pending. The installed demo and live Claude
-Code have not been switched.
+Code have not been switched. The [correction round](#checkpoint-7--return-oauth-failures-to-verified-clients)
+for PR #229 passed its [local checks and re-review](#correction-round-evidence).
 
 See the [C8 brief](c8-resolution-brief.md), [gap analysis](gap-analysis.md),
 [Q7/Q8 plan](q7q8-implementation-plan.md), [HCP integration reference](../../../useful/HCP_INTEGRATION.md),
@@ -785,6 +786,7 @@ Missing or foreign resource gives `invalid_target`. Retired
 `purchase_history_preferences` gives `invalid_scope` as a scope and
 `invalid_request` in authorization details. Validate the exact callback and
 state before any redirect. Use safe local errors for untrusted requests.
+Post authorization failures for verified clients as specified in checkpoint 7.
 Never echo unsafe input or leak tokens. Check persisted state and replay after
 failure, including unaffected A2/B grants. Avoid consuming a code or rotating
 a refresh credential on a bad target. Preserve existing reuse defenses.
@@ -854,10 +856,11 @@ Expose accurate values for the following fields.
                expected contract
 ```
 
-Follow the experimental pointer in the controlled client. Verify provider,
+Follow the experimental pointer in the controlled test client. Verify provider,
 version, exact protected resource, actual endpoints, category names and
 sensitivity, registry string `"2"`, lexical retrieval and empty claims. Refuse
-mismatches. Keep the well-known HCP endpoint unpublished.
+mismatches in the fixture. C8c owns launch-helper verification before authorization.
+Keep the well-known HCP endpoint unpublished.
 
 Leave formal discovery publication and conformance claims to C9 unless the C8c investigation establishes a concrete need for the well-known endpoint.
 
@@ -1074,7 +1077,7 @@ inventories matched the selected GitHub revision independently. The TLS
 fixture still emits Node's IP server-name deprecation warning during its
 loopback callback test. No live host, model or personal profile was used.
 
-The next work belongs to C8b. Preserve the selected resource, separate client
+After the correction round, C8b should preserve the selected resource, separate client
 and management responses, short-lived access and grant-specific audit IDs.
 C8b must enforce the demo limits before issuance and align Activity and
 revocation with current authority. C8c checks the real host and endpoints.
@@ -1091,6 +1094,125 @@ C8d requires fresh evidence. C9 retains formal discovery and qualification.
 - [x] No installed-app or live-host qualification claimed.
 
 ---
+
+### Checkpoint 7 — Return OAuth failures to verified clients
+
+Lucas approved checkpoints 7–10 after two independent Claude Code reviews
+of [draft PR #229](https://github.com/loyalagents/context-router/pull/229)
+at `27fb5af02f9608d56c8a9aa4b729a1b94147f4cf`. Both identified the
+authorization error delivery gap. These checkpoints supersede the local-only
+authorization error tests at that revision. They keep the same pin, source
+profile, one writer and separate installed-app and live-run gates.
+
+```text
+/auth
+  |
+  +-- Unsafe callback, state or ambiguous envelope --> local refusal
+  |
+  +-- Verified registered client and form_post callback
+        |
+        +-- Invalid request, scope or resource --> error + state + iss
+        |                                            |
+        |                                      helper stops once
+        |
+        +-- Valid request --> consent --> code + state + iss --> /token
+```
+
+Write negative cases first. Preserve the registered HTTPS target, state,
+issuer, origin, PKCE and exact form checks. For verified requests, return
+only a fixed OAuth error code and correlation fields by form POST. Do not
+reflect descriptions, scope, resource, credentials or untrusted destinations.
+Malformed or duplicate callback fields, mixed success and error, wrong
+origin, issuer or state must never permit exchange. The helper must stop
+promptly on a valid error. Keep token-endpoint errors local and protect
+retry and replay behavior. Exercise both request forms, real callback TLS,
+browser auto-submit and the absence of grants or successful reads on error.
+Include a signed-in localhost browser with the trial's pinned IP callback.
+Check the issuer origin, exact error fields, cookie isolation and absence of
+browser token requests when the resource is missing.
+See [RFC 6749 §4.1.2.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2.1),
+[form post](https://openid.net/specs/oauth-v2-form-post-response-mode-1_0.html)
+and [issuer identification](https://www.rfc-editor.org/rfc/rfc9207.html#section-2).
+
+**Local evidence.** The new browser test timed out on the previous build
+waiting for a trusted error callback. The refusal and success cases passed in
+nine focused tests after the fix, including the pinned browser and the real
+helper against a synthetic source.
+
+### Checkpoint 8 — Project the client grant and open the intended controls
+
+- Add a stored-field sentinel test and verify the exact grant keys. Build
+  the response from explicit public fields including the principal and
+  requesting party. Preserve approved scope, legal retention, matching
+  directives, opaque narrowed refs and the singular response. Keep delivery
+  endpoints internal to the provider and management. Verify issuance,
+  refresh, A1/A2/B isolation, recovery and revocation remain intact.
+- Check outgoing matching directives against the pinned schema on the
+  client grant route. If a retained directive is malformed, return a generic
+  503 without leaking it or silently dropping a restriction. Keep management
+  and revocation usable. Confirm recovery after removal of the bad directive.
+- Replace the trial's obsolete grants path with the existing management
+  view for the approved grant ID. Check the route opens the right grant
+  and its revoke control in an authenticated synthetic session. Keep the
+  manual decision and the provider's post-revocation check.
+
+**Local evidence.** The initial sentinel escaped into the client grant.
+Three focused authority cases and five HTTPS cases passed after projection,
+including the private fields, notification setup, grant isolation, persistence,
+narrowed references and trial controls. No live Claude process was started.
+
+### Checkpoint 9 — Correct coverage claims and assign gaps
+
+| Owner | Acceptance or limitation |
+|---|---|
+| C8a | The source exposes experimental discovery. The controlled test client verifies the document. The launch helper does not yet do this. Existing compatible version 4 stores may reopen and old events keep their original category snapshots. |
+| C8b | Enforce the 900-second, read-only, single-purpose demo grant before issuance. Reject expansion or persistence without leaving a usable grant. Revoking an expired grant must preserve its status and emit no new revocation or notice. Record `expiredAt` at the original deadline. |
+| C8b | Bind cursors to callers and all original filters, including omissions. Permit a changed limit. Keep Activity, copy deadlines and notice outcomes per grant. Sign each retry with a fresh `iat`, preserving event and `jti`. |
+| C8c | Start with helper-provided bearer credentials. Validate discovery before opening authorization. Check actual resource spelling, registration and response mode before considering native OAuth. Keep strict matching until there is evidence for a change. |
+| C8d | Use a fresh isolated source for rehearsal evidence. Preserve previous stores and trial roots. |
+| Sharing-report owner before sharing or C9 qualification | The older report parser rejects `recipient.identifiedBy` and `statement`. A well-formed current report can fail with 422 before audit. Validate both identification methods, record prohibited reports exactly once with `permitted: false` and return 403. Reject malformed reports without an event. Track remaining report semantics in the gap analysis. |
+
+### Checkpoint 10 — Validate, review and update the draft
+
+Rebuild the backend. Run focused OAuth, grant and helper cases, the affected
+HCP Jest wrappers and pinned browser tests. Check the edited Markdown,
+contract references, formatting and whitespace. Freeze the candidate and
+obtain two independent reviews covering the complete PR with emphasis on
+these changes. Resolve findings and recheck affected evidence before the
+single follow-up commit and push to #229. Preserve draft status. Product CI
+on the new head and human merge review remain separate.
+
+#### Correction round evidence
+
+Two fresh reviewers examined the full diff from `a9168aed`, emphasizing
+the changes since `27fb5af0`. Both were requested on the inherited model
+at extra high effort. Actual settings were unverified. The coordinator
+was the sole writer. Both reviewers verified the initial 16-path follow-up
+at `821365a8ace62aee45a0e014717689ee9c70e7291d9cbc309ec7e042b67f76c1`.
+
+| Review | Finding and resolution |
+|---|---|
+| OAuth and callback handling | The original error test used a fresh browser. Added a signed-in localhost case with the trial's pinned callback. A missing resource produces one error POST with the correct origin, state and issuer, no provider cookie and no browser token request. |
+| Grants and contracts | Reproduced a 200 response containing a malformed retained directive. The client grant route now validates matching directives before disclosure and returns a generic 503 on failure. Management and revocation remain available. The other grant works again after removal of the invalid directive. |
+
+Both reviewers rechecked the affected changes and reported no blockers.
+The revised 18-path follow-up before this evidence note was
+`a8fcbe836cdaabbf2a0f5100a96cef19ba05e7bb6e07e8eaf0bca917ef25f6e3`.
+All 14 non-document paths remain at
+`c4bbc8e05fc30245ccc0eee14319aba4f950b68aa9e3c2437df69996127cd7a2`.
+These follow-up digests use the checkpoint 6 method relative to `27fb5af0`.
+
+The backend build passed. Before the review follow-ups, eight affected
+Jest suites passed (61 tests) and 42 persistence, notification and pinned
+browser cases passed. After the directive guard and signed-in test, a
+fresh build, 24 affected backend and helper cases and both OAuth browser
+cases passed. Counts overlap. Earlier evidence carries forward for the
+unchanged storage, MCP, query/get, issuance and browser lifecycle paths.
+All nine runtime and 28 test schemas match the pin by JSON value. Checks
+of formatting, whitespace, all nine affected Markdown files and contract
+references passed. The loopback TLS fixture still emits Node's IP
+server-name deprecation warning. Exact-candidate CI and human review
+remain open. No installed app, live Claude Code session or model was used.
 
 ## 5. Implementation schedule
 

@@ -190,6 +190,14 @@ for (const strict of [false, true])
     await query(f, token);
     const grant = (await f.context("/v2/grants", token)).json.grant;
     assert.equal(grant.client.legalRetention.period, "7 years");
+    assert.equal(Object.hasOwn(grant.client, "notificationEndpoint"), false);
+    const stored = (await f.management("/v2/grants")).json.grants.find(
+      (g) => g.grantId === grant.grantId,
+    );
+    assert.equal(
+      stored.client.notificationEndpoint,
+      f.clients[0].notificationEndpoint,
+    );
     assert.equal(
       (await f.management(`/v2/grants/${grant.grantId}`, { method: "DELETE" }))
         .status,

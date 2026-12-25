@@ -159,20 +159,83 @@ function localError(response, error) {
   assert.deepEqual(response.json, { error });
 }
 
-test("C8a both authorization forms reject bad targets, spoofed identities and retired categories locally", async (t) => {
+test("C8a unsafe or ambiguous authorization destinations stay local", async (t) => {
+  const f = await fixture(t),
+    a = new OAuthDriver(f, "a");
+  for (const patch of [
+    { client_id: "unknown" },
+    { client_id: null },
+    { redirect_uri: null },
+    { redirect_uri: f.redirects.b },
+    { redirect_uri: f.redirects.a + "?next=spoof" },
+    { redirect_uri: "https://foreign.test" },
+    { state: "unsafe" },
+    { state: null },
+    { response_mode: "query" },
+    { response_mode: null },
+  ])
+    localError(
+      await a.begin({
+        patch: { resource: null, ...patch },
+        expectFailure: true,
+      }),
+      "invalid_request",
+    );
+  const url = new URL("/auth", f.issuer);
+  url.search = new URLSearchParams({
+    client_id: "a",
+    redirect_uri: f.redirects.a,
+    state: "x".repeat(43),
+    response_type: "code",
+    response_mode: "form_post",
+    scope: "hcp:unknown:read",
+    resource: f.issuer,
+    code_challenge_method: "S256",
+    code_challenge: "c".repeat(43),
+  });
+  for (const field of ["client_id", "redirect_uri", "state", "response_mode"]) {
+    const duplicate = new URL(url);
+    duplicate.searchParams.append(field, url.searchParams.get(field));
+    localError(await f.request(duplicate.href), "invalid_request");
+  }
+  assert.equal(f.callbacks.length, 0);
+  assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+});
+
+test("C8a verified scope and detail errors post only error, state and issuer", async (t) => {
   const f = await fixture(t),
     a = new OAuthDriver(f, "a");
   for (const scopeOnly of [false, true]) {
-    const reject = async (patch, error) =>
-      localError(
-        await a.begin({ scopeOnly, patch, expectFailure: true }),
-        error,
+    const reject = async (patch, error) => {
+      const response = await a.begin({ scopeOnly, patch, expectFailure: true });
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.location, undefined);
+      assert.match(response.headers["content-type"], /^text\/html/);
+      assert.equal(response.headers["cache-control"], "no-store");
+      assert.match(
+        response.headers["content-security-policy"],
+        /frame-ancestors 'none'/,
       );
-    for (const resource of [null, "https://foreign.test", f.issuer + "/v2/mcp"])
+      assert.match(response.text, /method="post"/i);
+      assert.equal(response.text.match(/<form\b/g)?.length, 1);
+      assert.equal(/action="([^"]+)"/.exec(response.text)?.[1], f.redirects.a);
+      assert.deepEqual(inputs(response.text), {
+        error,
+        state: a.state,
+        iss: f.issuer,
+      });
+      assert.doesNotMatch(
+        response.text,
+        /foreign\.test|spoof|purchase_history_preferences|injected/,
+      );
+    };
+    for (const resource of [
+      null,
+      "https://foreign.test/<injected>",
+      f.issuer + "/v2/mcp",
+    ])
       await reject({ resource }, "invalid_target");
     for (const patch of [
-      { redirect_uri: "https://foreign.test", resource: null },
-      { state: "unsafe", resource: null },
       { client_name: "spoof" },
       { operator: "spoof" },
       { operator_name: "spoof" },
@@ -203,8 +266,13 @@ test("C8a both authorization forms reject bad targets, spoofed identities and re
         );
     }
   }
-  assert.equal(f.callbacks.length, 0);
   assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+  assert.equal(
+    (await f.management("/v2/audit")).json.events.some((e) =>
+      ["grant.issued", "context.read"].includes(e.eventType),
+    ),
+    false,
+  );
 });
 
 test("C8a scope-only requires a purpose and preserves the exact choice and registered identities", async (t) => {

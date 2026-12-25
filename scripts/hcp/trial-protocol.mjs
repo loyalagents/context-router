@@ -26,7 +26,7 @@ export const TRIAL_PROMPTS = [
 const refuse = () => {
   throw new Error("C7b protocol boundary refused; no recovery attempted");
 };
-export function callbackCode({
+export function authorizationResponse({
   method,
   url,
   headers,
@@ -49,14 +49,28 @@ export function callbackCode({
     refuse();
   const values = new URLSearchParams(body),
     keys = [...values.keys()];
+  if (values.get("state") !== state || values.get("iss") !== issuer) refuse();
+  keys.sort();
+  if (isDeepStrictEqual(keys, ["error", "iss", "state"])) {
+    const error = values.get("error");
+    if (
+      ![
+        "invalid_target",
+        "invalid_scope",
+        "invalid_request",
+        "access_denied",
+      ].includes(error)
+    )
+      refuse();
+    return { error };
+  }
+  const code = values.get("code");
   if (
-    !isDeepStrictEqual(keys.slice().sort(), ["code", "iss", "state"]) ||
-    values.get("state") !== state ||
-    values.get("iss") !== issuer ||
-    !/^[A-Za-z0-9_-]{1,2048}$/.test(values.get("code") ?? "")
+    !isDeepStrictEqual(keys, ["code", "iss", "state"]) ||
+    !/^[A-Za-z0-9_-]{1,2048}$/.test(code ?? "")
   )
     refuse();
-  return values.get("code");
+  return { code };
 }
 export function validateGrant(token, own, now = Date.now()) {
   const scope = "hcp:general_preferences:read";

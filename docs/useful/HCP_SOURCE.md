@@ -8,8 +8,12 @@ The source targets [HCP Draft 4](https://github.com/loyalagents/hcp-spec/tree/3b
 at the December 25 working revision. See the
 [C8a adoption record](../plans/active/hcp-alignment/c8a-draft4-adoption.md)
 and [remaining requirements](../plans/active/hcp-alignment/gap-analysis.md#draft-4-adoption).
-Use a **new, empty synthetic sandbox**. This build refuses prior store formats. Leave all
-existing stores and receipts in place, including earlier trial roots.
+Use a **new, empty synthetic sandbox** for rehearsal and C8d evidence. C8a
+retains store schema version 4. A compatible pre-C8a version 4 store may
+reopen. Its older read events can omit categories outside the original
+client projection, so summaries can undercount historical disclosures.
+C8a preserves those events. Leave all existing stores and receipts in place,
+including earlier trial roots.
 
 Send `HCP-Version: 2.0-draft-4` on HTTP operations. The content entry schema is
 `https://hcp.example/spec/entry/2.0-draft-4`. General Context and export identifiers
@@ -407,15 +411,25 @@ never challenge. Calls are limited to 60 per registered client per 60-second
 monotonic window, shared across that client's grants/tokens and reset on process
 restart. Governance/revocation is outside this limiter.
 
-Follow the public MCP discovery pointer to `/experiment/capabilities`. Check
-the provider, Draft 4 version, category registry `"2"`, lexical query ordering,
-endpoints and protected resource metadata against the intended source. The
-formal HCP well-known document remains unpublished. Send the exact provider
+The controlled test client follows the public MCP discovery pointer to
+`/experiment/capabilities` and checks the provider, Draft 4 version, category
+registry `"2"`, lexical query ordering, endpoints and protected resource
+metadata. The trial helper does not perform this check yet. C8c owns it
+before authorization. The formal HCP well-known document remains unpublished.
+
+Send the exact provider
 base URL as `resource` on authorization, code exchange and refresh. Use
 `/v2/mcp` for tool calls. A missing or foreign resource yields `invalid_target`
 before exchange or rotation. A scope-only request requires a purpose choice.
+For a verified registration, exact callback, state and form-post flow, the
+authorization endpoint posts the error, state and issuer to the callback.
+Unsafe destinations and ambiguous states fail locally. The helper stops
+on a verified error without exchanging a code. Token errors remain JSON.
+
 The Context Client receives `{grant, directives}` from `GET /v2/grants`.
-Management receives `{grants: [...]}` and retains exclusive access to audit.
+Delivery endpoints stay out of this projection. Management receives
+`{grants: [...]}` and retains exclusive access to audit. The trial opens
+`/manage?grantId=…` for the approved grant. Revocation remains a manual action.
 
 One integrator owns `http.ts`, `authority.ts`, `disclosure.ts`, `mcp.ts`,
 `mcp-contract.ts`, `core-contract.ts`, `request-json.ts`, schemas and shared fixtures. The nine bundled

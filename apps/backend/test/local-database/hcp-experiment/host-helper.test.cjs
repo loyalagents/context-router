@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  callbackCode,
+  authorizationResponse,
   validateGrant,
   guardModelRequest,
   ACCESS,
@@ -313,7 +313,36 @@ const valid = {
   state,
 };
 test("callback checks exact form POST, host, origin, state, issuer and duplicate fields", () => {
-  assert.equal(callbackCode(valid), form.code);
+  assert.deepEqual(authorizationResponse(valid), { code: form.code });
+  const refusal = { error: "invalid_scope", state, iss: issuer };
+  const response = (patch = {}) =>
+    authorizationResponse({
+      ...valid,
+      body: new URLSearchParams({ ...refusal, ...patch }).toString(),
+    });
+  for (const error of [
+    "invalid_target",
+    "invalid_scope",
+    "invalid_request",
+    "access_denied",
+  ])
+    assert.deepEqual(response({ error }), { error });
+  for (const invalid of [
+    { code: "mixed" },
+    { state: "bad" },
+    { iss: "https://foreign.test" },
+    { error: "injected" },
+    { error_description: "untrusted" },
+  ])
+    assert.throws(() => response(invalid));
+  const denied = new URLSearchParams(refusal).toString();
+  for (const patch of [
+    { body: denied + "&error=invalid_target" },
+    { headers: { ...headers, origin: "https://foreign.test" } },
+  ])
+    assert.throws(() =>
+      authorizationResponse({ ...valid, body: denied, ...patch }),
+    );
   for (const patch of [
     { method: "GET" },
     { url: "/callback?x=1" },
@@ -333,7 +362,7 @@ test("callback checks exact form POST, host, origin, state, issuer and duplicate
     })),
     { headers: { ...headers, cookie: "provider-session" } },
   ])
-    assert.throws(() => callbackCode({ ...valid, ...patch }));
+    assert.throws(() => authorizationResponse({ ...valid, ...patch }));
 });
 test("launch inspects actual token and own-grant, refuses wider or persistent human selection", () => {
   const now = Date.now(),

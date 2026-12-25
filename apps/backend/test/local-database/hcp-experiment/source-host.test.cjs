@@ -402,6 +402,40 @@ test("C7b semantic observer accepts real query/get and stops on a mistyped opaqu
     assert.equal(retained.includes(secret), false);
 });
 
+test(
+  "C8a real helper consumes a verified error once without exchanging a code",
+  { timeout: 15000 },
+  async (t) => {
+    const {
+      openAuthorization,
+    } = require("../../../../../scripts/hcp/authorize-host.mjs");
+    const f = await hostFixture(t),
+      flow = await openAuthorization(f.source);
+    t.after(() => flow.close());
+    const url = new URL(flow.url);
+    url.searchParams.delete("resource");
+    const refused = await f.request(url.href);
+    const form = inputs(refused.text);
+    assert.deepEqual(form, {
+      error: "invalid_target",
+      state: url.searchParams.get("state"),
+      iss: f.issuer,
+    });
+    const callback = () =>
+      request(f.redirects["claude-code-c7b"], f.source.tls, {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form,
+      });
+    const reply = await callback();
+    assert.equal(reply.status, 200);
+    assert.ok(!reply.text.includes(form.state));
+    await assert.rejects(flow.wait, /invalid_target/);
+    assert.equal((await callback()).status, 400);
+    assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+  },
+);
+
 test("C7b real helper consumes its callback once and validates the actual narrow grant before launch", async (t) => {
   const {
     openAuthorization,
@@ -425,6 +459,19 @@ test("C7b real helper consumes its callback once and validates the actual narrow
   assert.equal((await callback()).status, 200);
   const result = await flow.wait;
   assert.equal(typeof result.token, "string");
+  const {
+    trialGrantPath,
+  } = require("../../../../../scripts/hcp/claude-trial.mjs");
+  const route = trialGrantPath(result.grantId);
+  assert.equal(route, "/manage?grantId=" + encodeURIComponent(result.grantId));
+  const controls = await driver.request(route);
+  assert.equal(controls.status, 200);
+  assert.match(controls.text, /action="\/manage\/revoke"/);
+  assert.equal(inputs(controls.text).grantId, result.grantId);
+  assert.equal(
+    (await f.management("/v2/grants")).json.grants[0].status,
+    "active",
+  );
   assert.equal((await mcpQuery(f, result.token)).status, 200);
   assert.equal((await callback()).status, 400);
 });

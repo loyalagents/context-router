@@ -150,8 +150,10 @@ conflict-lifecycle [#37](https://github.com/loyalagents/hcp-spec/issues/37),
 mutation-purpose [#38](https://github.com/loyalagents/hcp-spec/issues/38), and
 extension-presentation evidence on [#29](https://github.com/loyalagents/hcp-spec/issues/29#issuecomment-6885856155).
 The Draft 4 snapshot includes the #34/#36 and #38 resolutions. The original
-issue submissions remain historical evidence. The source refuses older
-experimental formats without migration or reset. SQLite hot-journal recovery
+issue submissions remain historical evidence. C8a keeps schema version 4.
+Compatible prior version 4 stores retain their earlier audit semantics.
+Use a fresh synthetic sandbox for C8d and leave prior stores untouched.
+Incompatible formats are refused without migration or reset. SQLite hot-journal recovery
 may precede application admission.
 
 [Draft 3 observations and current dispositions](../plans/active/hcp-alignment/spec-questions.md)

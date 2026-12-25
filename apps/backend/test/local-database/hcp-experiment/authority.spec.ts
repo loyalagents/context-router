@@ -589,11 +589,7 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     ).toBe(false);
   });
 
-  it("fails closed on an unknown persisted narrowing instead of dropping the restriction", () => {
-    const grant = issue(),
-      active = store
-        .inspectEntries()
-        .find((e) => e.record.status === "active")!;
+  function editStoppedGrant(grantId: string, edit: (document: any) => void) {
     store.close();
     // Explicit future-format/corruption fixture in a stopped owned store. Restore
     // the exact immutable trigger before reopening; runtime has no such mutation API.
@@ -601,16 +597,15 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     try {
       const document = JSON.parse(
         String(
-          db
-            .prepare("SELECT document FROM grants WHERE id=?")
-            .get(grant.grantId)!.document,
+          db.prepare("SELECT document FROM grants WHERE id=?").get(grantId)!
+            .document,
         ),
       );
-      document.access[0].narrowedTo = { "https://future.test/restriction": [] };
+      edit(document);
       db.exec("DROP TRIGGER grants_immutable");
       db.prepare("UPDATE grants SET document=? WHERE id=?").run(
         JSON.stringify(document),
-        grant.grantId,
+        grantId,
       );
       db.exec(
         DATA_SCHEMA.find((s) =>
@@ -622,6 +617,48 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     }
     store = SyntheticExperiment.open(paths(), options());
     authority = store.authorization(config, human);
+  }
+
+  it("projects an explicit own-grant document without private stored fields", () => {
+    const grant = issue();
+    editStoppedGrant(grant.grantId, (document) => {
+      for (const part of [
+        document,
+        document.subject,
+        document.authorizingPrincipal,
+        document.requestingParty,
+        document.client,
+        document.client.operator,
+      ])
+        part.privateNote = "internal-only";
+    });
+    const projected = authority.ownGrant(grant.grantId, "a").grant;
+    expect(Object.keys(projected).sort()).toEqual([
+      "access",
+      "authorizingPrincipal",
+      "client",
+      "expiresAt",
+      "grantId",
+      "grantType",
+      "issuedAt",
+      "requestingParty",
+      "scopes",
+      "status",
+      "subject",
+    ]);
+    expect(projected).toEqual(grant);
+    expect(JSON.stringify(projected)).not.toContain("internal-only");
+    expect(authority.listGrants(human)[0].privateNote).toBe("internal-only");
+  });
+
+  it("fails closed on an unknown persisted narrowing instead of dropping the restriction", () => {
+    const grant = issue(),
+      active = store
+        .inspectEntries()
+        .find((e) => e.record.status === "active")!;
+    editStoppedGrant(grant.grantId, (document) => {
+      document.access[0].narrowedTo = { "https://future.test/restriction": [] };
+    });
     expect(
       authority.allowsEntry(grant.grantId, "a", active.id, PURPOSES[0].code),
     ).toBe(false);

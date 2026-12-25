@@ -256,10 +256,47 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
   return provider;
 }
 
+type AuthorizationErrorCode =
+  | "invalid_request"
+  | "invalid_target"
+  | "invalid_scope";
+export type AuthorizationErrorPost = {
+  error: AuthorizationErrorCode;
+  callback: string;
+  state: string;
+};
+
 export function authorizationError(
   params: URLSearchParams,
   authority: AuthorizationRepository,
-): "invalid_request" | "invalid_target" | "invalid_scope" | undefined {
+): { error: "invalid_request" } | AuthorizationErrorPost | undefined {
+  // A form may target only this registration, with one unambiguous state.
+  const client = authority.configuration.clients.find(
+    (c) => c.id === params.get("client_id"),
+  );
+  const state = params.get("state");
+  if (
+    !client ||
+    [
+      "client_id",
+      "redirect_uri",
+      "state",
+      "response_type",
+      "response_mode",
+    ].some((k) => params.getAll(k).length !== 1) ||
+    params.get("redirect_uri") !== client.redirectUri ||
+    params.get("response_type") !== "code" ||
+    params.get("response_mode") !== "form_post" ||
+    !state ||
+    !/^[A-Za-z0-9_-]{22,128}$/.test(state)
+  )
+    return { error: "invalid_request" };
+
+  const refuse = (error: AuthorizationErrorCode): AuthorizationErrorPost => ({
+    error,
+    callback: client.redirectUri,
+    state,
+  });
   const allowed = [
     "client_id",
     "redirect_uri",
@@ -274,29 +311,21 @@ export function authorizationError(
   ];
   for (const key of params.keys())
     if (!allowed.includes(key) || params.getAll(key).length !== 1)
-      return "invalid_request";
-  const client = authority.configuration.clients.find(
-    (c) => c.id === params.get("client_id"),
-  );
+      return refuse("invalid_request");
   if (
-    !client ||
-    params.get("redirect_uri") !== client.redirectUri ||
-    params.get("response_type") !== "code" ||
-    params.get("response_mode") !== "form_post" ||
     params.get("code_challenge_method") !== "S256" ||
-    !/^[A-Za-z0-9_-]{43}$/.test(params.get("code_challenge") ?? "") ||
-    !/^[A-Za-z0-9_-]{22,128}$/.test(params.get("state") ?? "")
+    !/^[A-Za-z0-9_-]{43}$/.test(params.get("code_challenge") ?? "")
   )
-    return "invalid_request";
+    return refuse("invalid_request");
   if (params.get("resource") !== authority.configuration.resource)
-    return "invalid_target";
+    return refuse("invalid_target");
   if (params.has("scope") === params.has("authorization_details"))
-    return "invalid_request";
+    return refuse("invalid_request");
   try {
     if (params.has("authorization_details"))
       validateAccess(JSON.parse(params.get("authorization_details")!), true);
     else scopeAccess(params.get("scope"));
   } catch {
-    return params.has("scope") ? "invalid_scope" : "invalid_request";
+    return refuse(params.has("scope") ? "invalid_scope" : "invalid_request");
   }
 }

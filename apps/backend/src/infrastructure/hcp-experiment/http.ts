@@ -27,13 +27,18 @@ import {
   validateAccess,
   privateId,
 } from "./policy";
-import { authorizationError, authorizationProvider } from "./oauth";
+import {
+  authorizationError,
+  authorizationProvider,
+  type AuthorizationErrorPost,
+} from "./oauth";
 import { UnrepresentableExport } from "./portability";
 import { COMPLETION_ONLY, WriteConflict, WriteUnresolved } from "./writes";
 import { CONFLICT_DETECTION } from "./conflicts";
 import { GENERAL_PROFILE } from "./fixtures";
 import { requestJson, RequestJsonError } from "./request-json";
 import { mcpHandler } from "./mcp";
+import { ReadResultError, validCore } from "./core-contract";
 import { ReadValidationError } from "./disclosure";
 const HCP_VERSION = "2.0-draft-4";
 const COOKIE = "__Host-hcp-human";
@@ -88,6 +93,27 @@ function json(
   res.setHeader("content-type", type);
   res.end(replacement ?? bytes);
 }
+// Preflight refusals occur before oidc-provider runs. Keep the same form_post
+// transport as a completed interaction, with only fixed errors and correlation.
+function postAuthorizationError(
+  res: ServerResponse,
+  issuer: string,
+  { callback, error, state }: AuthorizationErrorPost,
+): void {
+  const nonce = random();
+  res.statusCode = 400;
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  res.setHeader(
+    "content-security-policy",
+    `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${new URL(callback).origin}; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  res.end(`<!doctype html><html><head><title>Authorization refused</title></head>
+<body><form method="post" action="${escape(callback)}">
+${hidden("error", error)}${hidden("state", state)}${hidden("iss", issuer)}
+<noscript><button type="submit">Return to client</button></noscript></form>
+<script nonce="${nonce}">document.forms[0].submit()</script></body></html>`);
+}
+
 function renderPage(stage: string, title: string, content: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>body{font:16px system-ui;max-width:900px;margin:3rem auto;padding:0 1rem;line-height:1.5;color:#18262d;background:#f8faf9}label{display:block;margin:1rem 0}input,select,button,textarea{font:inherit}textarea{width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{margin:1rem 1rem 1rem 0;padding:.5rem .8rem}small{display:block}article,section{background:white;padding:1rem;margin:1rem 0;border:1px solid #d7e1dc;border-radius:8px}a{color:#155b45}nav{display:flex;gap:1rem;flex-wrap:wrap}</style></head><body data-stage="${stage}"><p>Context Router · Synthetic HCP experiment</p><h1>${escape(title)}</h1>${content}</body></html>`;
 }
@@ -274,8 +300,11 @@ export function authorizationHandler(
     }
     if (route === "/auth") {
       if (req.method !== "GET" || req.headers.authorization) invalid();
-      const error = authorizationError(url.searchParams, authority);
-      if (error) return json(res, 400, { error }, "application/json");
+      const failure = authorizationError(url.searchParams, authority);
+      if (failure)
+        return "callback" in failure
+          ? postAuthorizationError(res, issuer, failure)
+          : json(res, 400, failure, "application/json");
       return oauth(req, res);
     }
     if (
@@ -1364,6 +1393,10 @@ export function authorizationHandler(
           const result = contextOperation(credential, () =>
             authority.ownGrant(token.grantId, token.clientId),
           );
+          // A retained directive may predate admission checks. Never return a
+          // malformed restriction or omit it from the caller's grant.
+          if (result.directives.some((d) => !validCore("directive.json", d)))
+            throw new ReadResultError();
           return json(res, 200, result, "application/ld+json", () => {
             // Serialization can cross either the token or grant deadline.
             const current = authority.protocolFind("AccessToken", credential);
