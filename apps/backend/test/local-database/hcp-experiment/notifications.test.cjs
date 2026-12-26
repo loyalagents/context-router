@@ -215,6 +215,11 @@ for (const strict of [false, true])
       stored.client.notificationEndpoint,
       f.clients[0].notificationEndpoint,
     );
+    await f.arm({
+      operation: "finishNotification",
+      point: "after-operation",
+      action: "observe",
+    });
     assert.equal(
       (await f.management(`/v2/grants/${grant.grantId}`, { method: "DELETE" }))
         .status,
@@ -244,8 +249,8 @@ for (const strict of [false, true])
     assert.deepEqual(pending.grants, [
       { grantId: grant.grantId, status: "revoked", notification: "pending" },
     ]);
-    // First failed response has completed before restart; no catch-up delivery burst.
-    await new Promise((r) => setTimeout(r, 100));
+    // The receiver sees the POST before the worker commits the failed attempt.
+    assert.equal(await f.boundary(), "after-operation");
     const later = Date.now() + 48 * 3600_000;
     f.notificationClock(later);
     await f.restart({ now: later });

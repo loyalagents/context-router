@@ -469,6 +469,7 @@ test('old-generation cancellation 404 does not settle admitted work or target re
     }
     if (msg?.method === 'notifications/cancelled') {
       assert.equal(req.headers['mcp-session-id'], held.session);
+      assert.equal(msg.params.requestId, held.id);
       res
         .writeHead(404, { 'content-type': 'application/json' })
         .end('{"error":"Local MCP request rejected"}');
@@ -482,8 +483,26 @@ test('old-generation cancellation 404 does not settle admitted work or target re
   await f.reply(2);
   f.send(3, 'tools/list');
   await f.reply(3);
+  // Observe the bridge reading the cancellation response before releasing the call.
+  const request = http.request;
+  let cancellationStatus;
+  t.mock.method(
+    http,
+    'request',
+    (...args) => {
+      const pending = request(...args);
+      pending.once('response', (res) => {
+        res.once('end', () => {
+          cancellationStatus = res.statusCode;
+        });
+      });
+      return pending;
+    },
+    { times: 1 },
+  );
   f.send(undefined, 'notifications/cancelled', { requestId: 1 });
-  await pause(30);
+  await until(() => cancellationStatus !== undefined);
+  assert.equal(cancellationStatus, 404);
   assert.equal(
     f.replies.some((r) => r.id === 1),
     false,
@@ -509,10 +528,6 @@ test('aggregate response buffering is bounded across concurrent requests', async
       res.writeHead(200, { 'content-type': 'application/json' });
       res.write(payload.slice(0, 600));
       held.push({ res, rest: payload.slice(600) });
-      if (held.length === 2)
-        setTimeout(() => {
-          for (const item of held) item.res.end(item.rest);
-        }, 40);
       return true;
     },
     { limits: { responseBytes: 2000, aggregateResponseBytes: 1000 } },
@@ -520,6 +535,11 @@ test('aggregate response buffering is bounded across concurrent requests', async
   await f.ready();
   f.send(1, 'tools/call');
   f.send(2, 'tools/call');
+  // Keep both bodies partial until the bridge enforces the aggregate limit.
+  await until(
+    () => held.length === 2 && f.replies.some((r) => r.id === 1 || r.id === 2),
+  );
+  for (const item of held) item.res.end(item.rest);
   const responses = await Promise.all([f.reply(1), f.reply(2)]);
   assert.equal(
     responses.filter((r) => r.error?.data?.outcome === 'unknown').length,
