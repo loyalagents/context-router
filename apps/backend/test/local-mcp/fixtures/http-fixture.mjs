@@ -73,6 +73,15 @@ export async function fixture(t, options = {}) {
   });
   runtime = await createLocalMcpApplication(config, { port: 0, ...options });
   const url = `http://127.0.0.1:${runtime.port}/mcp`;
+  function watchNextDisconnect() {
+    let disconnected = false;
+    runtime.http.server.once('request', (_req, res) => {
+      res.once('close', () => {
+        disconnected = !res.writableFinished;
+      });
+    });
+    return () => disconnected;
+  }
   async function connect(token = tokens[0]) {
     const c = new Client(
       { name: 'same-product', version: '1' },
@@ -134,6 +143,7 @@ export async function fixture(t, options = {}) {
     tokens,
     runtime,
     url,
+    watchNextDisconnect,
     connect,
     raw,
   };

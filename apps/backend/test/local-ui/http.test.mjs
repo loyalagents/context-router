@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -672,7 +673,9 @@ test('incomplete unauthenticated unlock traffic cannot consume authenticated log
   const { token } = await f.unlock();
   const held = [];
   t.after(() => held.forEach((req) => req.destroy()));
+  const signal = AbortSignal.timeout(5000);
   for (let i = 0; i < 8; i++) {
+    const arrived = once(f.runtime.server, 'request', { signal });
     const req = http.request(f.origin + '/api/local/unlock', {
       method: 'POST',
       headers: {
@@ -685,14 +688,15 @@ test('incomplete unauthenticated unlock traffic cannot consume authenticated log
     req.on('error', () => {});
     req.write('{');
     held.push(req);
+    await arrived;
   }
-  // Ordered through the boundary after all held headers have reached its counter.
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  // A ninth unlock must be refused while all eight incomplete bodies are held.
+  assert.equal((await f.request('/api/local/unlock')).status, 429);
   assert.equal((await f.request('/api/local/logout', { token })).status, 200);
   assert.equal((await f.request('/graphql', { token, body: me })).status, 401);
 });
 
-test('multipart bytes survive asynchronous authentication and logout during parsing blocks use-case entry', async (t) => {
+test('multipart bytes survive asynchronous authentication and logout during parsing blocks use-case entry', { timeout: 10000 }, async (t) => {
   const f = await configuredFixture(t);
   const { token } = await f.unlock();
   const { UserService } = require('../../dist/modules/user/user.service.js');
@@ -748,13 +752,23 @@ test('multipart bytes survive asynchronous authentication and logout during pars
   const didGuard = new Promise((resolve) => {
     guarded = resolve;
   });
+  // Observe Multer parsing the file headers while the rest of its body is held.
+  const parsing = new Promise((resolve) => {
+    f.runtime.server.prependOnceListener('request', (req) => {
+      const pipe = req.pipe;
+      req.pipe = function (parser, ...args) {
+        parser.once('file', resolve);
+        return pipe.call(this, parser, ...args);
+      };
+    });
+  });
   const partial = upload();
-  partial.request.write(first);
+  const prefix = first + 'same-';
+  partial.request.write(prefix);
   await didGuard;
-  // Wait until the async guard has completed and Multer is awaiting the remainder.
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(await parsing, 'file');
   assert.equal((await f.request('/api/local/logout', { token })).status, 200);
-  partial.request.end('same-packet-canary' + last);
+  partial.request.end(content.slice(prefix.length));
   assert.equal(await partial.response, 401);
   assert.equal(calls.length, 1);
 });

@@ -15,6 +15,23 @@ const waitFor = async (predicate) => {
   }
   throw new Error("Notification fixture timed out");
 };
+function waitForFirstAttempt(f, grantId) {
+  return waitFor(() => {
+    const db = new DatabaseSync(
+      path.join(f.sandbox, "experiment", "entries.sqlite"),
+      { readOnly: true },
+    );
+    try {
+      return (
+        db
+          .prepare("SELECT attempts FROM revocation_outbox WHERE grant_id=?")
+          .get(grantId)?.attempts === 1
+      );
+    } finally {
+      db.close();
+    }
+  });
+}
 for (const [operation, point] of [
   ["prepareNotification", "after-operation"],
   ["finishNotification", "before-audit"],
@@ -146,21 +163,7 @@ for (const failure of ["untrusted-ca", "wrong-hostname", "redirect"])
     }
     const id = (await f.context("/v2/grants", token)).json.grant.grantId;
     await f.management(`/v2/grants/${id}`, { method: "DELETE" });
-    await waitFor(() => {
-      const db = new DatabaseSync(
-        path.join(f.sandbox, "experiment", "entries.sqlite"),
-        { readOnly: true },
-      );
-      try {
-        return (
-          db
-            .prepare("SELECT attempts FROM revocation_outbox WHERE grant_id=?")
-            .get(id)?.attempts === 1
-        );
-      } finally {
-        db.close();
-      }
-    });
+    await waitForFirstAttempt(f, id);
     assert.equal(f.notificationRequests.length, failure === "redirect" ? 1 : 0);
     assert.deepEqual(
       (await f.management("/v2/audit?eventType=revocation.notified")).json
@@ -244,8 +247,8 @@ for (const strict of [false, true])
     assert.deepEqual(pending.grants, [
       { grantId: grant.grantId, status: "revoked", notification: "pending" },
     ]);
-    // First failed response has completed before restart; no catch-up delivery burst.
-    await new Promise((r) => setTimeout(r, 100));
+    // The receiver sees the POST before the worker commits the failed attempt.
+    await waitForFirstAttempt(f, grant.grantId);
     const later = Date.now() + 48 * 3600_000;
     f.notificationClock(later);
     await f.restart({ now: later });
