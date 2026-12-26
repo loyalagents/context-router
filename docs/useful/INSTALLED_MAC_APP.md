@@ -634,7 +634,10 @@ covers a separate launch of the same verified Mac binary. This path starts no
 personal or historical demo process. It needs ports 19443 and 19444 on IPv4
 loopback. The assisted build checks the pinned Playwright Chromium 1243
 installation and Homebrew OpenSSL 3.6.0. Keep the private CA local to this
-instance. Its seven-day lifetime does not renew on restart.
+instance. Its seven-day lifetime does not renew on restart. The private
+demo root lives under `/private/tmp`. System cleanup or a restart can remove
+it sooner. Keep sanitized evidence separately. Do not rely on that location
+for durable grant or Activity history.
 
 For an **offline test artifact only**, the desktop packager accepts
 `--offline-rehearsal-assets` pointing at the prior package directory instead
@@ -647,7 +650,9 @@ does not include the fixture. Never distribute a test variant or attribute its
 results to the real host. Keep the bundle, external byte receipt and source
 identity together.
 
-For source-level fault tests after the backend build, run
+The following Mac supervision suite is a **required local check** for
+changes to this path. Product CI's desktop and native globs exclude
+`test/offline`. After the backend and native builds, run
 `node --test apps/desktop/test/offline/hcp-supervision.test.mjs` on the
 target Mac with both ports free. The test starts the native supervision
 code with disposable fixtures, simulates loss of each process and retains
@@ -655,7 +660,11 @@ the uncertain roots. Keep those roots separate from package tests.
 
 Each instance is bound to its package manifest and approval mode. A clean
 reopen requires the same artifact. An automated fixture cannot supply a
-human approval in a different package.
+human approval in a different package. A verified reopen can exit 2 if a
+required tool is absent or port 19443 is already occupied before provider
+startup. Resolve the cause and repeat `open` with the same package and path.
+Exit 1 or an ownership marker means preserve the instance. Never delete a
+marker to force a retry. A tool with a changed digest is an integrity failure.
 
 After verifying that test artifact and its offline profile, use an absent
 instance name. Preserve the final path for inspection.
@@ -667,7 +676,11 @@ instance="/private/tmp/cr-hcp-$(uuidgen)"
 ```
 
 In the manual UI, review the two statements, sign in, then choose **Connect
-Claude Code**. The owned browser can require another explicit sign-in.
+Claude Code**. In a separately authorized trial, the exact executable and
+managed settings are checked before credential entry, again at Connect
+and before execution. If the client is unavailable, use the management
+views and reopen after correcting the prerequisite. The owned browser
+can require another explicit sign-in.
 A failed callback may leave an active grant. Inspect **Grants** and **Activity**,
 revoke explicitly or wait for expiry, then quit and reopen for another attempt.
 Never delete the ownership record to clear a failed close. A clean reopen
@@ -675,10 +688,54 @@ retains provider history and restores no chat. The installed launcher sets
 both `TMPDIR` and `CLAUDE_CODE_TMPDIR` inside the private guest directory.
 Do not grant access to a shared scratch directory.
 
-The [pinned offline check](../plans/active/hcp-alignment/c8c-installed-claude-demo.md#pinned-first-turn-compatibility)
+The [pinned offline check](../plans/active/hcp-alignment/c8c-installed-claude-demo.md#pr-237-review-corrections)
 used a separately sealed test artifact, Claude Code 2.1.299 and a local
 fake messages service. It exercised preference retrieval, work denial,
 revocation and a fresh denial with the original bearer. The commands above
 run the controlled fixture. Keep the two artifacts and their evidence
 separate. Stronger network confinement and further checks are required
 before live use. C8d and live credentials require separate approval.
+
+### Repeating the pinned offline check
+
+The [test driver](../../apps/desktop/test/offline/pinned/stage.mjs) and
+[launcher](../../apps/desktop/test/offline/pinned/run-pinned.mjs) are
+test sources. Product packaging never includes these drivers. This
+procedure still requires the retained, verified C8c controlled bundle and
+external receipt, local pinned browser, OpenSSL and Node toolchain,
+and an approved temporary copy of the pinned vendor binary. Source alone
+cannot recreate those inputs. No download, personal configuration or
+live credential is part of the driver.
+
+Use a fresh private directory from
+`mktemp -d /private/tmp/cr-c8c-fix.XXXXXXXX` as `$trial`. Verify ownership,
+mode 0700 and a canonical path. Prepare an empty `harness-home` inside it.
+Place only the verified executable at `$trial/2.1.299` with mode 0500.
+Set `$controlled` to the retained controlled package directory with its
+`sealed-payload.json`. Use absolute paths and a clean environment with the
+pinned Node directory, system tools, `HOME=$trial/harness-home` and
+`TMPDIR=$trial`. From the repository root, build the backend with the
+reviewed inputs before preparing the test artifact.
+
+```sh
+driver=apps/desktop/test/offline/pinned
+node "$driver/stage.mjs" "$trial" "$controlled" pinned1
+```
+
+Check the source inventory, selected changes and package identities. Record
+the three reported SHA-256 values as `source`, `manifest` and `receipt`.
+Only with approval for the pinned offline check, both fixed ports free,
+and no concurrent native supervision tests, run
+
+```sh
+node "$driver/run-pinned.mjs" "$trial" pinned1 "$source" "$manifest" "$receipt"
+```
+
+The test seals an offline-only variant. It uses a fixed loopback fake
+service, scripted browser operator and a private host directory per guest.
+It checks the executable, code signature, package, local listeners and
+interface reservations. It still depends on stable, cooperative local
+conditions. Record the fixed outcomes and hashes. Preserve failure roots,
+receipts and markers. Remove only the approved temporary executable after
+verifying its exact path, ownership, single link and hash. Do not reuse a
+trial for a second launch or treat a pass as live clearance.

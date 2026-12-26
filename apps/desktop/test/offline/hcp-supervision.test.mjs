@@ -417,3 +417,262 @@ test(
     assert.equal(fs.existsSync(path.join(root, "supervisor.active")), false);
   },
 );
+
+const original = (file) =>
+  fs.readFileSync(path.join(app, "runtime/hcp", file), "utf8");
+const rehearsal = () =>
+  fs.readFileSync(path.join(app, "test/fixtures/hcp-rehearsal.mjs"), "utf8");
+function resetStage() {
+  for (const f of ["controller.mjs", "instance.mjs", "host.mjs"])
+    fs.writeFileSync(path.join(runtime, f), original(f));
+  fs.writeFileSync(guest, rehearsal());
+}
+async function runStage(mode, root) {
+  const child = spawn(exe, ["hcp-demo", mode, root], {
+    env,
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 42000,
+  });
+  let log = "";
+  child.stdout.on("data", (b) => {
+    log += b;
+  });
+  const [code, signal] = await once(child, "close");
+  assert.equal(signal, null);
+  const markers = ["supervisor.active", "instance/running"].filter((x) =>
+    fs.existsSync(path.join(root, x)),
+  );
+  return { log, code, markers };
+}
+test(
+  "a busy provider port or unavailable prerequisite permits a verified retry only on clean reopen",
+  { timeout: 90000 },
+  async (t) => {
+    resetStage();
+    const root = "/private/tmp/cr-hcp-" + randomUUID();
+    assert.equal((await runStage("create", root)).code, 0);
+    const other = net.createServer((s) => s.destroy());
+    await new Promise((r, j) =>
+      other.once("error", j).listen(19443, "127.0.0.1", r),
+    );
+    try {
+      const busy = await runStage("open", root);
+      assert.deepEqual(busy.markers, []);
+      assert.equal(busy.code, 2);
+      assert.match(busy.log, /Provider port busy/);
+      assert.doesNotMatch(busy.log, /Demo ready|Connected/);
+    } finally {
+      await new Promise((r) => other.close(r));
+    }
+    const file = path.join(runtime, "instance.mjs");
+    try {
+      fs.writeFileSync(
+        file,
+        original("instance.mjs").replace(
+          "/opt/homebrew/Cellar/",
+          top + "/unavailable/",
+        ),
+      );
+      const missing = await runStage("open", root);
+      assert.deepEqual(missing.markers, []);
+      assert.equal(missing.code, 2);
+      assert.match(missing.log, /Prerequisite unavailable/);
+    } finally {
+      resetStage();
+    }
+    const retry = await runStage("open", root);
+    assert.equal(retry.code, 0);
+    assert.match(retry.log, /Reopen · retained grant history/);
+    const prior = path.join(root, "instance/running");
+    fs.writeFileSync(prior, "prior", { mode: 0o600, flag: "wx" });
+    const uncertain = await runStage("open", root);
+    assert.notEqual(uncertain.code, 0);
+    assert.equal(fs.readFileSync(prior, "utf8"), "prior");
+    assert.equal(uncertain.markers.length, 2);
+  },
+);
+for (const at of [
+  "idle",
+  "in-flight",
+  "pending result",
+  "cancel result",
+  "wrong result",
+]) {
+  test(
+    "ordinary chat remains inspectable after stop · " + at,
+    { timeout: 55000 },
+    async () => {
+      resetStage();
+      const root = "/private/tmp/cr-hcp-" + randomUUID();
+      let fx = rehearsal();
+      let prepare = "";
+      if (at === "in-flight") {
+        fx = fx
+          .replace("const events = [", "if(sends===1)return; const events = [")
+          .replace(
+            "assert.equal(response.status, 200);",
+            "if(response.status===502)return;assert.equal(response.status,200);",
+          );
+        prepare = "send(preference);await wait(()=>receipt().arrivals===1);";
+      } else if (at.endsWith("result")) {
+        // Finish the model reply, but queue CLI output until the owner sends TERM.
+        fx = fx
+          .replace(
+            "process.stdout.write(",
+            'process.once("SIGTERM",()=>{process.stdout.write(',
+          )
+          .replace(
+            "        break;",
+            '        process.exitCode=0;process.stdin.destroy();});fs.writeFileSync(path.join(process.cwd(),"queued"),"ready");break;',
+          );
+        if (at === "wrong result")
+          fx = fx.replace("result: b.text", "result: 'unrelated text'");
+        prepare =
+          'send(preference);await wait((s,p)=>p==="result" && fs.readdirSync(' +
+          JSON.stringify(root + "/instance") +
+          ').some(x=>x.startsWith("guest-")&&fs.existsSync(path.join(' +
+          JSON.stringify(root + "/instance") +
+          ',x,"cwd/queued"))));';
+      }
+      const stop =
+        at === "cancel result"
+          ? "cancelChat();"
+          : 'await navigate(route("grant"));await page.getByRole("button",{name:"Revoke grant"}).click();';
+      fx = fx.replace(
+        "  mode,\n  signIn,",
+        "  mode,\n  cancelChat,\n  signIn,",
+      );
+      fx =
+        fx.slice(0, fx.indexOf("  send(preference);")) +
+        prepare +
+        stop +
+        'await wait(s=>s==="ended");await navigate(route("activity"));emit("receipt","Activity after stop");await shutdown();}';
+      const c = original("controller.mjs").replace(
+        "        prepare,",
+        '        cancelChat:()=>command({generation,action:"cancel",text:""}), prepare,',
+      );
+      fs.writeFileSync(path.join(runtime, "controller.mjs"), c);
+      fs.writeFileSync(guest, fx);
+      const { code, markers, log } = await runStage("create", root);
+      assert.match(log, /Connected. Type/);
+      if (at === "wrong result") {
+        assert.notEqual(code, 0);
+        assert.equal(markers.length, 2);
+        assert.doesNotMatch(log, /Activity after stop/);
+      } else {
+        assert.equal(code, 0);
+        assert.equal(markers.length, 0);
+        assert.match(log, /Activity after stop/);
+      }
+    },
+  );
+}
+
+for (const at of ["ready", "reserve"])
+  test(
+    "host preflight prohibits authorization at " + at,
+    { timeout: 30000 },
+    async () => {
+      resetStage();
+      const root = "/private/tmp/cr-hcp-" + randomUUID();
+      // Replace only the verifier in this disposable test build. Neither the
+      // actual pinned executable nor unmanaged policy files are touched.
+      const stageController = original("controller.mjs")
+        .replace(/const requireHost = .*;/, "const requireHost = true;")
+        .replace(
+          'import { verifyPinnedHost } from "./host.mjs";',
+          "let runs=0; function verifyPinnedHost(){ if(++runs >= " +
+            (at === "ready" ? 1 : 2) +
+            ")throw Error(); }",
+        )
+        .replace(
+          "    subscription = await credential();",
+          '    throw Error("unexpected credential access");',
+        );
+      fs.writeFileSync(path.join(runtime, "controller.mjs"), stageController);
+      const fx = rehearsal();
+      fs.writeFileSync(
+        guest,
+        fx.slice(0, fx.indexOf("  await authorize();")) +
+          (at === "reserve" ? "await authorize();" : "") +
+          'await navigate(route("activity"));emit("receipt","Inspection still available");await shutdown();}',
+      );
+      const { code, markers, log } = await runStage("create", root);
+      assert.equal(code, 0);
+      assert.deepEqual(markers, []);
+      assert.match(log, /Pinned Claude Code unavailable/);
+      assert.match(log, /Inspection still available/);
+      assert.doesNotMatch(log, /Checking the provider|Connected/);
+    },
+  );
+
+test("headless AppKit callbacks keep review interruptible, use the credential pipe once and wake Quit", () => {
+  const native = path.join(app, "native");
+  const driver = path.join(top, "window");
+  execFileSync(
+    "/usr/bin/clang",
+    [
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-fobjc-arc",
+      "-framework",
+      "Foundation",
+      "-framework",
+      "Security",
+      "-framework",
+      "AppKit",
+      "-I",
+      native,
+      path.join(app, "test/fixtures/hcp-window.m"),
+      ...["package", "process", "envelope"].map((n) =>
+        path.join(native, n + ".m"),
+      ),
+      "-o",
+      driver,
+    ],
+    { stdio: "pipe", timeout: 30000 },
+  );
+  execFileSync(driver, [], { env, stdio: "pipe", timeout: 8000, cwd: top });
+});
+
+for (const failure of ["integrity", "ownership"])
+  test(
+    "retry remains unsafe on " + failure + " loss",
+    { timeout: 45000 },
+    async () => {
+      resetStage();
+      const root = "/private/tmp/cr-hcp-" + randomUUID();
+      assert.equal((await runStage("create", root)).code, 0);
+      const instance = original("instance.mjs");
+      const controller = original("controller.mjs");
+      if (failure === "integrity") {
+        fs.writeFileSync(
+          path.join(runtime, "instance.mjs"),
+          instance.replace("8c0bc1f74e9c6fb6", "badbc1f74e9c6fb6"),
+        );
+      } else {
+        fs.writeFileSync(
+          path.join(runtime, "instance.mjs"),
+          instance.replace("/opt/homebrew/Cellar/", top + "/missing/"),
+        );
+        fs.writeFileSync(
+          path.join(runtime, "controller.mjs"),
+          controller.replace(
+            'emit("retry", refusal);',
+            'emit("retry",refusal);fs.renameSync(supervisor,supervisor+".old");fs.writeFileSync(supervisor,"replacement",{mode:0o600});',
+          ),
+        );
+      }
+      const result = await runStage("open", root);
+      assert.equal(result.code, 1);
+      assert.doesNotMatch(result.log,/before reopening/);
+      assert.equal(result.markers.length, 2);
+      if (failure === "ownership")
+        assert.equal(
+          fs.readFileSync(path.join(root, "supervisor.active"), "utf8"),
+          "replacement",
+        );
+      else assert.doesNotMatch(result.log, /Prerequisite unavailable/);
+    },
+  );

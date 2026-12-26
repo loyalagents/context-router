@@ -244,6 +244,7 @@ export function validateModelStream(text, secrets) {
   }
   if (state !== "stopped") refuse();
 }
+export const PINNED_AGENT = "claude-cli/2.1.299 (external, sdk-cli)";
 export function guardModelRequest(
   { method, url, headers, body },
   localToken,
@@ -260,7 +261,7 @@ export function guardModelRequest(
         { ...headers },
         {
           accept: "application/json",
-          "user-agent": "claude-cli/2.1.299 (external, sdk-cli)",
+          "user-agent": PINNED_AGENT,
           "x-stainless-arch": "arm64",
           "x-stainless-lang": "js",
           "x-stainless-os": "MacOS",

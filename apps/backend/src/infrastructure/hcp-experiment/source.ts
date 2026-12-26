@@ -456,13 +456,19 @@ export async function initializeInstalled(
   );
   return { inventory, identity: installedPin(sandbox) };
 }
+// No database, lease or listener is opened during this check. Repeat it
+// at admission even when the caller has already inspected the instance.
+export function inspectInstalled(sandbox: string, seal: { identity: string }) {
+  if (seal.identity !== installedPin(sandbox)) refuse();
+  const source = readSource(sandbox);
+  if (source.descriptor.profile?.profile !== "claude-code") refuse();
+  return source;
+}
 export async function serveInstalled(
   sandbox: string,
   seal: { inventory: string; identity: string },
 ) {
-  if (seal.identity !== installedPin(sandbox)) refuse();
-  const { descriptor, tls } = readSource(sandbox);
-  if (descriptor.profile?.profile !== "claude-code") refuse();
+  const { tls } = inspectInstalled(sandbox, seal);
   const installed = new InstalledSession(
     seal.inventory,
     Math.min(

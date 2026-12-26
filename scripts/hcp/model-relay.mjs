@@ -3,6 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import { createHash } from "node:crypto";
 import {
+  PINNED_AGENT,
   guardModelRequest,
   assertNoSecrets,
   validateModelStream,
@@ -118,7 +119,7 @@ export async function startModelRelay({
                 accept: "application/json",
                 "anthropic-version": "2023-06-01",
                 "anthropic-beta": "oauth-2025-04-20",
-                "user-agent": "claude-cli/2.1.299 (external, cli)",
+                "user-agent": PINNED_AGENT,
                 "x-app": "cli",
               }
             : req.headers),
@@ -191,7 +192,9 @@ export async function startModelRelay({
         });
         if (receipt.latched || res.destroyed)
           throw new Error("Delivery interrupted");
-        conversation?.response(response);
+        const delivery =
+          conversation?.response(response, allSecrets) ?? response;
+        conversation?.authorize();
         receipt.requests.push({
           digest,
           model: parsed.model,
@@ -204,7 +207,7 @@ export async function startModelRelay({
             "content-type": "text/event-stream",
             "cache-control": "no-store",
           })
-          .end(response);
+          .end(delivery);
       } catch {
         stop();
         if (!res.destroyed) res.writeHead(502).end();

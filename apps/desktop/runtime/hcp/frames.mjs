@@ -46,3 +46,31 @@ export function frames(stream, max, accept, failed) {
   });
   return promise;
 }
+
+// Only the native owner writes this one-use pipe. Never include bytes in errors.
+export async function readCredential(pipe, timeout = 10000) {
+  if (pipe.destroyed) throw Error("Closed credential pipe");
+  const timer = setTimeout(
+    () => pipe.destroy(new Error("Credential timed out")),
+    timeout,
+  );
+  const data = Buffer.alloc(8192);
+  let size = 0;
+  try {
+    for await (const chunk of pipe) {
+      if (
+        size + chunk.length > data.length ||
+        chunk.some((b) => b < 33 || b > 126)
+      )
+        throw Error("Invalid credential");
+      chunk.copy(data, size);
+      size += chunk.length;
+    }
+    if (size < 20) throw Error("Incomplete credential");
+    return data.toString("ascii", 0, size);
+  } finally {
+    clearTimeout(timer);
+    data.fill(0);
+    pipe.destroy();
+  }
+}

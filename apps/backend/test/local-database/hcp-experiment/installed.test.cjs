@@ -631,3 +631,18 @@ test("a client relinquishment cannot be relabeled by a stale manual form", async
   assert.equal(transitions, 0);
   assert.equal(s.revoked, undefined);
 });
+test("preflight validates installed identity before any new SQLite or port admission", async (t) => {
+  const f = await setup(t);
+  const {
+    inspectInstalled,
+  } = require("../../../dist/infrastructure/hcp-experiment/source.js");
+  // Inspection must work without opening a second store, lease or listener.
+  assert.equal(
+    inspectInstalled(f.root, f.seal).descriptor.subjectId,
+    f.source.descriptor.subjectId,
+  );
+  assert.throws(() =>
+    inspectInstalled(f.root, { ...f.seal, identity: "0".repeat(64) }),
+  );
+  assert.equal((await f.request("/experiment/capabilities")).status, 200);
+});

@@ -27,7 +27,7 @@ array. Earlier empty-success passages are historical.
 The upstream candidate remains parked. [C8b](c8b-grants-and-permissions.md)
 bounds synthetic Claude Code approval and checks the grant through Activity,
 revocation and restart. Use fresh version 5 stores.
-[C8c](c8c-installed-claude-demo.md#pinned-first-turn-compatibility) passed
+[C8c](c8c-installed-claude-demo.md#pr-237-review-corrections) passed
 the offline Mac sequence with Claude Code 2.1.299 and a fake messages
 service. The client retrieved the allowed preference. The provider denied
 work context with 403 and returned 401 for the original bearer in a fresh

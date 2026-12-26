@@ -70,6 +70,8 @@ static NSString *entry(NSString *file){
 @property NSTextView *history;
 @property NSSecureTextField *credential;
 @property NSTimer *timer;
+@property NSAlert *review;
+@property NSTimeInterval reviewExpires;
 @property int result;
 -(void)run;
 @end
@@ -77,6 +79,7 @@ static NSString *entry(NSString *file){
  pid_t _controller,_host;
  int _control,_secret,_channels[2][2],_lock;
  int _launches;
+ NSString *_retry;
  BOOL _drained,_stopping,_stopped,_endHost,_handledTerm,_starting,_reserved,_cancelled,_ready;
  double _deadline,_hostDeadline;
  CRFrames *_frames;
@@ -123,9 +126,14 @@ static NSString *entry(NSString *file){
  if(_stopping||_controller<=0)return;
  sendRecord(_control,@{@"generation":self.generation,@"action":action,@"text":text?:@""});
 }
+-(void)dismissReview{
+ NSAlert *sheet=self.review;self.review=nil;
+ if(sheet.window.sheetParent==self.window&&self.window)[self.window endSheet:sheet.window];
+}
+-(void)clearChat{self.history.string=@"";self.question.stringValue=@"";}
 -(void)quit{
  if(_stopping)return;
- _stopping=YES;_reserved=NO;[self enableConnect:NO];_deadline=CRLifecycleNow()+55;
+ _stopping=YES;[self dismissReview];[self clearChat];_reserved=NO;[self enableConnect:NO];_deadline=CRLifecycleNow()+55;
  closeFD(&_secret);
  if(_controller>0)sendRecord(_control,@{@"generation":self.generation,@"action":@"quit",@"text":@""});
 }
@@ -156,6 +164,24 @@ static NSString *entry(NSString *file){
  BOOL handled=_endHost&&_handledTerm&&WIFEXITED(status)&&WEXITSTATUS(status)==128+SIGTERM;
  sendRecord(_control,@{@"action":normal||terminated||handled?@"exited":@"host-failed",@"generation":self.generation,@"text":@(_launches-1).stringValue});
 }
+// A sheet returns control to the supervisor timer even during user review.
+-(void)presentReview:(NSAlert*)alert digest:(NSString*)digest expires:(NSTimeInterval)expires{
+ if(_stopping||_stopped||_ready||self.review||expires<=[NSDate date].timeIntervalSince1970)CRFail();
+ self.review=alert;self.reviewExpires=expires;
+ NSString *generation=self.generation;
+ __weak NSAlert *identity=alert;
+ [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response){
+  @try{
+   if(!self.review||self.review!=identity)return;
+   self.review=nil;
+   if(self->_stopping||self->_stopped)return;
+   if(response!=NSAlertFirstButtonReturn||interrupted||[NSDate date].timeIntervalSince1970>=self.reviewExpires){[self quit];return;}
+   if(![generation isEqual:self.generation]||![self ownsMarker])CRFail();
+   self->_starting=YES;self->_deadline=CRLifecycleNow()+60;
+   [self send:@"approve" value:digest];
+  }@catch(NSException *e){(void)e;[self finish:NO];}
+ }];
+}
 -(void)receive:(NSDictionary*)v{
  NSString *kind=v[@"kind"],*message=v[@"message"];
  if(![v[@"generation"] isEqual:self.generation]||![kind isKindOfClass:NSString.class]||![message isKindOfClass:NSString.class])CRFail();
@@ -168,6 +194,12 @@ static NSString *entry(NSString *file){
    _endHost=YES;_hostDeadline=CRLifecycleNow()+5;
    _handledTerm=CRInteger(v[@"termExit"],128+SIGTERM,128+SIGTERM);
   }
+  return;
+ }
+ if([kind isEqual:@"retry"]){
+  if(_retry||_ready||_launches||!_starting||![self.mode isEqual:@"open"]||
+     ![@[@"Prerequisite unavailable",@"Provider port busy"] containsObject:message])CRFail();
+  _retry=[message copy];
   return;
  }
  if([kind isEqual:@"drained"]){if(_host||_drained)CRFail();_drained=YES;return;}
@@ -192,31 +224,40 @@ static NSString *entry(NSString *file){
   if(_stopping||!CRPattern(v[@"digest"],@"[a-f0-9]{64}"))CRFail();
   NSAlert *alert=[NSAlert new];alert.messageText=@"Approve these two synthetic demo memories?";
   alert.informativeText=message;[alert addButtonWithTitle:@"Approve fixture"];[alert addButtonWithTitle:@"Cancel"];
-  if([alert runModal]==NSAlertFirstButtonReturn)[self send:@"approve" value:v[@"digest"]];else [self quit];return;
+  if(![v[@"expires"] isKindOfClass:NSNumber.class])CRFail();
+  [self presentReview:alert digest:v[@"digest"] expires:[v[@"expires"] doubleValue]/1000];return;
  }
- if([kind isEqual:@"clear"]){self.history.string=@"";self.question.stringValue=@"";}
+ if([kind isEqual:@"clear"])[self clearChat];
  if([kind isEqual:@"answer"]||[kind isEqual:@"outcome"]){
+  if(_cancelled||_stopping){[self clearChat];return;}
   self.history.string=[self.history.string stringByAppendingFormat:@"\n%@\n",message];
   [self.history scrollRangeToVisible:NSMakeRange(self.history.string.length,0)];
  }else self.status.stringValue=message;
 }
 -(void)finish:(BOOL)success{
  if(_stopped)return;_stopped=YES;
- [self.timer invalidate];closeFD(&_control);closeFD(&_secret);
+ [self.timer invalidate];[self dismissReview];[self clearChat];_reserved=NO;[self enableConnect:NO];closeFD(&_control);closeFD(&_secret);
  stopChild(&_host,5);stopChild(&_controller,3);
  for(int i=0;i<2;i++)for(int j=0;j<2;j++)closeFD(&_channels[i][j]);
  if(success&&_lock>=0){
   int dir=open(self.root.fileSystemRepresentation,O_DIRECTORY|O_NOFOLLOW|O_RDONLY|O_CLOEXEC);
   struct stat before,current;
-  if(dir>=0&&!fstat(_lock,&before)&&!fstatat(dir,"supervisor.active",&current,AT_SYMLINK_NOFOLLOW)&&before.st_dev==current.st_dev&&before.st_ino==current.st_ino&&before.st_nlink==1&&!unlinkat(dir,"supervisor.active",0)&&!fsync(dir))self.result=0;
+  if(dir>=0&&!fstat(_lock,&before)&&!fstatat(dir,"supervisor.active",&current,AT_SYMLINK_NOFOLLOW)&&before.st_dev==current.st_dev&&before.st_ino==current.st_ino&&before.st_nlink==1&&!unlinkat(dir,"supervisor.active",0)&&!fsync(dir))self.result=_retry?2:0;
   if(dir>=0)close(dir);
  }
  closeFD(&_lock);
- if(!self.offline){if(self.result){NSAlert *a=[NSAlert new];a.messageText=@"Demo stopped. Preserve this instance.";a.informativeText=@"Startup or shutdown could not be confirmed. No grant was automatically revoked.";[a runModal];}[NSApp stop:nil];}
+ if(self.result==2)fprintf(self.offline?stdout:stderr,"%s. Check prerequisites and port 19443 before reopening.\n",_retry.UTF8String);
+ if(!self.offline){
+  if(self.result==1)fprintf(stderr,"Demo stopped. Preserve this instance. No grant was automatically revoked.\n");
+  [NSApp stop:nil];
+  // stop: from an NSTimer takes effect only after an event is dispatched.
+  [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+    modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
+ }
 }
 -(void)tick{
  @try{
- if(interrupted)[self quit];
+ if(interrupted||(self.review&&[NSDate date].timeIntervalSince1970>=self.reviewExpires))[self quit];
  if(![self ownsMarker])CRFail();
  NSArray *batch=[_frames readFrom:_control];
  BOOL stopping=[[batch valueForKey:@"kind"] containsObject:@"stop-host"];
@@ -239,6 +280,7 @@ static NSString *entry(NSString *file){
  @try{
  NSString *action=[sender representedObject];
  if([action isEqual:@"quit"]){[self quit];return;}
+ if(!_ready||_stopping||_stopped)return;
  [NSApp activateIgnoringOtherApps:YES];[self.window makeKeyAndOrderFront:nil];
  if([action isEqual:@"connect"]){
  if(!self.connect.enabled||!_ready||!self.authorized||_secret<0||_reserved||_cancelled)return;
@@ -247,7 +289,7 @@ static NSString *entry(NSString *file){
  _reserved=YES;[self enableConnect:NO];
  }
  if([action isEqual:@"cancel"]){
- _cancelled=YES;_reserved=NO;[self enableConnect:NO];closeFD(&_secret);
+ _cancelled=YES;[self clearChat];_reserved=NO;[self enableConnect:NO];closeFD(&_secret);
  }
  if([action isEqual:@"send"]&&[self.question.stringValue lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>2048){
  self.status.stringValue=@"Keep the synthetic question under 2,048 bytes.";return;

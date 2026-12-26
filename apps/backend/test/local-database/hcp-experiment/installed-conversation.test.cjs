@@ -419,7 +419,7 @@ test("each incompatible pinned envelope closes the relay with zero fake arrivals
   const openssl = require("node:child_process")
     .execFileSync("which", ["openssl"], { encoding: "utf8" })
     .trim();
-  const fake = await service(root, openssl);
+  const fake = await service(root, openssl, { mixed: true });
   t.after(async () => {
     await fake.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -539,6 +539,11 @@ test("each incompatible pinned envelope closes the relay with zero fake arrivals
         ),
         ok ? 200 : 502,
       );
+      if (ok)
+        assert.deepEqual(
+          conversation.history.at(-1).content.map((b) => b.type),
+          ["text", "tool_use"],
+        );
       assert.equal(await send(raw, original), 502);
       assert.equal(relay.receipt.latched, true);
       assert.equal(relay.receipt.arrivals, 2);
@@ -801,4 +806,226 @@ test("the CLI one-turn limit is only a terminal event after verified revocation"
   assert.throws(() => turn.finishProbe(terminal));
   assert.throws(() => turn.request(input));
   assert.equal(turn.budget.count, 1);
+});
+
+const blockData = (...blocks) =>
+  blocks
+    .map(
+      (content_block) =>
+        "data: " +
+        JSON.stringify({ type: "content_block_start", content_block }),
+    )
+    .join("\n\n");
+const textBlock = (text) => ({ type: "text", text });
+function successFrame(turn, index) {
+  return {
+    type: "result",
+    subtype: "success",
+    session_id: turn.sessionId,
+    is_error: false,
+    api_error_status: null,
+    result: turn.answer,
+    stop_reason: "end_turn",
+    terminal_reason: "completed",
+    permission_denials: [],
+    safety_stops: 0,
+    queued_turn_count: 0,
+    num_turns: 1,
+    result_index: index,
+  };
+}
+test("pinned success is tied to this session and the next user answer index even for identical answers", () => {
+  const { turn, input, prompt } = pinned();
+  const block = textBlock("Identical.");
+  turn.request(input);
+  turn.response(blockData(block));
+  const first = successFrame(turn, 0);
+  assert.equal(turn.acceptResult(first), block.text);
+  turn.send("Again");
+  turn.request({
+    ...input,
+    messages: [
+      { role: "user", content: prompt },
+      { role: "assistant", content: [block] },
+      { role: "user", content: [textBlock("Again")] },
+    ],
+  });
+  turn.response(blockData(block));
+  const next = successFrame(turn, 1);
+  for (const change of [
+    { result_index: 0 },
+    { result_index: undefined },
+    { session_id: "different" },
+    { extra: true },
+    { errors: ["failure"] },
+    { permission_denials: [{}] },
+  ])
+    assert.throws(() => turn.acceptResult({ ...next, ...change }));
+  const drop = turn.pendingResult();
+  turn.close();
+  assert.throws(() => drop(first));
+  drop(next);
+});
+test("only the expected late result can be discarded once after the chat is stopped", () => {
+  const { turn, input } = pinned();
+  turn.request(input);
+  turn.response(blockData(textBlock("First. Second.")));
+  assert.equal(turn.answer, "First. Second.");
+  const result = successFrame(turn, 0);
+  const drop = turn.pendingResult();
+  turn.close();
+  assert.equal(turn.answer, undefined);
+  assert.throws(() => turn.result(result.result));
+  for (const change of [
+    { result: "Other text" },
+    { session_id: "other" },
+    { is_error: true },
+    { subtype: "error" },
+    { errors: ["failure"] },
+    { api_error_status: 401 },
+    { ttft_ms: "bad" },
+    { permission_denials: [{}] },
+    { extra: "text" },
+    { stop_reason: "tool_use" },
+    { safety_stops: 1 },
+    { type: "assistant" },
+  ])
+    assert.throws(() => drop({ ...result, ...change }));
+  drop(result);
+  assert.throws(() => drop(result));
+  assert.equal(turn.pendingResult(), undefined);
+  assert.equal(pinned(CHECK, {}, true).turn.pendingResult(), undefined);
+});
+test("reassemble split text and tool inputs before screening response secrets", () => {
+  const check = (raw) => {
+    const { turn, input } = pinned();
+    turn.request(input);
+    assert.throws(() => turn.response(raw, ["secret-cut"]));
+    assert.equal(turn.phase, "response");
+  };
+  const delta = (delta) =>
+    "\n\ndata: " +
+    JSON.stringify({ type: "content_block_delta", index: 0, delta });
+  check(blockData(textBlock("secret-"), textBlock("cut")));
+  check(
+    blockData(textBlock("secret-")) +
+      delta({ type: "text_delta", text: "cut" }),
+  );
+  const args = {
+    query: "secret-cut",
+    categories: ["general_preferences"],
+    maxEntries: 1,
+    purpose: require("./read-helpers.cjs").purpose,
+  };
+  const tool = {
+    type: "tool_use",
+    id: "query1",
+    name: TOOLS[0].name,
+    input: {},
+  };
+  check(
+    blockData(tool) +
+      delta({
+        type: "input_json_delta",
+        partial_json: JSON.stringify(args).replace("cut", "c\\u0075t"),
+      }),
+  );
+  check(
+    blockData({ ...tool, id: 123 }) +
+      delta({
+        type: "input_json_delta",
+        partial_json: JSON.stringify({ ...args, query: "hello" }),
+      }),
+  );
+});
+test("a verified mixed reply binds the introductory text and tool call to the same turn", () => {
+  const { turn, input } = pinned();
+  turn.request(input);
+  const args = {
+    query: "summary",
+    categories: ["general_preferences"],
+    maxEntries: 1,
+    purpose: require("./read-helpers.cjs").purpose,
+  };
+  const intro = textBlock("Checking preferences.");
+  const tool = { type: "tool_use", id: "q1", name: TOOLS[0].name, input: {} };
+  turn.response(
+    blockData(intro, tool) +
+      "\n\ndata: " +
+      JSON.stringify({
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "input_json_delta", partial_json: JSON.stringify(args) },
+      }),
+  );
+  assert.deepEqual(turn.history.at(-1).content, [
+    intro,
+    { ...tool, input: args },
+  ]);
+  assert.equal(turn.phase, "tool");
+  assert.equal(turn.pendingResult(), undefined);
+  assert.throws(() => turn.result(intro.text));
+});
+
+test("pinned CLI receives a single verified text answer, never only the last block", () => {
+  const { turn, input } = pinned();
+  const {
+    validateModelStream,
+  } = require("../../../../../scripts/hcp/trial-protocol.mjs");
+  const events = [
+    {
+      type: "message_start",
+      message: { model: input.model, content: [], id: "msg1" },
+    },
+    ...["Work context ", "was denied."].flatMap((text, index) => [
+      { type: "content_block_start", content_block: textBlock(""), index },
+      {
+        type: "content_block_delta",
+        delta: { type: "text_delta", text },
+        index,
+      },
+      { type: "content_block_stop", index },
+    ]),
+    { type: "message_delta", delta: { stop_reason: "end_turn" } },
+    { type: "message_stop" },
+  ];
+  const encode = (items) =>
+    items
+      .map((v) => "event: " + v.type + "\ndata: " + JSON.stringify(v) + "\n\n")
+      .join("");
+  turn.request(input);
+  const stream = encode(events);
+  validateModelStream(stream, []);
+  for (const malformed of [
+    [...events.slice(0, -1), events.at(-2), events.at(-1)],
+    events.map((e, i) => (i === 3 ? { ...e, extra: true } : e)),
+    events.map((e, i) =>
+      i === 2 ? { ...e, delta: { ...e.delta, extra: true } } : e,
+    ),
+    events.map((e) =>
+      e.type === "message_delta"
+        ? { ...e, delta: { stop_reason: "refusal" } }
+        : e,
+    ),
+  ]) {
+    const { turn: bad, input: q } = pinned();
+    bad.request(q);
+    assert.throws(() => bad.response(encode(malformed)));
+  }
+  const delivery = turn.response(stream);
+  validateModelStream(delivery, []);
+  const answer = "Work context was denied.";
+  assert.equal(
+    delivery,
+    encode([
+      events[0],
+      events[1],
+      { ...events[2], delta: { type: "text_delta", text: answer } },
+      events[3],
+      ...events.slice(-2),
+    ]),
+  );
+  assert.deepEqual(turn.history.at(-1).content, [textBlock(answer)]);
+  assert.throws(() => turn.result("was denied."));
+  assert.equal(turn.result(answer), answer);
 });

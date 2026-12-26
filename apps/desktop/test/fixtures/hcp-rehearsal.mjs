@@ -41,7 +41,7 @@ function generate(messages) {
     };
   return { type: "text", text: value.entry?.content.value ?? "No match." };
 }
-export async function service(root, openssl) {
+export async function service(root, openssl, { mixed = false } = {}) {
   const cert = path.join(root, "fake.pem"),
     key = path.join(root, "fake.key");
   execFileSync(
@@ -86,7 +86,7 @@ export async function service(root, openssl) {
             accept: "application/json",
             "anthropic-version": "2023-06-01",
             "anthropic-beta": "oauth-2025-04-20",
-            "user-agent": "claude-cli/2.1.299 (external, cli)",
+            "user-agent": "claude-cli/2.1.299 (external, sdk-cli)",
             "x-app": "cli",
             authorization: "Bearer " + canary,
             host: "localhost:" + server.address().port,
@@ -115,7 +115,7 @@ export async function service(root, openssl) {
         if (typeof last.content === "string") {
           assert.ok([preference, work, CHECK].includes(last.content));
         } else {
-          const call = prior.at(-1).content[0];
+          const call = prior.at(-1).content.at(-1);
           const [result] = last.content;
           assert.equal(call.type, "tool_use");
           const denied = call.input.categories?.[0] === "work_context";
@@ -143,6 +143,22 @@ export async function service(root, openssl) {
         const block = generate(messages),
           tool = block.type === "tool_use";
         sends++;
+        const output = tool ? { ...block, id: "tool_" + sends } : block;
+        // Exercise both a text preamble and a split answer in the pinned guest.
+        const content =
+          mixed && sends === 1
+            ? [{ type: "text", text: "Checking preferences." }, output]
+            : mixed && sends === 3
+              ? [
+                  { type: "text", text: block.text.slice(0, 20) },
+                  { type: "text", text: block.text.slice(20) },
+                ]
+              : mixed && sends === 5
+                ? [
+                    { type: "text", text: "Work context " },
+                    { type: "text", text: "was denied." },
+                  ]
+                : [output];
         prior =
           sends >= 5
             ? []
@@ -150,7 +166,7 @@ export async function service(root, openssl) {
                 ...messages,
                 {
                   role: "assistant",
-                  content: [tool ? { ...block, id: "tool_" + sends } : block],
+                  content: tool ? content : [output],
                 },
               ];
         const events = [
@@ -168,24 +184,28 @@ export async function service(root, openssl) {
               usage: { input_tokens: 1, output_tokens: 1 },
             },
           },
-          {
-            type: "content_block_start",
-            index: 0,
-            content_block: tool
-              ? { ...block, id: "tool_" + sends, input: {} }
-              : { type: "text", text: "" },
-          },
-          {
-            type: "content_block_delta",
-            index: 0,
-            delta: tool
-              ? {
-                  type: "input_json_delta",
-                  partial_json: JSON.stringify(block.input),
-                }
-              : { type: "text_delta", text: block.text },
-          },
-          { type: "content_block_stop", index: 0 },
+          ...content.flatMap((part, index) => [
+            {
+              type: "content_block_start",
+              index,
+              content_block:
+                part.type === "tool_use"
+                  ? { ...part, input: {} }
+                  : { type: "text", text: "" },
+            },
+            {
+              type: "content_block_delta",
+              index,
+              delta:
+                part.type === "tool_use"
+                  ? {
+                      type: "input_json_delta",
+                      partial_json: JSON.stringify(part.input),
+                    }
+                  : { type: "text_delta", text: part.text },
+            },
+            { type: "content_block_stop", index },
+          ]),
           {
             type: "message_delta",
             delta: {

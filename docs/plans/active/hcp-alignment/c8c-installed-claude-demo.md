@@ -1,6 +1,6 @@
 # C8c — Connect Claude Code to the installed Mac demo
 
-**[Claude Code 2.1.299 passed the offline sequence](#pinned-first-turn-compatibility).**
+**[Claude Code 2.1.299 passed the offline sequence](#pr-237-review-corrections).**
 The provider allowed the preference, denied work context and denied the
 original bearer after revocation. C8d awaits separate approval.
 
@@ -13,8 +13,9 @@ synthetic peers in an isolated checkout. Lucas subsequently approved the
 pinned binary against a local fake service and a temporary, hash-verified
 vendor download when the pin was missing. He approved resolving the
 first-turn mismatch and repeating the offline probe within C8c.
-No real credentials, model traffic, personal installation, trust changes,
-publication, merge or C8d. Return to Lucas before further host work.
+Lucas later approved opening PR #237, focused corrections and another
+offline check. No real credentials, model traffic, personal installation,
+trust changes, release, merge or C8d. Return to Lucas before live work.
 
 | Decision | Boundary |
 | --- | --- |
@@ -793,3 +794,110 @@ external use. Human AppKit use, ordinary packaging and signing, final
 review and exact-candidate CI remain open. C8d requires separate approval
 and a fresh installed callback-loss rehearsal. The separate regressions,
 C9, D3 and CR-Q9 remain open. No conformance claim.
+
+## PR 237 review corrections
+
+[PR #237](https://github.com/loyalagents/context-router/pull/237) integrated
+main at `11b95158`. A new maintenance test on main linked the guardian
+without the HCP entry point. The reviewed correction at `10cbfbaf` adds
+that source to the test build. Two external read-only reviews then identified additional
+Mac and relay lifecycle issues. Lucas approved the following focused work
+and a new offline test. Approval stops before merge and C8d.
+
+### Startup and supervision
+
+- On reopen, inspect the package binding, instance and provider identity
+  before admitting the provider. A missing pinned dependency or an occupied
+  provider port can return a retryable refusal. This requires a clean drain
+  and both owners to prove ownership. Report exit 2 only after release.
+  Changed digests, replaced locks and ambiguous startup or shutdown still
+  retain the markers. Never clear an old marker. See the [runbook](../../../useful/INSTALLED_MAC_APP.md#isolated-hcp-demo-verification).
+- Keep management available even when Claude is missing or managed. Check
+  the canonical executable and policy before credential entry, before
+  reserving the connection and at execution. An unavailable client cannot
+  begin a new authorization. The bounded credential pipe closes on every outcome.
+- Present fixture review as a sheet while the timer supervises startup.
+  Discard stale approvals and wake the event loop on Quit. The headless
+  AppKit test substitutes a window and application to exercise callbacks,
+  a synthetic pipe write, cancellation and the stop event. It supplies
+  no human or WindowServer evidence.
+- Manual revoke or Cancel may overtake a final result. Preserve only the
+  expected answer digest for that race. Suppress queued UI output, scan the
+  late result and discard it only if it matches the session, answer index
+  and success fields. Keep fresh denial and uncertain termination strict.
+  Ordinary revoke tests cover idle, in-flight and already delivered answers.
+  The matching Activity view remains available after a clean stop.
+
+### Host compatibility
+
+The relay now sends the exact reviewed `sdk-cli` label. It still rebuilds
+headers and request bodies. Before releasing a reply, check for secrets in
+assembled tool inputs and joined text. A text preamble and one tool call
+remain distinct. The more demanding offline fixture exposed a compatibility
+issue. The pinned client reported only the last text block in its result.
+A truncated answer failed the exact comparison. The failed instances and
+ownership markers remain separate.
+
+For an all-text response with multiple blocks, validate the original stream,
+combine the text in order, then validate the one-block stream before guest
+delivery. Keep one matching assistant turn in history and still require the
+complete answer. Unsupported blocks and stop reasons fail closed. The fake
+service splits both answers and checks the first answer on the next question.
+
+The [test-only driver](../../../useful/INSTALLED_MAC_APP.md#repeating-the-pinned-offline-check)
+requires the original offline bundle, its fixed external receipt, a freshly
+built backend and a verified temporary Claude Code 2.1.299. It verifies the
+base payload, rebuilds the native supervisor with extra test confinement,
+stages the corrected modules, checks exactly which packaged files changed,
+and binds the inputs, local seal and byte receipt. Ordinary product builds
+contain neither this driver nor a test launcher option.
+
+### Correction evidence
+
+The two independent read-only reviewers carried forward the earlier full
+diff reviews and checked the changes to authority, the relay, Mac lifecycle
+and test driver against `10cbfbaf`. Both cleared the same 21-file digest
+`99601aa42fc671311d509f2a518822401d021e7f87521cea469c4c2a778059a7`
+before these evidence and navigation edits. They requested no further
+runtime changes. Requested model and effort were inherited. Actual
+settings were unverified.
+
+- The backend and native builds passed. The focused provider, helper,
+  relay, MCP and instance checks passed 136 tests. The maintenance and
+  clock checks passed 12 tests.
+- The local Mac supervision suite passed all 30 cases. This is a required
+  separate check because Product CI excludes the offline directory.
+- Two diagnostic runs passed after the split-answer correction. After
+  tightening session and result validation and removing diagnostics, the
+  following separately sealed test artifact passed a fresh sequence.
+
+| Final offline test input | SHA-256 |
+| --- | --- |
+| Claude Code 2.1.299 | `ba5ab7b8c195fa03ab8d5bf3915c76153b576a2c40e79a5c46e265e7ed9744b3` |
+| Test launcher | `5647b3d09582b9360ae7d116f5ec39c38f493797722077cabe4cba85d11747aa` |
+| Input inventory | `136a5b6d66db99bf0e657768d7267422b52599c91bd5fa897b72f4d4cb29ca31` |
+| Package manifest | `9ae2013433303b15bfe23976586470bb8c54af949eb2fa8d7ac514b731f3f94f` |
+| External byte receipt with 40,290 entries | `0501319016185e3eaef0f37730e67eb8624e4fca752d3aa874e80145220ad0c4` |
+
+The launcher verified the seal, offline profile, 43 inputs and external
+receipt. Each guest listed tools before its first request. The first
+guest queried one preference, opened its returned reference and received
+403 for work context. Activity showed two reads for the selected grant.
+The first guest stopped before the second started. The fresh guest used
+the same bearer after revocation and received 401. Its terminal event
+matched during shutdown. The relay and local fake service agreed on six
+requests. Reopen showed two reads and one revocation without starting a
+guest. Creation and reopen exited cleanly with no remaining listeners or
+active markers.
+
+Only the temporary vendor executable was removed after verifying its
+path, ownership and hash. The failed roots and prior evidence remain.
+No real credentials, external model traffic or personal configuration
+were used.
+
+The prior Product CI run on `10cbfbaf` had a cancelled Mac job. Use the
+checks on the latest PR commit before any merge. This controlled artifact
+does not qualify the ordinary signed app or demonstrate human AppKit use.
+C8d needs separate approval, stronger network confinement, client credential
+failure and recovery checks, operator confirmation and a fresh isolated
+installed rehearsal including callback loss.

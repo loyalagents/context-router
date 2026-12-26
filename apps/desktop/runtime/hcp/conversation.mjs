@@ -3,7 +3,9 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { createRequire } from "node:module";
 import {
   PURPOSE,
+  assertNoSecrets,
   parseRequestJson,
+  validateModelStream,
 } from "../../../../scripts/hcp/trial-protocol.mjs";
 import { TOOLS as names } from "../../../../scripts/hcp/host-boundary.mjs";
 const require = createRequire(import.meta.url);
@@ -30,8 +32,26 @@ const plain = (v, n) =>
   v.trim() &&
   Buffer.byteLength(v) <= n &&
   !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(v);
+// These usage fields are scanned for secrets but never displayed or relayed.
+const timings = [
+  "ttft_ms",
+  "ttft_stream_ms",
+  "time_to_request_ms",
+  "first_content_frame_ms",
+];
+const localStats = [
+  "duration_api_ms",
+  "total_cost_usd",
+  "usage",
+  "modelUsage",
+  "fast_mode_state",
+  "fast_mode_disabled_reason",
+  "subagent_stats",
+  "duration_ms",
+  "uuid",
+];
 const only = (o, keys) => o && Object.keys(o).every((k) => keys.includes(k));
-function blocks(text) {
+function blocks(text, events) {
   const out = [];
   for (const event of text.replaceAll("\r\n", "\n").trim().split(/\n\n+/)) {
     const payload = event
@@ -40,6 +60,7 @@ function blocks(text) {
       .map((l) => l.slice(5))
       .join("\n");
     const v = parseRequestJson(payload);
+    events.push(v);
     if (v.type === "content_block_start") {
       const block = v.content_block;
       if (block.type === "text") {
@@ -50,6 +71,7 @@ function blocks(text) {
           block.type === "tool_use" &&
             only(block, ["type", "id", "name", "input"]) &&
             equal(block.input, {}) &&
+            typeof block.id === "string" &&
             /^[\w-]{1,128}$/.test(block.id),
         );
         out.push({ ...block, input: "" });
@@ -58,7 +80,9 @@ function blocks(text) {
       const b = out[v.index];
       if (b.type === "text") {
         check(
-          v.delta.type === "text_delta" && typeof v.delta.text === "string",
+          v.delta.type === "text_delta" &&
+            only(v.delta, ["type", "text"]) &&
+            typeof v.delta.text === "string",
         );
         b.text += v.delta.text;
       } else {
@@ -76,6 +100,47 @@ function blocks(text) {
   return out;
 }
 
+// The pinned CLI reports only the last text block as its result. Deliver
+// one complete answer so the result must still equal the entire verified
+// text. Never combine text with tools or turn an error into an answer.
+function oneTextBlock(events, answer, secrets) {
+  const frames = [];
+  let ended = false;
+  for (const v of events) {
+    if (v.type === "content_block_start") {
+      check(only(v, ["type", "index", "content_block"]));
+      if (v.index === 0)
+        frames.push(
+          { type: v.type, content_block: { type: "text", text: "" }, index: 0 },
+          {
+            type: "content_block_delta",
+            delta: { type: "text_delta", text: answer },
+            index: 0,
+          },
+          { type: "content_block_stop", index: 0 },
+        );
+    } else if (v.type === "content_block_stop")
+      check(only(v, ["type", "index"]));
+    else if (v.type === "content_block_delta")
+      check(only(v, ["type", "index", "delta"]));
+    else {
+      if (v.type === "message_delta" && v.delta.stop_reason != null) {
+        check(!ended && v.delta.stop_reason === "end_turn");
+        ended = true;
+      }
+      frames.push(v);
+    }
+  }
+  check(ended);
+  const stream = frames
+    .map((v) => "event: " + v.type + "\ndata: " + JSON.stringify(v) + "\n\n")
+    .join("");
+  check(Buffer.byteLength(stream) <= 2 ** 22);
+  assertNoSecrets(stream, secrets);
+  validateModelStream(stream, secrets);
+  return stream;
+}
+
 // Rebuild the only permissible outgoing transcript from explicit user turns,
 // validated model responses and the owned provider's committed wire results.
 export class Conversation {
@@ -83,6 +148,7 @@ export class Conversation {
   refs = new Set();
   ids = new Set();
   phase = "idle";
+  completedAnswers = 0;
   useUntil = Infinity;
   constructor(current, budget, probe = false) {
     this.current = current;
@@ -141,11 +207,22 @@ export class Conversation {
       max_tokens: Math.min(2048, value.max_tokens),
     };
   }
-  response(text) {
+  response(text, secrets = []) {
     this.authorize();
     check(this.phase === "response");
-    const content = blocks(text),
+    const events = [];
+    const content = blocks(text, events),
       calls = content.filter((b) => b.type === "tool_use");
+    // JSON escapes and SSE boundaries can split a canary. Screen the
+    // reconstructed arguments and text before accepting any state or bytes.
+    assertNoSecrets(content, secrets);
+    assertNoSecrets(
+      content
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join(""),
+      secrets,
+    );
     check(calls.length <= 1);
     if (calls.length) {
       const tool = calls[0],
@@ -181,9 +258,15 @@ export class Conversation {
       check(!this.probe);
       this.answer = content.map((b) => b.text).join("");
       check(plain(this.answer, 6000));
+      if (this.sessionId && content.length > 1) {
+        validateModelStream(text, secrets);
+        text = oneTextBlock(events, this.answer, secrets);
+        content.splice(0, content.length, { type: "text", text: this.answer });
+      }
       this.phase = "result";
     }
     this.history.push({ role: "assistant", content });
+    return text;
   }
   admit(name, args) {
     // Reserve the exact call. Let provider selection classify policy
@@ -288,10 +371,76 @@ export class Conversation {
     this.phase = "send";
     return outcome;
   }
+  checkResult(event) {
+    check(
+      event.type === "result" &&
+        event.is_error === false &&
+        typeof event.result === "string",
+    );
+    if (!this.sessionId) {
+      check(only(event, ["type", "is_error", "result"]));
+      return;
+    }
+    const expected = {
+      subtype: "success",
+      session_id: this.sessionId,
+      stop_reason: "end_turn",
+      terminal_reason: "completed",
+      permission_denials: [],
+      queued_turn_count: 0,
+      safety_stops: 0,
+      result_index: this.completedAnswers,
+    };
+    check(
+      only(event, [
+        "type",
+        "is_error",
+        "result",
+        "num_turns",
+        "api_error_status",
+        ...timings,
+        ...Object.keys(expected),
+        ...localStats,
+      ]) &&
+        Object.keys(expected).every((key) =>
+          equal(event[key], expected[key]),
+        ) &&
+        event.api_error_status === null &&
+        timings.every(
+          (k) =>
+            event[k] === undefined ||
+            (Number.isFinite(event[k]) && event[k] >= 0),
+        ) &&
+        Number.isSafeInteger(event.num_turns) &&
+        event.num_turns > 0,
+    );
+  }
+  acceptResult(event) {
+    this.checkResult(event);
+    return this.result(event.result);
+  }
+  // Cancel and human revocation can race a queued CLI result. Retain
+  // only its digest, never the answer, and never grant it display rights.
+  pendingResult() {
+    if (this.probe || this.phase !== "result") return;
+    const digest = (text) =>
+      createHash("sha256").update(JSON.stringify(text)).digest("hex");
+    const expected = digest(this.answer);
+    return (event) => {
+      this.checkResult(event);
+      check(
+        this.phase === "closed" &&
+          !this.terminal &&
+          digest(event.result) === expected,
+      );
+      this.terminal = true;
+    };
+  }
   result(text) {
     this.authorize();
     check(this.phase === "result" && text === this.answer);
     this.phase = "idle";
+    this.completedAnswers++;
     return text;
   }
   close() {
@@ -334,18 +483,7 @@ export class PinnedConversation extends Conversation {
         this.#denied &&
         !this.terminal &&
         this.phase === "closed" &&
-        only(event, [
-          ...Object.keys(expected),
-          "duration_api_ms",
-          "total_cost_usd",
-          "usage",
-          "modelUsage",
-          "fast_mode_state",
-          "fast_mode_disabled_reason",
-          "subagent_stats",
-          "duration_ms",
-          "uuid",
-        ]) &&
+        only(event, [...Object.keys(expected), ...localStats]) &&
         Object.keys(expected).every((key) => equal(event[key], expected[key])),
     );
     this.terminal = true;

@@ -2,11 +2,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import net from "node:net";
-import { frames } from "./frames.mjs";
+import { frames, readCredential } from "./frames.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { chromium } from "playwright";
-import { openInstance, prerequisites } from "./instance.mjs";
+import {
+  openInstance,
+  prerequisites,
+  MissingPrerequisite,
+} from "./instance.mjs";
+import { verifyPinnedHost } from "./host.mjs";
 import { connect } from "./discovery.mjs";
 import { Conversation, PinnedConversation, CHECK } from "./conversation.mjs";
 import { openSourceBrowser } from "../../../web/hcp-source-browser.mjs";
@@ -17,6 +22,7 @@ import { assertNoSecrets } from "../../../../scripts/hcp/trial-protocol.mjs";
 const require = createRequire(import.meta.url);
 const {
   readSource,
+  inspectInstalled,
   initializeInstalled,
   serveInstalled,
 } = require("../../../backend/dist/infrastructure/hcp-experiment/source.js");
@@ -28,6 +34,7 @@ const test =
   offline === true
     ? await import("../../test/fixtures/hcp-rehearsal.mjs")
     : undefined;
+const requireHost = !offline && permission === "authorized";
 const base = "https://localhost:19443",
   callback = "https://127.0.0.1:19444/callback";
 const subscriptionPipe = new net.Socket({
@@ -126,16 +133,7 @@ async function credential() {
     return test.canary;
   }
   check(permission === "authorized" && offline === false);
-  const data = [];
-  let size = 0;
-  for await (const chunk of subscriptionPipe) {
-    size += chunk.length;
-    check(size <= 8192);
-    data.push(chunk);
-  }
-  const value = Buffer.concat(data).toString("utf8");
-  check(/^[\x21-\x7e]{20,8192}$/.test(value));
-  return value;
+  return readCredential(subscriptionPipe);
 }
 async function pageForDemo() {
   check(!stopping);
@@ -211,30 +209,60 @@ async function signIn() {
     if (management !== "/manage") await navigate(management);
   }
 }
+// Only a proven conflict before SQLite admission is retryable. If a
+// competing bind wins later, normal uncertain-shutdown rules still apply.
+async function portAvailable() {
+  const probe = net.createServer((socket) => socket.destroy());
+  return new Promise((resolve, reject) => {
+    probe.once("error", (e) =>
+      e.code === "EADDRINUSE" ? resolve(false) : reject(e),
+    );
+    probe.listen(19443, "127.0.0.1", () =>
+      probe.close((e) => (e ? reject(e) : resolve(true))),
+    );
+  });
+}
+const hostUnavailable =
+  "Pinned Claude Code unavailable or managed. Check the installation and reopen. Management remains available.";
+function hostReady() {
+  if (!requireHost) return true;
+  try {
+    verifyPinnedHost(root);
+    return true;
+  } catch {
+    attempt = true;
+    clearSecret();
+    return false;
+  }
+}
 async function initialize() {
   process.umask(0o077);
   check(/^[0-9A-F-]{36}$/.test(generation));
   owner = ownership();
   instance = openInstance(root, mode, { offline, packageId });
-  openssl = prerequisites(chromium.executablePath());
   let seal = instance.seal;
   if (mode === "create") {
+    openssl = prerequisites(chromium.executablePath());
     seal = await initializeInstalled(
       instance.sandbox,
       async (review) => {
         check(!stopping);
         if (test) return "approve " + review.digest;
         const waiting = Promise.withResolvers();
-        approval = { ...waiting, digest: review.digest };
+        const expires = Date.now() + 300000;
+        approval = { ...waiting, digest: review.digest, expires };
         emit(
           "review",
           JSON.stringify(review.fixtures, null, 2) +
             "\nSynthetic subject · expires within five minutes\n" +
             review.digest,
-          { digest: review.digest },
+          { digest: review.digest, expires },
         );
         try {
-          return await bounded(waiting.promise, 300000);
+          const value = await bounded(waiting.promise, 300000);
+          verify();
+          check(!stopping && Date.now() < expires);
+          return value;
         } finally {
           approval = undefined;
         }
@@ -244,7 +272,7 @@ async function initialize() {
     instance.publish(seal);
   }
   check(!stopping);
-  source = readSource(instance.sandbox);
+  source = inspectInstalled(instance.sandbox, seal);
   check(
     source.descriptor.configuration.issuer === base &&
       source.descriptor.configuration.clients[0].redirectUri === callback,
@@ -257,6 +285,17 @@ async function initialize() {
     );
   };
   verify();
+  if (mode === "open") {
+    try {
+      openssl = prerequisites(chromium.executablePath());
+    } catch (error) {
+      if (!(error instanceof MissingPrerequisite)) throw error;
+      return "Prerequisite unavailable";
+    }
+    if (!(await portAvailable())) return "Provider port busy";
+    verify();
+    check(!stopping);
+  }
   provider = await serveInstalled(instance.sandbox, seal);
   session().guardReads((token, name, args) => {
     const active = host;
@@ -280,7 +319,7 @@ async function initialize() {
       status("Grant revoked. Choose Check again for one fresh request.");
       return;
     }
-    void terminate("Grant revoked. Conversation closed.");
+    void terminate("Grant revoked. Conversation closed.", true);
   };
   monitor = setInterval(() => {
     try {
@@ -307,7 +346,9 @@ async function initialize() {
   state = "ready";
   emit(
     "ready",
-    "Demo ready. Choose Sign in if prompted, then review your two memories.",
+    hostReady()
+      ? "Demo ready. Choose Sign in if prompted, then review your two memories."
+      : hostUnavailable,
   );
 }
 async function authorize() {
@@ -318,12 +359,16 @@ async function authorize() {
       browser &&
       !browser.page.isClosed(),
   );
+  verify();
+  if (!hostReady()) {
+    status(hostUnavailable);
+    return;
+  }
   attempt = true;
   state = "authorizing";
-  verify();
   if (!test) emit("reserved");
   try {
-    subscription = await bounded(credential(), 10000);
+    subscription = await credential();
     cancel.signal.throwIfAborted();
     clearSecret();
     status("Checking the provider and requested access…");
@@ -510,12 +555,13 @@ async function startHost(probe) {
         run.conversation.finishProbe(event);
         return;
       }
+      if (event.type === "result" && run.ending && run.dropResult) {
+        run.dropResult(event);
+        return;
+      }
       if (event.type === "result") {
         check(!event.is_error && !probe && current());
-        emit(
-          "answer",
-          "Claude Code · " + run.conversation.result(event.result),
-        );
+        emit("answer", "Claude Code · " + run.conversation.acceptResult(event));
         clearTimeout(timer);
         status("Ready for another synthetic question.");
       }
@@ -642,8 +688,16 @@ function send(text) {
   if (!test && !probe) emit("outcome", "You · " + v);
   status(probe ? "Checking access…" : "Waiting for Claude Code…");
 }
-async function terminate(message) {
+async function terminate(message, discardPending = false) {
   if (draining) return draining;
+  if (
+    discardPending &&
+    host &&
+    !host.ending &&
+    !host.probe &&
+    state === "connected"
+  )
+    host.dropResult = host.conversation.pendingResult();
   state = "ending";
   pending = false;
   cancel.abort();
@@ -734,14 +788,25 @@ function command({ generation: g, action, text }) {
   }
   if (action === "cancel") {
     if (state === "starting") return;
-    void terminate("Connection incomplete. Inspect saved grants and Activity.");
+    void terminate(
+      "Connection incomplete. Inspect saved grants and Activity.",
+      true,
+    );
     return;
   }
   if (action === "approve") {
-    check(approval && approval.digest === text);
-    approval.resolve("approve " + text);
+    check(
+      !stopping &&
+        approval &&
+        approval.digest === text &&
+        Date.now() < approval.expires,
+    );
+    const decision = approval;
+    approval = undefined;
+    decision.resolve("approve " + text);
     return;
   }
+  if (state === "starting") return;
   if (action === "connect") {
     if (
       !busy &&
@@ -806,7 +871,22 @@ process.on("SIGINT", () => void shutdown());
 process.on("uncaughtException", fail);
 process.on("unhandledRejection", fail);
 startup
-  .then(async () => {
+  .then(async (refusal) => {
+    if (refusal) {
+      check(
+        mode === "open" &&
+          !stopping &&
+          !provider &&
+          !browser &&
+          !opening &&
+          !host,
+      );
+      verify();
+      inspectInstalled(instance.sandbox, instance.seal);
+      emit("retry", refusal);
+      await shutdown();
+      return;
+    }
     if (test)
       await test.journey({
         mode,

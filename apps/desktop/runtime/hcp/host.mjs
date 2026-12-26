@@ -106,6 +106,25 @@ export function pinnedInvocation(
   });
   return { args, env };
 }
+// Check before enabling the secure field, before reservation and again
+// with the real empty working directory immediately before guest launch.
+export function verifyPinnedHost(root) {
+  const binary = path.join(
+    os.userInfo().homedir,
+    ".local/share/claude/versions/2.1.299",
+  );
+  const info = fs.lstatSync(binary);
+  requireValue(
+    fs.realpathSync(binary) === binary &&
+      info.isFile() &&
+      info.size === 247931696 &&
+      !(info.mode & 0o022),
+  );
+  fs.accessSync(binary, fs.constants.X_OK);
+  verifyHost(binary);
+  verifyUnmanagedHost(root);
+  return binary;
+}
 async function main() {
   // The private bootstrap pipe is closed before guest startup.
   const bytes = fs.readFileSync(3);
@@ -132,11 +151,7 @@ async function main() {
     return;
   }
   requireValue(profile.offline === false && process.argv[2] === "authorized");
-  const home = os.userInfo().homedir;
-  const binary = path.join(home, ".local/share/claude/versions/2.1.299");
-  requireValue(fs.realpathSync(binary) === binary);
-  verifyHost(binary);
-  verifyUnmanagedHost(process.cwd());
+  const binary = verifyPinnedHost(process.cwd());
   const { INSTRUCTION } = await import("./conversation.mjs");
   const { args, env } = pinnedInvocation(binary, launch, INSTRUCTION);
   process.execve("/usr/bin/sandbox-exec", ["sandbox-exec", ...args], env);

@@ -139,13 +139,28 @@ export function openInstance(root, mode, binding) {
     },
   };
 }
+export class MissingPrerequisite extends Error {}
+// Only a missing path component is recoverable. Never convert a changed
+// digest, substituted link, permission error or an incomplete scan to absence.
+function requireInstalledFile(file) {
+  check(path.isAbsolute(file) && file === path.resolve(file));
+  let current = "/";
+  for (const part of file.slice(1).split("/")) {
+    current = path.join(current, part);
+    const entry = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!entry) throw new MissingPrerequisite();
+    check(current === file ? entry.isFile() : entry.isDirectory());
+  }
+}
 export function prerequisites(browser) {
   const openssl = "/opt/homebrew/Cellar/openssl@3/3.6.0/bin/openssl";
+  requireInstalledFile(openssl);
   check(
     fs.realpathSync(openssl) === openssl &&
       createHash("sha256").update(fs.readFileSync(openssl)).digest("hex") ===
         "8c0bc1f74e9c6fb6667190b61fd84db2f1e7156d837b18d14aa6a2485cbfad72",
   );
+  requireInstalledFile(browser);
   const root = path.resolve(browser, "../../.."),
     h = createHash("sha256");
   check(

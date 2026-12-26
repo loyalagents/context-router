@@ -89,3 +89,33 @@ test("the installed host uses only its private home and scratch directories", ()
   assert.equal(env.PATH, "/usr/bin:/bin");
   assert.equal(env.SHELL, undefined);
 });
+
+test("one-use credential pipe accepts only bounded printable bytes and closes on every outcome", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { readCredential } = await import("../runtime/hcp/frames.mjs");
+  const value = "synthetic-test-only-credential";
+  for (const bytes of [
+    Buffer.from(value),
+    Buffer.alloc(0),
+    Buffer.from("short"),
+    Buffer.alloc(8193, 65),
+    Buffer.from(value + "\n"),
+    Buffer.concat([Buffer.from(value), Buffer.from([255])]),
+  ]) {
+    const stream = new PassThrough();
+    const read = readCredential(stream, 500);
+    stream.write(bytes.subarray(0, 6));
+    stream.end(bytes.subarray(6));
+    if (bytes.equals(Buffer.from(value))) assert.equal(await read, value);
+    else await assert.rejects(read);
+    assert.equal(stream.destroyed, true);
+    await assert.rejects(readCredential(stream, 500));
+  }
+  const stalled = new PassThrough();
+  await assert.rejects(readCredential(stalled, 30));
+  assert.equal(stalled.destroyed, true);
+  const cancelled = new PassThrough(),
+    reading = readCredential(cancelled, 500);
+  cancelled.destroy();
+  await assert.rejects(reading);
+});
