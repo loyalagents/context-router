@@ -2,6 +2,18 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {spawnSync} from 'node:child_process';import {readFile,writeFile,copyFile} from 'node:fs/promises';import path from 'node:path';
 import {editedFixture,replace,journal} from '../fixtures/revision-fixture.mjs';import {ended} from '../fixtures/supervisor-fixture.mjs';
 const name='Qwen3.5-9B-Q4_K_M.gguf';
+async function waitForModel(file){
+  const deadline=performance.now()+5000;
+  for(;;){
+    const events=await readFile(file,'utf8').catch(error=>{
+      if(error.code!=='ENOENT')throw error;
+      return '';
+    });
+    if(events.endsWith('\nhandler-ready\n'))return events;
+    assert.ok(performance.now()<deadline,'model SIGTERM handler readiness deadline');
+    await new Promise(r=>setTimeout(r,10));
+  }
+}
 for(const [variant,label] of [[0,'normal'],[1,'early-exit'],[2,'ignore-term']])test(`guardian owns model ${label}, descriptors and ordered shutdown`,async t=>{
   const f=await editedFixture(t,'normal',async(runtime,f)=>{
     const exe=path.resolve(runtime,'../../model/llama-server');const r=spawnSync('/usr/bin/clang',['-Wall','-Wextra',`-DMODEL_VARIANT=${variant}`,path.resolve(import.meta.dirname,'../fixtures/model-process.c'),'-o',exe],{encoding:'utf8',timeout:20000});assert.equal(r.status,0,r.stderr);
@@ -11,6 +23,7 @@ for(const [variant,label] of [[0,'normal'],[1,'early-exit'],[2,'ignore-term']])t
   });
   const run=f.launch(),ready=await run.event('ready');
   if(variant===1){assert.equal((await run.event('model-status')).state,'unavailable');run.send('unlock',ready.generation);await run.event('unlock');assert.equal(await readFile(path.join(f.envelope,'models','invalidated'),'utf8'),'yes');}
+  else await waitForModel(path.join(f.envelope,'models',name+'.fixture-events'));
   const start=performance.now();run.send('quit',ready.generation);
   let result;if(variant===2){let timer;try{result=await Promise.race([run.child.ended,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('model escalation deadline')),27000);})]);}finally{clearTimeout(timer);}}else result=await ended(run.child);
   assert.deepEqual(result,[0,null]);assert.equal((await journal(f)).outcome,'ok');const events=await readFile(path.join(f.envelope,'models',name+'.fixture-events'),'utf8');assert.ok(events.startsWith('fd3-only\n'));assert.ok(!events.includes('before-drain'));
@@ -40,7 +53,13 @@ test('demo model transitions settle each old process and preserve weights while 
  const run=f.launch();let ready=await run.event('ready');
  const retained=path.join(f.envelope,'models',name);await writeFile(retained,'owned retained fixture bytes',{mode:0o600});
  const sessions=[];
- async function observe(){const key=path.join(f.envelope,'sessions',ready.generation,'api-key.txt'),file=key+'.events';let events;const deadline=performance.now()+5000;while(!(events=await readFile(file,'utf8').catch(()=>''))){assert.ok(performance.now()<deadline);await new Promise(r=>setTimeout(r,10));}assert.match(events,/^fd3-only\npid:\d+\n/);const value={key,file,pid:Number(events.match(/pid:(\d+)/)[1]),secret:await readFile(key,'utf8'),generation:ready.generation};sessions.push(value);return value;}
+ async function observe(){
+  const key=path.join(f.envelope,'sessions',ready.generation,'api-key.txt'),file=key+'.events';
+  const events=await waitForModel(file);
+  assert.match(events,/^fd3-only\npid:\d+\n/);
+  const value={key,file,pid:Number(events.match(/pid:(\d+)/)[1]),secret:await readFile(key,'utf8'),generation:ready.generation};
+  sessions.push(value);return value;
+ }
  let previous=await observe();
  for(const command of ['enter-demo','restart','reset-demo','leave-demo']){
   const after=run.events.length;run.send(command,ready.generation);ready=await run.event('ready',after);
