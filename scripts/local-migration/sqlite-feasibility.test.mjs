@@ -710,8 +710,9 @@ function request(command){return new Promise((resolve,reject)=>{pending.set(++id
     );
     assert.equal(isolated.stdout, "compiled-worker-ok\n");
     assert.equal(isolated.stderr, "");
+    const committed = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
     const worker = new Worker(path.join(stage, "worker.js"), {
-      workerData: { dbPath, target },
+      workerData: { dbPath, target, committed },
       execArgv: ["--no-global-search-paths"],
     });
     cleanups.get(t).push(async () => {
@@ -876,12 +877,21 @@ function request(command){return new Promise((resolve,reject)=>{pending.set(++id
       mode: 0o600,
     });
     const beforeTimeoutCandidate = bytes([retainedCandidate]);
-    const timeoutStarted = performance.now();
-    await request("commit-and-stall", {}, 100).then(
-      () => assert.fail("stall resolved"),
-      (error) => assert.match(error.message, /deadline/),
-    );
-    assert.ok(performance.now() - timeoutStarted < 1000);
+    // The 100ms watchdog must expire after COMMIT, even on a slow worker.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const expired = assert.rejects(request("commit-and-stall", {}, 100), /deadline/);
+      await Atomics.waitAsync(committed, 0, 0, 5000).value;
+      assert.equal(Atomics.load(committed, 0), id, "worker did not commit the stalled request");
+      const timeoutStarted = performance.now();
+      t.mock.timers.tick(99);
+      assert.ok(pending.has(id));
+      t.mock.timers.tick(1);
+      await expired;
+      assert.ok(performance.now() - timeoutStarted < 1000);
+    } finally {
+      t.mock.timers.reset();
+    }
     const sent = id;
     await assert.rejects(request("count"), /terminal/);
     assert.equal(id, sent);
