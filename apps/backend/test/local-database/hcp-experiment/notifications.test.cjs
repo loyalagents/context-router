@@ -15,23 +15,6 @@ const waitFor = async (predicate) => {
   }
   throw new Error("Notification fixture timed out");
 };
-function waitForFirstAttempt(f, grantId) {
-  return waitFor(() => {
-    const db = new DatabaseSync(
-      path.join(f.sandbox, "experiment", "entries.sqlite"),
-      { readOnly: true },
-    );
-    try {
-      return (
-        db
-          .prepare("SELECT attempts FROM revocation_outbox WHERE grant_id=?")
-          .get(grantId)?.attempts === 1
-      );
-    } finally {
-      db.close();
-    }
-  });
-}
 for (const [operation, point] of [
   ["prepareNotification", "after-operation"],
   ["finishNotification", "before-audit"],
@@ -163,7 +146,21 @@ for (const failure of ["untrusted-ca", "wrong-hostname", "redirect"])
     }
     const id = (await f.context("/v2/grants", token)).json.grant.grantId;
     await f.management(`/v2/grants/${id}`, { method: "DELETE" });
-    await waitForFirstAttempt(f, id);
+    await waitFor(() => {
+      const db = new DatabaseSync(
+        path.join(f.sandbox, "experiment", "entries.sqlite"),
+        { readOnly: true },
+      );
+      try {
+        return (
+          db
+            .prepare("SELECT attempts FROM revocation_outbox WHERE grant_id=?")
+            .get(id)?.attempts === 1
+        );
+      } finally {
+        db.close();
+      }
+    });
     assert.equal(f.notificationRequests.length, failure === "redirect" ? 1 : 0);
     assert.deepEqual(
       (await f.management("/v2/audit?eventType=revocation.notified")).json
@@ -218,6 +215,11 @@ for (const strict of [false, true])
       stored.client.notificationEndpoint,
       f.clients[0].notificationEndpoint,
     );
+    await f.arm({
+      operation: "finishNotification",
+      point: "after-operation",
+      action: "observe",
+    });
     assert.equal(
       (await f.management(`/v2/grants/${grant.grantId}`, { method: "DELETE" }))
         .status,
@@ -248,7 +250,7 @@ for (const strict of [false, true])
       { grantId: grant.grantId, status: "revoked", notification: "pending" },
     ]);
     // The receiver sees the POST before the worker commits the failed attempt.
-    await waitForFirstAttempt(f, grant.grantId);
+    assert.equal(await f.boundary(), "after-operation");
     const later = Date.now() + 48 * 3600_000;
     f.notificationClock(later);
     await f.restart({ now: later });

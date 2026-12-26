@@ -250,6 +250,7 @@ function fault(point) {
   if (action.action === "throw")
     throw new Error("Injected C2 persistence failure");
   fs.writeSync(1, JSON.stringify({ boundary: point }) + "\n");
+  if (action.action === "observe") return;
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 // Observe the complete protected MCP envelope, not just its inner HCP object.
