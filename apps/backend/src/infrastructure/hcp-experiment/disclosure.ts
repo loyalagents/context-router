@@ -9,7 +9,7 @@ import {
   deniedCategories,
   evaluateEntry,
   object,
-  matchesOperator,
+  clientDirectives,
   purposeCode,
   CATEGORIES,
   validateAccess,
@@ -252,13 +252,10 @@ export function readDirectives(
   entries: any[],
   directives: any[],
 ): any[] {
-  const actual = new Set(
+  return clientDirectives(
+    grant.client.operator.id,
     entries.flatMap((e) => e.entry.classification.categories),
-  );
-  return directives.filter(
-    (d) =>
-      matchesOperator(grant.client.operator.id, d.operators) &&
-      (!d.categories || d.categories.some((c: string) => actual.has(c))),
+    directives,
   );
 }
 export function validity(item: any): number {

@@ -1110,7 +1110,11 @@ test(
     await page
       .getByLabel("Choose a purpose")
       .selectOption("https://example.test/purpose/synthetic-review");
-    await page.locator('[name="durationSeconds"]').fill("900");
+    assert.equal(
+      await page.locator('[name="durationSeconds"]').inputValue(),
+      "900",
+    );
+    assert.equal(await page.locator('[name="entryIds"]').count(), 0);
     await page.getByRole("button", { name: "Review exact grant" }).click();
     await page
       .getByRole("button", { name: "Approve access", exact: true })

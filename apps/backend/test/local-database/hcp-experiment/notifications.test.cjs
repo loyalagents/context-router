@@ -5,7 +5,7 @@ const { DatabaseSync } = require("node:sqlite");
 const path = require("node:path");
 const fs = require("node:fs"),
   { execFileSync } = require("node:child_process");
-const { fixture } = require("./authorization-fixture.cjs");
+const { fixture, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 const { authorize, query } = require("./read-helpers.cjs");
 const waitFor = async (predicate) => {
   for (let n = 0; n < 60; n++) {
@@ -16,7 +16,7 @@ const waitFor = async (predicate) => {
   throw new Error("Notification fixture timed out");
 };
 for (const [operation, point] of [
-  ["prepareNotification", "before-commit"],
+  ["prepareNotification", "after-operation"],
   ["finishNotification", "before-audit"],
   ["finishNotification", "before-commit"],
 ])
@@ -37,11 +37,22 @@ for (const [operation, point] of [
       .sort()
       .at(-1);
     await f.arm({ operation, point, action: "block" });
+    const stopped = f.boundary();
+    if (operation === "prepareNotification") {
+      // Let the one-second worker poll an empty queue before the grant ends.
+      const early = await Promise.race([
+        stopped,
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+      if (early) await f.kill();
+      assert.equal(early, undefined);
+    }
     await f.management(`/v2/grants/${id}`, { method: "DELETE" });
-    await f.boundary();
+    assert.equal(await stopped, point);
     await f.kill();
     const priorToken = f.notificationRequests[0]?.token;
-    await f.restart();
+    const restartAt = Date.now() + 60000;
+    await f.restart({ now: restartAt });
     const event = await waitFor(
       async () =>
         (await f.management("/v2/audit?eventType=revocation.notified")).json
@@ -52,7 +63,13 @@ for (const [operation, point] of [
     assert.equal((await f.context("/v2/grants", token)).status, 401);
     if (priorToken) {
       assert.equal(f.notificationRequests.length, 2);
-      assert.equal(f.notificationRequests[1].token, priorToken);
+      const unpack = (t) =>
+        JSON.parse(Buffer.from(t.split(".")[1], "base64url"));
+      assert.deepEqual(unpack(f.notificationRequests[1].token), {
+        ...unpack(priorToken),
+        iat: Math.floor(restartAt / 1000),
+      });
+      assert.equal(f.notificationHandled.size, 1);
     }
   });
 test("C5 a stalled receiver never delays a later human revocation", async (t) => {
@@ -178,7 +195,7 @@ for (const status of [202, 400])
       assert.equal(event.data.error, undefined);
     });
 for (const strict of [false, true])
-  test(`C5 exact signed SET survives restart and stale receiver ${strict ? "rejects" : "accepts by explicit exception"}`, async (t) => {
+  test(`C8b signs a fresh retry after 48h, receiver checks age ${strict}`, async (t) => {
     const f = await fixture(t, {
       approveFixtures: true,
       childProcess: true,
@@ -222,24 +239,206 @@ for (const strict of [false, true])
       ),
     );
     const pending = (await f.management("/v2/disclosures")).json.clients[0];
-    assert.equal(pending.notification, "none");
-    assert.deepEqual(pending.pendingNotifications, [grant.grantId]);
+    assert.equal(pending.notification, undefined);
+    assert.equal(pending.pendingNotifications, undefined);
+    assert.deepEqual(pending.grants, [
+      { grantId: grant.grantId, status: "revoked", notification: "pending" },
+    ]);
     // First failed response has completed before restart; no catch-up delivery burst.
     await new Promise((r) => setTimeout(r, 100));
     const later = Date.now() + 48 * 3600_000;
     f.notificationClock(later);
     await f.restart({ now: later });
     await waitFor(() => f.notificationRequests.length === 2);
-    assert.equal(f.notificationRequests[1].token, first.token);
+    const [rh, rp, rs] = f.notificationRequests[1].token.split(".");
+    assert.deepEqual(JSON.parse(Buffer.from(rp, "base64url")), {
+      ...payload,
+      iat: Math.floor(later / 1000),
+    });
+    assert.ok(
+      verify(
+        "RSA-SHA256",
+        Buffer.from(rh + "." + rp),
+        createPublicKey({ key, format: "jwk" }),
+        Buffer.from(rs, "base64url"),
+      ),
+    );
     const event = await waitFor(
       async () =>
         (await f.management("/v2/audit?eventType=revocation.notified")).json
           ?.events[0],
     );
-    assert.equal(event.data.outcome, strict ? "abandoned" : "delivered");
+    assert.equal(event.data.outcome, "delivered");
+    const resolved = (await f.management("/v2/disclosures")).json.clients[0];
+    assert.equal(resolved.grants[0].notification, "delivered");
+    assert.equal(resolved.usableUntil, pending.usableUntil);
     assert.equal(event.data.attempts, 2);
     assert.equal(
       payload.events["https://hcp.example/spec/events/grant-revoked"].grantId,
       grant.grantId,
     );
   });
+
+test("C8b process loss after staging revocation and its notice rolls back both", async (t) => {
+  const f = await fixture(t, {
+    childProcess: true,
+    approveFixtures: true,
+    notifications: true,
+  });
+  const token = await authorize(f);
+  assert.ok((await query(f, token)).json.entries.length);
+  const { grantId } = (await f.context("/v2/grants", token)).json.grant;
+  const revoke = () =>
+    f.management("/v2/grants/" + grantId, { method: "DELETE" });
+  const state = () => {
+    const db = new DatabaseSync(
+      path.join(f.sandbox, "experiment", "entries.sqlite"),
+      { readOnly: true },
+    );
+    try {
+      return [
+        db.prepare("SELECT status FROM grants WHERE id=?").get(grantId).status,
+        db
+          .prepare(
+            "SELECT count(*) n FROM audit_events WHERE json_extract(event,'$.eventType')='grant.revoked' AND json_extract(event,'$.grantId')=?",
+          )
+          .get(grantId).n,
+        db
+          .prepare("SELECT count(*) n FROM revocation_outbox WHERE grant_id=?")
+          .get(grantId).n,
+      ];
+    } finally {
+      db.close();
+    }
+  };
+  await f.arm({
+    operation: "revoke",
+    point: "before-revocation-commit",
+    action: "block",
+  });
+  const pending = revoke().then(
+    () => false,
+    () => true,
+  );
+  assert.equal(await f.boundary(), "before-revocation-commit");
+  await f.kill();
+  assert.equal(await pending, true);
+  await f.restart();
+  assert.deepEqual(state(), ["active", 0, 0]);
+  assert.equal((await f.context("/v2/grants", token)).status, 200);
+  assert.equal(f.notificationRequests.length, 0);
+  assert.equal((await revoke()).status, 204);
+  await waitFor(
+    async () =>
+      (await f.management("/v2/audit?eventType=revocation.notified")).json
+        .events.length === 1,
+  );
+  assert.deepEqual(state(), ["revoked", 1, 1]);
+  assert.equal(f.notificationRequests.length, 1);
+  assert.equal((await query(f, token)).status, 401);
+});
+
+test("C8b worker preserves the observed 202 cutoff when recording the outcome late", async (t) => {
+  const now = Date.now(),
+    observed = now + 2000,
+    late = now + 4000000;
+  const f = await fixture(t, {
+    childProcess: true,
+    approveFixtures: true,
+    notifications: true,
+    notificationResponseAt: observed,
+  });
+  await f.clock(now);
+  const token = await authorize(f);
+  assert.ok((await query(f, token)).json.entries.length);
+  const { grantId } = (await f.context("/v2/grants", token)).json.grant;
+  const summary = async () =>
+    (await f.management("/v2/disclosures")).json.clients[0];
+  const originalDeadline = (await summary()).usableUntil;
+  assert.ok(
+    observed < Date.parse(originalDeadline) &&
+      Date.parse(originalDeadline) < late,
+  );
+  await f.clock(now + 1000);
+  await f.arm({
+    operation: "finishNotification",
+    point: "before-operation",
+    action: "advance",
+    now: late,
+  });
+  assert.equal(
+    (await f.management("/v2/grants/" + grantId, { method: "DELETE" })).status,
+    204,
+  );
+  const event = await waitFor(
+    async () =>
+      (await f.management("/v2/audit?eventType=revocation.notified")).json
+        .events[0],
+  );
+  assert.equal(event.grantId, grantId);
+  assert.equal(event.data.outcome, "delivered");
+  assert.equal(event.data.lastUseUntil, originalDeadline);
+  assert.equal(event.timestamp, new Date(late).toISOString());
+  assert.equal((await summary()).usableUntil, new Date(observed).toISOString());
+  await f.restart({ now: late });
+  assert.equal((await summary()).usableUntil, new Date(observed).toISOString());
+  assert.equal(f.notificationRequests.length, 1);
+});
+
+test("C8b failed rollback after a staged notice closes service until reopen", async (t) => {
+  const f = await fixture(t, {
+    childProcess: true,
+    approveFixtures: true,
+    notifications: true,
+  });
+  const browser = new OAuthDriver(f, "a"),
+    deadline = Date.now() + 12 * 3600_000;
+  await f.clock(deadline - 12 * 3600_000);
+  const login = await browser.request("/manage");
+  await browser.request("/manage/login", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: { csrf: inputs(login.text).csrf, credential: f.human },
+  });
+  await f.clock(deadline - 5000);
+  const token = await authorize(f);
+  const { grantId } = (await f.context("/v2/grants", token)).json.grant;
+  assert.ok((await query(f, token)).json.entries.length);
+  const revocations = async () =>
+    (await f.management("/v2/audit?eventType=grant.revoked")).json.events;
+  const before = await revocations();
+  const csrf = inputs((await browser.request("/manage")).text).csrf;
+  await f.arm({
+    operation: "revoke",
+    point: "before-authorized-commit",
+    action: "advance",
+    now: deadline,
+    nextFault: {
+      operation: "revoke",
+      point: "before-rollback",
+      action: "throw",
+    },
+  });
+  const response = await browser.request("/manage/revoke", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: { csrf, grantId },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+  assert.equal(f.notificationRequests.length, 0);
+  assert.equal(response.status, 503);
+  assert.equal((await f.management("/v2/grants")).status, 503);
+  await f.restart({ now: deadline });
+  assert.equal((await f.context("/v2/grants", token)).status, 200);
+  assert.deepEqual(await revocations(), before);
+  assert.equal(
+    (await f.management("/v2/grants/" + grantId, { method: "DELETE" })).status,
+    204,
+  );
+  await waitFor(
+    async () =>
+      (await f.management("/v2/audit?eventType=revocation.notified")).json
+        .events.length === 1,
+  );
+  assert.equal(f.notificationRequests.length, 1);
+});

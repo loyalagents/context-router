@@ -62,6 +62,8 @@ function grantScope(grant: AuditGrant): string {
     .join("");
 }
 function policyScope(data: any, kind: string): string {
+  if (typeof data.effect !== "string")
+    return "<p>Policy details unavailable.</p>";
   return `<dl>${field("Categories", data.categories === undefined ? "All categories" : list(data.categories, "No categories"))}${field("Operator selectors", data.operators === undefined ? "All operators" : list(data.operators, "No operators"))}${kind !== "rule" || data.requires === undefined ? "" : field("Required client claims", list(data.requires, "No required claims"))}${kind !== "directive" || data.action === undefined ? "" : field("Action", data.action)}${field("Effect", data.effect)}</dl>`;
 }
 function changes(label: string, before: string, after: string): string {
@@ -148,9 +150,15 @@ function row(event: any, association: AuditAssociation = {}): string {
     summary += `<p>${["imported", "skipped", "rejected"].map((outcome) => `${outcomes.filter((item: any) => item?.outcome === outcome).length} ${outcome}`).join("; ")}. Counts describe the recorded entry outcomes.</p>`;
   }
   if (event.eventType === "revocation.notified")
-    summary += `<p>${d.outcome === "delivered" ? "The notification endpoint acknowledged delivery." : d.outcome === "abandoned" ? "Notification attempts stopped without a delivery acknowledgement; client receipt is unknown." : "Notification outcome is not recorded."} This is not evidence of remote erasure.</p><dl>${field("Attempts", d.attempts)}${field("Last possible copy use-until", d.lastUseUntil)}</dl>`;
+    summary += `<p>${d.outcome === "delivered" ? "The notification endpoint acknowledged delivery." : d.outcome === "abandoned" ? "Notification attempts stopped without a delivery acknowledgement; client receipt is unknown." : "Notification outcome is not recorded."} This is not evidence of remote erasure.</p><dl>${field("Attempts", d.attempts)}${field("Original last copy deadline", d.lastUseUntil)}</dl>`;
+  const effectiveAt =
+    event.eventType === "grant.expired"
+      ? d.expiredAt
+      : event.eventType === "context.expired"
+        ? d.validUntil
+        : undefined;
   if (titles[event.eventType]) {
-    details += `<dl>${!["context.created", "context.revised", "context.expired", "context.confirmed"].includes(event.eventType) || d.version === undefined ? "" : field("Version", d.version)}${!["context.expired", "grant.expired"].includes(event.eventType) || d.effectiveAt === undefined ? "" : field("Effective at", d.effectiveAt)}${event.categories === undefined ? "" : field("Recorded categories", list(event.categories))}${event.eventType !== "context.confirmed" || d.disposition === undefined ? "" : field("Disposition", d.disposition)}${event.eventType !== "conflict.resolved" || d.transition === undefined ? "" : field("Transition", d.transition)}</dl>`;
+    details += `<dl>${!["context.created", "context.revised", "context.expired", "context.confirmed"].includes(event.eventType) || d.version === undefined ? "" : field("Version", d.version)}${effectiveAt === undefined ? "" : field("Effective at", effectiveAt)}${event.categories === undefined ? "" : field("Recorded categories", list(event.categories))}${event.eventType !== "context.confirmed" || d.disposition === undefined ? "" : field("Disposition", d.disposition)}${event.eventType !== "conflict.resolved" || d.transition === undefined ? "" : field("Transition", d.transition)}</dl>`;
   }
   details += `<dl>${field("Event ID", event.eventId)}${field("Event type", event.eventType)}${field("Actor", actor)}${field("Provider", event.participants?.provider?.id)}${event.participants?.authorizingPrincipal ? field("Authorizing principal", event.participants.authorizingPrincipal.id) : ""}${event.participants?.retrievalId ? field("Retrieval ID", event.participants.retrievalId) : ""}</dl>`;
   if (event.entryId)

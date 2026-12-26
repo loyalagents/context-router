@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { DatabaseSync } = require("node:sqlite");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
-const { fixture } = require("./authorization-fixture.cjs");
+const { fixture, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 const {
   initializePolicy,
   policyState,
@@ -672,5 +672,312 @@ for (const version of [1, 2])
       assert.equal(denied.status, 403);
       if (version === 2)
         assert.deepEqual((await query(f, token)).json.entries, []);
+    },
+  );
+
+for (const [name, selectors, ownDenied, emptyDenied] of [
+  ["category", { categories: [], operators: ["example.test"] }, true, true],
+  ["operator", { operators: [] }, true, true],
+  [
+    "array-like category",
+    {
+      categories: { 0: "work_context", length: 1 },
+      operators: ["example.test"],
+    },
+    true,
+    true,
+  ],
+  [
+    "string category",
+    { categories: "work_context", operators: ["example.test"] },
+    true,
+    true,
+  ],
+  ["both", { operators: [], categories: [] }, true, true],
+  [
+    "hidden membership",
+    { operators: [], categories: ["work_context"] },
+    false,
+    false,
+  ],
+])
+  test(
+    "C8b malformed retained selector " +
+      name +
+      " fails safely for applicable disclosures",
+    async (t) => {
+      const fixtures = syntheticFixtures();
+      fixtures[0].classification.categories = [
+        "general_preferences",
+        "work_context",
+      ];
+      const f = await fixture(t, {
+        approveFixtures: true,
+        childProcess: true,
+        separateOperators: true,
+        fixtures,
+      });
+      const token = await authorize(f),
+        other = await authorize(f, "b");
+      const grant = (await f.context("/v2/grants", token)).json.grant;
+      const ref = (await query(f, token)).json.entries[0].ref;
+      const input = {
+        action: "share",
+        effect: "deny",
+        text: "private directive",
+      };
+      assert.equal(
+        (
+          await f.management("/v2/directives", {
+            method: "POST",
+            json: { ...input, ...selectors },
+          })
+        ).status,
+        422,
+      );
+      const directive = (
+        await f.management("/v2/directives", { method: "POST", json: input })
+      ).json;
+      const file = path.join(f.sandbox, "experiment", "entries.sqlite");
+      await f.close();
+      const db = new DatabaseSync(file);
+      try {
+        const row = db
+          .prepare("SELECT document FROM policies WHERE id=?")
+          .get(directive.directiveId);
+        db.prepare("UPDATE policies SET document=? WHERE id=?").run(
+          JSON.stringify({ ...JSON.parse(row.document), ...selectors }),
+          directive.directiveId,
+        );
+      } finally {
+        db.close();
+      }
+      await f.restart();
+      const reads = async () =>
+        (await audit(f)).filter((e) => e.eventType === "context.read");
+      const before = await reads();
+      const own = await f.context("/v2/grants", token);
+      assert.equal(own.status, ownDenied ? 503 : 200);
+      for (const r of [
+        await query(f, token),
+        await get(f, token, ref),
+        await get(f, token, ref, { version: 1 }),
+      ]) {
+        assert.equal(r.status, 503);
+        assert.equal(r.headers["www-authenticate"], undefined);
+        assert.doesNotMatch(r.text, /private directive|written notes|r_/);
+      }
+      for (const r of [
+        await mcpQuery(f, token),
+        await mcpGet(f, token, ref),
+        await mcpGet(f, token, ref, { version: 1 }),
+      ]) {
+        assert.equal(r.status, 500);
+        assert.equal(r.json.error.code, -32603);
+      }
+      assert.deepEqual(await reads(), before);
+      assert.equal(
+        (await query(f, token, { query: "no-match" })).status,
+        emptyDenied ? 503 : 200,
+      );
+      assert.equal(
+        (await mcpQuery(f, token, { query: "no-match" })).status,
+        emptyDenied ? 500 : 200,
+      );
+      if (name.endsWith("category")) {
+        assert.equal((await query(f, other)).status, 200);
+        assert.equal((await f.context("/v2/grants", other)).status, 200);
+      }
+      assert.equal((await f.management("/v2/directives")).status, 200);
+      const remove = async () => {
+        assert.equal(
+          (
+            await f.management("/v2/directives/" + directive.directiveId, {
+              method: "DELETE",
+            })
+          ).status,
+          204,
+        );
+        const event = (await audit(f)).find(
+          (e) =>
+            e.eventType === "directive.removed" &&
+            e.data.directiveId === directive.directiveId,
+        );
+        if (name.endsWith("category"))
+          assert.equal(event.categories, undefined);
+      };
+      const repairFirst =
+        name === "array-like category" || name === "string category";
+      if (repairFirst) {
+        await remove();
+        assert.equal((await query(f, token)).status, 200);
+      }
+      assert.equal(
+        (
+          await f.management("/v2/grants/" + grant.grantId, {
+            method: "DELETE",
+          })
+        ).status,
+        204,
+      );
+      if (!repairFirst) await remove();
+      await f.restart();
+      assert.equal((await query(f, token)).status, 401);
+      assert.equal((await query(f, other)).status, 200);
+    },
+  );
+
+for (const [kind, damage] of [
+  ["rules", { effect: "deny", operators: ["example.test"], categories: [] }],
+  ["rules", { effect: "deny", operators: ["example.test"], requires: [] }],
+  [
+    "rules",
+    {
+      operators: ["example.test"],
+      categories: { 0: "general_preferences", length: 1 },
+    },
+  ],
+  ["rules", { operators: { 0: "example.test", length: 1 } }],
+  ["rules", null],
+  ["directives", null],
+])
+  test(
+    "C8b recovers damaged " +
+      kind +
+      " " +
+      JSON.stringify(damage) +
+      " without revoking uncertain grants",
+    async (t) => {
+      const f = await fixture(t, {
+        approveFixtures: true,
+        childProcess: true,
+        separateOperators: true,
+      });
+      const token = await authorize(f),
+        other = await authorize(f, "b");
+      const sibling = (await f.context("/v2/grants", other)).json.grant;
+      const ref = (await query(f, token)).json.entries[0].ref;
+      const endpoint = "/v2/" + kind,
+        key = kind === "rules" ? "ruleId" : "directiveId";
+      const policy = (
+        await f.management(endpoint, {
+          method: "POST",
+          json:
+            kind === "rules"
+              ? { operators: ["other-operator.test"] }
+              : {
+                  action: "share",
+                  effect: "deny",
+                  text: "synthetic restriction",
+                },
+        })
+      ).json;
+      const id = policy[key];
+      assert.ok(id);
+      await f.close();
+      const db = new DatabaseSync(
+        path.join(f.sandbox, "experiment", "entries.sqlite"),
+      );
+      try {
+        db.prepare("UPDATE policies SET document=? WHERE id=?").run(
+          JSON.stringify(damage && { ...policy, ...damage }),
+          id,
+        );
+      } finally {
+        db.close();
+      }
+      await f.restart();
+      const browser = new OAuthDriver(f, "a");
+      const page = await browser.request("/manage/policy");
+      await browser.request("/manage/login", {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form: { csrf: inputs(page.text).csrf, credential: f.human },
+      });
+      const controls = await browser.request("/manage/policy");
+      assert.equal(controls.status, 200);
+      assert.ok(controls.text.includes(id));
+      assert.equal((await f.management(endpoint)).json[kind][0][key], id);
+      const reads = async () =>
+        (await audit(f)).filter((e) => e.eventType === "context.read");
+      const before = await reads();
+      assert.equal((await f.context("/v2/grants", token)).status, 503);
+      for (const r of [
+        await query(f, token),
+        await get(f, token, ref),
+        await get(f, token, ref, { version: 1 }),
+      ]) {
+        assert.equal(r.status, kind === "rules" ? 403 : 503);
+        assert.equal(r.headers["www-authenticate"], undefined);
+      }
+      if (kind === "rules")
+        for (const r of [
+          await mcpQuery(f, token),
+          await mcpGet(f, token, ref),
+        ]) {
+          assert.equal(r.json.result.structuredContent.type, "scope-denied");
+          assert.equal(r.headers["www-authenticate"], undefined);
+        }
+      assert.deepEqual(await reads(), before);
+      assert.equal(
+        (await query(f, other)).status,
+        Array.isArray(damage?.operators) ? 200 : kind === "rules" ? 403 : 503,
+      );
+      assert.equal(
+        (
+          await f.management("/v2/rules", {
+            method: "POST",
+            json: { operators: ["unrelated.test"] },
+          })
+        ).status,
+        201,
+      );
+      assert.equal((await f.management("/v2/grants")).json.grants.length, 2);
+      assert.equal(
+        (
+          await f.management("/v2/grants/" + sibling.grantId, {
+            method: "DELETE",
+          })
+        ).status,
+        204,
+      );
+      assert.equal(
+        (
+          await browser.request("/manage/policy", {
+            method: "POST",
+            headers: { origin: f.issuer },
+            form: { csrf: inputs(controls.text).csrf, kind, id },
+          })
+        ).status,
+        303,
+      );
+      const removed = (await audit(f)).find(
+        (e) => e.data?.[key] === id && e.eventType.endsWith(".removed"),
+      );
+      assert.ok(removed);
+      assert.equal(removed.categories, undefined);
+      const activity = await browser.request(
+        "/manage/audit?eventId=" + encodeURIComponent(removed.eventId),
+      );
+      assert.equal(activity.status, 200);
+      if (!damage) {
+        assert.match(activity.text, /Policy details unavailable/);
+        for (const category of ["general_preferences", "work_context"]) {
+          const filtered = await browser.request(
+            "/manage/audit?category=" + category,
+          );
+          assert.equal(filtered.status, 200);
+          assert.ok(!filtered.text.includes(removed.eventId));
+          const global = (await audit(f)).find(
+            (e) =>
+              e.eventType === "rule.set" &&
+              e.data.operators?.includes("unrelated.test"),
+          );
+          assert.ok(filtered.text.includes(global.eventId));
+        }
+      }
+      await f.restart();
+      assert.equal((await get(f, token, ref)).status, 200);
+      assert.equal((await query(f, other)).status, 401);
     },
   );

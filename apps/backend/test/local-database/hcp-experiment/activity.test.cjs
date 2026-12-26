@@ -87,7 +87,14 @@ test("C7c durable Activity joins exact grants, policy scopes and readable change
   });
   assert.equal(revoked.status, 204);
   assert.equal((await query(f, token)).status, 401);
-  const audit = (await f.management("/v2/audit?client=a")).json.events;
+  const protocol = (await f.management("/v2/audit?client=a")).json.events;
+  assert.deepEqual(
+    protocol.map((e) => e.eventType),
+    ["grant.issued", "context.read", "grant.revoked"],
+  );
+  const audit = (await f.management("/v2/audit?limit=100")).json.events.filter(
+    (e) => e.grantId === grant.grantId || e.data.ruleId === rule.json.ruleId,
+  );
   assert.deepEqual(
     audit.map((e) => e.eventType),
     [
@@ -127,7 +134,7 @@ test("C7c durable Activity joins exact grants, policy scopes and readable change
   const fresh = (await f.management("/v2/audit?client=a")).json.events;
   assert.deepEqual(
     fresh.slice(0, -1).map((e) => e.eventId),
-    expected,
+    protocol.map((e) => e.eventId),
   );
   assert.equal(fresh.at(-1).eventType, "grant.issued");
   assert.equal(fresh.at(-1).grantId, laterGrant.grantId);
@@ -262,18 +269,31 @@ test("C7c expiry uses the recorded reconciliation time and effective deadline, n
   assert.doesNotMatch(response.text, /Permission revoked/);
 });
 
-test("C7c revocation after expiry describes the recorded deadline without claiming access just ended", async (t) => {
+test("C8b expired grants stay expired on repeated deletion and stale form submission", async (t) => {
   const f = await fixture(t, { approveFixtures: true, childProcess: true }),
     browser = await signedIn(f),
     token = await authorize(f),
     grant = (await f.context("/v2/grants", token)).json.grant;
+  const form = inputs(
+    (
+      await browser.request(
+        "/manage?grantId=" + encodeURIComponent(grant.grantId),
+      )
+    ).text,
+  );
   await f.clock(Date.parse(grant.expiresAt) + 1000);
+  const stale = await browser.request("/manage/revoke", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: { csrf: form.csrf, grantId: grant.grantId },
+  });
+  assert.equal(stale.status, 303);
   const current = await browser.request(
     `/manage?grantId=${encodeURIComponent(grant.grantId)}`,
   );
   assert.match(current.text, />expired</);
   assert.match(current.text, /Access has already expired/);
-  assert.match(current.text, /Revoke grant/);
+  assert.doesNotMatch(current.text, /Revoke grant/);
   assert.equal(
     (await f.management(`/v2/grants/${grant.grantId}`, { method: "DELETE" }))
       .status,
@@ -282,16 +302,22 @@ test("C7c revocation after expiry describes the recorded deadline without claimi
   const audit = (await f.management("/v2/audit?client=a")).json.events;
   assert.deepEqual(
     audit.map((e) => e.eventType),
-    ["grant.issued", "grant.expired", "grant.revoked"],
+    ["grant.issued", "grant.expired"],
   );
   await f.restart();
   const page = await browser.request(exact(audit.at(-1).eventId));
-  assert.match(
-    page.text,
-    /approved deadline had already been reached when revocation was recorded/,
+  assert.match(page.text, /Permission expired/);
+  assert.doesNotMatch(page.text, /Permission revoked/);
+  assert.equal(audit.at(-1).data.expiredAt, grant.expiresAt);
+  assert.equal(
+    (await f.management("/v2/grants/" + grant.grantId, { method: "DELETE" }))
+      .status,
+    204,
   );
-  assert.doesNotMatch(page.text, /Future access under this grant was revoked/);
-  assert.match(page.text, /does not prove remote copies were erased/);
+  assert.equal(
+    (await f.management("/v2/grants?status=expired")).json.grants[0].grantId,
+    grant.grantId,
+  );
   assert.equal((await query(f, token)).status, 401);
 });
 
@@ -583,4 +609,46 @@ test("C7c anonymous exact bookmarks return to that event after sign-in without a
   assert.deepEqual(ids((await browser.request(signed.headers.location)).text), [
     event.eventId,
   ]);
+});
+
+test("C8b history links preserve the historical version and exact grant and reject cross-view cursors", async (t) => {
+  const f = await fixture(t, { approveFixtures: true }),
+    browser = await signedIn(f),
+    token = await authorize(f);
+  for (let i = 0; i < 22; i++)
+    assert.equal((await query(f, token)).status, 200);
+  const e = (await f.management("/v2/audit?eventType=context.read")).json
+    .events[0];
+  for (const [url, key, value] of [
+    [
+      "/manage/entries/" +
+        encodeURIComponent(e.disclosed[0].entryId) +
+        "?version=1",
+      "version",
+      "1",
+    ],
+    ["/manage?grantId=" + encodeURIComponent(e.grantId), "grantId", e.grantId],
+  ]) {
+    const html = (await browser.request(url)).text;
+    const link = /href="([^"]+)"[^>]*>Next (?:history|grant history) page/i
+      .exec(html)?.[1]
+      .replaceAll("&amp;", "&");
+    assert.ok(link);
+    const params = new URL(link, f.issuer).searchParams;
+    assert.equal(params.get(key), value);
+    assert.ok(params.get("cursor"));
+    assert.equal((await browser.request(link)).status, 200);
+    const target =
+      key === "version"
+        ? "entryId=" + e.disclosed[0].entryId
+        : "grantId=" + e.grantId;
+    assert.equal(
+      (
+        await f.management(
+          "/v2/audit?" + target + "&cursor=" + params.get("cursor"),
+        )
+      ).status,
+      422,
+    );
+  }
 });

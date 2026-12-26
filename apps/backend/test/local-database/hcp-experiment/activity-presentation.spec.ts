@@ -164,6 +164,13 @@ it("describes notification acknowledgements and zero-import outcomes without cla
     render("revocation.notified", { outcome: "delivered", attempts: 1 }),
   ).toContain("endpoint acknowledged delivery");
   expect(
+    render("revocation.notified", {
+      outcome: "delivered",
+      attempts: 1,
+      lastUseUntil: "2026-11-25T12:55:00Z",
+    }),
+  ).toContain("Original last copy deadline");
+  expect(
     render("context.imported", {
       outcomes: [{ id: "entry", outcome: "skipped" }],
     }),

@@ -1,6 +1,10 @@
 import { permitsPurpose } from "./use-policy";
 /** Bounded experiment policy vocabulary; authority is never inferred from login. */
-import { validCore, validDirectiveInput } from "./core-contract";
+import {
+  ReadResultError,
+  validCore,
+  validDirectiveInput,
+} from "./core-contract";
 export const CREDENTIAL_FAMILY_SECONDS = 30 * 86400;
 export const ACCESS_TYPE =
   "https://hcp.example/spec/authorization/context-access";
@@ -94,12 +98,14 @@ export const privateId = (v: any): boolean =>
   /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
     v,
   );
+export function validCategories(input: unknown, min = 1): input is string[] {
+  return (
+    strings(input, min) &&
+    input.every((c) => Object.prototype.hasOwnProperty.call(CATEGORIES, c))
+  );
+}
 export function categories(input: any, min = 1): void {
-  if (
-    !strings(input, min) ||
-    input.some((v) => !Object.prototype.hasOwnProperty.call(CATEGORIES, v))
-  )
-    invalid();
+  if (!validCategories(input, min)) invalid();
 }
 export const purposeCode = (value: unknown): boolean =>
   uri(value) && validCore("common.json#/$defs/purposeCode", value);
@@ -178,6 +184,32 @@ export function scopeAccess(scope: any): any[] {
     true,
   );
 }
+// Only provider-validated registrations reach this policy.
+export const DEMO_SECONDS = 900;
+export const demoClient = (client: { id: string }) =>
+  client.id === "claude-code-c7b";
+export function checkDemoAccess(
+  client: { id: string },
+  access: any[],
+  scopeOnly = false,
+): void {
+  if (!demoClient(client)) return;
+  const [d] = access;
+  if (
+    access.length !== 1 ||
+    d.actions.length !== 1 ||
+    d.actions[0] !== "read" ||
+    d.categories.length !== 1 ||
+    d.categories[0] !== "general_preferences" ||
+    d.narrowedTo !== undefined ||
+    (!scopeOnly &&
+      (d.purposes?.length !== 1 ||
+        d.purposes[0].code !== PURPOSES[0].code ||
+        d.purposes[0].description !== PURPOSES[0].description))
+  )
+    invalid();
+}
+
 export function matchesOperator(id: string, operators?: string[]): boolean {
   if (operators === undefined) return true;
   return operators.some((value) => {
@@ -192,25 +224,62 @@ export function matchesOperator(id: string, operators?: string[]): boolean {
     return host === domain || host.endsWith("." + domain);
   });
 }
-export function ruleDenies(rule: any, client: any, category: string): boolean {
-  return (
-    rule.effect === "deny" &&
-    matchesOperator(client.operator.id, rule.operators) &&
-    (!rule.categories || rule.categories.includes(category)) &&
-    (!rule.requires ||
-      !rule.requires.every((claim: string) =>
-        (client.claims ?? []).includes(claim),
-      ))
-  );
+function validClaims(value: unknown): value is string[] {
+  return strings(value) && value.every(uri);
+}
+// A damaged selector cannot establish that the rule misses this client.
+// Another independently valid selector can still prove it is irrelevant.
+function ruleDecision(
+  rule: any,
+  client: any,
+  category: string,
+): "excluded" | "deny" | "uncertain" {
+  if (!object(rule)) return "uncertain";
+  const { operators, categories, requires } = rule;
+  const opsOK = operators === undefined || validOperators(operators);
+  const catsOK = categories === undefined || validCategories(categories);
+  const claimsOK = requires === undefined || validClaims(requires);
+  if (opsOK && !matchesOperator(client.operator.id, operators))
+    return "excluded";
+  if (catsOK && categories && !categories.includes(category)) return "excluded";
+  if (
+    claimsOK &&
+    requires &&
+    requires.every((claim: string) => client.claims?.includes(claim))
+  )
+    return "excluded";
+  if (
+    !opsOK ||
+    !catsOK ||
+    !claimsOK ||
+    rule.effect !== "deny" ||
+    (operators === undefined && requires === undefined)
+  )
+    return "uncertain";
+  return "deny";
 }
 export function deniedCategories(
   client: any,
   list: string[],
   rules: any[],
+  mode: "enforce" | "review" | "confirmed" = "enforce",
 ): string[] {
-  return list.filter((category) =>
-    rules.some((r) => ruleDenies(r, client, category)),
-  );
+  // Uncertainty blocks access and withholds consent/grant projections.
+  // Only proven denials can end grants or be attributed to a policy in history.
+  return list.filter((category) => {
+    let blocked = false;
+    for (const rule of rules) {
+      const decision = ruleDecision(rule, client, category);
+      if (decision === "uncertain" && mode === "review")
+        throw new ReadResultError();
+      if (
+        decision === "deny" ||
+        (decision === "uncertain" && mode === "enforce")
+      )
+        blocked = true;
+    }
+    return blocked;
+  });
 }
 export function evaluateEntry(
   grant: any,
@@ -258,12 +327,46 @@ export function hasReadReach(
     );
   });
 }
+function validOperators(values: unknown): boolean {
+  return (
+    strings(values) &&
+    values.every(
+      (v) =>
+        uri(v) ||
+        /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i.test(v),
+    )
+  );
+}
+// Only a separately valid selector can exclude a retained restriction.
+export function clientDirectives(
+  operator: string,
+  reached: string[],
+  directives: any[],
+): any[] {
+  return directives.filter((d) => {
+    if (!object(d)) throw new ReadResultError();
+    const ops = d.operators,
+      cats = d.categories;
+    const validOps = ops === undefined || validOperators(ops);
+    const validCats = cats === undefined || validCategories(cats);
+    if (validOps && !matchesOperator(operator, ops)) return false;
+    if (validCats && cats && !cats.some((c: string) => reached.includes(c)))
+      return false;
+    if (!validOps || !validCats || !validCore("directive.json", d))
+      throw new ReadResultError();
+    return true;
+  });
+}
 export function matchingDirectives(grant: any, directives: any[]): any[] {
   const reached = grant.access.flatMap((d: any) => d.categories);
   return directives.filter(
     (d) =>
+      object(d) &&
+      (d.operators === undefined || validOperators(d.operators)) &&
       matchesOperator(grant.client.operator.id, d.operators) &&
-      (!d.categories || d.categories.some((c: string) => reached.includes(c))),
+      (d.categories === undefined ||
+        (validCategories(d.categories) &&
+          d.categories.some((c: string) => reached.includes(c)))),
   );
 }
 export function effectiveDirective(
@@ -292,25 +395,10 @@ export function validatePolicy(input: any): {
           : ["action", "effect", "text", "categories", "operators"],
       );
       if (p.categories !== undefined) categories(p.categories);
-      if (
-        p.operators !== undefined &&
-        (!strings(p.operators) ||
-          p.operators.some(
-            (v: string) =>
-              !uri(v) &&
-              !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i.test(
-                v,
-              ),
-          ))
-      )
-        invalid();
+      if (p.operators !== undefined && !validOperators(p.operators)) invalid();
       if (kind === "rules") {
         if (p.operators === undefined && p.requires === undefined) invalid();
-        if (
-          p.requires !== undefined &&
-          (!strings(p.requires) || !p.requires.every(uri))
-        )
-          invalid();
+        if (p.requires !== undefined && !validClaims(p.requires)) invalid();
       } else if (
         !validDirectiveInput(p) ||
         (!["share", "sign", "transact"].includes(p.action) && !uri(p.action)) ||

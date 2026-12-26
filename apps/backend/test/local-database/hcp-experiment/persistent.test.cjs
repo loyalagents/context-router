@@ -298,3 +298,45 @@ test("C8a a narrowed persistent grant retains only its own refs across refresh a
   assert.equal(rotated.status, 200);
   assert.deepEqual(await check(rotated.json), grant);
 });
+
+test("C8b unaffected operator can rotate a persistent grant while a damaged directive is retained", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const f = await fixture(t, {
+    childProcess: true,
+    approveFixtures: true,
+    separateOperators: true,
+  });
+  const b = await persistent(f, "b");
+  const inserted = await f.management("/v2/directives", {
+    method: "POST",
+    json: {
+      action: "share",
+      effect: "deny",
+      text: "Synthetic restriction",
+      operators: ["example.test"],
+    },
+  });
+  assert.equal(inserted.status, 201);
+  await f.close();
+  const db = new DatabaseSync(
+    require("node:path").join(f.sandbox, "experiment", "entries.sqlite"),
+  );
+  try {
+    assert.equal(
+      db
+        .prepare(
+          "UPDATE policies SET document=json_set(document,'$.categories',json('[]')) WHERE id=?",
+        )
+        .run(inserted.json.directiveId).changes,
+      1,
+    );
+  } finally {
+    db.close();
+  }
+  await f.restart();
+  const rotated = await refresh(f, b, "b");
+  assert.equal(rotated.status, 200);
+  const own = await f.context("/v2/grants", rotated.json.access_token);
+  assert.equal(own.status, 200);
+  assert.deepEqual(own.json.directives, []);
+});

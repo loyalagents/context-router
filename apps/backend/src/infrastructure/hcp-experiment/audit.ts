@@ -25,6 +25,7 @@ export interface AuditAssociation {
  */
 export function auditAssociations(
   events: any[],
+  includePolicy = true,
 ): Map<string, AuditAssociation> {
   const issued = new Map<string, AuditGrant>(),
     ended = new Set<string>(),
@@ -42,10 +43,14 @@ export function auditAssociations(
         grantType: e.data.grantType,
       });
     const association: AuditAssociation = { grant: issued.get(e.grantId) };
-    if (/^(rule|directive)\.(set|removed)$/.test(e.eventType)) {
+    if (
+      includePolicy &&
+      /^(rule|directive)\.(set|removed)$/.test(e.eventType)
+    ) {
       const policy = e.data;
       association.policyGrants = [...issued.values()].filter((g) => {
         if (
+          typeof policy.effect !== "string" ||
           ended.has(g.grantId) ||
           !g.client?.id ||
           !g.client?.operator?.id ||
@@ -69,6 +74,7 @@ export function auditAssociations(
               g.client,
               g.access.flatMap((a) => a.categories),
               [policy],
+              "confirmed",
             ).length > 0
           : matchingDirectives(g, [policy]).length > 0;
       });
@@ -129,7 +135,18 @@ export function auditFilters(input: any): any {
   if (result.from && result.to && result.from > result.to) invalid();
   return result;
 }
-export function grantFacts(events: any[]): Map<string, any> {
+export interface NoticeFacts {
+  notification: "pending" | "delivered" | "abandoned" | "none";
+  acknowledgedAt?: string;
+  deferred?: "destination" | "signing";
+}
+export function copyDeadline(until: string | null, at?: string): string | null {
+  return until && at && at < until ? at : until;
+}
+export function grantFacts(
+  events: any[],
+  notices = new Map<string, NoticeFacts>(),
+): Map<string, any> {
   const result = new Map<string, any>();
   for (const e of events) {
     if (e.eventType === "grant.issued")
@@ -139,7 +156,7 @@ export function grantFacts(events: any[]): Map<string, any> {
           (d: any) => d.categories ?? [],
         ),
         status: "active",
-        notification: "none",
+        notification: notices.get(e.grantId)?.notification ?? "none",
       });
     const grant = result.get(e.grantId);
     if (!grant) continue;
@@ -150,7 +167,9 @@ export function grantFacts(events: any[]): Map<string, any> {
     }
     if (e.eventType === "revocation.notified") {
       grant.notification = e.data.outcome;
-      if (e.data.outcome === "delivered") grant.deliveredAt = e.timestamp;
+      if (e.data.outcome === "delivered")
+        grant.deliveredAt =
+          notices.get(e.grantId)?.acknowledgedAt ?? e.timestamp;
     }
   }
   return result;
@@ -160,6 +179,7 @@ export function matchesAudit(
   filter: any,
   grants: Map<string, any>,
   association?: AuditAssociation,
+  activity = false,
 ): boolean {
   const policy = /^(rule|directive)\.(set|removed)$/.test(e.eventType),
     lifecycle = [
@@ -190,36 +210,43 @@ export function matchesAudit(
       : [],
     recordedGrant =
       association === undefined ? grants.get(e.grantId) : association.grant;
-  const recordedCategories = [
-    ...stringArray(e.categories),
-    ...(e.eventType === "context.recategorized"
-      ? [...stringArray(data.from), ...stringArray(data.to)]
-      : []),
-    ...(e.eventType === "context.read"
-      ? stringArray(data.categoriesSearched)
-      : []),
-    ...copies.flatMap((d: any) => stringArray(d?.categories)),
-    ...(policy ? stringArray(data.categories) : []),
-    ...(lifecycle
-      ? association === undefined
-        ? stringArray(recordedGrant?.categories)
-        : array(recordedGrant?.access).flatMap((d) =>
-            stringArray(d?.categories),
-          )
-      : []),
-    ...(e.eventType === "grant.issued"
-      ? array(data.access).flatMap((d) => stringArray(d?.categories))
-      : []),
-    ...(e.eventType === "context.shared"
-      ? stringArray(data.possibleCategories)
-      : []),
-  ];
+  const recordedCategories = !activity
+    ? stringArray(e.categories)
+    : [
+        ...stringArray(e.categories),
+        ...(e.eventType === "context.recategorized"
+          ? [...stringArray(data.from), ...stringArray(data.to)]
+          : []),
+        ...(e.eventType === "context.read"
+          ? stringArray(data.categoriesSearched)
+          : []),
+        ...copies.flatMap((d: any) => stringArray(d?.categories)),
+        ...(policy ? stringArray(data.categories) : []),
+        ...(lifecycle
+          ? association === undefined
+            ? stringArray(recordedGrant?.categories)
+            : array(recordedGrant?.access).flatMap((d) =>
+                stringArray(d?.categories),
+              )
+          : []),
+        ...(e.eventType === "grant.issued"
+          ? array(data.access).flatMap((d) => stringArray(d?.categories))
+          : []),
+        ...(e.eventType === "context.shared"
+          ? stringArray(data.possibleCategories)
+          : []),
+      ];
   return (
     (!filter.client ||
       recordedGrant?.client?.id === filter.client ||
-      e.participants?.initiator?.id === filter.client ||
-      (association?.policyGrants?.some((g) => g.client.id === filter.client) ??
-        false)) &&
+      (["management-client", "context-client"].includes(
+        e.participants?.initiator?.role,
+      ) &&
+        e.participants.initiator.id === filter.client) ||
+      (activity &&
+        association?.policyGrants?.some(
+          (g) => g.client.id === filter.client,
+        ))) &&
     (!filter.grantId || e.grantId === filter.grantId) &&
     (!filter.eventId || e.eventId === filter.eventId) &&
     (!filter.entryId ||
@@ -235,13 +262,20 @@ export function matchesAudit(
     (!filter.from || e.timestamp >= filter.from) &&
     (!filter.to || e.timestamp <= filter.to) &&
     (!filter.category ||
-      (policy && data.categories === undefined) ||
+      (activity &&
+        policy &&
+        typeof data.effect === "string" &&
+        data.categories === undefined) ||
       recordedCategories.includes(filter.category))
   );
 }
-export function disclosureSummary(events: any[], filter: any): any {
+export function disclosureSummary(
+  events: any[],
+  filter: any,
+  notices = new Map<string, NoticeFacts>(),
+): any {
   filter = auditFilters(filter);
-  const grants = grantFacts(events),
+  const grants = grantFacts(events, notices),
     rows = new Map<string, any>();
   for (const e of events) {
     if (
@@ -269,11 +303,13 @@ export function disclosureSummary(events: any[], filter: any): any {
       firstAt: e.timestamp,
       lastAt: e.timestamp,
       usableUntil: null,
-      notification: "none",
-      latestRevocation: "",
     };
     rows.set(id, row);
-    row.grants.set(e.grantId, { grantId: e.grantId, status: grant.status });
+    row.grants.set(e.grantId, {
+      grantId: e.grantId,
+      status: grant.status,
+      notification: grant.notification,
+    });
     if (e.eventType === "context.read") row.retrievals++;
     if (e.purpose) row.purposes.add(e.purpose);
     row.firstAt = row.firstAt < e.timestamp ? row.firstAt : e.timestamp;
@@ -282,19 +318,12 @@ export function disclosureSummary(events: any[], filter: any): any {
       row.entries.add(copy.entryId);
       for (const category of copy.categories ?? [])
         row.categories.add(category);
-      const until =
-        grant.deliveredAt && grant.deliveredAt < copy.useUntil
-          ? grant.deliveredAt
-          : copy.useUntil;
+      const until = copyDeadline(copy.useUntil, grant.deliveredAt);
       if (!row.usableUntil || until > row.usableUntil) row.usableUntil = until;
-    }
-    if (grant.revokedAt && grant.revokedAt >= row.latestRevocation) {
-      row.latestRevocation = grant.revokedAt;
-      row.notification = grant.notification;
     }
   }
   return {
-    clients: [...rows.values()].map(({ latestRevocation, ...r }) => ({
+    clients: [...rows.values()].map((r) => ({
       ...r,
       grants: [...r.grants.values()],
       categories: [...r.categories].sort(),

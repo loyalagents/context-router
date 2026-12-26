@@ -139,7 +139,12 @@ function request(url, tls, options = {}) {
       },
     );
     req.on("error", () => reject(new Error("Fixture TLS/request failed")));
-    req.end(body);
+    if (options.holdBody) {
+      req.once("continue", () =>
+        options.holdBody().then(() => req.end(body), reject),
+      );
+      req.flushHeaders();
+    } else req.end(body);
   });
 }
 async function fixture(t, options = {}) {
@@ -152,7 +157,8 @@ async function fixture(t, options = {}) {
   const tls = certificates(certDir),
     human = secret(),
     callbacks = [],
-    notificationRequests = [];
+    notificationRequests = [],
+    notificationHandled = new Set();
   let notificationNow;
   let server;
   t.after(async () => {
@@ -180,12 +186,17 @@ async function fixture(t, options = {}) {
         Math.abs((notificationNow ?? Date.now()) / 1000 - payload.iat) > 300;
       const status = stale
         ? 400
-        : (options.notificationStatuses?.[
-            Math.min(
-              notificationRequests.length - 1,
-              options.notificationStatuses.length - 1,
-            )
-          ] ?? 202);
+        : notificationHandled.has(payload.jti)
+          ? 202
+          : (options.notificationStatuses?.[
+              Math.min(
+                notificationRequests.length - 1,
+                options.notificationStatuses.length - 1,
+              )
+            ] ?? 202);
+      if (notificationResponseAt !== undefined)
+        await server.clock(notificationResponseAt);
+      if (status === 202) notificationHandled.add(payload.jti);
       if (options.notificationBody === "oversized") {
         res.writeHead(status).end("x".repeat(5000));
         return;
@@ -233,7 +244,10 @@ async function fixture(t, options = {}) {
     id,
     name: `Controlled client ${id.toUpperCase()}`,
     operator: {
-      id: "https://example.test/operators/synthetic",
+      id:
+        options.separateOperators && id === "b"
+          ? "https://other.test/operator"
+          : "https://example.test/operators/synthetic",
       name: "Synthetic fixture operator",
     },
     redirectUri: redirects[id],
@@ -253,7 +267,9 @@ async function fixture(t, options = {}) {
     approveFixtures,
     notifications,
     notificationStatuses,
+    notificationResponseAt,
     notificationStrictAge,
+    separateOperators,
     notificationBody,
     ...startup
   } = options;
@@ -285,6 +301,7 @@ async function fixture(t, options = {}) {
     clients,
     callbacks,
     notificationRequests,
+    notificationHandled,
     notificationClock: (value) => {
       notificationNow = value;
     },

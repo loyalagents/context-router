@@ -2,6 +2,14 @@
 
 Current reconciliation and owned dispositions are in the [C8 resolution brief](c8-resolution-brief.md).
 
+**C8b local decisions.** [C8b](c8b-grants-and-permissions.md) treats
+relinquishment as idempotent after authentication. A revoked bearer fails
+authentication. An independently authorized management retry returns 204.
+The source privately records observed notice acknowledgement time so a
+later audit append cannot extend a copy deadline. The orchestrator should
+revisit both decisions before C9 if the binding clarifies retries or external
+consumers need to reconstruct that cutoff. No upstream change requested.
+
 **December 25 update.** [C8a](c8a-draft4-adoption.md) selects a later
 Draft 4 working revision. It supersedes the earlier empty-category success
 case. Reusable spec work remains parked.

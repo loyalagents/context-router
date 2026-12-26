@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { parseRequestJson } from "./request-json";
 import { AuthorizationRepository, random } from "./authority";
 import {
   ACCESS_TYPE,
@@ -7,6 +8,7 @@ import {
   CONTEXT_SCOPES,
   denied,
   scopeAccess,
+  checkDemoAccess,
   validateAccess,
 } from "./policy";
 // Node 24's synchronous ESM loader; this module is qualified in native child tests.
@@ -43,7 +45,7 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
       ),
     );
   const projected = (id: string, clientId: string) =>
-    authority.ownGrant(id, clientId).grant;
+    authority.oauthGrant(id, clientId);
   const remaining = (grant: any, max: number) => {
     const deadline =
       grant.expiresAt === null
@@ -236,6 +238,20 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
   // Never let library diagnostics serialize credentials or request/response context.
   provider.on("server_error", () => {});
   provider.use(async (ctx: any, next: () => Promise<void>) => {
+    // After a crash a local decision may be final while OIDC still has no
+    // result. Resuming that prompt would create a second interaction ID.
+    if (ctx.path.startsWith("/auth/")) {
+      const id = ctx.cookies.get(provider.cookieName("resume"));
+      if (
+        !id ||
+        ctx.path !== "/auth/" + id ||
+        !authority.protocolFind("Interaction", id)?.result
+      ) {
+        ctx.status = 403;
+        ctx.body = { error: "invalid_request" };
+        return;
+      }
+    }
     await next();
     if (
       ctx.path === "/.well-known/oauth-authorization-server" &&
@@ -251,14 +267,12 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
         "AccessToken",
         ctx.body?.access_token,
       );
-      if (!token) {
+      const remainingSeconds = token?.exp - Math.ceil(Date.now() / 1000);
+      if (!token || !(remainingSeconds > 0) || !(ctx.body.expires_in > 0)) {
         ctx.status = 400;
         ctx.body = { error: "invalid_grant" };
       } else
-        ctx.body.expires_in = Math.min(
-          ctx.body.expires_in,
-          token.exp - Math.ceil(Date.now() / 1000),
-        );
+        ctx.body.expires_in = Math.min(ctx.body.expires_in, remainingSeconds);
     }
   });
   return provider;
@@ -331,9 +345,10 @@ export function authorizationError(
   if (params.has("scope") === params.has("authorization_details"))
     return refuse("invalid_request");
   try {
-    if (params.has("authorization_details"))
-      validateAccess(JSON.parse(params.get("authorization_details")!));
-    else scopeAccess(params.get("scope"));
+    const access = params.has("authorization_details")
+      ? validateAccess(parseRequestJson(params.get("authorization_details")!))
+      : scopeAccess(params.get("scope"));
+    checkDemoAccess(client, access, params.has("scope"));
   } catch {
     return refuse(
       params.has("scope") ? "invalid_scope" : "invalid_authorization_details",

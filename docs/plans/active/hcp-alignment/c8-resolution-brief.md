@@ -19,8 +19,10 @@ private disclosure history and experimental discovery. The December 18 record
 below describes the prior revision. [CR #227](https://github.com/loyalagents/context-router/pull/227)
 has also merged. Its explicit empty-category result is superseded by #103.
 
-C8b owns grant lifecycle, audit filters and pagination, copy deadlines and
-consistent Activity. C8c connects the installed demo and Claude Code. C8d
+[C8b](c8b-grants-and-permissions.md) retains the C8a pin and uses fresh
+version 5 synthetic stores. It bounds issuance, enforces read and grant
+termination, separates Activity from protocol filters and records notice
+outcomes per grant. C8c connects the installed demo and Claude Code. C8d
 requires fresh evidence. C9 owns broader capabilities and qualification.
 Keep #75 and Provider Interop separate. D3 remains required before personal
 data and CR-Q9 before sensitive real data.

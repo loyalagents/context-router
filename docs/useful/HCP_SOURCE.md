@@ -8,12 +8,10 @@ The source targets [HCP Draft 4](https://github.com/loyalagents/hcp-spec/tree/3b
 at the December 25 working revision. See the
 [C8a adoption record](../plans/active/hcp-alignment/c8a-draft4-adoption.md)
 and [remaining requirements](../plans/active/hcp-alignment/gap-analysis.md#draft-4-adoption).
-Use a **new, empty synthetic sandbox** for rehearsal and C8d evidence. C8a
-retains store schema version 4. A compatible pre-C8a version 4 store may
-reopen. Its older read events can omit categories outside the original
-client projection, so summaries can undercount historical disclosures.
-C8a preserves those events. Leave all existing stores and receipts in place,
-including earlier trial roots.
+[C8b](../plans/active/hcp-alignment/c8b-grants-and-permissions.md) requires a
+**new, empty synthetic sandbox**. Both lease and data files use version 5.
+Prior stores are refused without migration or reset. Preserve all previous
+stores and receipts, including earlier trial roots. C8d needs fresh evidence.
 
 Send `HCP-Version: 2.0-draft-4` on HTTP operations. The content entry schema is
 `https://hcp.example/spec/entry/2.0-draft-4`. General Context and export identifiers
@@ -202,8 +200,9 @@ registration, an IP-host HTTPS callback and exactly two synthetic entries. Exist
 instances are not converted. The owned browser permits only the exact registered
 callback's POST beyond the provider origin; provider cookies must stay on localhost.
 
-Use the brief's reviewed private-terminal instructions for the helper, credential
-pipe, fixed model/destination, human-paced denial/revoke sequence and retention.
+That brief records the earlier private-terminal trial. C8b exercises the
+loopback helper under test. Any fresh real-host rehearsal requires separate
+C8d approval, an isolated source and a reviewed credential path.
 The ordinary `serve`/`open` commands do not start a host or model. Offline probes
 are preparation evidence; they do not authorize or attest live subscription use.
 
@@ -262,7 +261,9 @@ Historical category filters also accept a foreign
 category URI recorded before a reviewed import mapping.
 Rows follow oldest-first append order, including when timestamps tie. **Next
 activity page** advances within the same snapshot; its cursor lasts ten minutes.
-Start a fresh view for newer events or an expired cursor. Pagination is a display
+Keep the caller, view and all filters the same, including which filters were
+omitted. Only the page size may change. Start a fresh view for newer events
+or an expired cursor. Pagination is a display
 limit, not retention: there is no 50-event cap or session/whole-history clear.
 
 Actor and affected client are distinct. Client filters also include policies
@@ -288,20 +289,27 @@ These are separate management-only inspection surfaces, not extensions of
 Activity's field allowlist. The Activity page and exact-event view require management
 authority again at final HTML handoff. Context-client tokens cannot read them.
 
-The JSON endpoints `GET /v2/audit` and `GET /v2/audit/export` share Activity's
-client-filter semantics: a match can be the recorded grant beneficiary, the
-recorded initiator, or a grant matching a policy's recorded scope at that append
-position. For example, `client=a` can include a `rule.set` without a grant ID
-when its selectors matched A's recorded grant; the management client's filter
-can include a revocation it initiated for A. This is broader than the earlier
-beneficiary-first filter. Policy matches do not establish effective access, use
-or delivery. JSON and export preserve the original event shape; they do not add
-derived participants or a match-reason field. The readable policy-match labels
-belong to Activity. Consumers must not interpret every matching row as an action
-by or an exact grant reference to the filtered client. An exact `grantId` filter
-matches recorded grant references and therefore excludes policy-scope matches.
-Export uses the same predicates without pagination, then records its own export
-attempt; that new event is outside the exported snapshot.
+For `GET /v2/audit` and `GET /v2/audit/export`, client filters match a
+recorded grant beneficiary or a context or management client initiator.
+A management client can see a revocation it initiated for another client.
+Only Activity includes historical policy matches. Protocol category filters
+use recorded top-level `categories`. Exact grant filters use recorded grant
+IDs. Filtered export uses the protocol predicates without pagination, then
+records its own export attempt outside that snapshot.
+
+**Copies and notices.** Check each grant's `notification` in
+`GET /v2/disclosures` for `none`, `pending`, `delivered` or `abandoned`.
+Each grant's last possible copy use ends at its last recorded deadline
+or earlier observed acknowledgement. The client summary takes the latest
+of those bounds. Expiration alone does not shorten an existing copy.
+The Claude Code profile has no notice endpoint. For controlled receivers
+the source re-signs each attempt with the same event and `jti`. A retry
+after an uncertain send can reach the receiver twice. Deduplicate by `jti`.
+A 202 acknowledges delivery. A 400 ends delivery as abandoned.
+If the grant shows a local signing or destination problem, delivery stays
+pending. The worker defers that grant for a minute without counting a send.
+Activity preserves the original deadline for that event. Inspect the grant
+for the current cutoff.
 
 Focused C7c checks after the backend build:
 
@@ -426,6 +434,25 @@ authorization endpoint posts the error, state and issuer to the callback.
 Unsafe destinations and ambiguous states fail locally. The helper stops
 on a verified error without exchanging a code. Token errors remain JSON.
 
+For `claude-code-c7b`, review the single temporary read permission for
+`general_preferences` and the synthetic review purpose. The default and
+maximum are **900 seconds**. Check the fixed deadline and approve or decline.
+The provider rejects expansion and persistence before issuance. It issues
+no refresh token. Other test registrations retain their own consent terms.
+The category can cover multiple entries. The supplied fixture has just one
+eligible preference. C8c must verify the data and scope before connecting.
+
+A damaged standing rule or directive that could apply blocks affected
+reads, grant inspection by that client and demo issuance. An independently
+valid selector can prove the restriction does not apply. Only confirmed
+standing denials count toward automatic revocation. Management can still
+inspect and remove a damaged record by its stored ID or revoke a grant.
+Removing an uncertain rule can restore access under an otherwise active
+grant. A revoked grant stays revoked.
+Management deletion of a known ended grant returns 204 without another
+event or notice. A client can relinquish only its own active grant.
+A subsequent request using its invalidated bearer returns 401.
+
 The Context Client receives `{grant, directives}` from `GET /v2/grants`.
 Delivery endpoints stay out of this projection. Management receives
 `{grants: [...]}` and retains exclusive access to audit. The trial opens
@@ -440,7 +467,7 @@ Source IDs are retained and descriptor references are local. Runtime/build never
 reads the sibling repository or fetches schemas. Preserve structured/text equality,
 hidden-entry denials and the whole-envelope release boundary.
 
-Actual host configuration/model use requires separate C7b activation naming the
+Actual host configuration/model use requires separate authorization naming the
 exact Claude Code executable/version, fresh localhost TLS/profile/port and
 registration, temporary read-only consent, host-held OAuth delivery inaccessible
 to model tools, synthetic prompt/destination and human evidence. Never reuse the
