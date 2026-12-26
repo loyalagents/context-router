@@ -2487,6 +2487,25 @@
       ]
     },
     {
+      "id": "product-ci-native-evidence",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-native-reuse.mjs",
+          "fingerprints": [
+            "await fetch(`https://api.github.com/repos/${repository}/${endpoint}`",
+            "redirect: 'error', signal: AbortSignal.timeout(8000)"
+          ]
+        }
+      ],
+      "destination": "GitHub REST API for this repository, only during Product CI main push selection and aggregation",
+      "payload": "Read-only Actions token, repository name, commit and workflow identifiers for merged PR, job and Git tree verification",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
       "id": "migration-gate-loopback-probes",
       "sources": [
         {
@@ -5972,6 +5991,12 @@
       "path": "scripts/local-migration/check-generated-integrity.mjs",
       "sinks": {
         "subprocess-wrapper": 4
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-native-reuse.mjs",
+      "sinks": {
+        "fetch": 1
       }
     },
     {

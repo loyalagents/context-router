@@ -16,6 +16,10 @@ concurrency:
 jobs:
   validation-selection:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     timeout-minutes: 5
     outputs:
       profile: ${{ steps.selection.outputs.profile }}
@@ -26,6 +30,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
@@ -33,6 +38,8 @@ jobs:
         run: node scripts/local-migration/ci-validation-policy.mjs --select
         timeout-minutes: 2
         id: selection
+        env:
+          CI_NATIVE_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
   contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -118,6 +125,9 @@ jobs:
       - name: Local browser boundary
         run: pnpm --filter backend test:local-ui
         timeout-minutes: 5
+      - name: Portable desktop contracts
+        run: pnpm --filter desktop test
+        timeout-minutes: 8
     name: backend-tests
   postgres:
     needs: validation-selection
@@ -250,7 +260,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      # GitHub reports the PR head on the run. Record the actual tested merge in job metadata.
+      - name: Check out ${{ github.sha }} for ${{ github.ref }}
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -283,9 +295,6 @@ jobs:
         timeout-minutes: 5
         env:
           NODE_ENV: production
-      - name: Portable desktop contracts
-        run: pnpm --filter desktop test
-        timeout-minutes: 8
       - name: Build native guardian and shell
         run: pnpm --filter desktop build:native
         timeout-minutes: 5
@@ -498,6 +507,10 @@ jobs:
           - 5433:5432
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
   local-migration-baseline:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     needs:
       - validation-selection
       - contracts
@@ -518,6 +531,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
@@ -526,3 +540,4 @@ jobs:
         timeout-minutes: 2
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          CI_NATIVE_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
