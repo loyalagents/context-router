@@ -7,6 +7,8 @@ for(const variant of ['transient','persistent','inode','journal'])test(`final lo
     const r=spawnSync('/usr/bin/clang',['-Wall','-Wextra','-Werror','-fobjc-arc','-I',native,...args],{encoding:'utf8',timeout:20000});assert.equal(r.status,0,r.stderr);
   }
   const r=spawnSync(exe,[root,variant],{env:{},encoding:'utf8',timeout:5000});assert.equal(r.status,0,r.stderr);const result=JSON.parse(r.stdout);
+  assert.equal(result.contended,true);
+  assert.equal(result.acquired,variant!=='persistent');
   assert.equal(result.completed,variant==='transient');const journal=JSON.parse(await readFile(path.join(root,'owner.json')));assert.equal(journal.lifecycle,variant==='transient'?'quiescent':'active');
   if(variant==='transient')assert.ok(result.elapsed>=0.08&&result.elapsed<1);if(variant==='persistent')assert.ok(result.elapsed>=0.24&&result.elapsed<1);
 });

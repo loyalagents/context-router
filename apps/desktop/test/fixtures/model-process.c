@@ -36,6 +36,8 @@ int main(int argc,char **argv){
 #if MODEL_VARIANT == 1
   return 7;
 #else
-  signal(SIGTERM,stop);while(1)pause();
+  if(signal(SIGTERM,stop)==SIG_ERR)return 8;
+  if(dprintf(evidence,"handler-ready\n")<0)return 5;
+  while(1)pause();
 #endif
 }
