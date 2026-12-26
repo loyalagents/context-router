@@ -11,7 +11,7 @@ import {ended} from '../fixtures/supervisor-fixture.mjs';
 test('completion racing a queued quit survives command EPIPE with matching normal exit',async t=>{
   const f=await editedFixture(t,'normal',async(runtime,f)=>{
     const native=path.resolve(import.meta.dirname,'../../native'),marker=path.join(f.top,'quit-epipe');
-    const sources=['guardian','package','envelope','supervisor','demo-ready','maintenance','model-cleanup','demo-operation','menu','diagnostics'];
+    const sources=['guardian','hcp','package','envelope','supervisor','demo-ready','maintenance','model-cleanup','demo-operation','menu','diagnostics'];
     const build=spawnSync('/usr/bin/clang',['-Wall','-Wextra','-Werror','-fobjc-arc','-framework','Foundation','-framework','Security','-framework','AppKit',
       '-I',native,`-DCR_EPIPE_MARKER=${JSON.stringify(marker)}`,...sources.map(name=>path.join(native,name+'.m')),
       path.resolve(import.meta.dirname,'../fixtures/maintenance-epipe.m'),'-o',f.executable],{encoding:'utf8',timeout:20000});
