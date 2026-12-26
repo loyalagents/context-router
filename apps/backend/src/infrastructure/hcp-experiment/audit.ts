@@ -262,7 +262,10 @@ export function matchesAudit(
     (!filter.from || e.timestamp >= filter.from) &&
     (!filter.to || e.timestamp <= filter.to) &&
     (!filter.category ||
-      (activity && policy && data.categories === undefined) ||
+      (activity &&
+        policy &&
+        typeof data.effect === "string" &&
+        data.categories === undefined) ||
       recordedCategories.includes(filter.category))
   );
 }

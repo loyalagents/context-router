@@ -5,7 +5,7 @@ const { DatabaseSync } = require("node:sqlite");
 const path = require("node:path");
 const fs = require("node:fs"),
   { execFileSync } = require("node:child_process");
-const { fixture } = require("./authorization-fixture.cjs");
+const { fixture, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 const { authorize, query } = require("./read-helpers.cjs");
 const waitFor = async (predicate) => {
   for (let n = 0; n < 60; n++) {
@@ -339,14 +339,15 @@ test("C8b process loss after staging revocation and its notice rolls back both",
 });
 
 test("C8b worker preserves the observed 202 cutoff when recording the outcome late", async (t) => {
+  const now = Date.now(),
+    observed = now + 2000,
+    late = now + 4000000;
   const f = await fixture(t, {
     childProcess: true,
     approveFixtures: true,
     notifications: true,
+    notificationResponseAt: observed,
   });
-  const now = Date.now(),
-    observed = now + 2000,
-    late = now + 4000000;
   await f.clock(now);
   const token = await authorize(f);
   assert.ok((await query(f, token)).json.entries.length);
@@ -358,7 +359,7 @@ test("C8b worker preserves the observed 202 cutoff when recording the outcome la
     observed < Date.parse(originalDeadline) &&
       Date.parse(originalDeadline) < late,
   );
-  await f.clock(observed);
+  await f.clock(now + 1000);
   await f.arm({
     operation: "finishNotification",
     point: "before-operation",
@@ -381,5 +382,63 @@ test("C8b worker preserves the observed 202 cutoff when recording the outcome la
   assert.equal((await summary()).usableUntil, new Date(observed).toISOString());
   await f.restart({ now: late });
   assert.equal((await summary()).usableUntil, new Date(observed).toISOString());
+  assert.equal(f.notificationRequests.length, 1);
+});
+
+test("C8b failed rollback after a staged notice closes service until reopen", async (t) => {
+  const f = await fixture(t, {
+    childProcess: true,
+    approveFixtures: true,
+    notifications: true,
+  });
+  const browser = new OAuthDriver(f, "a"),
+    deadline = Date.now() + 12 * 3600_000;
+  await f.clock(deadline - 12 * 3600_000);
+  const login = await browser.request("/manage");
+  await browser.request("/manage/login", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: { csrf: inputs(login.text).csrf, credential: f.human },
+  });
+  await f.clock(deadline - 5000);
+  const token = await authorize(f);
+  const { grantId } = (await f.context("/v2/grants", token)).json.grant;
+  assert.ok((await query(f, token)).json.entries.length);
+  const revocations = async () =>
+    (await f.management("/v2/audit?eventType=grant.revoked")).json.events;
+  const before = await revocations();
+  const csrf = inputs((await browser.request("/manage")).text).csrf;
+  await f.arm({
+    operation: "revoke",
+    point: "before-authorized-commit",
+    action: "advance",
+    now: deadline,
+    nextFault: {
+      operation: "revoke",
+      point: "before-rollback",
+      action: "throw",
+    },
+  });
+  const response = await browser.request("/manage/revoke", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: { csrf, grantId },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+  assert.equal(f.notificationRequests.length, 0);
+  assert.equal(response.status, 503);
+  assert.equal((await f.management("/v2/grants")).status, 503);
+  await f.restart({ now: deadline });
+  assert.equal((await f.context("/v2/grants", token)).status, 200);
+  assert.deepEqual(await revocations(), before);
+  assert.equal(
+    (await f.management("/v2/grants/" + grantId, { method: "DELETE" })).status,
+    204,
+  );
+  await waitFor(
+    async () =>
+      (await f.management("/v2/audit?eventType=revocation.notified")).json
+        .events.length === 1,
+  );
   assert.equal(f.notificationRequests.length, 1);
 });

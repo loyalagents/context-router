@@ -960,7 +960,22 @@ for (const [kind, damage] of [
         "/manage/audit?eventId=" + encodeURIComponent(removed.eventId),
       );
       assert.equal(activity.status, 200);
-      if (!damage) assert.match(activity.text, /Policy details unavailable/);
+      if (!damage) {
+        assert.match(activity.text, /Policy details unavailable/);
+        for (const category of ["general_preferences", "work_context"]) {
+          const filtered = await browser.request(
+            "/manage/audit?category=" + category,
+          );
+          assert.equal(filtered.status, 200);
+          assert.ok(!filtered.text.includes(removed.eventId));
+          const global = (await audit(f)).find(
+            (e) =>
+              e.eventType === "rule.set" &&
+              e.data.operators?.includes("unrelated.test"),
+          );
+          assert.ok(filtered.text.includes(global.eventId));
+        }
+      }
       await f.restart();
       assert.equal((await get(f, token, ref)).status, 200);
       assert.equal((await query(f, other)).status, 401);

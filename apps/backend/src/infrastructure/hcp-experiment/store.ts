@@ -517,7 +517,10 @@ export class SyntheticExperiment {
                 this.#db.exec("ROLLBACK");
                 rolledBack = true;
               } catch {
-                /* Admission remains closed; reopen must establish the outcome. */
+                // A failed rollback can leave staged rows visible to snapshots
+                // on this connection, including the notification worker.
+                this.#failed = true;
+                if (!commitAttempted) throw new Error("HCP rollback failed");
               }
             }
             // Any denied transaction can cross a deadline. Only after confirmed

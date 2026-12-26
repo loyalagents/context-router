@@ -427,6 +427,13 @@ export function authorizationHandler(
         denied();
       const base = `/interaction/${interaction.uid}`,
         action = interactionMatch[2];
+      // A new human session must not reopen a locally completed decision
+      // when the process stopped before writing the provider result.
+      if (
+        (req.method === "GET" || action === "login") &&
+        authority.consentDecided(interaction.uid)
+      )
+        denied();
       if (req.method === "GET" && !action) {
         const s = browser(req, res);
         if (interaction.prompt.name === "login" || !s.authenticated)

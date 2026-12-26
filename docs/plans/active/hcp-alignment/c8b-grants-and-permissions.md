@@ -728,3 +728,17 @@ observed cutoff through restart. Both observation points are test-only.
 Renew independent review and exact-candidate checks on the same PR.
 The lost-callback page and helper timeout remain follow-ups for the
 connection work. No changes to the demo scope or draft pin.
+
+### Independent review of the correction
+
+The two reviewers flagged a failed SQLite rollback, replay of a decided
+consent request after callback loss, and Activity inferring global scope
+from an ID-only removal. Reproduced one notice from an uncommitted row,
+a redirect on resume after either decision and both false category matches.
+
+Close service when rollback fails. Keep uncertain commit handling distinct.
+Require a provider result for the matching resume cookie and reject a new
+login or prompt against a consumed local decision. Keep ID-only removals
+visible by event without assigning categories. Separate dispatch, receipt
+and append clocks in the worker test. These are local fixes. No draft
+changes. Renew review and CI on the corrected head of PR #231.

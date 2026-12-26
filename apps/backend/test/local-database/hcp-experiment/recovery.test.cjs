@@ -127,6 +127,7 @@ for (const point of ["before-audit", "before-commit", "after-data-commit"])
     }
     const retry = await a.approve();
     assert.equal(retry.status, committed ? 403 : 200);
+    if (committed) await assertNoDecisionReplay(a);
     assert.equal(
       (await f.management("/v2/grants?status=all")).json.grants.length,
       1,
@@ -627,6 +628,7 @@ test("C8b decline survives process loss before the callback", async (t) => {
     headers: { origin: f.issuer },
   });
   assert.equal(review.status, 403);
+  await assertNoDecisionReplay(d);
   assert.deepEqual(
     (await f.management("/v2/grants?status=all")).json.grants,
     [],
@@ -740,3 +742,23 @@ for (const operation of ["commitWrite", "reportSharing"])
       assert.deepEqual(await events(), before);
     },
   );
+
+async function assertNoDecisionReplay(driver) {
+  const resume = driver.interactionPath.replace("/interaction/", "/auth/");
+  const result = await driver.request(resume);
+  assert.equal(result.status, 403);
+  assert.equal(result.headers.location, undefined);
+  assert.equal(inputs(result.text).code, undefined);
+  driver.jar.delete("__Host-hcp-human");
+  const login = await driver.request("/manage");
+  const reauthenticate = await driver.request(
+    driver.interactionPath + "/login",
+    {
+      method: "POST",
+      headers: { origin: driver.f.issuer },
+      form: { csrf: inputs(login.text).csrf, credential: driver.f.human },
+    },
+  );
+  assert.equal(reauthenticate.status, 403);
+  assert.equal((await driver.request(driver.interactionPath)).status, 403);
+}

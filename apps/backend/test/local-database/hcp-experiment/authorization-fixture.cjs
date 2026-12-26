@@ -194,6 +194,8 @@ async function fixture(t, options = {}) {
                 options.notificationStatuses.length - 1,
               )
             ] ?? 202);
+      if (notificationResponseAt !== undefined)
+        await server.clock(notificationResponseAt);
       if (status === 202) notificationHandled.add(payload.jti);
       if (options.notificationBody === "oversized") {
         res.writeHead(status).end("x".repeat(5000));
@@ -265,6 +267,7 @@ async function fixture(t, options = {}) {
     approveFixtures,
     notifications,
     notificationStatuses,
+    notificationResponseAt,
     notificationStrictAge,
     separateOperators,
     notificationBody,

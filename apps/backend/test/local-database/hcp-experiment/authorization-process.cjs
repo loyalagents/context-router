@@ -203,6 +203,12 @@ DatabaseSync.prototype.exec = function (sql) {
     ).get()
   )
     fault("before-revocation-commit");
+  if (
+    sql === "ROLLBACK" &&
+    armed?.point === "before-rollback" &&
+    this.prepare("SELECT 1 FROM revocation_outbox WHERE state='pending'").get()
+  )
+    fault("before-rollback");
   const result = nativeExec.call(this, sql);
   if (sql === "COMMIT" && uncertainCommit) {
     if (uncertainCommit.now !== undefined) fixedTime = uncertainCommit.now;
@@ -238,6 +244,7 @@ function fault(point) {
   if (action.action === "advance") {
     fixedTime = action.now;
     nextTime = action.nextNow;
+    if (action.nextFault) armed = action.nextFault;
     return;
   }
   if (action.action === "throw")

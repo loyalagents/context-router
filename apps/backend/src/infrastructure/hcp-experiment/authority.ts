@@ -1045,6 +1045,17 @@ export class AuthorizationRepository {
     if (!(deadline > this.kernel.now())) denied();
     return deadline;
   }
+  consentDecided(id: string): boolean {
+    return this.kernel.snapshot((db) =>
+      Boolean(
+        db
+          .prepare(
+            "SELECT 1 FROM consent_reviews WHERE interaction_id=? AND consumed=1",
+          )
+          .get(id),
+      ),
+    );
+  }
   decline(credential: string, id: string): void {
     let until: number;
     this.kernel.write(

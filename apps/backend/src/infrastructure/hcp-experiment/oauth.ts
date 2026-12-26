@@ -238,6 +238,20 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
   // Never let library diagnostics serialize credentials or request/response context.
   provider.on("server_error", () => {});
   provider.use(async (ctx: any, next: () => Promise<void>) => {
+    // After a crash a local decision may be final while OIDC still has no
+    // result. Resuming that prompt would create a second interaction ID.
+    if (ctx.path.startsWith("/auth/")) {
+      const id = ctx.cookies.get(provider.cookieName("resume"));
+      if (
+        !id ||
+        ctx.path !== "/auth/" + id ||
+        !authority.protocolFind("Interaction", id)?.result
+      ) {
+        ctx.status = 403;
+        ctx.body = { error: "invalid_request" };
+        return;
+      }
+    }
     await next();
     if (
       ctx.path === "/.well-known/oauth-authorization-server" &&
