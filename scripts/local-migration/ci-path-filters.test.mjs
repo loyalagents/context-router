@@ -635,3 +635,16 @@ test('nonruntime checker actually compares the base and rejects changed document
     });
   } finally { await rm(scratch, { recursive: true, force: true }); }
 });
+
+test('PostgreSQL health checks use the configured role and test database', async () => {
+  for (const file of [dedicatedPath, ciPath]) {
+    const {jobs} = parse(await readFile(file, 'utf8'));
+    for (const {services} of Object.values(jobs)) {
+      const pg = services?.postgres;
+      if (!pg) continue;
+      assert.ok(pg.options.includes(
+        `--health-cmd "pg_isready -U ${pg.env.POSTGRES_USER} -d ${pg.env.POSTGRES_DB}"`
+      ));
+    }
+  }
+});

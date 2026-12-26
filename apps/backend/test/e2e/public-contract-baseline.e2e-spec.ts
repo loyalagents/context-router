@@ -72,6 +72,11 @@ describe("Hosted HTTP public contract baseline (e2e)", () => {
     const health = await request(app.getHttpServer())
       .get(contract.routes.health.path)
       .expect(contract.routes.health.success.status);
+    // Keep the public smoke expectations independent of fixture changes.
+    expect(contract.routes.health.path).toBe("/health");
+    expect(health.status).toBe(200);
+    expect(health.body).toMatchObject({ status: "ok" });
+    expect(health.body.timestamp).toBeDefined();
     expect(Object.keys(health.body).sort()).toEqual(
       [...contract.routes.health.success.required].sort(),
     );

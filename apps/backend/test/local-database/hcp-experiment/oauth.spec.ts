@@ -8,7 +8,7 @@ it("qualifies the actual compiled OAuth/HTTPS/SQLite composition", async () => {
       process.execPath,
       [
         "--test",
-        "--test-concurrency=1",
+        "--test-concurrency=2",
         path.join(__dirname, "oauth.test.cjs"),
         path.join(__dirname, "recovery.test.cjs"),
       ],

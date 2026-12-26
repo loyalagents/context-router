@@ -8,7 +8,7 @@ it("qualifies the bounded C7 MCP binding, official peer, HTTP parity and durable
       process.execPath,
       [
         "--test",
-        "--test-concurrency=1",
+        "--test-concurrency=2",
         ...[
           "query-json.test.cjs",
           "read-wire.test.cjs",

@@ -5,9 +5,11 @@ import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
 import { createPackagingOperationTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
 
 import assert from "node:assert/strict";
+import {
+  normalizedRelative, pathIsWithin, sha256, stageTreeDigest, verifyTreeInWorker, walkTree,
+} from "./packaging-tree.mjs";
 import { execFile, spawn } from "node:child_process";
 import {
-  createHash,
   generateKeyPairSync,
   randomBytes,
 } from "node:crypto";
@@ -23,7 +25,6 @@ import {
   open,
   readFile,
   readdir,
-  readlink,
   realpath,
   rename,
   rm,
@@ -106,27 +107,6 @@ export const BACKEND_DEPLOY_ARGV_PREFIX = Object.freeze([
 ]);
 export const PACKAGED_SMOKE_PHASE_TIMEOUT_MS = 1_500_000;
 export const PACKAGED_SMOKE_TERMINATION_GRACE_MS = 180_000;
-
-function sha256(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function pathIsWithin(root, candidate) {
-  const relative = path.relative(root, candidate);
-  return (
-    relative === "" ||
-    (!relative.startsWith("..") && !path.isAbsolute(relative))
-  );
-}
-
-function normalizedRelative(root, candidate) {
-  const relative = path.relative(root, candidate);
-  return relative ? relative.split(path.sep).join("/") : ".";
-}
-
-function normalizedMode(info) {
-  return info.mode & 0o777;
-}
 
 function validateAbsoluteDirectory(value, label) {
   if (!path.isAbsolute(value)) {
@@ -253,108 +233,6 @@ export function deriveStandaloneLayout({ repositoryRoot, webRoot, stageRoot }) {
   };
 }
 
-async function walkTree(root, { includeRoot = false } = {}) {
-  const rootReal = await realpath(root);
-  const rows = [];
-  let stopped = false;
-  async function* visit(absolute, relative) {
-    if (stopped) return;
-    const info = await lstat(absolute);
-    if (stopped) return;
-    const rowPath = relative || ".";
-    if (info.isDirectory()) {
-      if (relative || includeRoot) {
-        rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
-      }
-      for (const name of (await readdir(absolute)).sort()) {
-        if (stopped) return;
-        yield* visit(path.join(absolute, name), relative ? `${relative}/${name}` : name);
-      }
-      return;
-    }
-    if (info.isFile()) {
-      yield { absolute, rowPath, info };
-      return;
-    }
-    if (info.isSymbolicLink()) {
-      const target = await readlink(absolute);
-      if (stopped) return;
-      if (path.isAbsolute(target)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      const lexicalTarget = path.resolve(path.dirname(absolute), target);
-      if (!pathIsWithin(rootReal, lexicalTarget)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      const resolved = await realpath(absolute).catch((error) => {
-        if (error.code === "ENOENT") {
-          throw new Error(`dangling stage symlink: ${rowPath}`);
-        }
-        if (error.code === "ELOOP") {
-          throw new Error(`ambiguous stage symlink cycle: ${rowPath}`);
-        }
-        throw error;
-      });
-      if (stopped) return;
-      if (!pathIsWithin(rootReal, resolved)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      rows.push({
-        path: rowPath,
-        type: "symlink",
-        mode: normalizedMode(info),
-        target: normalizedRelative(path.dirname(absolute), lexicalTarget),
-      });
-      return;
-    }
-    throw new Error(`unsupported staged entry type: ${rowPath}`);
-  }
-  const iterator = visit(rootReal, "");
-  // Prefetch only the next file's metadata. Content reads and hashes stay serial,
-  // and a later metadata error cannot overtake an earlier DFS content error.
-  const next = () => iterator.next().then(
-    (result) => ({ result }),
-    (error) => ({ failed: true, error }),
-  );
-  let pending;
-  let failed = false;
-  let failure;
-  try {
-    pending = next();
-    while (true) {
-      const entry = await pending;
-      pending = null;
-      if (entry.failed) throw entry.error;
-      if (entry.result.done) break;
-      const { absolute, rowPath, info } = entry.result.value;
-      pending = next();
-      const content = await readFile(absolute);
-      rows.push({
-        path: rowPath,
-        type: "file",
-        mode: normalizedMode(info),
-        size: info.size,
-        sha256: sha256(content),
-      });
-    }
-  } catch (error) {
-    failed = true;
-    failure = error;
-  } finally {
-    // Finish in-flight metadata before callers remove or reseal the tree.
-    // Unexpected iterator cleanup failures must not mask the primary error.
-    stopped = true;
-    try { await pending; }
-    catch (error) { if (!failed) { failed = true; failure = error; } }
-    try { await iterator.return(); }
-    catch (error) { if (!failed) { failed = true; failure = error; } }
-  }
-  if (failed) throw failure;
-  return rows.sort((left, right) =>
-    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
-  );
-}
-
 export async function assertNoSharedRegularFiles(
   stageRoot,
   referenceRoots,
@@ -460,14 +338,6 @@ async function atomicWriteReadonlyJson(filePath, value) {
   }
 }
 
-async function finalStageSnapshot(stageRoot) {
-  const rows = await walkTree(stageRoot, { includeRoot: true });
-  return {
-    rows,
-    sha256: sha256(JSON.stringify(rows)),
-  };
-}
-
 export async function sealAndDescribeStage(stageRoot, metadata) {
   const stage = validateAbsoluteDirectory(stageRoot, "stage root");
   const manifestPath = path.join(stage, "manifest.json");
@@ -508,11 +378,11 @@ export async function sealAndDescribeStage(stageRoot, metadata) {
   await chmod(stage, 0o555);
 
   const manifestContent = await readFile(manifestPath);
-  const finalTree = await finalStageSnapshot(stage);
+  const stageTreeSha256 = await stageTreeDigest(stage);
   return {
     manifest,
     manifestSha256: sha256(manifestContent),
-    stageTreeSha256: finalTree.sha256,
+    stageTreeSha256,
   };
 }
 
@@ -522,7 +392,7 @@ export async function verifySealedStage(stageRoot, expected) {
   const actual = {
     manifest: JSON.parse(manifestContent.toString("utf8")),
     manifestSha256: sha256(manifestContent),
-    stageTreeSha256: (await finalStageSnapshot(stage)).sha256,
+    stageTreeSha256: await verifyTreeInWorker(stage),
   };
   if (
     actual.manifestSha256 !== expected.manifestSha256 ||

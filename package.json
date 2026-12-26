@@ -20,7 +20,7 @@
     "build": "node scripts/check-toolchain.mjs && pnpm -r build",
     "build:backend": "pnpm --filter backend build",
     "build:web": "pnpm --filter web build",
-    "test": "pnpm -r test",
+    "test": "pnpm --filter backend test && pnpm -r --filter './apps/**' --filter '!backend' test",
     "test:backend": "pnpm --filter backend test",
     "test:backend:unit": "pnpm --filter backend test:unit",
     "test:backend:integration": "pnpm --filter backend test:integration",

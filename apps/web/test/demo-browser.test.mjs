@@ -662,8 +662,9 @@ test('drawer save result is visible and closing during list refresh restores its
 
 // UI-only checks need real clients/permissions, not a full historical import.
 // The live MCP journey explicitly opts into the retained full demo seed.
-async function demoClientsFixture(t, {seeded=false}={}) {
+async function demoClientsFixture(t, {seeded=false, controlPolling=false}={}) {
  const f=await browserFixture(t,{demo:seeded});f.page.setDefaultTimeout(10000);
+ if(controlPolling)await f.page.clock.install();
  if(seeded){
   const {readFile}=await import('node:fs/promises'),receipt=JSON.parse(await readFile(f.root+'/demo/generation.json'));
   return {...f,a:receipt.clients.agentA,b:receipt.clients.agentB};
@@ -729,8 +730,16 @@ test('failed list refresh cannot steal focus on a later explicit retry', {timeou
  assert.equal(await review.evaluate(el=>el===document.activeElement),false);assert.equal(await tab.evaluate(el=>el===document.activeElement),true);
 });
 
+// Advance through a full three-second Activity interval. Install the clock
+// before navigation so the app schedules its first poll on the test clock.
+async function advanceActivityPoll(page) {
+ await page.clock.runFor(3400);
+ // Let requests dispatched by timer callbacks reach the browser listeners.
+ await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+}
+
 test('demo Activity updates live and pauses while filter drafts or details are open', {timeout:60000},async t=>{
- const f=await accessPolishFixture(t,{seeded:true}),{connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
+ const f=await accessPolishFixture(t,{seeded:true,controlPolling:true}),{connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
  const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-a.token');t.after(()=>peer.close());
  const historyResponse=response=>response.url().endsWith('/graphql')&&response.request().postDataJSON().query.includes('McpAccessHistoryForTab');
  const initial=f.page.waitForResponse(historyResponse);
@@ -741,11 +750,13 @@ test('demo Activity updates live and pauses while filter drafts or details are o
  assert.equal(await row.count(),0);
  await f.page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(button=>button.textContent==='Refresh activity'&&!button.disabled));
  await call(peer,'searchPreferences',{query:'work.demo001.'});
- const polled=await f.page.waitForResponse(async response=>historyResponse(response)&&(await response.json()).data.mcpAccessHistory.items.some(item=>item.clientKey==='local:'+f.a&&item.operationName==='searchPreferences'&&!initialItems.some(previous=>previous.id===item.id)));
+ const updated=f.page.waitForResponse(async response=>historyResponse(response)&&(await response.json()).data.mcpAccessHistory.items.some(item=>item.clientKey==='local:'+f.a&&item.operationName==='searchPreferences'&&!initialItems.some(previous=>previous.id===item.id)));
+ await advanceActivityPoll(f.page);
+ const polled=await updated;
  assert.equal(polled.status(),200);await row.waitFor();
  await row.click();let polls=0;f.page.on('request',req=>{if(req.url().endsWith('/graphql')&&req.postDataJSON()?.query.includes('McpAccessHistoryForTab'))polls++;});
- await f.page.waitForTimeout(3400);assert.equal(polls,0);assert.equal(await row.getAttribute('aria-expanded'),'true');await row.click();
- const activity=f.page.getByRole('tabpanel',{name:'Assistant access'});await activity.getByText('Filter activity',{exact:true}).click();await activity.getByLabel('Operation',{exact:true}).fill('unfinished');await f.page.waitForTimeout(3400);assert.equal(polls,0);assert.equal(await activity.getByLabel('Operation',{exact:true}).inputValue(),'unfinished');
+ await advanceActivityPoll(f.page);assert.equal(polls,0);assert.equal(await row.getAttribute('aria-expanded'),'true');await row.click();
+ const activity=f.page.getByRole('tabpanel',{name:'Assistant access'});await activity.getByText('Filter activity',{exact:true}).click();await activity.getByLabel('Operation',{exact:true}).fill('unfinished');await advanceActivityPoll(f.page);assert.equal(polls,0);assert.equal(await activity.getByLabel('Operation',{exact:true}).inputValue(),'unfinished');
 });
 
 test('latest exact-assistant denial is visible without masking a later successful read', {timeout:60000},async t=>{
@@ -758,11 +769,15 @@ test('latest exact-assistant denial is visible without masking a later successfu
 });
 
 test('Activity polling preserves paginated browsing even with short pages', {timeout:60000},async t=>{
- const f=await accessPolishFixture(t);let requests=0;
+ const f=await accessPolishFixture(t,{controlPolling:true});let requests=0;
  const event=(n,operationName)=>({id:`poll-test-${n}`,clientKey:`local:${f.a}`,occurredAt:'2026-11-22T18:00:00Z',surface:'TOOLS_CALL',operationName,outcome:'SUCCESS',correlationId:null,latencyMs:1,requestMetadata:{},responseMetadata:{activeCount:1},errorMetadata:null});
  await f.page.route('**/graphql',route=>{const body=route.request().postDataJSON();if(!body.query.includes('McpAccessHistoryForTab'))return route.continue();requests++;return route.fulfill({json:{data:{mcpAccessHistory:body.variables.input.after?{items:[event(3,'listPreferenceSlugs')],hasNextPage:false,nextCursor:null}:{items:[event(1,'searchPreferences'),event(2,'searchPreferences')],hasNextPage:true,nextCursor:'next'}}}});});
- await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();await f.page.getByRole('button',{name:'Load more',exact:true}).click();await f.page.getByRole('button').filter({hasText:'listed available context fields'}).waitFor();
- const before=requests;await f.page.waitForTimeout(3400);assert.equal(requests,before);assert.equal(await f.page.locator('.demo-history-row').count(),3);
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();const loadMore=f.page.getByRole('button',{name:'Load more',exact:true});
+ await loadMore.waitFor();
+ const activePoll=f.page.waitForResponse(response=>response.url().endsWith('/graphql')&&response.request().postDataJSON()?.query.includes('McpAccessHistoryForTab'));
+ await advanceActivityPoll(f.page);await activePoll;
+ await loadMore.click();await f.page.getByRole('button').filter({hasText:'listed available context fields'}).waitFor();
+ const before=requests;await advanceActivityPoll(f.page);assert.equal(requests,before);assert.equal(await f.page.locator('.demo-history-row').count(),3);
 });
 
 test('an in-flight Activity poll cannot replace details opened while it was waiting', {timeout:60000},async t=>{
@@ -775,8 +790,8 @@ test('an in-flight Activity poll cannot replace details opened while it was wait
  assert.equal(await row.getAttribute('aria-expanded'),'true');assert.equal(await f.page.getByRole('button').filter({hasText:'listed available context fields'}).count(),0);
 });
 
-async function permissionActivityFixture(t) {
- const f=await demoClientsFixture(t),id=f.b;await openDemo(f);
+async function permissionActivityFixture(t, options) {
+ const f=await demoClientsFixture(t,options),id=f.b;await openDemo(f);
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
  await f.page.getByRole('button',{name:'Edit permissions '+id,exact:true}).click();const editor=f.page.getByRole('region',{name:'Edit permissions',exact:true});
  await editor.getByLabel('Maximum value access').selectOption('Blocked');await editor.getByRole('button',{name:'Preview resulting access',exact:true}).click();await editor.getByRole('region',{name:'Resulting access preview'}).waitFor();await editor.getByRole('button',{name:'Save permissions',exact:true}).click();
@@ -866,12 +881,12 @@ test('demo permission focus refresh coalesces old reads, preserves drafts and ca
 
 
 test('live Activity pauses for permission details and aborts a poll when they reopen', {timeout:60000},async t=>{
- const f=await permissionActivityFixture(t);await f.link.click();const row=f.panel.locator('[data-permission-change="'+f.eventId+'"]');await row.waitFor();
+ const f=await permissionActivityFixture(t,{controlPolling:true});await f.link.click();const row=f.panel.locator('[data-permission-change="'+f.eventId+'"]');await row.waitFor();
  let polls=0;const gate=deferredActivityReply(t);let settled;const done=new Promise(resolve=>settled=resolve);
  await f.page.route('**/api/local/mcp/changes',async route=>{polls++;const response=await route.fetch(),body=await response.json();gate.seen();await gate.hold;try{await route.fulfill({response,json:{...body,items:[]}});}catch{}finally{settled();}});
- await f.page.waitForTimeout(3400);assert.equal(polls,0,'linked open permission details pause polling');
- await row.locator('summary').click();await gate.waiting;await row.locator('summary').click();assert.equal(await row.getAttribute('open'),'');gate.release();await done;
- await f.page.waitForTimeout(3400);assert.equal(polls,1);assert.equal(await row.getAttribute('open'),'','in-flight reply must not remove reopened details');
+ await advanceActivityPoll(f.page);assert.equal(polls,0,'linked open permission details pause polling');
+ await row.locator('summary').click();await advanceActivityPoll(f.page);await gate.waiting;await row.locator('summary').click();assert.equal(await row.getAttribute('open'),'');gate.release();await done;
+ await advanceActivityPoll(f.page);assert.equal(polls,1);assert.equal(await row.getAttribute('open'),'','in-flight reply must not remove reopened details');
 });
 
 async function exchangeBrowserFixture(t) {

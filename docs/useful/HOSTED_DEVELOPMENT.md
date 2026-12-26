@@ -242,7 +242,20 @@ Backend tests live under `apps/backend` and are split into:
 - E2E tests for GraphQL, MCP, health, and preference-related flows
 - `pnpm --filter backend test:local-database` for file-backed SQLite contracts, actual application/auth/reset, owned process/recovery and matching-pair backup; its build prerequisite needs no `DATABASE_URL` or PostgreSQL setup
 
-The default `pnpm test:backend` (also reached by workspace `pnpm test`) generates the Prisma client and builds the backend once before running all four Jest projects. The dedicated local command has the same prerequisite; unit-only and hosted integration commands remain independently selectable. Default all-project runs still require the configured PostgreSQL test database.
+`pnpm test:backend` generates the Prisma client and builds the backend before
+running all four Jest projects. Workspace `pnpm test` finishes this step before
+starting the other apps, since backend tests can rebuild files in `dist` that
+desktop and web tests use. The dedicated local database command has the same
+build prerequisites. Unit and hosted integration tests can run separately.
+
+**PostgreSQL tests erase data.** Integration tests, end-to-end tests and the
+eval harness truncate tables in the configured test database. Set `DATABASE_URL`
+for the command or in `apps/backend/.env.test`. An exported value takes precedence.
+Use the [test database URL](PRISMA_COMMANDS.md#connection-strings) for the local
+Compose service. The reset helper requires `NODE_ENV=test`, a loopback address
+or local Unix socket, and `context_router_test` or a gate-generated database
+name. If you see `Unsafe test database target`, check your shell environment
+and disconnect any cached test client before switching databases.
 
 Choose the smallest complete check for the changed behavior during iteration:
 

@@ -1,8 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { z } from 'zod';
-import { VertexAiStructuredService } from '../../src/infrastructure/vertex-ai/vertex-ai-structured.service';
-import { VertexAiService } from '../../src/infrastructure/vertex-ai/vertex-ai.service';
+import { VertexAiStructuredService } from './vertex-ai-structured.service';
+import { VertexAiService } from './vertex-ai.service';
 
 const TestSchema = z.object({
   name: z.string(),

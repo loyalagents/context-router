@@ -191,7 +191,7 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        options: --health-cmd "pg_isready -U postgres -d context_router_test" --health-interval 10s --health-timeout 5s --health-retries 5
   web:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).web) }}
@@ -439,7 +439,7 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        options: --health-cmd "pg_isready -U postgres -d context_router_test" --health-interval 10s --health-timeout 5s --health-retries 5
   restart:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).restart) }}
@@ -505,7 +505,7 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        options: --health-cmd "pg_isready -U postgres -d context_router_test" --health-interval 10s --health-timeout 5s --health-retries 5
   local-migration-baseline:
     permissions:
       contents: read

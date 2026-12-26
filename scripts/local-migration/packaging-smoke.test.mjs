@@ -1407,6 +1407,55 @@ test("sealed traversal produces the exact inventory, manifest bytes and final tr
   });
 });
 
+test("stage verification refuses escaping, dangling and cyclic links added after sealing", async () => {
+  await temporaryDirectory("packaging-recheck-links-", async (root) => {
+    const stage = path.join(root, "stage");
+    const backend = path.join(stage, "backend");
+    await mkdir(backend, { recursive: true });
+    await mkdir(path.join(stage, "web"));
+    const expected = await sealAndDescribeStage(stage, {});
+    await chmod(backend, 0o755);
+    const link = path.join(backend, "link");
+    for (const [target, error] of [
+      ["../..", /symlink escapes/],
+      ["missing", /dangling stage symlink/],
+      ["link", /ambiguous stage symlink cycle/],
+    ]) {
+      await symlink(target, link);
+      await assert.rejects(verifySealedStage(stage, expected), error);
+      await rm(link);
+    }
+    await chmod(backend, 0o555);
+    assert.equal(await verifySealedStage(stage, expected), expected);
+  });
+});
+
+test("stage verification waits for worker exit and refuses incomplete or failed reads", async () => {
+  const { stageDigestResult } = await import("./packaging-tree.mjs");
+  const digest = "1".repeat(64);
+  for (const [message, code, failure] of [
+    [undefined, 0, /stage digest/],
+    ["malformed", 0, /stage digest/],
+    [digest, 1, /stage digest/],
+    [digest, 0, null],
+  ]) {
+    const worker = new EventEmitter();
+    const result = stageDigestResult(worker);
+    if (message) worker.emit("message", message);
+    worker.emit("exit", code);
+    if (failure) await assert.rejects(result, failure);
+    else assert.equal(await result, digest);
+  }
+  const worker = new EventEmitter();
+  let settled = false;
+  const result = stageDigestResult(worker).finally(() => { settled = true; });
+  worker.emit("error", new Error("stage read failure"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false);
+  worker.emit("exit", 1);
+  await assert.rejects(result, /stage read failure/);
+});
+
 test("initial stage validation rejects symlink cycles without sealing any payload", async () => {
   await temporaryDirectory("packaging-cycle-", async (root) => {
     const stage = path.join(root, "stage");
