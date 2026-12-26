@@ -363,6 +363,20 @@ describe("same-held-connection matching-pair backup and new-root restore", () =>
     c.exec("ROLLBACK");
     c.close();
   });
+  // Only advance the parent's request deadline at an observed worker boundary.
+  // The worker, its native I/O and the test runner's watchdog stay real.
+  async function expectBackupDeadline(operation: SqliteBackup) {
+    jest.useFakeTimers({
+      doNotFake: ["nextTick", "setImmediate", "queueMicrotask", "performance"],
+    });
+    try {
+      await expect(operation.create(db, bundle)).rejects.toThrow(
+        "Local database backup failed",
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  }
   it("preserves incomplete backup after lost acknowledgement, fences the original process, and waits for actual worker death before inspecting destination", async () => {
     let dropped = false;
     const lossy = new SqliteBackup({
@@ -379,6 +393,7 @@ describe("same-held-connection matching-pair backup and new-root restore", () =>
         worker.emit = ((event: string, ...args: any[]) => {
           if (event === "message" && args[0]?.id === backupId && args[0]?.ok) {
             dropped = true;
+            jest.advanceTimersByTime(250);
             return true;
           }
           return emit(event, ...args);
@@ -386,9 +401,7 @@ describe("same-held-connection matching-pair backup and new-root restore", () =>
         return worker;
       },
     });
-    await expect(lossy.create(db, bundle)).rejects.toThrow(
-      "Local database backup failed",
-    );
+    await expectBackupDeadline(lossy);
     expect(dropped).toBe(true);
     expect(fs.existsSync(path.join(bundle, "complete.json"))).toBe(false);
     await Promise.all(
@@ -442,6 +455,7 @@ describe("same-held-connection matching-pair backup and new-root restore", () =>
         owner.emit = ((event: string, ...args: any[]) => {
           if (event === "message" && args[0]?.fixturePending === true) {
             pending = true;
+            jest.advanceTimersByTime(500);
             return true;
           }
           return emit(event, ...args);
@@ -449,9 +463,7 @@ describe("same-held-connection matching-pair backup and new-root restore", () =>
         return owner;
       },
     });
-    await expect(active.create(db, bundle)).rejects.toThrow(
-      "Local database backup failed",
-    );
+    await expectBackupDeadline(active);
     expect(pending).toBe(true);
     expect(fs.existsSync(path.join(bundle, "complete.json"))).toBe(false);
     if (owner!.threadId !== -1) await owner!.terminate();
@@ -485,22 +497,46 @@ describe("same-held-connection matching-pair backup and new-root restore", () =>
       where: { id: preference.id },
       data: { value: "large".repeat(250000) },
     });
-    const unsafeCloseCounter = new SharedArrayBuffer(4);
-    let injected = false,
-      pendingObserved = false,
-      owner: Worker;
+    const observations = new Int32Array(new SharedArrayBuffer(8));
+    let owner: Worker;
     const overlapping = new SqliteBackup({
-      deadlineMs: 1000,
       workerFactory: (_file, options) => {
         const entry = path.resolve(
           __dirname,
           "../../dist/infrastructure/storage/sqlite/sqlite-coordination.worker.js",
         );
         owner = new Worker(
-          `const {parentPort,workerData}=require('node:worker_threads');const unsafeCounter=new Int32Array(workerData.unsafeCloseCounter);const sqlite=require('node:sqlite');const backup=sqlite.backup,close=sqlite.DatabaseSync.prototype.close;let active=false;sqlite.backup=async(db,destination)=>{active=true;parentPort.postMessage({fixtureStarted:true});try{await backup(db,destination,{rate:1});await new Promise(r=>setTimeout(r,40));}finally{active=false}};sqlite.DatabaseSync.prototype.close=function(){if(active){Atomics.add(unsafeCounter,0,1);throw new Error('unsafe')}return close.call(this)};require(${JSON.stringify(entry)});`,
+          `const { parentPort, workerData } = require('node:worker_threads');
+           const { observations } = workerData;
+           const sqlite = require('node:sqlite');
+           const backup = sqlite.backup, close = sqlite.DatabaseSync.prototype.close;
+           const received = Promise.withResolvers();
+           let active = false;
+           parentPort.on('message', request => {
+             if (active && request.command === 'close') {
+               Atomics.add(observations, 0, 1);
+               received.resolve();
+             }
+           });
+           sqlite.backup = async (db, destination) => {
+             active = true;
+             parentPort.postMessage({ fixtureStarted: true });
+             try {
+               await backup(db, destination, { rate: 1 });
+               await received.promise;
+             } finally { active = false; }
+           };
+           sqlite.DatabaseSync.prototype.close = function () {
+             if (active) {
+               Atomics.add(observations, 1, 1);
+               throw new Error('unsafe');
+             }
+             return close.call(this);
+           };
+           require(${JSON.stringify(entry)});`,
           {
             ...options,
-            workerData: { ...options.workerData, unsafeCloseCounter },
+            workerData: { ...options.workerData, observations },
             eval: true,
           },
         );
@@ -514,8 +550,6 @@ describe("same-held-connection matching-pair backup and new-root restore", () =>
         };
         owner.emit = ((event: string, ...args: any[]) => {
           if (event === "message" && args[0]?.fixtureStarted) {
-            pendingObserved = true;
-            injected = true;
             post({ id: nextId + 1, command: "close" });
             return true;
           }
@@ -527,11 +561,11 @@ describe("same-held-connection matching-pair backup and new-root restore", () =>
     await expect(overlapping.create(db, bundle)).rejects.toThrow(
       "Local database backup failed",
     );
-    expect(injected && pendingObserved).toBe(true);
     expect(fs.existsSync(path.join(bundle, "complete.json"))).toBe(false);
     if (owner!.threadId !== -1) await owner!.terminate();
     expect(owner!.threadId).toBe(-1);
-    expect(Atomics.load(new Int32Array(unsafeCloseCounter), 0)).toBe(0);
+    expect(Atomics.load(observations, 0)).toBe(1); // close received during backup
+    expect(Atomics.load(observations, 1)).toBe(0); // no unsafe native close
     const c = db.connect();
     c.exec("BEGIN EXCLUSIVE");
     c.exec("ROLLBACK");

@@ -125,6 +125,32 @@ export function registerModelTimingTests({ fixture, admission, chunk, terminal, 
     assert.equal(statuses, 2);
   });
 
+  scenario('active control polling uses its full readiness budget', async (t, clock) => {
+    let completionResponse;
+    const { client, state } = await fixture(t, async (_, res) => {
+      completionResponse = res;
+      admit(res);
+    }, { statusTimeoutMs: 1000 });
+    let statuses = 0;
+    state.statusHook = async (_, res) => {
+      if (++statuses !== 2) return false;
+      clock.advance(650);
+      res.end(JSON.stringify([{ id: 0, is_processing: true }]));
+      return true;
+    };
+    const call = client.complete('synthetic', { onProgress: pollAfterAdmission(clock) });
+    // Sending a response does not mean the client has accepted the delayed poll.
+    while (!client.controlEvidence.records.some(r => r.phase === 'active' && r.event === 'busy')) {
+      assert.equal(client.state, 'active');
+      t.signal.throwIfAborted();
+      await setImmediate();
+    }
+    finish(completionResponse);
+    assert.equal((await call).text, 'ok');
+    assert.equal(client.state, 'ready');
+    assert.equal(statuses, 2);
+  });
+
   scenario('fresh idle response beyond 500ms recovers within the original settlement deadline', async (t, clock) => {
     const abort = new AbortController();
     const { client, state } = await fixture(t, async (_, res) => admit(res),
