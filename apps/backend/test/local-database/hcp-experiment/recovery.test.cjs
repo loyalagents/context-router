@@ -299,15 +299,39 @@ test("a paused own-grant recipient does not hold up durable revoke or later admi
   }
 });
 
-for (const [operation, point, duration] of [
+function assertDurableExpiry(f, grant, expired) {
+  const db = new (require("node:sqlite").DatabaseSync)(
+    require("node:path").join(f.sandbox, "experiment", "entries.sqlite"),
+    { readOnly: true },
+  );
+  try {
+    assert.equal(
+      db.prepare("SELECT status FROM grants WHERE id=?").get(grant.grantId)
+        .status,
+      expired ? "expired" : "active",
+    );
+    const events = db
+      .prepare(
+        "SELECT event FROM audit_events WHERE json_extract(event,'$.eventType')='grant.expired' AND json_extract(event,'$.grantId')=?",
+      )
+      .all(grant.grantId);
+    assert.equal(events.length, expired ? 1 : 0);
+    if (expired)
+      assert.equal(JSON.parse(events[0].event).data.expiredAt, grant.expiresAt);
+  } finally {
+    db.close();
+  }
+}
+for (const [operation, point, duration, skip = 0] of [
   ["protocolFind:AccessToken", "after-operation", 60],
   ["ownGrant", "after-operation", 60],
   ["ownGrant", "during-management-serialization", 60],
   ["ownGrant", "during-management-serialization", 14400],
   ["protocolFind:AccessToken", "after-binding", 60],
-  ["protocolFind:AccessToken", "after-binding", 14400],
+  ["protocolFind:AccessToken", "after-binding", 60, 1],
+  ["protocolFind:AccessToken", "after-binding", 14400, 1],
 ])
-  test(`own-grant expiry at ${operation} ${point} (grant ${duration}s) is invalid evidence and releases no grant`, async (t) => {
+  test(`own-grant expiry at ${operation} ${point} (grant ${duration}s, skip ${skip}) is invalid evidence and releases no grant`, async (t) => {
     const f = await fixture(t, { childProcess: true }),
       a = new OAuthDriver(f, "a"),
       now = Date.now();
@@ -323,8 +347,8 @@ for (const [operation, point, duration] of [
     await f.arm({
       operation,
       point,
-      // Skip initial admission to cross the deadline inside the release check.
-      skip: point === "after-binding" ? 1 : 0,
+      // Skip one lookup to target the final release check.
+      skip,
       action: "advance",
       now: now + Math.min(duration, 3600) * 1000,
     });
@@ -345,7 +369,37 @@ for (const [operation, point, duration] of [
     assert.equal(result.headers["content-type"], "application/problem+json");
     assert.equal(result.headers["hcp-version"], "2.0-draft-4");
     assert.match(result.headers["www-authenticate"], /^Bearer /);
+    assertDurableExpiry(f, own.grant, duration === 60);
   });
+
+for (const transport of ["HTTP", "MCP"])
+  test(
+    "C8b first denial during read preparation reconciles grant expiry via " +
+      transport,
+    async (t) => {
+      const f = await fixture(t, { childProcess: true, approveFixtures: true }),
+        d = new OAuthDriver(f, "a"),
+        now = Date.now();
+      await f.clock(now);
+      await d.begin();
+      await d.login();
+      const token = (await d.consentAndExchange({ durationSeconds: "60" })).json
+        .access_token;
+      const grant = (await f.context("/v2/grants", token)).json.grant;
+      await f.arm({
+        operation: "prepareRead",
+        point: "after-binding",
+        action: "advance",
+        now: now + 60000,
+      });
+      const result =
+        transport === "HTTP"
+          ? await require("./read-helpers.cjs").query(f, token)
+          : await require("./mcp-helpers.cjs").mcpQuery(f, token);
+      assert.equal(result.status, 401);
+      assertDurableExpiry(f, grant, true);
+    },
+  );
 
 for (const point of ["after-operation", "before-commit"])
   test(
@@ -410,6 +464,11 @@ for (const fail of [false, true])
         clock: () => now,
         fault: (p) => {
           if (armed && p === "before-audit") {
+            armed = false;
+            if (!fail) {
+              now += 3000;
+              return;
+            }
             failed = true;
             throw Error("expiry failure");
           }
@@ -421,10 +480,22 @@ for (const fail of [false, true])
       const r = await d.consentAndExchange({ durationSeconds: "60" });
       assert.equal(r.status, 200);
       const g = (await f.management("/v2/grants")).json.grants[0];
-      armed = fail;
+      armed = true;
       now += 3600000;
-      t.mock.timers.tick(3600000);
       if (fail) {
+        const held = await require("./mcp-helpers.cjs").rpc(
+          f,
+          undefined,
+          "server/discover",
+          {},
+          {
+            headers: { expect: "100-continue" },
+            holdBody: async () => {
+              t.mock.timers.tick(3600000);
+            },
+          },
+        );
+        assert.equal(held.status, 503);
         assert.equal(failed, true);
         for (const route of [
           "/.well-known/oauth-protected-resource",
@@ -443,6 +514,7 @@ for (const fail of [false, true])
           503,
         );
       } else {
+        t.mock.timers.tick(3600000);
         const db = new DatabaseSync(
           require("node:path").join(f.sandbox, "experiment", "entries.sqlite"),
           { readOnly: true },
@@ -464,8 +536,15 @@ for (const fail of [false, true])
             rows.find((e) => e.grantId === g.grantId).data.expiredAt,
             g.expiresAt,
           );
-          assert.ok(
-            rows.every((e) => e.timestamp === new Date(now).toISOString()),
+          const entry = rows.find((e) => e.eventType === "context.expired");
+          assert.equal(entry.timestamp, new Date(now - 3000).toISOString());
+          assert.equal(
+            entry.data.validUntil,
+            fixtures[0].versions.at(-1).assertion.validUntil,
+          );
+          assert.equal(
+            rows.find((e) => e.grantId === g.grantId).timestamp,
+            new Date(now).toISOString(),
           );
         } finally {
           db.close();
@@ -473,3 +552,65 @@ for (const fail of [false, true])
       }
     },
   );
+
+test("C8b approval body crossing interaction expiry cannot spend a still-valid review", async (t) => {
+  const f = await fixture(t, { childProcess: true }),
+    d = new OAuthDriver(f, "a"),
+    now = Date.now();
+  await f.clock(now);
+  await d.begin();
+  await d.login();
+  await f.clock(now + 60000);
+  await d.review();
+  const r = await d.request(d.interactionPath + "/approve", {
+    method: "POST",
+    form: d.reviewed,
+    headers: { origin: f.issuer, expect: "100-continue" },
+    holdBody: () => f.clock(now + 610000),
+  });
+  assert.ok(r.status >= 400 && r.status < 500);
+  await f.restart({ now: now + 610000 });
+  assert.deepEqual(
+    (await f.management("/v2/grants?status=all")).json.grants,
+    [],
+  );
+});
+
+test("C8b decline survives process loss before the callback", async (t) => {
+  const f = await fixture(t, { childProcess: true }),
+    d = new OAuthDriver(f, "a");
+  await d.begin();
+  await d.login();
+  const csrf = require("./authorization-fixture.cjs").inputs(d.page.text).csrf;
+  await d.review();
+  await f.arm({
+    operation: "decline",
+    point: "after-data-commit",
+    action: "pause",
+  });
+  const result = d
+    .request(d.interactionPath + "/decline", {
+      method: "POST",
+      form: { csrf },
+      headers: { origin: f.issuer },
+    })
+    .then(
+      () => false,
+      () => true,
+    );
+  assert.equal(await f.boundary(), "after-data-commit");
+  await f.kill();
+  assert.equal(await result, true);
+  await f.restart();
+  assert.equal((await d.approve()).status, 403);
+  const review = await d.request(d.interactionPath + "/review", {
+    method: "POST",
+    form: { csrf },
+    headers: { origin: f.issuer },
+  });
+  assert.equal(review.status, 403);
+  assert.deepEqual(
+    (await f.management("/v2/grants?status=all")).json.grants,
+    [],
+  );
+});

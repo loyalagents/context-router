@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { parseRequestJson } from "./request-json";
 import { AuthorizationRepository, random } from "./authority";
 import {
   ACCESS_TYPE,
@@ -331,7 +332,7 @@ export function authorizationError(
     return refuse("invalid_request");
   try {
     const access = params.has("authorization_details")
-      ? validateAccess(JSON.parse(params.get("authorization_details")!))
+      ? validateAccess(parseRequestJson(params.get("authorization_details")!))
       : scopeAccess(params.get("scope"));
     checkDemoAccess(client, access, params.has("scope"));
   } catch {

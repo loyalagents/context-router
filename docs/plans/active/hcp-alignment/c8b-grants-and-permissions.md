@@ -678,3 +678,26 @@ The C8c owner must verify inventory before connecting and perform discovery
 in the actual helper. This controlled client does not provide that evidence.
 Keep both pins unchanged through C8d. The two local interpretations above
 remain with the orchestrator. No spec change is needed for this journey.
+
+### Independent implementation review
+
+Both reviewers requested changes to `3c33e838`. Reproduced ambiguous JSON
+decisions, removal of an array-like retained category selector, a stale grant
+row after a deadline crossed during lookup or rollback, and an expiry event
+using the sweep start time. The initial review also exposed an in-flight
+MCP discovery success after a failed sweep and an empty notice poll that
+could stop a crash test before revocation.
+
+Use the bounded duplicate-aware JSON reader on approval and revoke decisions
+and check structured request details before OAuth admission. Snapshot only
+valid category selectors when removing policy. Reconcile before denying late
+lookups, read preparation and rolled-back termination, and timestamp each
+expiry separately. Recheck service health after the MCP request body arrives.
+The crash fixture now waits for an actual job. Tests also hold an approval
+across interaction expiry and recover a committed decline after process loss.
+Read-only SQLite observations precede any follow-up provider call. These are
+local corrections under the same draft pin. No upstream work needed.
+
+The prior candidate's second local database run stopped when review identified
+the need for corrections. Renew both Mac suites, independent review of these
+changes and exact-candidate CI in [PR #231](https://github.com/loyalagents/context-router/pull/231).

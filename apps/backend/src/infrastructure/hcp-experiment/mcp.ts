@@ -127,6 +127,12 @@ export function mcpHandler(authority: AuthorizationRepository) {
       )
         protocol(406, -32600, "JSON and event-stream acceptance required.");
       const message = await requestJson(req);
+      // An idle sweep can close admission while a public request is in flight.
+      try {
+        authority.assertServing();
+      } catch {
+        protocol(503, -32603, "Service unavailable.");
+      }
       method = typeof message?.method === "string" ? message.method : undefined;
       if (
         !only(message, ["jsonrpc", "id", "method", "params"]) ||

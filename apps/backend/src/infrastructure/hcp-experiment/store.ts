@@ -393,8 +393,11 @@ export class SyntheticExperiment {
             this.#fault,
           );
         }
-        expireGrants(this.#db, Date.parse(at), (event) =>
-          append(this.#db, event, this.#fault),
+        expireGrants(
+          this.#db,
+          Date.parse(at),
+          () => Date.parse(timestamp(this.#clock)),
+          (event) => append(this.#db, event, this.#fault),
         );
         this.#fault?.("before-commit");
         this.#assert();
@@ -517,6 +520,10 @@ export class SyntheticExperiment {
                 /* Admission remains closed; reopen must establish the outcome. */
               }
             }
+            // A failed final authorization check can roll an expiry back along
+            // with the requested revoke. Commit only the overdue lifecycle work.
+            if (rolledBack && endings.length && error instanceof AuthorityError)
+              this.reconcile();
             if (commitAttempted && !commitConfirmed && !rolledBack)
               throw new CommitOutcomeUncertain(
                 "Native commit outcome unresolved",

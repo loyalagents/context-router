@@ -66,6 +66,7 @@ import {
 } from "./disclosure";
 import {
   ACCESS_TYPE,
+  validCategories,
   CREDENTIAL_FAMILY_SECONDS,
   PURPOSES,
   AuthorityError,
@@ -263,9 +264,11 @@ function event(
     (eventType.startsWith("grant.") || eventType === "revocation.notified")
   )
     recorded = grant.access.flatMap((d) => d.categories);
-  else if (/^(rule|directive)\.(set|removed)$/.test(eventType))
-    recorded = data.categories;
-  else if (eventType === "context.shared") recorded = data.possibleCategories;
+  else if (/^(rule|directive)\.(set|removed)$/.test(eventType)) {
+    // Preserve damaged selectors in the removal record for inspection, but
+    // never infer category membership from them or prevent administrative repair.
+    if (validCategories(data.categories)) recorded = data.categories;
+  } else if (eventType === "context.shared") recorded = data.possibleCategories;
   return {
     eventId: uuid(),
     eventType,
@@ -298,14 +301,15 @@ function event(
 }
 export function expireGrants(
   db: DatabaseSync,
-  now: number,
+  cutoff: number,
+  clock: () => number,
   append: (event: any) => void,
 ): void {
   for (const row of db
     .prepare(
       "SELECT * FROM grants WHERE status='active' AND expires_at<=? ORDER BY id",
     )
-    .all(now)) {
+    .all(cutoff)) {
     const grant = assembled(row);
     db.prepare("UPDATE grants SET status='expired' WHERE id=?").run(row.id);
     invalidateResponses(db, String(row.id));
@@ -313,7 +317,7 @@ export function expireGrants(
       event(
         db,
         "grant.expired",
-        now,
+        clock(),
         grant,
         { role: "authorization-service", id: metadata(db).provider_id },
         { reason: "expiresAt", expiredAt: grant.expiresAt },
@@ -821,13 +825,16 @@ export class AuthorizationRepository {
     if (!this.protocolFind(model, id)) denied();
   }
   protocolFind(model: string, id: string, byUid = false): any {
-    return this.kernel.read((db) => {
+    let knownToken = false;
+    const found = this.kernel.read((db) => {
       const row: any = db
         .prepare(
           `SELECT * FROM protocol_objects WHERE model=? AND ${byUid ? "uid" : "id_hash"}=?`,
         )
         .get(model, byUid ? id : hash(id));
-      if (!row || row.expires_at <= this.kernel.now()) return undefined;
+      if (!row) return undefined;
+      knownToken = model === "AccessToken";
+      if (row.expires_at <= this.kernel.now()) return undefined;
       const p = parse(row.document);
       try {
         this.protocolBinding(db, model, p.jti, p);
@@ -845,6 +852,10 @@ export class AuthorizationRepository {
         return undefined;
       return result;
     });
+    // A lookup can be the first operation to observe expiry after admission.
+    // Reconcile before reporting the refusal, including failed token bindings.
+    if (!found && knownToken) this.kernel.read(() => undefined);
+    return found;
   }
   protocolConsume(model: string, id: string): void {
     const consumed = this.kernel.write((db) => {
@@ -2522,28 +2533,38 @@ export class AuthorizationRepository {
     ref?: string,
   ): object {
     const request = readRequest(kind, input, ref);
-    return this.kernel.read((db) => {
-      const { grant } = this.readAuthority(db, credential),
-        now = this.kernel.now();
-      const selected = selectRead(
-        db,
-        grant,
-        request,
-        policies(db, "rules"),
-        now,
-      );
-      const ticket = Object.freeze({});
-      this.reads.set(ticket, {
-        credential,
-        request,
-        revision: Number(settings(db).policy_revision),
-        copyUntil: now + this.copyLifetimeMs,
-        selected: JSON.stringify(
-          selected.entries.map((e) => [e.entry.id, e.entry.record.version]),
-        ),
+    try {
+      return this.kernel.read((db) => {
+        const { grant } = this.readAuthority(db, credential),
+          now = this.kernel.now();
+        const selected = selectRead(
+          db,
+          grant,
+          request,
+          policies(db, "rules"),
+          now,
+        );
+        const ticket = Object.freeze({});
+        this.reads.set(ticket, {
+          credential,
+          request,
+          revision: Number(settings(db).policy_revision),
+          copyUntil: now + this.copyLifetimeMs,
+          selected: JSON.stringify(
+            selected.entries.map((e) => [e.entry.id, e.entry.record.version]),
+          ),
+        });
+        return ticket;
       });
-      return ticket;
-    });
+    } catch (error) {
+      // The clock can also cross the token or grant deadline during selection.
+      if (
+        error instanceof AuthorityError &&
+        !this.protocolFind("AccessToken", credential)
+      )
+        throw new AuthorityError("unauthenticated");
+      throw error;
+    }
   }
   /** One owner + synchronous SQLite serializes authority changes through handoff.
    * Pre-serialize inside the transaction. After commit only clock comparisons and
@@ -2731,7 +2752,7 @@ export class AuthorizationRepository {
     if (row.status !== "active") return;
     const now = this.kernel.now();
     if (row.expires_at !== null && now >= row.expires_at) {
-      expireGrants(db, now, (e) => this.kernel.append(db, e));
+      expireGrants(db, now, this.kernel.now, (e) => this.kernel.append(db, e));
       return;
     }
     db.prepare("UPDATE grants SET status='revoked' WHERE id=?").run(id);

@@ -386,6 +386,25 @@ describe("C5 durable revocation outbox", () => {
       session = a.loginBrowser(begun.token, begun.csrf, human);
     clockAtCommit = now + 12 * 3600_000;
     expect(() => a.revoke(session.token, g.grantId)).toThrow();
+    const observer = new (require("node:sqlite").DatabaseSync)(
+      path.join(paths().root, "entries.sqlite"),
+      { readOnly: true },
+    );
+    try {
+      expect(
+        observer.prepare("SELECT status FROM grants WHERE id=?").get(g.grantId)
+          .status,
+      ).toBe("expired");
+      expect(
+        observer
+          .prepare(
+            "SELECT count(*) n FROM audit_events WHERE json_extract(event,'$.eventType')='grant.expired' AND json_extract(event,'$.grantId')=?",
+          )
+          .get(g.grantId).n,
+      ).toBe(1);
+    } finally {
+      observer.close();
+    }
     expect(
       store
         .inspectAudit()

@@ -179,6 +179,12 @@ async function body(req: IncomingMessage, maximum = 32768): Promise<any> {
   for (const key of form.keys()) if (form.getAll(key).length !== 1) invalid();
   return Object.fromEntries(form);
 }
+// Do not collapse duplicate decisions or grant IDs when accepting JSON.
+function decisionBody(req: IncomingMessage) {
+  return req.headers["content-type"] === "application/json"
+    ? strictJsonBody(req)
+    : body(req);
+}
 function formFields(form: any, ...required: string[]): void {
   if (
     !form ||
@@ -407,7 +413,7 @@ export function authorizationHandler(
     if (interactionMatch) {
       if (url.search || req.headers.authorization) invalid();
       // Do not hold a consent snapshot while a POST body is in flight.
-      const form = req.method === "POST" ? await body(req) : undefined;
+      const form = req.method === "POST" ? await decisionBody(req) : undefined;
       let interaction: any;
       try {
         interaction = await provider.interactionDetails(req, res);
@@ -1242,7 +1248,7 @@ export function authorizationHandler(
         );
       }
       if (route === "/manage/revoke" && req.method === "POST") {
-        const form = await body(req);
+        const form = await decisionBody(req);
         keys(form, ["csrf", "grantId"]);
         formFields(form, "csrf", "grantId");
         csrf(req, form.csrf);

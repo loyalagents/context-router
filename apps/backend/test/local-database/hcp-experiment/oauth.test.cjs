@@ -740,3 +740,70 @@ test("C8b relinquishment authenticates each retry independently and isolates sib
   assert.equal(events.length, 1);
   assert.equal(events[0].participants.initiator.role, "context-client");
 });
+
+for (const action of ["review", "persist", "approve", "revoke"]) {
+  test(
+    "C8b rejects duplicate decoded JSON fields before " + action,
+    async (t) => {
+      const f = await fixture(t),
+        d = new OAuthDriver(f, "a");
+      await d.begin();
+      await d.login();
+      const post = (route, raw) =>
+        d.request(route, {
+          method: "POST",
+          headers: { origin: f.issuer, "content-type": "application/json" },
+          raw,
+        });
+      const unchanged = async (route, raw) => {
+        const before = (await f.management("/v2/audit")).json;
+        const rejected = await post(route, raw);
+        assert.ok(
+          rejected.status >= 400 && rejected.status < 500,
+          String(rejected.status),
+        );
+        assert.deepEqual((await f.management("/v2/audit")).json, before);
+      };
+      if (action === "review") {
+        await unchanged(
+          d.interactionPath + "/review",
+          '{"durationSeconds":"901","durationSeconds":"900","csrf":' +
+            JSON.stringify(inputs(d.page.text).csrf) +
+            "}",
+        );
+      }
+      await d.review();
+      if (action === "approve" || action === "persist") {
+        await unchanged(
+          d.interactionPath + "/" + action,
+          '{"review\\u0049d":"bad",' + JSON.stringify(d.reviewed).slice(1),
+        );
+      }
+      await d.capture(await d.approve());
+      assert.equal((await d.exchange()).status, 200);
+      const [g] = (await f.management("/v2/grants")).json.grants;
+      const form = {
+        csrf: inputs((await d.request("/manage")).text).csrf,
+        grantId: g.grantId,
+      };
+      if (action === "revoke") {
+        await unchanged(
+          "/manage/revoke",
+          '{"grant\\u0049d":"bad",' + JSON.stringify(form).slice(1),
+        );
+      }
+      assert.equal((await f.management("/v2/grants")).json.grants.length, 1);
+      assert.equal(
+        (
+          await d.request("/manage/revoke", {
+            method: "POST",
+            headers: { origin: f.issuer },
+            form,
+          })
+        ).status,
+        303,
+      );
+      assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+    },
+  );
+}

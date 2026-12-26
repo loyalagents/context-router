@@ -15,6 +15,7 @@ const {
 } = require("../../../dist/infrastructure/hcp-experiment/authority.js");
 for (const name of [
   "approve",
+  "decline",
   "approveConfirmation",
   "approveKeepBoth",
   "confirmEntry",
@@ -27,6 +28,7 @@ for (const name of [
   "protocolDestroy",
   "protocolFind",
   "ownGrant",
+  "prepareRead",
   "releaseRead",
   "commitWrite",
   "audit",
@@ -106,7 +108,7 @@ for (const name of [
             }
           },
         });
-      fault("after-operation");
+      if (name !== "prepareNotification" || result) fault("after-operation");
       return result;
     } finally {
       phase = previous;
@@ -118,7 +120,8 @@ for (const name of [
 const protocolBinding = AuthorizationRepository.prototype.protocolBinding;
 AuthorizationRepository.prototype.protocolBinding = function (...args) {
   const result = protocolBinding.apply(this, args);
-  if (phase === "protocolFind:AccessToken") fault("after-binding");
+  if (phase === "protocolFind:AccessToken" || phase === "prepareRead")
+    fault("after-binding");
   return result;
 };
 // Exercise the final HTML render boundary separately from result JSON serialization.

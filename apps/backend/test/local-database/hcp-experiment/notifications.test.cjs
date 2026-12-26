@@ -37,8 +37,18 @@ for (const [operation, point] of [
       .sort()
       .at(-1);
     await f.arm({ operation, point, action: "block" });
+    const stopped = f.boundary();
+    if (operation === "prepareNotification") {
+      // Let the one-second worker poll an empty queue before the grant ends.
+      const early = await Promise.race([
+        stopped,
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+      if (early) await f.kill();
+      assert.equal(early, undefined);
+    }
     await f.management(`/v2/grants/${id}`, { method: "DELETE" });
-    await f.boundary();
+    assert.equal(await stopped, point);
     await f.kill();
     const priorToken = f.notificationRequests[0]?.token;
     const restartAt = Date.now() + 60000;

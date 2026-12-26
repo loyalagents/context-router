@@ -98,12 +98,14 @@ export const privateId = (v: any): boolean =>
   /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
     v,
   );
+export function validCategories(input: unknown, min = 1): input is string[] {
+  return (
+    strings(input, min) &&
+    input.every((c) => Object.prototype.hasOwnProperty.call(CATEGORIES, c))
+  );
+}
 export function categories(input: any, min = 1): void {
-  if (
-    !strings(input, min) ||
-    input.some((v) => !Object.prototype.hasOwnProperty.call(CATEGORIES, v))
-  )
-    invalid();
+  if (!validCategories(input, min)) invalid();
 }
 export const purposeCode = (value: unknown): boolean =>
   uri(value) && validCore("common.json#/$defs/purposeCode", value);
@@ -309,10 +311,7 @@ export function clientDirectives(
     const ops = d.operators,
       cats = d.categories;
     const validOps = ops === undefined || validOperators(ops);
-    const validCats =
-      cats === undefined ||
-      (strings(cats) &&
-        cats.every((c) => Object.prototype.hasOwnProperty.call(CATEGORIES, c)));
+    const validCats = cats === undefined || validCategories(cats);
     if (validOps && !matchesOperator(operator, ops)) return false;
     if (validCats && cats && !cats.some((c: string) => reached.includes(c)))
       return false;
@@ -329,7 +328,7 @@ export function matchingDirectives(grant: any, directives: any[]): any[] {
       (d.operators === undefined || validOperators(d.operators)) &&
       matchesOperator(grant.client.operator.id, d.operators) &&
       (d.categories === undefined ||
-        (strings(d.categories) &&
+        (validCategories(d.categories) &&
           d.categories.some((c: string) => reached.includes(c)))),
   );
 }

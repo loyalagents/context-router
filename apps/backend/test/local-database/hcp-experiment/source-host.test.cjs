@@ -572,6 +572,20 @@ test("C8b refuses expansion and persistence before issuing any Claude Code grant
     categories: ["general_preferences"],
     purposes: [PURPOSES[0]],
   };
+  const repeated = await d.begin({
+    patch: {
+      authorization_details: JSON.stringify([detail]).replace(
+        '"actions":',
+        '"actions":["write"],"actions":',
+      ),
+    },
+    expectFailure: true,
+  });
+  assert.deepEqual(inputs(repeated.text), {
+    error: "invalid_authorization_details",
+    state: d.state,
+    iss: f.issuer,
+  });
   for (const extra of [
     { actions: ["read", "write"] },
     { categories: ["work_context"] },

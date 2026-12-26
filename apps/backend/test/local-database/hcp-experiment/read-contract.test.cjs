@@ -678,6 +678,21 @@ for (const version of [1, 2])
 for (const [name, selectors, ownDenied, emptyDenied] of [
   ["category", { categories: [], operators: ["example.test"] }, true, true],
   ["operator", { operators: [] }, true, true],
+  [
+    "array-like category",
+    {
+      categories: { 0: "work_context", length: 1 },
+      operators: ["example.test"],
+    },
+    true,
+    true,
+  ],
+  [
+    "string category",
+    { categories: "work_context", operators: ["example.test"] },
+    true,
+    true,
+  ],
   ["both", { operators: [], categories: [] }, true, true],
   [
     "hidden membership",
@@ -769,11 +784,34 @@ for (const [name, selectors, ownDenied, emptyDenied] of [
         (await mcpQuery(f, token, { query: "no-match" })).status,
         emptyDenied ? 500 : 200,
       );
-      if (name === "category") {
+      if (name.endsWith("category")) {
         assert.equal((await query(f, other)).status, 200);
         assert.equal((await f.context("/v2/grants", other)).status, 200);
       }
       assert.equal((await f.management("/v2/directives")).status, 200);
+      const remove = async () => {
+        assert.equal(
+          (
+            await f.management("/v2/directives/" + directive.directiveId, {
+              method: "DELETE",
+            })
+          ).status,
+          204,
+        );
+        const event = (await audit(f)).find(
+          (e) =>
+            e.eventType === "directive.removed" &&
+            e.data.directiveId === directive.directiveId,
+        );
+        if (name.endsWith("category"))
+          assert.equal(event.categories, undefined);
+      };
+      const repairFirst =
+        name === "array-like category" || name === "string category";
+      if (repairFirst) {
+        await remove();
+        assert.equal((await query(f, token)).status, 200);
+      }
       assert.equal(
         (
           await f.management("/v2/grants/" + grant.grantId, {
@@ -782,14 +820,7 @@ for (const [name, selectors, ownDenied, emptyDenied] of [
         ).status,
         204,
       );
-      assert.equal(
-        (
-          await f.management("/v2/directives/" + directive.directiveId, {
-            method: "DELETE",
-          })
-        ).status,
-        204,
-      );
+      if (!repairFirst) await remove();
       await f.restart();
       assert.equal((await query(f, token)).status, 401);
       assert.equal((await query(f, other)).status, 200);
