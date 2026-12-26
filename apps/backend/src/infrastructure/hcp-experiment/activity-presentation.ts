@@ -69,7 +69,11 @@ function policyScope(data: any, kind: string): string {
 function changes(label: string, before: string, after: string): string {
   return `<section data-activity-change><h3>${escape(label)}</h3><dl>${field("Before", before)}${field("After", after)}</dl></section>`;
 }
-function row(event: any, association: AuditAssociation = {}): string {
+function row(
+  event: any,
+  association: AuditAssociation = {},
+  installed = false,
+): string {
   const d = event.data ?? {},
     grant = association.grant,
     initiator = event.participants?.initiator,
@@ -161,7 +165,8 @@ function row(event: any, association: AuditAssociation = {}): string {
     details += `<dl>${!["context.created", "context.revised", "context.expired", "context.confirmed"].includes(event.eventType) || d.version === undefined ? "" : field("Version", d.version)}${effectiveAt === undefined ? "" : field("Effective at", effectiveAt)}${event.categories === undefined ? "" : field("Recorded categories", list(event.categories))}${event.eventType !== "context.confirmed" || d.disposition === undefined ? "" : field("Disposition", d.disposition)}${event.eventType !== "conflict.resolved" || d.transition === undefined ? "" : field("Transition", d.transition)}</dl>`;
   }
   details += `<dl>${field("Event ID", event.eventId)}${field("Event type", event.eventType)}${field("Actor", actor)}${field("Provider", event.participants?.provider?.id)}${event.participants?.authorizingPrincipal ? field("Authorizing principal", event.participants.authorizingPrincipal.id) : ""}${event.participants?.retrievalId ? field("Retrieval ID", event.participants.retrievalId) : ""}</dl>`;
-  if (event.entryId)
+  if (event.entryId && installed) details += field("Memory ID", event.entryId);
+  else if (event.entryId)
     details += `<p>${link(`/manage/entries/${encodeURIComponent(event.entryId)}`, "Inspect current memory and versions")} · ${escape(event.entryId)}</p>`;
   if (grant)
     details += `<dl>${field("Affected client", clientLabel(grant))}${field("Client operator at issuance", grant.client?.operator?.id)}</dl>`;
@@ -176,7 +181,11 @@ export interface ActivityPage {
   filters: Record<string, string>;
   nextCursor: string | null;
 }
-export function activityPage(page: ActivityPage, limit: number): string {
+export function activityPage(
+  page: ActivityPage,
+  limit: number,
+  installed = false,
+): string {
   const filters = page.filters,
     exact = filters.eventId;
   const control = (name: string, label: string) =>
@@ -184,6 +193,6 @@ export function activityPage(page: ActivityPage, limit: number): string {
   const active = Object.keys(filters).length > 0;
   return `<p class="intro">Permission changes, memory changes and recorded use of context. History is retained across restart. Disclosure events record attempts; they cannot confirm remote receipt or erasure.</p><p>${link("/manage", "Inspect current access")} · ${link("/manage/policy", "Inspect current rules and directives")} · ${link("/manage/disclosures", "Possible disclosure summary")}</p>
   ${exact ? `<p>${link("/manage/audit", "All activity")} · Exact recorded event</p>` : `<form method="get" action="/manage/audit" aria-label="Activity filters"><div class="activity-filters">${control("client", "Client ID")}${control("category", "Category")}${control("eventType", "Event type")}${control("from", "From (RFC3339, inclusive)")}${control("to", "To (RFC3339, inclusive)")}${filters.grantId ? control("grantId", "Grant ID") : ""}${filters.entryId ? control("entryId", "Entry ID") : ""}</div><button>Apply filters</button> ${link("/manage/audit", "Reset filters")}</form><p class="muted">Oldest first, in recorded append order. Next pages retain this snapshot for ten minutes. Open Activity again for newly recorded events.</p><p class="muted">Client filters include the recorded grant beneficiary or initiator, and grants matching a policy's recorded scope. They do not prove that a policy changed effective access or was used.</p>`}
-  ${page.events.length ? page.events.map((e, i) => row(e, page.associations[i])).join("") : `<section><h2>${exact ? "Recorded event unavailable" : active ? "No events match these filters" : "No recorded activity"}</h2><p>${exact ? "No event with this identifier is available in this workspace." : "This view contains no recorded events."} ${link("/manage/audit", "Start a fresh activity view")}</p></section>`}
+  ${page.events.length ? page.events.map((e, i) => row(e, page.associations[i], installed)).join("") : `<section><h2>${exact ? "Recorded event unavailable" : active ? "No events match these filters" : "No recorded activity"}</h2><p>${exact ? "No event with this identifier is available in this workspace." : "This view contains no recorded events."} ${link("/manage/audit", "Start a fresh activity view")}</p></section>`}
   ${page.nextCursor ? `<p>${link(`/manage/audit?${new URLSearchParams({ ...filters, limit: String(limit), cursor: page.nextCursor })}`, "Next activity page (newer events)")}</p>` : ""}`;
 }

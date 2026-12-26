@@ -5,6 +5,8 @@ import * as path from "node:path";
 it.each([
   "source",
   "source-host",
+  "installed",
+  "installed-conversation",
   "host-helper",
   "mcp-observer",
   "dashboard",

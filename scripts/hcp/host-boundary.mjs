@@ -8,18 +8,35 @@ import { spawn, spawnSync } from "node:child_process";
 export const HOST_SHA256 =
   "ba5ab7b8c195fa03ab8d5bf3915c76153b576a2c40e79a5c46e265e7ed9744b3";
 export const TOOLS = ["mcp__c7b__hcp_queryContext", "mcp__c7b__hcp_getEntry"];
-export function checkRetainedHostFiles(root, secrets) {
+export function checkRetainedHostFiles(root, secrets, entireGuest = false) {
+  let entries = 0,
+    bytesLeft = 2 ** 25;
   const visit = (dir) => {
+    if (entireGuest && !fs.lstatSync(dir).isDirectory())
+      throw new Error("Uninspectable root");
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);
+      if (
+        entireGuest &&
+        (++entries > 4096 ||
+          secrets.some((value) => value && entry.name.includes(value)))
+      )
+        throw new Error("Uninspectable retained host path");
       if (entry.isDirectory()) visit(file);
       else if (entry.isFile() && fs.statSync(file).size <= 2 ** 22) {
+        if (entireGuest) {
+          const st = fs.lstatSync(file);
+          bytesLeft -= st.size;
+          if (!st.isFile() || st.nlink !== 1 || bytesLeft < 0)
+            throw new Error("Uninspectable guest file");
+        }
         const bytes = fs.readFileSync(file);
         if (secrets.some((value) => value && bytes.includes(value)))
           throw new Error("Credential in retained host file");
       } else throw new Error("Uninspectable retained host file");
     }
   };
+  if (entireGuest) return visit(root);
   for (const name of ["profile", "cwd", "tmp"]) visit(path.join(root, name));
 }
 export function verifyHost(binary) {

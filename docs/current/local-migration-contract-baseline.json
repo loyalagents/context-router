@@ -3346,7 +3346,7 @@
         {
           "path": "apps/backend/src/infrastructure/hcp-experiment/source.ts",
           "fingerprints": [
-            "execFileSync(\"openssl\", args",
+            "execFileSync(openssl, args",
             "timeout: 15_000"
           ]
         },
@@ -3359,8 +3359,8 @@
           ]
         }
       ],
-      "destination": "Explicit source-only synthetic sandbox. OpenSSL creates a private seven-day local fixture CA/leaf without a network call. Existing pinned Playwright Chromium opens only the configured as.hcp.test loopback origin with profile-local CA trust, no OS trust change, no download, and separate bounded browser ownership. No installed/personal composition.",
-      "payload": "Exactly human-approved synthetic fixtures and browser management forms. Credential value stays in its private file until a person enters it in the owned sign-in page; no credentials in argv, URL, environment or launcher output. Browser page requests to other origins are aborted. Chromium background networking is disabled by the pinned Playwright defaults; this is not whole-system egress qualification.",
+      "destination": "Source sandbox with a private seven-day fixture CA and local-only Playwright trust. Chromium visits the configured loopback provider and the registered callback. The installed composition has separate controls below.",
+      "payload": "Synthetic fixtures, consent and management forms. Source credentials and TLS keys remain private to their sandbox. The browser has a dedicated profile and no OS trust changes. Whole-system egress is unqualified.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
@@ -3401,6 +3401,55 @@
       "disposition": "RETAIN",
       "ownerSteps": [
         "07"
+      ]
+    },
+    {
+      "id": "installed-hcp-controlled-demo",
+      "sources": [
+        {
+          "path": "apps/desktop/native/hcp.m",
+          "fingerprints": [
+            "posix_spawn(&pid",
+            "POSIX_SPAWN_CLOEXEC_DEFAULT",
+            "socketpair(AF_UNIX"
+          ]
+        },
+        {
+          "path": "apps/desktop/runtime/hcp/controller.mjs",
+          "fingerprints": [
+            "await startModelRelay({",
+            "session().guardReads",
+            "await serveInstalled("
+          ]
+        },
+        {
+          "path": "apps/desktop/runtime/hcp/host.mjs",
+          "fingerprints": [
+            "process.execve(\"/usr/bin/sandbox-exec\"",
+            "verifyHost(binary)"
+          ]
+        },
+        {
+          "path": "scripts/hcp/authorize-host.mjs",
+          "fingerprints": [
+            "server.listen(Number(callback.port), \"127.0.0.1\""
+          ]
+        },
+        {
+          "path": "scripts/hcp/model-relay.mjs",
+          "fingerprints": [
+            "https://api.anthropic.com",
+            "server.listen(0, \"127.0.0.1\"",
+            "conversation.authorize()"
+          ]
+        }
+      ],
+      "destination": "Explicit installed HCP demo only. Native supervisor starts the bundled controller and isolated guest. TLS provider and callback use IPv4 loopback. The sealed offline fixture uses a loopback fake service. An independently authorized live launch would use pinned Claude Code and relay to https://api.anthropic.com/v1/messages.",
+      "payload": "Private control channels carry generation, authorization and guest configuration. The local HCP bearer authenticates grant inspection, tool listing and calls. A separately authorized live relay would use its subscription credential for model requests containing synthetic prompts, instructions, schemas, permitted results, errors, history and metadata. Real-host traffic and containment remain unqualified.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "09"
       ]
     }
   ],
@@ -4551,6 +4600,24 @@
       "reference": "/mcp"
     },
     {
+      "path": "apps/desktop/runtime/hcp/conversation.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-protected-resource"
+    },
+    {
+      "path": "apps/desktop/runtime/hcp/discovery.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-authorization-server"
+    },
+    {
+      "path": "apps/desktop/runtime/hcp/discovery.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-protected-resource"
+    },
+    {
       "path": "apps/local-orchestrator/src/server/analysis-client.ts",
       "contract": "http",
       "kind": "route",
@@ -5181,6 +5248,18 @@
       "reference": "/api/local/mcp/changes/clear"
     },
     {
+      "path": "docs/plans/active/hcp-alignment/c8c-installed-claude-demo.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-authorization-server"
+    },
+    {
+      "path": "docs/plans/active/hcp-alignment/c8c-installed-claude-demo.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-protected-resource"
+    },
+    {
       "path": "docs/plans/active/mcp-client-names/README.md",
       "contract": "http",
       "kind": "route",
@@ -5750,6 +5829,12 @@
     },
     {
       "path": "apps/desktop/native/guardian.m",
+      "sinks": {
+        "native-exec": 1
+      }
+    },
+    {
+      "path": "apps/desktop/native/hcp.m",
       "sinks": {
         "native-exec": 1
       }

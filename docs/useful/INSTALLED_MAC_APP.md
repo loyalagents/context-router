@@ -626,3 +626,59 @@ sealed native wrapper/Node to a synthetic client, and retained requests through
 Quit/reopen/reset. It never opens actual Terminal, accesses provider login or edits
 personal Desktop configuration. The full installed demo and replacement checks
 remain separate; this narrower check does not replace them or human acceptance.
+
+## Isolated HCP demo verification
+
+The [C8c plan](../plans/active/hcp-alignment/c8c-installed-claude-demo.md)
+covers a separate launch of the same verified Mac binary. This path starts no
+personal or historical demo process. It needs ports 19443 and 19444 on IPv4
+loopback. The assisted build checks the pinned Playwright Chromium 1243
+installation and Homebrew OpenSSL 3.6.0. Keep the private CA local to this
+instance. Its seven-day lifetime does not renew on restart.
+
+For an **offline test artifact only**, the desktop packager accepts
+`--offline-rehearsal-assets` pointing at the prior package directory instead
+of `--model-archive`. It verifies the fixed external receipt, copies only the
+listed runtime assets and verifies the normal license and Node hashes. Set
+`PRISMA_SCHEMA_ENGINE_BINARY` to the cached, hash-checked Darwin arm64 engine.
+The offline variant builds a dedicated automated fixture with a confined
+destination, test subscription and controlled host. The ordinary package
+does not include the fixture. Never distribute a test variant or attribute its
+results to the real host. Keep the bundle, external byte receipt and source
+identity together.
+
+For source-level fault tests after the backend build, run
+`node --test apps/desktop/test/offline/hcp-supervision.test.mjs` on the
+target Mac with both ports free. The test starts the native supervision
+code with disposable fixtures, simulates loss of each process and retains
+the uncertain roots. Keep those roots separate from package tests.
+
+Each instance is bound to its package manifest and approval mode. A clean
+reopen requires the same artifact. An automated fixture cannot supply a
+human approval in a different package.
+
+After verifying that test artifact and its offline profile, use an absent
+instance name. Preserve the final path for inspection.
+
+```sh
+instance="/private/tmp/cr-hcp-$(uuidgen)"
+"$bundle/Contents/MacOS/context-router" hcp-demo create "$instance"
+"$bundle/Contents/MacOS/context-router" hcp-demo open "$instance"
+```
+
+In the manual UI, review the two statements, sign in, then choose **Connect
+Claude Code**. The owned browser can require another explicit sign-in.
+A failed callback may leave an active grant. Inspect **Grants** and **Activity**,
+revoke explicitly or wait for expiry, then quit and reopen for another attempt.
+Never delete the ownership record to clear a failed close. A clean reopen
+retains provider history and restores no chat. The installed launcher sets
+both `TMPDIR` and `CLAUDE_CODE_TMPDIR` inside the private guest directory.
+Do not grant access to a shared scratch directory.
+
+The [pinned offline check](../plans/active/hcp-alignment/c8c-installed-claude-demo.md#pinned-first-turn-compatibility)
+used a separately sealed test artifact, Claude Code 2.1.299 and a local
+fake messages service. It exercised preference retrieval, work denial,
+revocation and a fresh denial with the original bearer. The commands above
+run the controlled fixture. Keep the two artifacts and their evidence
+separate. Stronger network confinement and further checks are required
+before live use. C8d and live credentials require separate approval.

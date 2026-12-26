@@ -26,9 +26,13 @@ any purpose-approved category. Use #103's invalid-request rule for an empty
 array. Earlier empty-success passages are historical.
 The upstream candidate remains parked. [C8b](c8b-grants-and-permissions.md)
 bounds synthetic Claude Code approval and checks the grant through Activity,
-revocation and restart. Use fresh version 5 stores. After review and merge,
-C8c verifies the inventory, runs discovery before authorization and connects
-the existing demo. C8d rehearses it under separate approval. C9 qualifies claims.
+revocation and restart. Use fresh version 5 stores.
+[C8c](c8c-installed-claude-demo.md#pinned-first-turn-compatibility) passed
+the offline Mac sequence with Claude Code 2.1.299 and a fake messages
+service. The client retrieved the allowed preference. The provider denied
+work context with 403 and returned 401 for the original bearer in a fresh
+conversation after revocation. Reopen showed two reads and one revocation for that grant.
+Live use and C8d remain separately gated. C9 qualifies claims.
 
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged.

@@ -1,3 +1,4 @@
+#import "hcp.h"
 #import <Foundation/Foundation.h>
 #import "package.h"
 #import "supervisor.h"
@@ -46,6 +47,7 @@ int main(int argc, const char *argv[]) {
   @autoreleasepool {
     if (argc == 2 && !strcmp(argv[1], "verify-inherited")) return verifyInherited();
     @try {
+      if(argc>1&&!strcmp(argv[1],"hcp-demo")){NSString *bundle=CRBundleRoot();(void)CRVerifyPackage(bundle);return CRRunHCP(bundle,argc,argv);}
       if(argc==1||!strcmp(argv[1],"menu")||!strcmp(argv[1],"guardian")){
         BOOL menu=argc==1||!strcmp(argv[1],"menu");
         NSMutableDictionary *options=[NSMutableDictionary dictionary];
