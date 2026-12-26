@@ -426,7 +426,18 @@ test(`shared demo launch errors remain visible across polls without automatic re
  await openDemo(f);await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
 
  const button=f.page.getByRole('button',{name:'Open Claude Code',exact:true});await button.click();const error=f.page.getByText('Launch could not be confirmed. Check Terminal before retrying.',{exact:true});await error.waitFor();
- const before=polls;await f.page.waitForTimeout(4500);assert.ok(polls>=before+2);assert.equal(await error.isVisible(),true);assert.equal(opens,1);assert.equal(await button.isDisabled(),false);
+ const before = polls;
+ // Polls run serially. Ignore a response already in flight when the error appeared.
+ for (let i = 1; i <= 2; i++) {
+   const response = await f.page.waitForResponse(r =>
+     r.url() === f.ready.origin + `/api/local/demo/${client}/status` &&
+     r.request().method() === 'POST' && polls >= before + i);
+   assert.equal(response.status(), 200);
+   assert.equal(await response.finished(), null);
+   assert.equal(await error.isVisible(), true);
+   assert.equal(opens, 1);
+ }
+ assert.ok(polls>=before+2);assert.equal(await button.isDisabled(),false);
  await button.click();await f.page.getByText('Checking Claude Code on this Mac…',{exact:true}).waitFor();assert.equal(opens,2);
 });
 
