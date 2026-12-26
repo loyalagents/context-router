@@ -3,6 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import { createHash } from "node:crypto";
 import {
+  PINNED_AGENT,
   guardModelRequest,
   assertNoSecrets,
   validateModelStream,
@@ -26,6 +27,7 @@ export async function startModelRelay({
   secrets,
   upstream = { origin: "https://api.anthropic.com" },
   onStop = () => {},
+  conversation,
 }) {
   const destination = new URL(upstream.origin);
   if (
@@ -37,7 +39,13 @@ export async function startModelRelay({
   )
     throw new Error("C7b relay destination refused");
   const allSecrets = [...secrets, subscription, localToken];
-  const receipt = { latched: false, requests: [], upstreamSends: 0 };
+  const receipt = {
+    arrivals: 0,
+    malformed: false,
+    latched: false,
+    requests: [],
+    upstreamSends: 0,
+  };
   const seen = new Set(),
     sockets = new Set(),
     upstreamRequests = new Set();
@@ -51,6 +59,7 @@ export async function startModelRelay({
   const server = http.createServer(
     { requestTimeout: 15_000, headersTimeout: 10_000 },
     async (req, res) => {
+      receipt.arrivals++;
       if (receipt.latched) {
         res.writeHead(502).end();
         return;
@@ -76,18 +85,44 @@ export async function startModelRelay({
           .map((v) => v.toLowerCase());
         if (new Set(names).size !== names.length)
           throw new Error("Duplicate header");
-        const body = await bounded(req, 2 ** 20);
+        let body = await bounded(req, 2 ** 20);
         const parsed = guardModelRequest(
           { method: req.method, url: req.url, headers: req.headers, body },
           localToken,
           allSecrets,
+          conversation?.sessionId === undefined
+            ? undefined
+            : {
+                sessionId: conversation.sessionId,
+                host: "127.0.0.1:" + server.address().port,
+              },
         );
+        if (conversation) {
+          const approved = conversation.request(parsed);
+          const excluded = conversation.sessionId
+            ? [...allSecrets, conversation.sessionId]
+            : allSecrets;
+          assertNoSecrets(approved, excluded);
+          body = JSON.stringify(approved);
+          if (Buffer.byteLength(body) > 2 ** 20)
+            throw Error("Rebuilt request too large");
+          assertNoSecrets(body, excluded);
+        }
         const digest = createHash("sha256").update(body).digest("hex");
         if (receipt.latched || seen.has(digest) || receipt.upstreamSends >= 12)
           throw new Error("Retry or turn bound");
         seen.add(digest);
         const headers = {
-          ...req.headers,
+          ...(conversation
+            ? {
+                "content-type": "application/json",
+                accept: "application/json",
+                "anthropic-version": "2023-06-01",
+                "anthropic-beta": "oauth-2025-04-20",
+                "user-agent": PINNED_AGENT,
+                "x-app": "cli",
+              }
+            : req.headers),
           authorization: "Bearer " + subscription,
           host: destination.host,
           "accept-encoding": "identity",
@@ -95,10 +130,9 @@ export async function startModelRelay({
           connection: "close",
         };
         // Reconstructed from an allowlisted header set; no client destination/auth choice.
-        receipt.upstreamSends++;
         const response = await new Promise((resolve, reject) => {
           const request = https.request(
-            new URL(req.url, destination),
+            new URL(conversation ? "/v1/messages" : req.url, destination),
             {
               method: "POST",
               headers,
@@ -138,14 +172,33 @@ export async function startModelRelay({
           request.once("error", () =>
             reject(new Error("Upstream transport failed")),
           );
-          request.end(body);
+          if (!conversation) {
+            receipt.upstreamSends++;
+            request.end(body);
+          } else
+            request.once("socket", (socket) =>
+              socket.once("secureConnect", () => {
+                try {
+                  if (receipt.latched || res.destroyed || !socket.authorized)
+                    throw new Error();
+                  conversation.authorize();
+                  receipt.upstreamSends++;
+                  request.end(body);
+                } catch {
+                  request.destroy(new Error("Dispatch cancelled"));
+                }
+              }),
+            );
         });
         if (receipt.latched || res.destroyed)
           throw new Error("Delivery interrupted");
+        const delivery =
+          conversation?.response(response, allSecrets) ?? response;
+        conversation?.authorize();
         receipt.requests.push({
           digest,
           model: parsed.model,
-          messages: parsed.messages,
+          ...(conversation ? {} : { messages: parsed.messages }),
           tools: parsed.tools.map((t) => t.name),
         });
         completed = true;
@@ -154,7 +207,7 @@ export async function startModelRelay({
             "content-type": "text/event-stream",
             "cache-control": "no-store",
           })
-          .end(response);
+          .end(delivery);
       } catch {
         stop();
         if (!res.destroyed) res.writeHead(502).end();
@@ -169,6 +222,7 @@ export async function startModelRelay({
     s.once("close", () => sockets.delete(s));
   });
   server.on("clientError", (_error, socket) => {
+    receipt.malformed = true;
     stop();
     socket.destroy();
   });

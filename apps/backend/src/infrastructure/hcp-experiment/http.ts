@@ -211,12 +211,13 @@ function selection(form: any): any {
 export function authorizationHandler(
   authority: AuthorizationRepository,
   entryLabels: () => any[],
+  installed?: import("./installed").InstalledSession,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const provider = authorizationProvider(authority),
     oauth = provider.callback();
   const issuer = authority.configuration.issuer,
     host = new URL(issuer).host;
-  const mcp = mcpHandler(authority);
+  const mcp = mcpHandler(authority, installed);
   const classificationEndpoint =
     /^\/v2\/entries\/([^/]+)\/(categories|purposes)$/;
   const currentHuman = (credential: string) => {
@@ -301,7 +302,10 @@ export function authorizationHandler(
     if (!isMcp && req.url?.startsWith("/v2/"))
       res.setHeader("hcp-version", HCP_VERSION);
     authority.assertServing();
-    if (isMcp) return mcp(req, res);
+    if (isMcp) {
+      if (installed && Date.now() >= installed.expires) denied();
+      return mcp(req, res);
+    }
     if (
       req.headers.host !== host ||
       Object.keys(req.headers).some(
@@ -314,6 +318,7 @@ export function authorizationHandler(
     const url = new URL(req.url, issuer),
       route = url.pathname;
     if (req.url.length > 16384) invalid();
+    installed?.allow(req.method!, req.url, url);
     if (route.startsWith("/v2/")) {
       res.setHeader("hcp-version", HCP_VERSION);
       if (
@@ -401,8 +406,10 @@ export function authorizationHandler(
             "human-revoke",
           ],
           publicEntryRead: authority.entryReadEnabled(),
-          publicEntryWrite: authority.entryReadEnabled(),
-          writeDeclarationTypes: ["person-declared", "model-inferred"],
+          publicEntryWrite: !installed && authority.entryReadEnabled(),
+          writeDeclarationTypes: installed
+            ? []
+            : ["person-declared", "model-inferred"],
           conflict_detection: CONFLICT_DETECTION,
         },
         "application/json",
@@ -425,6 +432,11 @@ export function authorizationHandler(
       }
       if (interaction.uid !== interactionMatch[1] || interaction.result)
         denied();
+      installed?.bind(
+        interaction.uid,
+        interaction.params.state,
+        interaction.exp * 1000,
+      );
       const base = `/interaction/${interaction.uid}`,
         action = interactionMatch[2];
       // A new human session must not reopen a locally completed decision
@@ -549,6 +561,7 @@ export function authorizationHandler(
                 selection(form),
                 cookie(req) + ":" + interaction.uid,
               );
+        installed?.review(reviewed.expiresAt);
         return page(
           res,
           "review",
@@ -583,6 +596,7 @@ export function authorizationHandler(
         cookie(req) + ":" + interaction.uid,
         "browser",
       );
+      if (installed) installed.approved = committed;
       const grant = new provider.Grant({
         jti: committed.grantId,
         accountId: authority.accountId(),
@@ -689,7 +703,7 @@ export function authorizationHandler(
           res,
           "history",
           "Activity",
-          activityPage(result, query.limit),
+          activityPage(result, query.limit, !!installed),
         );
       }
       if (route === "/manage/disclosures" && req.method === "GET") {
@@ -807,6 +821,7 @@ export function authorizationHandler(
             "requires",
           ]);
           csrf(req, form.csrf);
+          if (installed && !form.id) denied();
           if (form.id) authority.removePolicy(s.token, form.kind, form.id);
           else {
             const input: any = {};
@@ -827,23 +842,48 @@ export function authorizationHandler(
           res,
           "policy",
           "Standing rules and directives",
-          `<p><a href="/manage">Grant controls</a></p><p>Rules deny access immediately for current and future grants. Removing a rule does not restore a revoked grant. Clients receive applicable directive text; their declared compliance is not verified.</p>${[
-            "rules",
-            "directives",
-          ]
-            .map(
-              (kind) =>
-                `<h2>${escape(kind)}</h2>${authority
-                  .listPolicy(s.token, kind)
-                  .map(
-                    (p) =>
-                      `<pre>${escape(JSON.stringify(p, null, 2))}</pre><form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}${hidden("id", kind === "rules" ? p.ruleId : p.directiveId)}<button>Remove</button></form>`,
-                  )
-                  .join(
-                    "",
-                  )}<form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}<label>Operators, separated by commas <input name="operators"></label><label>Categories, separated by commas (blank means all) <input name="categories"></label>${kind === "rules" ? '<label>Required client claim URIs, separated by commas <input name="requires"></label>' : '<label>Action (share, sign, transact or URI) <input name="action" required></label><label>Effect <select name="effect"><option>deny</option><option>ask-first</option><option>permit</option></select></label><label>Text that clients will receive <textarea name="text" required></textarea></label>'}<button>Set ${kind === "rules" ? "rule" : "directive"}</button></form>`,
-            )
-            .join("")}`,
+          installed
+            ? ["rules", "directives"]
+                .map(
+                  (kind) =>
+                    "<h2>" +
+                    escape(kind) +
+                    "</h2>" +
+                    authority
+                      .listPolicy(s.token, kind)
+                      .map(
+                        (p) =>
+                          "<pre>" +
+                          escape(JSON.stringify(p, null, 2)) +
+                          '</pre><form method="post">' +
+                          hidden("csrf", s.csrf) +
+                          hidden("kind", kind) +
+                          hidden(
+                            "id",
+                            kind === "rules" ? p.ruleId : p.directiveId,
+                          ) +
+                          "<button>Remove</button></form>",
+                      )
+                      .join(""),
+                )
+                .join("")
+            : `<p><a href="/manage">Grant controls</a></p><p>Rules deny access immediately for current and future grants. Removing a rule does not restore a revoked grant. Clients receive applicable directive text; their declared compliance is not verified.</p>${[
+                "rules",
+                "directives",
+              ]
+                .map(
+                  (kind) =>
+                    `<h2>${escape(kind)}</h2>${authority
+                      .listPolicy(s.token, kind)
+                      .map(
+                        (p) =>
+                          `<pre>${escape(JSON.stringify(p, null, 2))}</pre><form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}${hidden("id", kind === "rules" ? p.ruleId : p.directiveId)}<button>Remove</button></form>`,
+                      )
+                      .join(
+                        "",
+                      )}<form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}<label>Operators, separated by commas <input name="operators"></label><label>Categories, separated by commas (blank means all) <input name="categories"></label>${kind === "rules" ? '<label>Required client claim URIs, separated by commas <input name="requires"></label>' : '<label>Action (share, sign, transact or URI) <input name="action" required></label><label>Effect <select name="effect"><option>deny</option><option>ask-first</option><option>permit</option></select></label><label>Text that clients will receive <textarea name="text" required></textarea></label>'}<button>Set ${kind === "rules" ? "rule" : "directive"}</button></form>`,
+                )
+                .join("")}`,
         );
       }
       if (
@@ -1247,13 +1287,27 @@ export function authorizationHandler(
           s.token,
           res,
           "entries",
-          "Retained entries",
-          entryList(
-            authority.managementEntries(s.token).map((entry) => ({
-              entry,
-              canEdit: editableStatement(entry),
-            })),
-          ),
+          installed ? "Demo memories" : "Retained entries",
+          installed
+            ? '<p>Claude Code can request only the preference after you approve access. The work item stays private.</p><div class="entries">' +
+                authority
+                  .managementEntries(s.token)
+                  .map(
+                    (e) =>
+                      "<article><h2>" +
+                      escape(e.classification.categories.join(", ")) +
+                      "</h2><p>" +
+                      escape(e.content.value) +
+                      "</p></article>",
+                  )
+                  .join("") +
+                "</div>"
+            : entryList(
+                authority.managementEntries(s.token).map((entry) => ({
+                  entry,
+                  canEdit: editableStatement(entry),
+                })),
+              ),
         );
       }
       if (route === "/manage/revoke" && req.method === "POST") {
@@ -1261,7 +1315,7 @@ export function authorizationHandler(
         keys(form, ["csrf", "grantId"]);
         formFields(form, "csrf", "grantId");
         csrf(req, form.csrf);
-        authority.revoke(s.token, form.grantId);
+        authority.revoke(s.token, form.grantId, true);
         res.writeHead(303, { location: "/manage?status=all" });
         res.end();
         return;
@@ -1304,6 +1358,7 @@ export function authorizationHandler(
           id,
           s.csrf,
           url.searchParams.get("status") ?? "active",
+          !!installed,
         ),
       );
     }
@@ -1433,6 +1488,7 @@ export function authorizationHandler(
             throw error;
           }
         }
+        const validate = installed?.admitRead(credential);
         const prepared = await authority.prepareRead(
           credential,
           isQuery ? "query" : "get",
@@ -1441,6 +1497,7 @@ export function authorizationHandler(
         );
         res.statusCode = 200;
         res.setHeader("content-type", "application/ld+json");
+        validate?.();
         authority.releaseRead(prepared, (bytes) => {
           res.end(bytes);
         });

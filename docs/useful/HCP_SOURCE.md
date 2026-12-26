@@ -422,8 +422,10 @@ restart. Governance/revocation is outside this limiter.
 The controlled test client follows the public MCP discovery pointer to
 `/experiment/capabilities` and checks the provider, Draft 4 version, category
 registry `"2"`, lexical query ordering, endpoints and protected resource
-metadata. The trial helper does not perform this check yet. C8c owns it
-before authorization. The formal HCP well-known document remains unpublished.
+metadata. The [installed C8c controller](../plans/active/hcp-alignment/c8c-installed-claude-demo.md)
+runs discovery before authorization. Its fixed two-memory instance uses a separate
+seal, disables writes and performs fresh discovery for each attempt. The standalone
+C7b launcher remains a historical script. The formal HCP well-known document remains unpublished.
 
 Send the exact provider
 base URL as `resource` on authorization, code exchange and refresh. Use
@@ -440,7 +442,7 @@ maximum are **900 seconds**. Check the fixed deadline and approve or decline.
 The provider rejects expansion and persistence before issuance. It issues
 no refresh token. Other test registrations retain their own consent terms.
 The category can cover multiple entries. The supplied fixture has just one
-eligible preference. C8c must verify the data and scope before connecting.
+eligible preference. The installed demo pins the reviewed inventory and checks it again at issuance and read release.
 
 A damaged standing rule or directive that could apply blocks affected
 reads, grant inspection by that client and demo issuance. An independently

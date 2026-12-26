@@ -9,6 +9,7 @@ const {
 const {
   parseRequestJson,
 } = require("../../apps/backend/dist/infrastructure/hcp-experiment/request-json.js");
+export { parseRequestJson };
 export const PURPOSE = "https://example.test/purpose/synthetic-review";
 export const ACCESS = {
   type: "https://hcp.example/spec/authorization/context-access",
@@ -243,24 +244,60 @@ export function validateModelStream(text, secrets) {
   }
   if (state !== "stopped") refuse();
 }
+export const PINNED_AGENT = "claude-cli/2.1.299 (external, sdk-cli)";
 export function guardModelRequest(
   { method, url, headers, body },
   localToken,
   secrets,
+  pinned,
 ) {
-  if (
-    method !== "POST" ||
+  if (method !== "POST" || Buffer.byteLength(body) > 2 ** 20) refuse();
+  if (pinned) {
+    // Fixed Darwin arm64 CLI build. No alternate authentication, SDK
+    // retries, unsigned extensions or prior session headers on this hop.
+    if (
+      url !== "/v1/messages?beta=true" ||
+      !isDeepStrictEqual(
+        { ...headers },
+        {
+          accept: "application/json",
+          "user-agent": PINNED_AGENT,
+          "x-stainless-arch": "arm64",
+          "x-stainless-lang": "js",
+          "x-stainless-os": "MacOS",
+          "x-stainless-package-version": "0.128.0",
+          "x-stainless-runtime": "node",
+          "x-stainless-runtime-version": "v26.3.0",
+          "x-stainless-timeout": "600",
+          "anthropic-beta":
+            "claude-code-20250219,interleaved-thinking-2025-05-14,effort-2025-11-24",
+          "anthropic-dangerous-direct-browser-access": "true",
+          connection: "keep-alive",
+          "accept-encoding": "gzip, deflate, br, zstd",
+          "x-api-key": localToken,
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(body)),
+          host: pinned.host,
+          "x-claude-code-session-id": pinned.sessionId,
+          "x-stainless-retry-count": "0",
+          "anthropic-version": "2023-06-01",
+          "x-app": "cli",
+        },
+      )
+    )
+      refuse();
+  } else if (
     !["/v1/messages", "/v1/messages?beta=true"].includes(url) ||
     headers.authorization !== "Bearer " + localToken ||
     headers["content-type"] !== "application/json" ||
     Object.keys(headers).some((k) => !allowedHeaders.has(k)) ||
-    Buffer.byteLength(body) > 2 ** 20 ||
     (headers["x-stainless-retry-count"] !== undefined &&
       headers["x-stainless-retry-count"] !== "0")
   )
     refuse();
   const otherHeaders = { ...headers };
   delete otherHeaders.authorization;
+  if (pinned) delete otherHeaders["x-api-key"];
   assertNoSecrets([otherHeaders, body], secrets);
   const parsed = parseRequestJson(body);
   assertNoSecrets(parsed, secrets);

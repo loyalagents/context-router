@@ -203,6 +203,9 @@ importers:
       '@peculiar/x509':
         specifier: 2.1.0
         version: 2.1.0
+      playwright:
+        specifier: 1.63.0
+        version: 1.63.0
       reflect-metadata:
         specifier: 0.2.2
         version: 0.2.2

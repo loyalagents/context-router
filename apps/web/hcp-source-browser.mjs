@@ -126,7 +126,10 @@ function browserPid(profile) {
   if (!Number.isSafeInteger(pid) || pid <= 0) refused();
   return pid;
 }
-export async function openSourceBrowser(sandbox, { headless = false } = {}) {
+export async function openSourceBrowser(
+  sandbox,
+  { headless = false, callbackAllowed = () => true, installed = false } = {},
+) {
   const source = readSource(sandbox),
     browserPin = localUiBrowserPrerequisite(repository);
   const browserRoot = path.join(sandbox, "browser"),
@@ -146,6 +149,7 @@ export async function openSourceBrowser(sandbox, { headless = false } = {}) {
     handleSIGTERM: false,
     handleSIGHUP: false,
     timeout: 15_000,
+    serviceWorkers: "block",
     args: [
       "--host-resolver-rules=MAP as.hcp.test 127.0.0.1",
       "--no-proxy-server",
@@ -242,11 +246,14 @@ export async function openSourceBrowser(sandbox, { headless = false } = {}) {
       source.descriptor.profile?.profile === "claude-code"
         ? source.descriptor.configuration.clients[0].redirectUri
         : undefined;
+    if (installed)
+      await context.routeWebSocket("**/*", (socket) => socket.close());
     await context.route("**/*", (route) =>
       new URL(route.request().url()).origin === origin ||
       (callback !== undefined &&
         route.request().url() === callback &&
-        route.request().method() === "POST")
+        route.request().method() === "POST" &&
+        callbackAllowed())
         ? route.continue()
         : route.abort(),
     );
@@ -254,6 +261,10 @@ export async function openSourceBrowser(sandbox, { headless = false } = {}) {
     // startup page and open a fresh GET; never select or resubmit a saved form.
     for (const page of context.pages()) await page.close();
     const page = await context.newPage();
+    if (installed)
+      context.on("page", (p) => {
+        if (p !== page) void p.close().catch(() => {});
+      });
     await page.goto(origin + "/manage/entries");
     let closing;
     return {

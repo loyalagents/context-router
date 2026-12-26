@@ -594,8 +594,9 @@ test("relay validates whole request before dispatch and latches ambiguous or rej
       req.on("error", reject);
       req.end(raw);
     });
-  const open = (onStop = () => {}) =>
+  const open = (onStop = () => {}, conversation) =>
     startModelRelay({
+      conversation,
       subscription: "real-synthetic-subscription",
       localToken: "local-synthetic",
       secrets: ["private-hcp"],
@@ -655,6 +656,38 @@ test("relay validates whole request before dispatch and latches ambiguous or rej
     assert.equal(await send(relay), 502);
     assert.equal(sends, before + 1);
     assert.equal(relay.receipt.latched, true);
+    await relay.close();
+  }
+  // Installed mode has a second synchronous release guard after TLS and a
+  // third before handing response bytes to the local host.
+  mode = "ok";
+  for (const stopAt of ["request", "authorize", "response"]) {
+    const before = sends,
+      checks = [];
+    const guard = (stage) => {
+      checks.push(stage);
+      if (stage === stopAt) throw Error("Access ended");
+    };
+    relay = await open(() => {}, {
+      request(v) {
+        guard("request");
+        return v;
+      },
+      authorize() {
+        guard("authorize");
+      },
+      response() {
+        guard("response");
+      },
+    });
+    const active = relay;
+    t.after(() => active.close());
+    assert.equal(await send(relay), 502);
+    assert.equal(checks.at(-1), stopAt);
+    assert.equal(await send(relay), 502);
+    assert.equal(sends, before + Number(stopAt === "response"));
+    assert.equal(relay.receipt.requests.length, 0);
+    assert.equal(relay.receipt.upstreamSends, Number(stopAt === "response"));
     await relay.close();
   }
 });

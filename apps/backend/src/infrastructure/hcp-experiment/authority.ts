@@ -1,3 +1,4 @@
+import { fixturePin, type InstalledSession } from "./installed";
 import {
   effectivePurposes,
   knownPolicy,
@@ -504,6 +505,31 @@ export class AuthorizationRepository {
           );
       });
   }
+  private installed?: InstalledSession;
+  bootstrapPin() {
+    return this.kernel.read(fixturePin);
+  }
+  bindInstalled(session: InstalledSession) {
+    if (this.installed || this.bootstrapPin() !== session.inventory) denied();
+    this.installed = session;
+  }
+  installedCurrent(token: string, id: string) {
+    if (!this.installed) denied();
+    return this.kernel.read((db) => {
+      const a = this.readAuthority(db, token);
+      if (a.grant.grantId !== id) denied();
+      if (
+        deniedCategories(
+          a.grant.client,
+          ["general_preferences"],
+          policies(db, "rules"),
+          "review",
+        ).length
+      )
+        denied();
+      return Math.min(a.tokenUntil, grantExpiry(a.grant));
+    });
+  }
   private management(db: DatabaseSync, credential: string): number {
     if (typeof credential !== "string")
       throw new AuthorityError("unauthenticated");
@@ -814,7 +840,12 @@ export class AuthorizationRepository {
     payload: any,
     expiresIn: number,
   ): void {
+    const guard = () => {
+      if (model === "AccessToken" || model === "AuthorizationCode")
+        this.installed?.issuance(payload.grantId, model === "AccessToken");
+    };
     this.kernel.write((db) => {
+      guard();
       this.protocolBinding(db, model, id, payload);
       if (!Number.isFinite(expiresIn) || expiresIn <= 0) denied();
       const expires = Math.min(
@@ -835,7 +866,10 @@ export class AuthorizationRepository {
         payload.uid ?? null,
         JSON.stringify(payload),
       );
-    });
+    }, guard);
+    if (model === "AuthorizationCode")
+      this.installed?.review(iso(payload.exp * 1000));
+    guard();
     // The durable write may cross an expiry boundary. No authority is released from an expired record.
     if (!this.protocolFind(model, id)) denied();
   }
@@ -873,11 +907,18 @@ export class AuthorizationRepository {
     return found;
   }
   protocolConsume(model: string, id: string): void {
+    let grantId = "";
+    const guard = () => {
+      if (model === "AuthorizationCode")
+        this.installed?.issuance(grantId, true);
+    };
     const consumed = this.kernel.write((db) => {
       const row: any = db
         .prepare("SELECT * FROM protocol_objects WHERE model=? AND id_hash=?")
         .get(model, hash(id));
       if (!row || row.expires_at <= this.kernel.now()) denied();
+      grantId = row.grant_id;
+      guard();
       this.protocolBinding(db, model, id, parse(row.document));
       if (row.consumed !== null) {
         // Native callers may hold a pre-consumption snapshot. Commit the replay
@@ -898,7 +939,7 @@ export class AuthorizationRepository {
         .run(Math.floor(this.kernel.now() / 1000), model, hash(id));
       if (result.changes !== 1) denied();
       return true;
-    });
+    }, guard);
     if (!consumed) denied();
   }
   protocolDestroy(model: string, id: string): void {
@@ -1304,6 +1345,16 @@ export class AuthorizationRepository {
           denied();
         until = Math.min(until, row.expires_at);
         const reviewed = parse(row.document);
+        if (this.installed) {
+          this.installed.pending(row.interaction_id);
+          this.installed.verify(db);
+          if (
+            db
+              .prepare("SELECT 1 FROM grants WHERE status='active' LIMIT 1")
+              .get()
+          )
+            denied();
+        }
         if (reviewed.policySequence !== consentPolicySequence(db)) denied();
         const client = this.configuration.clients.find(
           (c) => c.id === reviewed.request.clientId,
@@ -1413,6 +1464,7 @@ export class AuthorizationRepository {
         return grant;
       },
       () => {
+        this.installed?.pending();
         if (this.kernel.now() >= until) denied();
       },
     );
@@ -1436,17 +1488,17 @@ export class AuthorizationRepository {
   }
   ownGrant(id: string, clientId: string): OwnGrantResult {
     return this.kernel.read((db) => {
+      this.installed?.verify(db);
       const grant = this.active(db, id, clientId);
       const reached = grant.access.flatMap((d) => d.categories);
       deniedCategories(grant.client, reached, policies(db, "rules"), "review");
-      return {
-        grant: this.publicGrant(db, grant),
-        directives: clientDirectives(
-          grant.client.operator.id,
-          reached,
-          policies(db, "directives"),
-        ),
-      };
+      const directives = clientDirectives(
+        grant.client.operator.id,
+        reached,
+        policies(db, "directives"),
+      );
+      if (this.installed && directives.length) denied();
+      return { grant: this.publicGrant(db, grant), directives };
     });
   }
   private readAuthority(
@@ -1457,7 +1509,19 @@ export class AuthorizationRepository {
       .prepare("SELECT mode,state FROM fixture_bootstrap")
       .get();
     if (bootstrap.mode !== "approved" || bootstrap.state !== "closed") denied();
-    return this.bearerAuthority(db, credential);
+    const result = this.bearerAuthority(db, credential);
+    if (this.installed) {
+      this.installed.verify(db);
+      if (
+        clientDirectives(
+          result.grant.client.operator.id,
+          ["general_preferences"],
+          policies(db, "directives"),
+        ).length
+      )
+        denied();
+    }
+    return result;
   }
   private bearerAuthority(
     db: DatabaseSync,
@@ -2942,11 +3006,14 @@ export class AuthorizationRepository {
         );
     });
   }
-  revoke(credential: string, id: string): void {
-    let until = Infinity;
+  revoke(credential: string, id: string, manual = false): void {
+    let until = Infinity,
+      wasActive = false;
     this.kernel.write(
       (db) => {
         until = this.management(db, credential);
+        if (this.installed && manual)
+          wasActive = grantRow(db, id)?.status === "active";
         this.revokeIn(db, id, {
           role: "management-client",
           id: "urn:context-router:synthetic-management",
@@ -2957,6 +3024,8 @@ export class AuthorizationRepository {
           throw new AuthorityError("unauthenticated");
       },
     );
+    // Only credit this human action after commit, including expiry arbitration.
+    if (wasActive) this.installed?.manualRevoke(id);
   }
   relinquish(credential: string, requestedId: string): void {
     let until: number;

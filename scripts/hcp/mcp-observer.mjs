@@ -92,7 +92,7 @@ function expectedEntry(entry) {
     })
   );
 }
-export function observeMcp(issuer, onEvent = () => {}) {
+export function observeMcp(issuer, onEvent = () => {}, bearer) {
   const host = new URL(issuer).host,
     events = [],
     pending = new Set();
@@ -121,6 +121,7 @@ export function observeMcp(issuer, onEvent = () => {}) {
       if (done) return;
       done = true;
       pending.delete(finish);
+      let wire;
       const event = {
         method: "unexpected",
         version:
@@ -159,6 +160,13 @@ export function observeMcp(issuer, onEvent = () => {}) {
         )
           throw new Error("Invalid observation");
         const res = output.parse();
+        if (bearer)
+          wire = {
+            bound: request.headers.authorization === "Bearer " + bearer,
+            challenge: response.getHeader("www-authenticate"),
+            args: req.params?.arguments,
+            result: res.result,
+          };
         if (event.status === 403 && equal(res, { error: "insufficient_scope" }))
           event.outcome = "scope-denied";
         else if (event.status === 401 && equal(res, { error: "invalid_token" }))
@@ -224,7 +232,7 @@ export function observeMcp(issuer, onEvent = () => {}) {
       }
       events.push(event);
       // Include malformed/unknown requests so unclassifiable evidence also stops.
-      onEvent(event);
+      onEvent(event, wire);
     };
     pending.add(finish);
     response.once("finish", () => finish(true));

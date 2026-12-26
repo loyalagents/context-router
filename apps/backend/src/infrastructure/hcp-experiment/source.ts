@@ -1,4 +1,5 @@
-/** Source-only synthetic admission. No installed roots, migration, repair or reset. */
+/** Synthetic admission. No personal roots, migration, repair or reset. */
+import { InstalledSession } from "./installed";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -127,9 +128,13 @@ export function sourceConfiguration(port: number, profile: SourceProfile = {}) {
     })),
   };
 }
-function certificates(directory: string, hostname: string) {
+function certificates(
+  directory: string,
+  hostname: string,
+  openssl = "openssl",
+) {
   const run = (args: string[]) =>
-    execFileSync("openssl", args, {
+    execFileSync(openssl, args, {
       cwd: directory,
       stdio: "ignore",
       timeout: 15_000,
@@ -242,6 +247,7 @@ export async function initializeSource(
   port: number,
   approve: (review: any) => Promise<string>,
   profile: SourceProfile = {},
+  installed?: { openssl: string; capture: (pin: string) => void },
 ) {
   const root = sandboxRoot(sandbox),
     configuration = sourceConfiguration(port, profile),
@@ -251,7 +257,7 @@ export async function initializeSource(
     privateRoot(path.join(sandbox, name), true);
   const humanCredential = randomBytes(32).toString("base64url");
   write(path.join(sandbox, "launcher/human.credential"), humanCredential);
-  certificates(path.join(sandbox, "tls"), hostname);
+  certificates(path.join(sandbox, "tls"), hostname, installed?.openssl);
   tlsMaterial(sandbox, hostname);
   const fixtures: SyntheticFixture[] =
     profile.profile === "claude-code"
@@ -316,6 +322,7 @@ export async function initializeSource(
     authority.approveBootstrap(humanCredential, review.reviewId, review.digest);
     if (!authority.entryReadEnabled()) refuse();
     subjectId = authority.accountId();
+    installed?.capture(authority.bootstrapPin());
   } finally {
     store.close();
   }
@@ -424,7 +431,59 @@ export function readSource(sandbox: string) {
   assertRoot(root);
   return { descriptor, humanCredential, tls };
 }
-export async function serveSource(sandbox: string) {
+function installedPin(sandbox: string) {
+  return digest(
+    JSON.stringify([
+      pin(regular(path.join(sandbox, "data/lease.sqlite"))),
+      digest(read(path.join(sandbox, "launcher/ready.json"))),
+    ]),
+  );
+}
+export async function initializeInstalled(
+  sandbox: string,
+  approve: (review: any) => Promise<string>,
+  openssl: string,
+  port = 19443,
+  callbackPort = 19444,
+) {
+  let inventory = "";
+  await initializeSource(
+    sandbox,
+    port,
+    approve,
+    { profile: "claude-code", callbackPort },
+    { openssl, capture: (p) => (inventory = p) },
+  );
+  return { inventory, identity: installedPin(sandbox) };
+}
+// No database, lease or listener is opened during this check. Repeat it
+// at admission even when the caller has already inspected the instance.
+export function inspectInstalled(sandbox: string, seal: { identity: string }) {
+  if (seal.identity !== installedPin(sandbox)) refuse();
+  const source = readSource(sandbox);
+  if (source.descriptor.profile?.profile !== "claude-code") refuse();
+  return source;
+}
+export async function serveInstalled(
+  sandbox: string,
+  seal: { inventory: string; identity: string },
+) {
+  const { tls } = inspectInstalled(sandbox, seal);
+  const installed = new InstalledSession(
+    seal.inventory,
+    Math.min(
+      ...[tls.cert, tls.ca].map((c) =>
+        Date.parse(new X509Certificate(c).validTo),
+      ),
+    ),
+  );
+  const provider = await serveSource(sandbox, installed);
+  return { ...provider, installed };
+}
+export async function serveSource(
+  sandbox: string,
+  installed?: InstalledSession,
+) {
   const { descriptor, humanCredential, tls } = readSource(sandbox);
   // Validate the closed bootstrap and stable subject without opening a socket.
   const store = SyntheticExperiment.open({
@@ -449,6 +508,7 @@ export async function serveSource(sandbox: string) {
     { sandbox, root: path.join(sandbox, "data") },
     {
       reopen: true,
+      installed,
       port: Number(new URL(descriptor.configuration.issuer).port),
       hostname: new URL(descriptor.configuration.issuer).hostname as
         | "as.hcp.test"

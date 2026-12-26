@@ -1,4 +1,4 @@
-/** Explicit, isolated C2 HTTPS composition. It is never loaded by installed application roots. */
+/** Explicit, isolated C2 HTTPS composition. Only the isolated demo may opt in from the installed app. */
 import { createServer } from "node:https";
 import type { ServerOptions } from "node:https";
 import {
@@ -18,6 +18,7 @@ export interface AuthorizationExperimentOptions extends ExperimentOptions {
   reopen?: boolean;
   copyLifetimeMs?: number;
   notificationCa?: Buffer;
+  installed?: import("../infrastructure/hcp-experiment/installed").InstalledSession;
   initialize?: (
     bootstrap: Readonly<{
       review(credential: string): any;
@@ -82,14 +83,18 @@ export async function createSyntheticAuthorization(
       if (!authority.entryReadEnabled())
         throw new Error("Synthetic fixture approval incomplete");
     }
+    options.installed?.attach(authority, options.humanCredential);
     server.on(
       "request",
-      authorizationHandler(authority, () =>
-        store.inspectEntries().map((e) => ({
-          id: e.id,
-          categories: e.classification.categories,
-          content: e.content,
-        })),
+      authorizationHandler(
+        authority,
+        () =>
+          store.inspectEntries().map((e) => ({
+            id: e.id,
+            categories: e.classification.categories,
+            content: e.content,
+          })),
+        options.installed,
       ),
     );
     const notifications = options.notificationCa

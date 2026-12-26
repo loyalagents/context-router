@@ -64,7 +64,10 @@ const quote = (value: string) =>
     )
     .replace(/["\\]/g, "\\$&");
 
-export function mcpHandler(authority: AuthorizationRepository) {
+export function mcpHandler(
+  authority: AuthorizationRepository,
+  installed?: import("./installed").InstalledSession,
+) {
   const issuer = authority.configuration.issuer,
     host = new URL(issuer).host;
   // Fixed registered-client keys bound memory; a new grant/token cannot reset a bucket.
@@ -206,7 +209,23 @@ export function mcpHandler(authority: AuthorizationRepository) {
       if (req.headers.cookie || !credential)
         throw new AuthorityError("unauthenticated");
       const token = authority.protocolFind("AccessToken", credential);
-      if (!token) throw new AuthorityError("unauthenticated");
+      if (!token) {
+        // Only an actual failed lookup may qualify the one post-revoke probe.
+        // Missing credentials and cookies have already failed above. A missing
+        // host or refused correlation must not change the bearer challenge.
+        if (installed?.revoked && message.method === "tools/call") {
+          try {
+            installed.admitRead(credential, params.name, params.arguments);
+          } catch {
+            /* The host guard independently invalidates its receipt. */
+          }
+        }
+        throw new AuthorityError("unauthenticated");
+      }
+      const validate =
+        message.method === "tools/call"
+          ? installed?.admitRead(credential, params.name, params.arguments)
+          : undefined;
       if (message.method === "tools/list") {
         if (!only(params, ["_meta"]))
           protocol(400, -32602, "Invalid tool-list request.");
@@ -280,6 +299,7 @@ export function mcpHandler(authority: AuthorizationRepository) {
       }
       res.statusCode = 200;
       res.setHeader("content-type", "application/json");
+      validate?.();
       authority.releaseRead(
         ticket,
         (bytes) => {
