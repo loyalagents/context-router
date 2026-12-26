@@ -224,25 +224,62 @@ export function matchesOperator(id: string, operators?: string[]): boolean {
     return host === domain || host.endsWith("." + domain);
   });
 }
-export function ruleDenies(rule: any, client: any, category: string): boolean {
-  return (
-    rule.effect === "deny" &&
-    matchesOperator(client.operator.id, rule.operators) &&
-    (!rule.categories || rule.categories.includes(category)) &&
-    (!rule.requires ||
-      !rule.requires.every((claim: string) =>
-        (client.claims ?? []).includes(claim),
-      ))
-  );
+function validClaims(value: unknown): value is string[] {
+  return strings(value) && value.every(uri);
+}
+// A damaged selector cannot establish that the rule misses this client.
+// Another independently valid selector can still prove it is irrelevant.
+function ruleDecision(
+  rule: any,
+  client: any,
+  category: string,
+): "excluded" | "deny" | "uncertain" {
+  if (!object(rule)) return "uncertain";
+  const { operators, categories, requires } = rule;
+  const opsOK = operators === undefined || validOperators(operators);
+  const catsOK = categories === undefined || validCategories(categories);
+  const claimsOK = requires === undefined || validClaims(requires);
+  if (opsOK && !matchesOperator(client.operator.id, operators))
+    return "excluded";
+  if (catsOK && categories && !categories.includes(category)) return "excluded";
+  if (
+    claimsOK &&
+    requires &&
+    requires.every((claim: string) => client.claims?.includes(claim))
+  )
+    return "excluded";
+  if (
+    !opsOK ||
+    !catsOK ||
+    !claimsOK ||
+    rule.effect !== "deny" ||
+    (operators === undefined && requires === undefined)
+  )
+    return "uncertain";
+  return "deny";
 }
 export function deniedCategories(
   client: any,
   list: string[],
   rules: any[],
+  mode: "enforce" | "review" | "confirmed" = "enforce",
 ): string[] {
-  return list.filter((category) =>
-    rules.some((r) => ruleDenies(r, client, category)),
-  );
+  // Uncertainty blocks access and withholds consent/grant projections.
+  // Only proven denials can end grants or be attributed to a policy in history.
+  return list.filter((category) => {
+    let blocked = false;
+    for (const rule of rules) {
+      const decision = ruleDecision(rule, client, category);
+      if (decision === "uncertain" && mode === "review")
+        throw new ReadResultError();
+      if (
+        decision === "deny" ||
+        (decision === "uncertain" && mode === "enforce")
+      )
+        blocked = true;
+    }
+    return blocked;
+  });
 }
 export function evaluateEntry(
   grant: any,
@@ -361,11 +398,7 @@ export function validatePolicy(input: any): {
       if (p.operators !== undefined && !validOperators(p.operators)) invalid();
       if (kind === "rules") {
         if (p.operators === undefined && p.requires === undefined) invalid();
-        if (
-          p.requires !== undefined &&
-          (!strings(p.requires) || !p.requires.every(uri))
-        )
-          invalid();
+        if (p.requires !== undefined && !validClaims(p.requires)) invalid();
       } else if (
         !validDirectiveInput(p) ||
         (!["share", "sign", "transact"].includes(p.action) && !uri(p.action)) ||

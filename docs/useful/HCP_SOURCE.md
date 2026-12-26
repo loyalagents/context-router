@@ -442,9 +442,13 @@ no refresh token. Other test registrations retain their own consent terms.
 The category can cover multiple entries. The supplied fixture has just one
 eligible preference. C8c must verify the data and scope before connecting.
 
-An invalid retained directive that could apply prevents affected results
-and demo issuance. A valid disjoint selector can exclude that directive.
-Use management to inspect and remove invalid policy or revoke access.
+A damaged standing rule or directive that could apply blocks affected
+reads, grant inspection by that client and demo issuance. An independently
+valid selector can prove the restriction does not apply. Only confirmed
+standing denials count toward automatic revocation. Management can still
+inspect and remove a damaged record by its stored ID or revoke a grant.
+Removing an uncertain rule can restore access under an otherwise active
+grant. A revoked grant stays revoked.
 Management deletion of a known ended grant returns 204 without another
 event or notice. A client can relinquish only its own active grant.
 A subsequent request using its invalidated bearer returns 401.

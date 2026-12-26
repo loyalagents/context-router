@@ -297,9 +297,11 @@ export function authorizationHandler(
     res.setHeader("cache-control", "no-store");
     res.setHeader("referrer-policy", "strict-origin");
     res.setHeader("x-content-type-options", "nosniff");
+    const isMcp = req.url?.split("?")[0] === "/v2/mcp";
+    if (!isMcp && req.url?.startsWith("/v2/"))
+      res.setHeader("hcp-version", HCP_VERSION);
     authority.assertServing();
-    if (req.url?.split("?")[0] === "/v2/mcp") return mcp(req, res);
-    if (req.url?.startsWith("/v2/")) res.setHeader("hcp-version", HCP_VERSION);
+    if (isMcp) return mcp(req, res);
     if (
       req.headers.host !== host ||
       Object.keys(req.headers).some(
@@ -828,7 +830,7 @@ export function authorizationHandler(
                   .listPolicy(s.token, kind)
                   .map(
                     (p) =>
-                      `<pre>${escape(JSON.stringify(p, null, 2))}</pre><form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}${hidden("id", p.ruleId ?? p.directiveId)}<button>Remove</button></form>`,
+                      `<pre>${escape(JSON.stringify(p, null, 2))}</pre><form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}${hidden("id", kind === "rules" ? p.ruleId : p.directiveId)}<button>Remove</button></form>`,
                   )
                   .join(
                     "",

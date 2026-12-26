@@ -520,10 +520,9 @@ export class SyntheticExperiment {
                 /* Admission remains closed; reopen must establish the outcome. */
               }
             }
-            // A failed final authorization check can roll an expiry back along
-            // with the requested revoke. Commit only the overdue lifecycle work.
-            if (rolledBack && endings.length && error instanceof AuthorityError)
-              this.reconcile();
+            // Any denied transaction can cross a deadline. Only after confirmed
+            // rollback, commit overdue lifecycle work separately from the request.
+            if (rolledBack && error instanceof AuthorityError) this.reconcile();
             if (commitAttempted && !commitConfirmed && !rolledBack)
               throw new CommitOutcomeUncertain(
                 "Native commit outcome unresolved",

@@ -50,6 +50,7 @@ export function auditAssociations(
       const policy = e.data;
       association.policyGrants = [...issued.values()].filter((g) => {
         if (
+          typeof policy.effect !== "string" ||
           ended.has(g.grantId) ||
           !g.client?.id ||
           !g.client?.operator?.id ||
@@ -73,6 +74,7 @@ export function auditAssociations(
               g.client,
               g.access.flatMap((a) => a.categories),
               [policy],
+              "confirmed",
             ).length > 0
           : matchingDirectives(g, [policy]).length > 0;
       });

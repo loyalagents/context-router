@@ -741,7 +741,7 @@ test("C8b relinquishment authenticates each retry independently and isolates sib
   assert.equal(events[0].participants.initiator.role, "context-client");
 });
 
-for (const action of ["review", "persist", "approve", "revoke"]) {
+for (const action of ["review", "decline", "persist", "approve", "revoke"]) {
   test(
     "C8b rejects duplicate decoded JSON fields before " + action,
     async (t) => {
@@ -764,6 +764,19 @@ for (const action of ["review", "persist", "approve", "revoke"]) {
         );
         assert.deepEqual((await f.management("/v2/audit")).json, before);
       };
+      if (action === "decline") {
+        const route = d.interactionPath + "/decline";
+        for (const raw of [
+          "{}",
+          '{"csrf":""}',
+          '{"csrf":null}',
+          '{"csrf":{}}',
+          '{"csrf":"bad","csrf":' +
+            JSON.stringify(inputs(d.page.text).csrf) +
+            "}",
+        ])
+          await unchanged(route, raw);
+      }
       if (action === "review") {
         await unchanged(
           d.interactionPath + "/review",

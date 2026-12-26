@@ -72,6 +72,8 @@ for (const name of [
         ? ":" + args[0]
         : "");
     try {
+      // After receipt in the HTTPS worker but before any repository default time.
+      if (name === "finishNotification") fault("before-operation");
       const result = original.apply(this, args);
       if (
         armed?.point === "during-management-serialization" &&
@@ -189,6 +191,18 @@ let uncertainCommit;
 const { DatabaseSync } = require("node:sqlite");
 const nativeExec = DatabaseSync.prototype.exec;
 DatabaseSync.prototype.exec = function (sql) {
+  // Observe the transaction after deferred grant endings have actually run.
+  if (
+    sql === "COMMIT" &&
+    phase === "revoke" &&
+    armed?.point === "before-revocation-commit" &&
+    this.prepare(
+      `SELECT 1 FROM revocation_outbox o JOIN grants g ON g.id=o.grant_id
+      JOIN audit_events a ON json_extract(a.event,'$.grantId')=g.id
+      WHERE g.status='revoked' AND o.state='pending' AND json_extract(a.event,'$.eventType')='grant.revoked'`,
+    ).get()
+  )
+    fault("before-revocation-commit");
   const result = nativeExec.call(this, sql);
   if (sql === "COMMIT" && uncertainCommit) {
     if (uncertainCommit.now !== undefined) fixedTime = uncertainCommit.now;

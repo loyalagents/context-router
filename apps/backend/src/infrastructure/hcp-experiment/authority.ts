@@ -191,6 +191,21 @@ function policies(db: DatabaseSync, kind: string): any[] {
     .all(kind)
     .map((r) => parse(r.document));
 }
+// The database key stays usable for inspection and removal even when the
+// policy document is not an object. Enforcement always reads the raw document.
+function managementPolicy(kind: string, id: string, document: unknown): any {
+  const policy = parse(document);
+  return {
+    ...(object(policy) ? policy : {}),
+    [kind === "rules" ? "ruleId" : "directiveId"]: id,
+  };
+}
+function managementPolicies(db: DatabaseSync, kind: string): any[] {
+  return db
+    .prepare("SELECT id,document FROM policies WHERE kind=? ORDER BY id")
+    .all(kind)
+    .map((row) => managementPolicy(kind, String(row.id), row.document));
+}
 function directiveSignature(grant: any, directives: any[]): string {
   const reached = [
     ...new Set<string>(grant.access.flatMap((d: any) => d.categories)),
@@ -1123,6 +1138,7 @@ export class AuthorizationRepository {
           clientDocument(client),
           selected,
           rules,
+          "review",
         );
         exclusions.push(...excluded);
         d.categories = selected.filter((c: string) => !excluded.includes(c));
@@ -1293,18 +1309,19 @@ export class AuthorizationRepository {
           );
         validateAccess(reviewed.access);
         checkDemoAccess(client, reviewed.access);
+        const reached = reviewed.access.flatMap((d: any) => d.categories);
+        if (
+          deniedCategories(client, reached, policies(db, "rules"), "review")
+            .length
+        )
+          denied();
         if (demoClient(client)) {
           if (
             reviewed.grantType !== "temporary" ||
             !(
               Date.parse(reviewed.expiresAt) > now &&
               Date.parse(reviewed.expiresAt) <= now + DEMO_SECONDS * 1000
-            ) ||
-            deniedCategories(
-              client,
-              reviewed.access[0].categories,
-              policies(db, "rules"),
-            ).length
+            )
           )
             denied();
           clientDirectives(
@@ -1409,11 +1426,13 @@ export class AuthorizationRepository {
   ownGrant(id: string, clientId: string): OwnGrantResult {
     return this.kernel.read((db) => {
       const grant = this.active(db, id, clientId);
+      const reached = grant.access.flatMap((d) => d.categories);
+      deniedCategories(grant.client, reached, policies(db, "rules"), "review");
       return {
         grant: this.publicGrant(db, grant),
         directives: clientDirectives(
           grant.client.operator.id,
-          grant.access.flatMap((d) => d.categories),
+          reached,
           policies(db, "directives"),
         ),
       };
@@ -2960,7 +2979,7 @@ export class AuthorizationRepository {
         const previousRules = policies(db, "rules");
         const previousDirectives = policies(db, "directives");
         for (const kind of ["rules", "directives"]) {
-          for (const p of policies(db, kind))
+          for (const p of managementPolicies(db, kind))
             this.kernel.append(
               db,
               event(
@@ -3457,7 +3476,7 @@ export class AuthorizationRepository {
     if (!["rules", "directives"].includes(kind)) invalid();
     return this.kernel.read((db) => {
       this.management(db, credential);
-      return policies(db, kind);
+      return managementPolicies(db, kind);
     });
   }
   private policyEffects(
@@ -3512,7 +3531,8 @@ export class AuthorizationRepository {
       )
         invalidateResponses(db, grant.grantId);
       if (
-        deniedCategories(grant.client, reached, rules).length === reached.length
+        deniedCategories(grant.client, reached, rules, "confirmed").length ===
+        reached.length
       )
         this.revokeIn(db, grant.grantId, {
           role: "management-client",
@@ -3595,7 +3615,7 @@ export class AuthorizationRepository {
               role: "management-client",
               id: "urn:context-router:synthetic-management",
             },
-            parse(row.document),
+            managementPolicy(kind, id, row.document),
           ),
         );
         this.policyEffects(db, previousRules, previousDirectives);

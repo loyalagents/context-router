@@ -62,6 +62,8 @@ function grantScope(grant: AuditGrant): string {
     .join("");
 }
 function policyScope(data: any, kind: string): string {
+  if (typeof data.effect !== "string")
+    return "<p>Policy details unavailable.</p>";
   return `<dl>${field("Categories", data.categories === undefined ? "All categories" : list(data.categories, "No categories"))}${field("Operator selectors", data.operators === undefined ? "All operators" : list(data.operators, "No operators"))}${kind !== "rule" || data.requires === undefined ? "" : field("Required client claims", list(data.requires, "No required claims"))}${kind !== "directive" || data.action === undefined ? "" : field("Action", data.action)}${field("Effect", data.effect)}</dl>`;
 }
 function changes(label: string, before: string, after: string): string {

@@ -701,3 +701,30 @@ local corrections under the same draft pin. No upstream work needed.
 The prior candidate's second local database run stopped when review identified
 the need for corrections. Renew both Mac suites, independent review of these
 changes and exact-candidate CI in [PR #231](https://github.com/loyalagents/context-router/pull/231).
+
+### Follow-up review of `e55bc2cd`
+
+Reproduced fail-open standing rules and a management failure on retained
+JSON null. Use the same independent selector checks as for directives,
+including valid required claims on rules. Withhold uncertain access.
+Count only established denials for automatic revocation, import previews
+and Activity associations. Use the row ID for inspection and removal.
+Exercise both transports, historical get, unrelated clients, repair and
+fresh issuance checks against closed, deliberately damaged test stores.
+
+A failed idle sweep now preserves the HCP version on HTTP 503. A denied
+transaction that definitely rolled back reconciles overdue lifecycle work.
+Independent SQLite reads before any further provider request confirmed the
+expiry gap for writes and rejected sharing reports, then verified the fix.
+The sharing contract remains out of scope.
+
+Exercise approval across the interaction deadline inside the transaction,
+invalid decline fields and decline after losing an approved callback.
+Stop the test process after staging the revocation and notice but before
+SQLite commit. Verify recovery and one notice on retry. Delay the actual
+worker between receiving HTTP 202 and recording its outcome. Preserve the
+observed cutoff through restart. Both observation points are test-only.
+
+Renew independent review and exact-candidate checks on the same PR.
+The lost-callback page and helper timeout remain follow-ups for the
+connection work. No changes to the demo scope or draft pin.

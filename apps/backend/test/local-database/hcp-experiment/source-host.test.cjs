@@ -694,7 +694,14 @@ test("C8b approval rechecks live interaction, unchanged review and retained poli
     })
   ).json;
   assert.ok(directive.directiveId);
-  for (const change of ["expiry", "review", "selector"]) {
+  const rule = (
+    await f.management("/v2/rules", {
+      method: "POST",
+      json: { operators: ["other.test"] },
+    })
+  ).json;
+  assert.ok(rule.ruleId);
+  for (const change of ["expiry", "review", "rule", "selector"]) {
     const d = new OAuthDriver(f, "claude-code-c7b");
     await d.begin();
     await d.login();
@@ -710,16 +717,33 @@ test("C8b approval rechecks live interaction, unchanged review and retained poli
         db.prepare(
           "UPDATE consent_reviews SET document=json_set(document,'$.expiresAt',?) WHERE id=?",
         ).run(new Date(Date.now() + 600000).toISOString(), d.reviewed.reviewId);
-      if (change === "selector")
+      if (change === "selector" || change === "rule")
         db.prepare(
           "UPDATE policies SET document=json_set(document,'$.operators',json('[]')) WHERE id=?",
-        ).run(directive.directiveId);
+        ).run(change === "rule" ? rule.ruleId : directive.directiveId);
     } finally {
       db.close();
     }
     await f.reopen();
     const response = await d.approve();
     assert.ok([400, 403, 422, 503].includes(response.status), change);
+    if (change === "rule") {
+      assert.equal(response.status, 503);
+      const retry = new OAuthDriver(f, "claude-code-c7b");
+      await retry.begin();
+      await retry.login();
+      const blocked = await retry.request(retry.interactionPath + "/review", {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form: { csrf: inputs(retry.page.text).csrf },
+      });
+      assert.equal(blocked.status, 503);
+      assert.equal(
+        (await f.management("/v2/rules/" + rule.ruleId, { method: "DELETE" }))
+          .status,
+        204,
+      );
+    }
     assert.equal(inputs(response.text).code, undefined);
     await f.reopen();
     assert.deepEqual(

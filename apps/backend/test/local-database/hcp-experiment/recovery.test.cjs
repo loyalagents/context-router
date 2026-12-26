@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { fixture, OAuthDriver } = require("./authorization-fixture.cjs");
+const { fixture, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 const {
   ACCESS_TYPE,
   PURPOSES,
@@ -90,6 +90,7 @@ for (const point of ["before-audit", "before-commit", "after-data-commit"])
       a = new OAuthDriver(f, "a");
     await a.begin();
     await a.login();
+    const csrf = inputs(a.page.text).csrf;
     await a.review();
     await f.arm({ point, operation: "approve", action: "pause" });
     const response = a.approve().then(
@@ -111,6 +112,19 @@ for (const point of ["before-audit", "before-commit", "after-data-commit"])
       ).length,
       committed,
     );
+    if (committed) {
+      const before = (await f.management("/v2/grants?status=all")).json.grants;
+      const declined = await a.request(a.interactionPath + "/decline", {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form: { csrf },
+      });
+      assert.equal(declined.status, 403);
+      assert.deepEqual(
+        (await f.management("/v2/grants?status=all")).json.grants,
+        before,
+      );
+    }
     const retry = await a.approve();
     assert.equal(retry.status, committed ? 403 : 200);
     assert.equal(
@@ -501,8 +515,12 @@ for (const fail of [false, true])
           "/.well-known/oauth-protected-resource",
           "/experiment/capabilities",
           "/v2/grants",
-        ])
-          assert.equal((await f.management(route)).status, 503);
+        ]) {
+          const response = await f.management(route);
+          assert.equal(response.status, 503);
+          if (route === "/v2/grants")
+            assert.equal(response.headers["hcp-version"], "2.0-draft-4");
+        }
         assert.equal(
           (
             await require("./mcp-helpers.cjs").rpc(
@@ -614,3 +632,111 @@ test("C8b decline survives process loss before the callback", async (t) => {
     [],
   );
 });
+
+test("C8b interaction expires inside approval while the later review remains valid", async (t) => {
+  const f = await fixture(t, { childProcess: true }),
+    d = new OAuthDriver(f, "a"),
+    now = Date.now();
+  await f.clock(now);
+  await d.begin();
+  await d.login();
+  await f.clock(now + 60000);
+  await d.review();
+  await f.arm({
+    operation: "approve",
+    point: "before-authorized-commit",
+    action: "advance",
+    now: now + 610000,
+  });
+  assert.equal((await d.approve()).status, 403);
+  await f.restart({ now: now + 610000 });
+  assert.deepEqual(
+    (await f.management("/v2/grants?status=all")).json.grants,
+    [],
+  );
+  assert.deepEqual(
+    (await f.management("/v2/audit?eventType=grant.issued")).json.events,
+    [],
+  );
+});
+
+for (const operation of ["commitWrite", "reportSharing"])
+  test(
+    "C8b rolls back " +
+      operation +
+      " and records expiry at the authorization boundary",
+    async (t) => {
+      const {
+        authorize,
+        detail,
+        query,
+        purpose,
+      } = require("./read-helpers.cjs");
+      const f = await fixture(t, { childProcess: true, approveFixtures: true });
+      await f.clock(Date.now());
+      const token = await authorize(
+        f,
+        "a",
+        [
+          detail(["general_preferences"], undefined, {
+            actions: ["read", "write"],
+          }),
+        ],
+        { durationSeconds: "60" },
+      );
+      const grant = (await f.context("/v2/grants", token)).json.grant;
+      const write = operation === "commitWrite";
+      const json = write
+        ? {
+            purpose,
+            schema: "https://hcp.example/spec/entry/2.0-draft-4",
+            subject: grant.subject,
+            content: {
+              profile: "https://hcp.example/spec/profiles/general-context/2.0",
+              value: "Expiring synthetic write",
+            },
+            classification: { categories: ["general_preferences"] },
+            assertion: { declarationType: "person-declared" },
+            record: { provenance: { source: "person-input" } },
+          }
+        : {
+            recipient: {
+              domain: "recipient.example",
+              name: "Synthetic recipient",
+            },
+            refs: [(await query(f, token)).json.entries[0].ref],
+            purpose,
+            sharedAt: grant.issuedAt,
+          };
+      const events = async () =>
+        (
+          await f.management(
+            "/v2/audit?eventType=" +
+              (write ? "context.created" : "context.shared"),
+          )
+        ).json.events;
+      const before = await events();
+      const deadline = Date.parse(grant.expiresAt);
+      await f.arm({
+        operation,
+        point: "before-authorized-commit",
+        action: "advance",
+        now: deadline,
+      });
+      const response = await f.context(
+        write ? "/v2/entries" : "/v2/shares",
+        token,
+        {
+          method: "POST",
+          json,
+          ...(write ? { headers: { "idempotency-key": "at-expiry" } } : {}),
+        },
+      );
+      assert.equal(response.status, write ? 401 : 403);
+      assertDurableExpiry(f, grant, true);
+      assert.deepEqual(await events(), before);
+      await f.restart({ now: deadline + 1000 });
+      assertDurableExpiry(f, grant, true);
+      assert.deepEqual(await events(), before);
+    },
+  );

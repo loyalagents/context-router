@@ -545,8 +545,18 @@ export function interpretImport(
       const reached = [
           ...new Set<string>(grant.access.flatMap((d: any) => d.categories)),
         ],
-        deniedBefore = deniedCategories(grant.client, reached, rules),
-        deniedAfter = deniedCategories(grant.client, reached, proposedRules),
+        deniedBefore = deniedCategories(
+          grant.client,
+          reached,
+          rules,
+          "confirmed",
+        ),
+        deniedAfter = deniedCategories(
+          grant.client,
+          reached,
+          proposedRules,
+          "confirmed",
+        ),
         before = matchingDirectives(grant, directives),
         after = matchingDirectives(grant, proposedDirectives);
       return canonical([deniedBefore, before]) ===
