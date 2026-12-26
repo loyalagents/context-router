@@ -17,8 +17,10 @@ int main(int argc,char **argv){
  }
  if(!strcmp(argv[1],"overflow")){for(int i=0;i<70000;i++)putchar('x');return 0;}
  if(!strcmp(argv[1],"silent")||!strcmp(argv[1],"pipe")){
+  // The descendant must already ignore TERM when the leader reports its PID.
+  signal(SIGTERM,SIG_IGN);
   pid_t child=fork();if(child<0)return 5;if(child){printf("{\"descendant\":%d}\n",child);return 0;}
-  if(!strcmp(argv[1],"silent")){close(1);close(2);}signal(SIGTERM,SIG_IGN);for(;;)pause();
+  if(!strcmp(argv[1],"silent")){close(1);close(2);}for(;;)pause();
  }
  if(!strcmp(argv[1],"graceful"))signal(SIGTERM,finish);else signal(SIGTERM,SIG_IGN);
  puts("{\"started\":true}");fflush(stdout);for(;;)pause();

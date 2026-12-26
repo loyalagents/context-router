@@ -193,11 +193,13 @@ test('lost or invalid terminal responses are unknown and are not replayed or lea
     'oversize',
     'timeout',
   ]) {
-    await t.test(failure, async (t) => {
+    await t.test(failure, { timeout: 10000 }, async (t) => {
+      const received = Promise.withResolvers();
       const f = await fixture(
         t,
         (req, res, msg) => {
           if (msg?.method !== 'tools/call') return;
+          received.resolve();
           if (failure === 'lost') {
             req.socket.destroy();
             return true;
@@ -228,28 +230,34 @@ test('lost or invalid terminal responses are unknown and are not replayed or lea
           res.writeHead(200, { 'content-type': 'application/json' }).end(value);
           return true;
         },
-        { limits: { responseBytes: 2048, operationMs: 80 } },
+        { limits: { responseBytes: 2048, ...(failure === 'timeout' && { operationMs: 80 }) } },
       );
       await f.ready();
+      // Only a deliberately unanswered request should exercise the deadline.
+      if (failure === 'timeout') t.mock.timers.enable({ apis: ['setTimeout'] });
       f.send(1, 'tools/call', {
         name: 'mutatePreferences',
         arguments: { value: token },
       });
+      await received.promise;
+      if (failure === 'timeout') {
+        t.mock.timers.tick(80);
+        t.mock.timers.reset();
+      }
       const r = await f.reply(1);
       toolFailure(
         r,
         /Outcome unknown.*may have completed.*no request was replayed/,
       );
-      await pause(15);
+      await until(() =>
+        f.requests.some((request) => request.method === 'DELETE'),
+      );
       assert.equal(
         f.requests.filter((r) => r.message?.method === 'tools/call').length,
         1,
       );
       assert.equal(JSON.stringify(r).includes(token), false);
       assert.equal(f.stderr().includes(token), false);
-      await until(() =>
-        f.requests.some((request) => request.method === 'DELETE'),
-      );
     });
   }
 });
@@ -627,18 +635,28 @@ test('fragmented multibyte UTF-8 survives framing and lifetime IDs require expli
     1,
   );
 });
-test('shutdown remains bounded with an active request and unresponsive DELETE', async (t) => {
+test('shutdown remains bounded with an active request and unresponsive DELETE', { timeout: 10000 }, async (t) => {
+  const deleting = Promise.withResolvers();
   const f = await fixture(
     t,
-    (req, _res, msg) => req.method === 'DELETE' || msg?.method === 'tools/call',
+    (req, _res, msg) => {
+      if (req.method === 'DELETE') deleting.resolve();
+      return req.method === 'DELETE' || msg?.method === 'tools/call';
+    },
     { limits: { shutdownMs: 50, controlMs: 500 } },
   );
   await f.ready();
   f.send(1, 'tools/call');
   await until(() => f.requests.some((r) => r.message?.method === 'tools/call'));
-  const started = Date.now();
-  await f.bridge.close();
-  assert.ok(Date.now() - started < 1000);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let closed = false;
+  const closing = f.bridge.close().then(() => { closed = true; });
+  await deleting.promise;
+  t.mock.timers.tick(49);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  t.mock.timers.tick(1);
+  await closing;
   assert.equal(f.requests.filter((r) => r.method === 'DELETE').length, 1);
 });
 test('initialization never forwards SDK-invalid optional instructions or server metadata', async (t) => {

@@ -206,10 +206,16 @@ test('oversized upstream body is incomplete evidence with no payload escape', as
   assert.equal(proxy.snapshot().replyLosses, 0); assert.equal(proxy.snapshot().failedInjection, true);
 });
 
-test('timeout and shutdown close only owned sockets, never retry, and retain sanitized counts', async t => {
-  const { proxy, received } = await fixture(t, () => {}, { deadlineMs: 50 });
+test('timeout and shutdown close only owned sockets, never retry, and retain sanitized counts', { timeout: 10000 }, async t => {
+  const forwarded = Promise.withResolvers();
+  const { proxy, received } = await fixture(t, () => forwarded.resolve(), { deadlineMs: 50 });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   proxy.arm();
-  assert.equal((await send(proxy.port, mutation())).disconnected, true);
+  const pending = send(proxy.port, mutation());
+  await forwarded.promise;
+  assert.equal(proxy.snapshot().active, 1);
+  t.mock.timers.tick(50);
+  assert.equal((await pending).disconnected, true);
   assert.equal(received.length, 1);
   assert.equal(proxy.snapshot().replyLosses, 0);
   assert.equal(proxy.snapshot().failedInjection, true);

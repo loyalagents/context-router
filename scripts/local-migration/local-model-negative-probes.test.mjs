@@ -69,7 +69,9 @@ test('timeout, success and private-key diagnostics cannot pass missing-model qua
     const root = await mkdtemp(join(tmpdir(), `step06-negative-${name}-`));
     try {
       const result = await runMissingAsset({ kind: 'model', binary: process.execPath, evidenceRoot: root,
-        exitTimeoutMs: 100, argsForModel: () => ['-e', script] });
+        ...(name === 'timeout' ? { exitTimeoutMs: 100 } : {}), argsForModel: () => ['-e', script] });
+      assert.equal(result.spawnRejected, false);
+      assert.deepEqual(result.naturalExit, name === 'success' ? { code: 0, signal: null } : null);
       assert.equal(result.passed, false);
       assert.equal(result.credentialsRemoved, true);
       assert.equal(result.ownedChildStoppedAndReaped, true);

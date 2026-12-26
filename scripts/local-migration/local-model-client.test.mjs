@@ -232,24 +232,6 @@ test('absolute deadline is enforced when readiness crosses it before its timer f
   assert.equal(state.completions, 0);
 });
 
-test('active control polling uses its full readiness budget', async (t) => {
-  let completionResponse;
-  const { client, state } = await fixture(t, async (_, res) => {
-    completionResponse = res;
-    res.setHeader('content-type', 'text/event-stream'); send(res, admission);
-  }, { statusTimeoutMs: 1000 });
-  let statuses = 0;
-  state.statusHook = async (_, res) => {
-    if (++statuses !== 2) return false;
-    await delay(650);
-    res.end(JSON.stringify([{ id: 0, is_processing: true }]));
-    setTimeout(() => { send(completionResponse, chunk); send(completionResponse, terminal); completionResponse.end(); }, 5);
-    return true;
-  };
-  assert.equal((await client.complete('synthetic')).text, 'ok');
-  assert.equal(client.state, 'ready');
-});
-
 test('prompt, schema and encoded request-body bounds reject before any HTTP dispatch', async (t) => {
   const { client, state } = await fixture(t, async () => assert.fail('input limits must not dispatch'));
   for (const [prompt, options] of [

@@ -341,6 +341,17 @@ test('demo access summaries preserve mixed, unavailable and definition-managemen
  assert.doesNotMatch(await row(receipt.clients.agentC).innerText(),/Cannot change/);
 });
 
+// These polls are serial. Wait for a fresh request and for the next cycle to
+// start so an assertion about absent UI cannot run before the reply is handled.
+async function completedDemoPoll(page, matches) {
+ const request = await page.waitForRequest(matches);
+ const response = await request.response();
+ assert.equal(response?.status(), 200);
+ const body = await response.json();
+ await page.waitForRequest(matches);
+ return body;
+}
+
 test('Claude launch is explicit, remembers in-flight state on reload, and reports only recent exact-client reads', {timeout:60000},async t=>{
  const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);
  const fs=await import('node:fs'),path=await import('node:path'),{createRequire}=await import('node:module');
@@ -365,7 +376,15 @@ test('Claude launch is explicit, remembers in-flight state on reload, and report
  assert.equal(opens,1);assert.deepEqual(requests,[{chooseProject:false}]);assert.equal(await button.isDisabled(),true);
  state={...state,state:'terminal-opened'};await f.page.getByText('Terminal opened.',{exact:false}).waitFor();assert.equal(await f.page.getByText(/^Context read at /).count(),0);
  await f.page.reload();await f.page.getByText('Terminal opened.',{exact:false}).waitFor();assert.equal(opens,1);
- await read('a');await f.page.waitForTimeout(2200);assert.equal(await f.page.getByText(/^Context read at /).count(),0);
+ await read('a');
+ const polled = await completedDemoPoll(f.page, request => {
+   if (request.url() !== f.ready.origin + '/graphql' || request.method() !== 'POST') return false;
+   const {query, variables} = request.postDataJSON();
+   return query.includes('DemoClaudeRead') && variables.input.clientKey === 'local:' + receipt.clients.agentB &&
+     variables.input.occurredFrom === state.startedAt;
+ });
+ assert.deepEqual(polled.data.mcpAccessHistory.items, []);
+ assert.equal(await f.page.getByText(/^Context read at /).count(),0);
  await read('b');const history=(await f.graphql('query($input:McpAccessHistoryInput!){mcpAccessHistory(input:$input){items{clientKey occurredAt outcome operationName responseMetadata}}}',{input:{first:20,clientKey:`local:${receipt.clients.agentB}`}})).mcpAccessHistory.items;assert.ok(history.some(item=>item.operationName==='searchPreferences'&&item.responseMetadata?.activeCount>0),JSON.stringify(history));await f.page.getByText(/^Context read at /).waitFor();
  const activity=f.page.getByRole('region',{name:'Connect Claude Code'}).getByRole('link',{name:'View activity'});assert.ok((await activity.getAttribute('href')).endsWith('#mcp-client='+receipt.clients.agentB));
  state={...state,state:'starting',busy:false};await f.page.getByText('Your latest chat is opening', {exact:false}).waitFor();assert.equal(await button.isDisabled(),false);
@@ -544,17 +563,47 @@ test('passive context refresh keeps automatic selection and layout stable throug
  const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
  const list=f.page.getByRole('region',{name:'Saved context'}),selected=()=>list.locator('[aria-pressed="true"]');
  const firstId=await f.page.locator('.demo-inspector details code').nth(1).textContent();
- const first=await selected().innerText(),before=(await list.boundingBox()).y;let release,seen,remove=false;
- let waiting=new Promise(resolve=>seen=resolve),hold=new Promise(resolve=>release=resolve);t.after(()=>release());
- await f.page.route('**/graphql',async route=>{if(!route.request().postDataJSON().query.includes('LocalSavedPreferences'))return route.continue();const response=await route.fetch(),body=await response.json();body.data.activePreferences.reverse();if(remove)body.data.activePreferences=body.data.activePreferences.filter(p=>p.id!==firstId);seen();await hold;await route.fulfill({response,json:body});});
- await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await waiting;
- assert.equal(await f.page.getByText('Refreshing saved preferences…',{exact:true}).count(),0);assert.equal((await list.boundingBox()).y,before);
- release();await f.page.waitForTimeout(300);assert.equal(await selected().innerText(),first);
+ const first=await selected().innerText(),before=(await list.boundingBox()).y;
+ const waiting = Promise.withResolvers(), hold = Promise.withResolvers();
+ t.after(() => hold.resolve());
+ let remove = false, reverse = true;
+ await f.page.route('**/graphql', async route => {
+   if (!route.request().postDataJSON().query.includes('LocalSavedPreferences')) return route.continue();
+   if (!reverse) return route.continue();
+   const response = await route.fetch(), body = await response.json();
+   body.data.activePreferences.reverse();
+   if (remove) body.data.activePreferences = body.data.activePreferences.filter(p => p.id !== firstId);
+   waiting.resolve();
+   await hold.promise;
+   await route.fulfill({response, json:body});
+ });
+ // Each refresh changes the rendered list, even when the selection must stay put.
+ async function refresh(checkPending) {
+   const previous = await list.locator('.demo-context-row').allTextContents();
+   await f.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+   if (checkPending) {
+     await waiting.promise;
+     try { await checkPending(); } finally { hold.resolve(); }
+   }
+   await f.page.waitForFunction(previous => {
+     const rows = document.querySelectorAll('.demo-context-row');
+     return rows.length > 0 && (rows.length !== previous.length ||
+       previous.some((text, index) => text !== rows[index].textContent));
+   }, previous);
+ }
+ await refresh(async () => {
+   assert.equal(await f.page.getByText('Refreshing saved preferences…',{exact:true}).count(),0);
+   assert.equal((await list.boundingBox()).y,before);
+ });
+ assert.equal(await selected().innerText(),first);
  // A removed selected item gets a new pinned fallback; later reorder cannot move it.
- remove=true;await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForFunction(value=>document.querySelector('.demo-context-row[aria-pressed="true"]')?.textContent!==value,first);
+ remove=true;await refresh();
  const fallback=await selected().innerText();assert.notEqual(fallback,first);assert.equal(await list.locator('[tabindex="0"]').count(),1);
- await f.page.unroute('**/graphql');await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForTimeout(300);assert.equal(await selected().innerText(),fallback);
- await f.page.getByLabel('Search your context').fill('work.demo001.');const filtered=await selected().innerText();await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.waitForTimeout(300);assert.equal(await selected().innerText(),filtered);
+ remove=false;reverse=false;await refresh();assert.equal(await selected().innerText(),fallback);
+ await f.page.getByLabel('Search your context').fill('work.demo001.');
+ await list.getByText(/memories found$/).waitFor();
+ const filtered=await selected().innerText();
+ reverse=true;await refresh();assert.equal(await selected().innerText(),filtered);
 });
 
 test('passive context refresh updates sensitivity and preserves manual field interpretation until Clear', {timeout:60000},async t=>{
@@ -587,7 +636,10 @@ test(`shared lost launch reply clears only when a new request is observed withou
  await f.page.route(`**/api/local/demo/${client}/open`,route=>{opens++;return route.abort();});
  await openDemo(f);await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();await f.page.getByText('Your latest chat has closed.',{exact:false}).waitFor();
  await f.page.getByRole('button',{name:'Open Claude Code',exact:true}).click();const error=f.page.getByText('Launch could not be confirmed.',{exact:false});await error.waitFor();
- await f.page.waitForTimeout(2300);assert.equal(await error.isVisible(),true);assert.equal(opens,1);
+ const unchanged = await completedDemoPoll(f.page, request =>
+   request.url() === f.ready.origin + `/api/local/demo/${client}/status` && request.method() === 'POST');
+ assert.equal(unchanged.request, state.request);
+ assert.equal(await error.isVisible(),true);assert.equal(opens,1);
  state={...state,state:'starting',request:'b'.repeat(32)};await f.page.getByText('Your latest chat is opening', {exact:false}).waitFor();assert.equal(await error.count(),0);assert.equal(opens,1);
  state={...state,state:'login-interrupted'};await f.page.getByText('Sign-in was interrupted.',{exact:false}).waitFor();assert.equal(await f.page.getByText('Setup did not finish.',{exact:false}).count(),0);
 });
