@@ -16,7 +16,7 @@ for (const change of ["revoke", "policy"])
     const a1 = await authorize(f),
       a2 = await authorize(f),
       b = await authorize(f, "b");
-    const grant = (await f.context("/v2/grants", a1)).json.grants[0];
+    const grant = (await f.context("/v2/grants", a1)).json.grant;
     const first = await query(f, a1);
     assert.equal(first.status, 200);
     await f.arm({ point: "after-preparation", action: "yield" });
@@ -207,7 +207,7 @@ test("C3 slow multi-megabyte content recipient cannot delay durable revoke", asy
     }),
     token = await authorize(f);
   const first = await query(f, token),
-    grant = (await f.context("/v2/grants", token)).json.grants[0];
+    grant = (await f.context("/v2/grants", token)).json.grant;
   const https = require("node:https");
   let request, response;
   try {

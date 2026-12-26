@@ -1,11 +1,11 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { fixture, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
-async function persistent(f, client = "a") {
+async function persistent(f, client = "a", selection) {
   const d = new OAuthDriver(f, client);
   await d.begin();
   await d.login();
-  await d.review();
+  await d.review(selection);
   const result = await d.request(d.interactionPath + "/persist", {
     method: "POST",
     headers: { origin: f.issuer },
@@ -28,6 +28,37 @@ const refresh = (f, tokens, client = "a") =>
       refresh_token: tokens.refresh_token,
     },
   });
+test("C8a missing and foreign resources cannot rotate refresh credentials or disturb siblings", async (t) => {
+  const f = await fixture(t, { childProcess: true, approveFixtures: true }),
+    a2 = await persistent(f),
+    b = await persistent(f, "b");
+  for (const patch of [{}, { resource: "https://foreign.test" }]) {
+    const first = await persistent(f);
+    const refused = await f.request("/token", {
+      method: "POST",
+      form: {
+        grant_type: "refresh_token",
+        client_id: "a",
+        refresh_token: first.refresh_token,
+        ...patch,
+      },
+    });
+    await f.restart();
+    const rotated = await refresh(f, first);
+    assert.equal(rotated.status, 200);
+    assert.equal(refused.status, 400);
+    assert.deepEqual(refused.json, { error: "invalid_target" });
+    assert.equal((await refresh(f, first)).status, 400);
+    assert.equal((await refresh(f, rotated.json)).status, 400);
+    assert.equal(
+      (await f.context("/v2/grants", rotated.json.access_token)).status,
+      401,
+    );
+  }
+  assert.equal((await refresh(f, a2)).status, 200);
+  assert.equal((await refresh(f, b, "b")).status, 200);
+});
+
 test("C5 consumed refresh destroy crash atomically revokes A1 while independent A2 and B survive", async (t) => {
   const f = await fixture(t, { childProcess: true, approveFixtures: true });
   const a1 = await persistent(f),
@@ -63,7 +94,7 @@ test("C5 concurrent refresh reuse and refresh/revoke interleaving cannot preserv
       );
   assert.equal((await refresh(f, other, "b")).status, 200);
   const revoked = await persistent(f),
-    id = (await f.context("/v2/grants", revoked.access_token)).json.grants[0]
+    id = (await f.context("/v2/grants", revoked.access_token)).json.grant
       .grantId;
   const [renewed, removal] = await Promise.all([
     refresh(f, revoked),
@@ -99,7 +130,7 @@ for (const [operation, point] of [
 test("C5 persistent refresh survives reopen and 48h dormancy without extending its fixed 30-day family", async (t) => {
   const f = await fixture(t, { childProcess: true, approveFixtures: true }),
     first = await persistent(f);
-  const g = (await f.context("/v2/grants", first.access_token)).json.grants[0],
+  const g = (await f.context("/v2/grants", first.access_token)).json.grant,
     issued = Date.parse(g.issuedAt);
   await f.restart({ now: issued + 48 * 3600_000 });
   const next = await refresh(f, first);
@@ -117,7 +148,7 @@ test("C5 persistent refresh survives reopen and 48h dormancy without extending i
 test("C5 final refresh token response is suppressed when its family expires during persistence", async (t) => {
   const f = await fixture(t, { childProcess: true, approveFixtures: true }),
     first = await persistent(f),
-    g = (await f.context("/v2/grants", first.access_token)).json.grants[0];
+    g = (await f.context("/v2/grants", first.access_token)).json.grant;
   await f.arm({
     operation: "protocolUpsert:AccessToken",
     point: "after-data-commit",
@@ -184,7 +215,7 @@ for (const kind of ["temporary", "persistent"])
           actions: ["read", "write"],
         }),
       ]),
-      grant = (await f.context("/v2/grants", token)).json.grants[0],
+      grant = (await f.context("/v2/grants", token)).json.grant,
       d = new OAuthDriver(f, "a");
     await d.begin();
     await d.login();
@@ -237,7 +268,33 @@ for (const kind of ["temporary", "persistent"])
     const tokens = await d.exchange();
     assert.equal(tokens.status, 200);
     const approved = (await f.context("/v2/grants", tokens.json.access_token))
-      .json.grants[0];
+      .json.grant;
     assert.equal(approved.grantType, kind);
     assert.deepEqual(approved.access, [detail(["general_preferences"])]);
   });
+
+test("C8a a narrowed persistent grant retains only its own refs across refresh and restart", async (t) => {
+  const { get } = require("./read-helpers.cjs");
+  const f = await fixture(t, { childProcess: true, approveFixtures: true });
+  const entry = (await f.management("/v2/export")).json.entries.find(
+    (e) =>
+      e.record.status === "active" &&
+      e.classification.categories.includes("general_preferences"),
+  );
+  const first = await persistent(f, "a", { entryIds: entry.id });
+  const check = async (token) => {
+    const own = (await f.context("/v2/grants", token.access_token)).json;
+    assert.deepEqual(Object.keys(own).sort(), ["directives", "grant"]);
+    assert.deepEqual(token.authorization_details, own.grant.access);
+    assert.equal(JSON.stringify([token, own]).includes(entry.id), false);
+    const [ref] = own.grant.access[0].narrowedTo.entryIds;
+    assert.match(ref, /^r_/);
+    assert.equal((await get(f, token.access_token, ref)).json.entry.ref, ref);
+    return own.grant;
+  };
+  const grant = await check(first);
+  await f.restart();
+  const rotated = await refresh(f, first);
+  assert.equal(rotated.status, 200);
+  assert.deepEqual(await check(rotated.json), grant);
+});

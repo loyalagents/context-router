@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "ae20d35c95ebbd53c5b29956b11cdebcf80475c5",
+  "sourceRevision": "3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad",
   "status": "Adopted HCP 2.0-draft-4 schemas for the bounded synthetic Context Router source.",
   "schemas": {
     "common.json": {
@@ -31,7 +31,7 @@
             },
             {
               "format": "uri",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+              "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]+$"
             }
           ]
         },
@@ -142,7 +142,8 @@
               "type": "string"
             },
             "name": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "operator": {
               "$ref": "common.json#/$defs/named"
@@ -1502,7 +1503,33 @@
                     ]
                   },
                   "reason": {
+                    "enum": [
+                      "duplicate",
+                      "held-newer",
+                      "deleted-not-carried",
+                      "held-different",
+                      "history-not-held",
+                      "policy-different",
+                      "status-different",
+                      "schema-not-accepted",
+                      "restriction-not-supported",
+                      "invalid-entry",
+                      "credential-invalid",
+                      "category-unmapped",
+                      "subject-not-associated",
+                      "out-of-scope"
+                    ]
+                  },
+                  "detail": {
                     "type": "string"
+                  },
+                  "heldVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "incomingVersion": {
+                    "type": "integer",
+                    "minimum": 1
                   }
                 },
                 "required": [
@@ -1514,20 +1541,127 @@
                     "if": {
                       "properties": {
                         "outcome": {
-                          "const": "rejected"
+                          "const": "skipped"
                         }
-                      }
+                      },
+                      "required": [
+                        "outcome"
+                      ]
                     },
                     "then": {
                       "required": [
                         "reason"
+                      ],
+                      "properties": {
+                        "reason": {
+                          "enum": [
+                            "duplicate",
+                            "held-newer",
+                            "deleted-not-carried"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "outcome": {
+                          "const": "rejected"
+                        }
+                      },
+                      "required": [
+                        "outcome"
                       ]
+                    },
+                    "then": {
+                      "required": [
+                        "reason"
+                      ],
+                      "properties": {
+                        "reason": {
+                          "enum": [
+                            "held-different",
+                            "history-not-held",
+                            "policy-different",
+                            "status-different",
+                            "schema-not-accepted",
+                            "restriction-not-supported",
+                            "invalid-entry",
+                            "credential-invalid",
+                            "category-unmapped",
+                            "subject-not-associated",
+                            "out-of-scope"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "outcome": {
+                          "enum": [
+                            "imported",
+                            "converted"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "outcome"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "reason"
+                        ]
+                      }
                     }
                   }
                 ]
               }
             },
+            "notApplied": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "standing-rule",
+                      "directive"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "out-of-scope",
+                      "category-mapped"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
+                ]
+              },
+              "description": "Each standing rule or directive in the export that was not applied (5.4.3, 17.4)."
+            },
             "dryRun": {
+              "type": "boolean"
+            },
+            "subjects": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "auditKept": {
               "type": "boolean"
             }
           },
@@ -1633,6 +1767,37 @@
                   },
                   "target": {
                     "type": "string"
+                  },
+                  "proposal": {
+                    "type": "object",
+                    "properties": {
+                      "act": {
+                        "enum": [
+                          "reject",
+                          "accept",
+                          "supersede"
+                        ]
+                      },
+                      "entry": {
+                        "type": "string"
+                      },
+                      "rationale": {
+                        "type": "string"
+                      },
+                      "weighed": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 1
+                      }
+                    },
+                    "required": [
+                      "act",
+                      "entry",
+                      "rationale",
+                      "weighed"
+                    ]
                   }
                 },
                 "required": [
@@ -1800,7 +1965,8 @@
               "const": "deleted"
             },
             "hardDeleted": {
-              "type": "boolean"
+              "const": false,
+              "description": "On a withdrawal, false; absent means false (5.2.5)."
             },
             "timestamp": {
               "type": "string",
@@ -2042,7 +2208,7 @@
       "$id": "https://hcp.example/schemas/2.0-draft-4/audit-event.json",
       "title": "HCP audit event",
       "description": "One event in the Context Subject's audit log. Not listed in 25.2; offered for the conformance suite. Defined in 8.2 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
-      "$comment": "eventType values: context.created, context.read, context.revised, context.recategorized, context.withdrawn, context.hardDeleted, context.confirmed, context.exported, context.imported, context.expired, context.credentialStatus, grant.issued, grant.revoked, grant.expired, delegation.established, delegation.ended, rule.set, rule.removed, conflict.detected, conflict.resolved, context.restricted, conflict.proposed, directive.set, directive.removed, context.shared, context.policyRead, revocation.notified (8.1). Left open here so that the event types of a later draft do not fail validation.",
+      "$comment": "eventType values: context.created, context.read, context.revised, context.recategorized, context.withdrawn, context.hardDeleted, context.confirmed, context.exported, context.imported, context.expired, context.credentialStatus, grant.issued, grant.revoked, grant.expired, grant.narrowed, delegation.established, delegation.ended, rule.set, rule.removed, conflict.detected, conflict.resolved, context.restricted, conflict.proposed, directive.set, directive.removed, context.shared, context.policyRead, revocation.notified (8.1). Left open here so that the event types of a later draft do not fail validation.",
       "$defs": {
         "storedEvent": {
           "type": "object",
@@ -2235,6 +2401,13 @@
                         "claims"
                       ]
                     }
+                  },
+                  "categories": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "common.json#/$defs/category"
+                    },
+                    "minItems": 1
                   }
                 },
                 "required": [
@@ -2521,6 +2694,497 @@
         },
         {
           "$ref": "#/$defs/formerDelegateSummary"
+        }
+      ]
+    },
+    "operations/query-request.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/query-request.json",
+      "title": "Query request",
+      "description": "Query request. Defined in 5.2.1 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/category"
+          },
+          "minItems": 1
+        },
+        "purpose": {
+          "$ref": "../common.json#/$defs/purposeCode"
+        },
+        "purposeDescription": {
+          "type": "string"
+        },
+        "maxEntries": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 5
+        }
+      },
+      "required": [
+        "query",
+        "purpose"
+      ]
+    },
+    "operations/get-entry-request.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/get-entry-request.json",
+      "title": "Get entry request",
+      "description": "Get entry request. Defined in 5.2.2 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string"
+        },
+        "entryId": {
+          "$ref": "../common.json#/$defs/urnUuid"
+        },
+        "purpose": {
+          "$ref": "../common.json#/$defs/purposeCode"
+        },
+        "purposeDescription": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "$comment": "The HTTP Binding carries ref or entryId in the path (9.4.2); the MCP tool carries ref (10.3.2)."
+    },
+    "operations/query-result.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/query-result.json",
+      "title": "Query result",
+      "description": "Query result. Defined in 5.2.1 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "../disclosure.json"
+              },
+              {
+                "$ref": "../entry.json"
+              }
+            ],
+            "description": "A disclosure where the requester is a Context Client (7.4); otherwise the entry."
+          },
+          "maxItems": 20
+        },
+        "retrievalId": {
+          "$ref": "../common.json#/$defs/urnUuid"
+        },
+        "minimization": {
+          "$ref": "../common.json#/$defs/minimization"
+        },
+        "categoriesSearched": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/category"
+          }
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "directives": {
+          "type": "array",
+          "items": {
+            "$ref": "../directive.json"
+          }
+        }
+      },
+      "required": [
+        "entries",
+        "retrievalId",
+        "minimization",
+        "categoriesSearched",
+        "timestamp"
+      ]
+    },
+    "operations/get-entry-result.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/get-entry-result.json",
+      "title": "Get entry result",
+      "description": "Get entry result. Defined in 5.2.2 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "entry": {
+          "anyOf": [
+            {
+              "$ref": "../disclosure.json"
+            },
+            {
+              "$ref": "../entry.json"
+            }
+          ],
+          "description": "A disclosure where the requester is a Context Client (7.4); otherwise the entry."
+        },
+        "retrievalId": {
+          "$ref": "../common.json#/$defs/urnUuid"
+        },
+        "minimization": {
+          "$ref": "../common.json#/$defs/minimization"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "directives": {
+          "type": "array",
+          "items": {
+            "$ref": "../directive.json"
+          }
+        }
+      },
+      "required": [
+        "entry",
+        "retrievalId",
+        "minimization",
+        "timestamp"
+      ]
+    },
+    "directive.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/directive.json",
+      "title": "HCP directive",
+      "description": "What a client may do with context it received, or on the Context Subject's behalf. Defined in 6.4 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "directiveId": {
+          "$ref": "common.json#/$defs/urnUuid"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "enum": [
+                "share",
+                "sign",
+                "transact"
+              ]
+            },
+            {
+              "type": "string",
+              "format": "uri",
+              "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]+$"
+            }
+          ]
+        },
+        "effect": {
+          "enum": [
+            "deny",
+            "ask-first",
+            "permit"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "common.json#/$defs/category"
+          },
+          "minItems": 1
+        },
+        "operators": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "setBy": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "directiveId",
+        "action",
+        "effect",
+        "text",
+        "setBy",
+        "createdAt"
+      ]
+    },
+    "operations/read-own-grant-result.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/read-own-grant-result.json",
+      "title": "Read own grant result",
+      "description": "Read own grant result. Defined in 5.2.6, 9.4.6 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "grant": {
+          "$ref": "../grant.json"
+        },
+        "directives": {
+          "type": "array",
+          "items": {
+            "$ref": "../directive.json"
+          }
+        }
+      },
+      "required": [
+        "grant",
+        "directives"
+      ]
+    },
+    "operations/grants-list-result.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/grants-list-result.json",
+      "title": "Grant list result",
+      "description": "Grant list result. Defined in 6.1.5, 9.4.6, 9.5 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "../grant.json"
+          }
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "grants"
+      ]
+    },
+    "operations/audit-read-result.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/operations/audit-read-result.json",
+      "title": "Audit log read result",
+      "description": "Audit log read result. Defined in 8.3, 9.4.7, 9.5 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "../audit-event.json"
+          }
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "events"
+      ]
+    },
+    "grant.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://hcp.example/schemas/2.0-draft-4/grant.json",
+      "title": "HCP grant",
+      "description": "The record of an authorization. Defined in 6.1.5 of the HCP v2 specification (2.0-draft-4); where this schema and the text differ, the text governs.",
+      "type": "object",
+      "properties": {
+        "grantId": {
+          "$ref": "common.json#/$defs/urnUuid"
+        },
+        "subject": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "authorizingPrincipal": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "delegation": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "client": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operator": {
+              "$ref": "common.json#/$defs/named"
+            },
+            "legalRetention": {
+              "$ref": "common.json#/$defs/legalRetention"
+            },
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]+$"
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "operator"
+          ]
+        },
+        "requestingParty": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": [
+                "person",
+                "organization"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        "access": {
+          "type": "array",
+          "items": {
+            "$ref": "common.json#/$defs/accessDetail"
+          },
+          "minItems": 1
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^hcp:[^:]+(:[^:]+)*:(read|write|provenance|policy)$"
+          }
+        },
+        "grantType": {
+          "enum": [
+            "temporary",
+            "persistent"
+          ]
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "active",
+            "revoked",
+            "expired"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The identifier of the request the grant answered, where that request carried one (6.1.5)."
+        }
+      },
+      "required": [
+        "grantId",
+        "subject",
+        "authorizingPrincipal",
+        "client",
+        "access",
+        "grantType",
+        "issuedAt",
+        "expiresAt",
+        "status"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "grantType": {
+                "const": "temporary"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "grantType": {
+                "const": "persistent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "expiresAt": {
+                "type": "null"
+              }
+            }
+          }
         }
       ]
     }

@@ -36,9 +36,9 @@ test("SIGKILL/reap preserves consent session, code, distinct A1/A2 authority, to
   const first = await a1.exchange();
   assert.equal(first.status, 200);
   const own1 = (await f.context("/v2/grants", first.json.access_token)).json
-    .grants[0];
+    .grant;
   const own2 = (await f.context("/v2/grants", second.json.access_token)).json
-    .grants[0];
+    .grant;
   assert.notEqual(own1.grantId, own2.grantId);
   assert.deepEqual(own1.access[0].categories, ["general_preferences"]);
   assert.deepEqual(own2.access[0].categories, ["work_context"]);
@@ -51,7 +51,7 @@ test("SIGKILL/reap preserves consent session, code, distinct A1/A2 authority, to
   assert.equal(third.status, 200);
   await f.restart();
   assert.deepEqual(
-    (await f.context("/v2/grants", first.json.access_token)).json.grants[0],
+    (await f.context("/v2/grants", first.json.access_token)).json.grant,
     own1,
   );
   assert.equal(
@@ -181,7 +181,7 @@ test("48h process dormancy reconciles once with effective deadlines, failure ref
   await a.login();
   const first = await a.consentAndExchange({ durationSeconds: "60" });
   const old = (await f.context("/v2/grants", first.json.access_token)).json
-    .grants[0];
+    .grant;
   assert.equal(
     (await f.management(`/v2/grants/${old.grantId}`, { method: "DELETE" }))
       .status,
@@ -190,7 +190,7 @@ test("48h process dormancy reconciles once with effective deadlines, failure ref
   await a.begin();
   const second = await a.consentAndExchange({ durationSeconds: "60" });
   const deadline = (await f.context("/v2/grants", second.json.access_token))
-    .json.grants[0].expiresAt;
+    .json.grant.expiresAt;
   const later = now + 48 * 3600_000;
   await assert.rejects(
     f.restart({
@@ -224,8 +224,8 @@ test("a paused own-grant recipient does not hold up durable revoke or later admi
   await a.begin();
   await a.login();
   const token = await a.consentAndExchange();
-  const id = (await f.context("/v2/grants", token.json.access_token)).json
-    .grants[0].grantId;
+  const id = (await f.context("/v2/grants", token.json.access_token)).json.grant
+    .grantId;
   assert.equal(
     (
       await f.management("/experiment/policy", {
@@ -299,21 +299,34 @@ test("a paused own-grant recipient does not hold up durable revoke or later admi
   }
 });
 
-for (const operation of ["protocolFind:AccessToken", "ownGrant"])
-  test(`own-grant expiry after ${operation} is invalid evidence and releases no grant`, async (t) => {
+for (const [operation, point, duration] of [
+  ["protocolFind:AccessToken", "after-operation", 60],
+  ["ownGrant", "after-operation", 60],
+  ["ownGrant", "during-management-serialization", 60],
+  ["ownGrant", "during-management-serialization", 14400],
+  ["protocolFind:AccessToken", "after-binding", 60],
+  ["protocolFind:AccessToken", "after-binding", 14400],
+])
+  test(`own-grant expiry at ${operation} ${point} (grant ${duration}s) is invalid evidence and releases no grant`, async (t) => {
     const f = await fixture(t, { childProcess: true }),
       a = new OAuthDriver(f, "a"),
       now = Date.now();
     await f.clock(now);
     await a.begin();
     await a.login();
-    const token = await a.consentAndExchange({ durationSeconds: "60" });
+    const token = await a.consentAndExchange({
+      durationSeconds: String(duration),
+    });
     assert.equal(token.status, 200);
+    const credential = token.json.access_token;
+    const own = (await f.context("/v2/grants", credential)).json;
     await f.arm({
       operation,
-      point: "after-operation",
+      point,
+      // Skip initial admission to cross the deadline inside the release check.
+      skip: point === "after-binding" ? 1 : 0,
       action: "advance",
-      now: now + 60_000,
+      now: now + Math.min(duration, 3600) * 1000,
     });
     const result = await f.context("/v2/grants", token.json.access_token);
     assert.equal(result.status, 401);
@@ -321,5 +334,15 @@ for (const operation of ["protocolFind:AccessToken", "ownGrant"])
       result.json.type,
       "https://hcp.example/problems/invalid-token",
     );
-    assert.equal(result.json.grants, undefined);
+    assert.deepEqual(Object.keys(result.json).sort(), [
+      "detail",
+      "status",
+      "title",
+      "type",
+    ]);
+    assert.equal(result.text.includes(credential), false);
+    assert.equal(result.text.includes(own.grant.grantId), false);
+    assert.equal(result.headers["content-type"], "application/problem+json");
+    assert.equal(result.headers["hcp-version"], "2.0-draft-4");
+    assert.match(result.headers["www-authenticate"], /^Bearer /);
   });

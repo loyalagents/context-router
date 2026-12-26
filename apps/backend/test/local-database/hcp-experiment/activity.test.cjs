@@ -27,7 +27,7 @@ test("C7c durable Activity joins exact grants, policy scopes and readable change
   const token = await authorize(f, "a", [
     detail(["general_preferences", "work_context"]),
   ]);
-  const grant = (await f.context("/v2/grants", token)).json.grants[0];
+  const grant = (await f.context("/v2/grants", token)).json.grant;
   await authorize(f, "b", [detail(["general_preferences"])]);
   const requestText = "C7C-PRIVATE-QUERY-CANARY";
   const purposeDescription = "C7C-PRIVATE-PURPOSE-CANARY";
@@ -123,7 +123,7 @@ test("C7c durable Activity joins exact grants, policy scopes and readable change
     /Recorded grants matching this policy scope/,
   );
   const laterToken = await authorize(f, "a");
-  const laterGrant = (await f.context("/v2/grants", laterToken)).json.grants[0];
+  const laterGrant = (await f.context("/v2/grants", laterToken)).json.grant;
   const fresh = (await f.management("/v2/audit?client=a")).json.events;
   assert.deepEqual(
     fresh.slice(0, -1).map((e) => e.eventId),
@@ -218,7 +218,7 @@ for (const exactView of [false, true])
     const f = await fixture(t, { approveFixtures: true, childProcess: true }),
       browser = await signedIn(f);
     const token = await authorize(f),
-      grant = (await f.context("/v2/grants", token)).json.grants[0];
+      grant = (await f.context("/v2/grants", token)).json.grant;
     const event = (
       await f.management("/v2/audit?eventType=grant.issued&client=a")
     ).json.events[0];
@@ -251,7 +251,7 @@ test("C7c expiry uses the recorded reconciliation time and effective deadline, n
   const f = await fixture(t, { approveFixtures: true, childProcess: true }),
     browser = await signedIn(f);
   const token = await authorize(f),
-    grant = (await f.context("/v2/grants", token)).json.grants[0];
+    grant = (await f.context("/v2/grants", token)).json.grant;
   await f.clock(Date.parse(grant.expiresAt) + 1000);
   const response = await browser.request(
     "/manage/audit?eventType=grant.expired&client=a",
@@ -266,7 +266,7 @@ test("C7c revocation after expiry describes the recorded deadline without claimi
   const f = await fixture(t, { approveFixtures: true, childProcess: true }),
     browser = await signedIn(f),
     token = await authorize(f),
-    grant = (await f.context("/v2/grants", token)).json.grants[0];
+    grant = (await f.context("/v2/grants", token)).json.grant;
   await f.clock(Date.parse(grant.expiresAt) + 1000);
   const current = await browser.request(
     `/manage?grantId=${encodeURIComponent(grant.grantId)}`,
@@ -347,7 +347,7 @@ test("C7c interrupted committed read stays unconfirmed after restart; later deni
   const f = await fixture(t, { approveFixtures: true, childProcess: true }),
     browser = await signedIn(f),
     token = await authorize(f);
-  const grant = (await f.context("/v2/grants", token)).json.grants[0];
+  const grant = (await f.context("/v2/grants", token)).json.grant;
   await f.arm({
     operation: "releaseRead",
     point: "after-data-commit",
@@ -381,7 +381,7 @@ test("C7c write-result disclosure is presented separately from a read and omits 
   const token = await authorize(f, "a", [
     detail(["general_preferences"], undefined, { actions: ["read", "write"] }),
   ]);
-  const grant = (await f.context("/v2/grants", token)).json.grants[0];
+  const grant = (await f.context("/v2/grants", token)).json.grant;
   const created = await f.context("/v2/entries", token, {
     method: "POST",
     json: {
@@ -528,7 +528,7 @@ test("C7c management initiators and applied grant/entry filters remain visible a
   const f = await fixture(t, { approveFixtures: true }),
     browser = await signedIn(f),
     token = await authorize(f);
-  const grant = (await f.context("/v2/grants", token)).json.grants[0];
+  const grant = (await f.context("/v2/grants", token)).json.grant;
   await f.management(`/v2/grants/${grant.grantId}`, { method: "DELETE" });
   const manager = "urn:context-router:synthetic-management";
   assert.equal(

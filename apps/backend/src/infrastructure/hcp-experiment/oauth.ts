@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { AuthorizationRepository, random } from "./authority";
 import {
   ACCESS_TYPE,
+  AuthorityError,
   CREDENTIAL_FAMILY_SECONDS,
   CONTEXT_SCOPES,
   denied,
@@ -42,7 +43,7 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
       ),
     );
   const projected = (id: string, clientId: string) =>
-    authority.ownGrant(id, clientId).grants[0];
+    authority.ownGrant(id, clientId).grant;
   const remaining = (grant: any, max: number) => {
     const deadline =
       grant.expiresAt === null
@@ -55,12 +56,39 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
     if (seconds <= 0) denied();
     return seconds;
   };
+  // oidc-provider consumes codes and rotates refresh tokens before its
+  // access-token hook. Check the library's parsed form before lookup so a
+  // wrong resource cannot spend a credential or trigger replay revocation.
+  function validateTokenRequest(body: Record<string, unknown>) {
+    if (body.resource !== resource) throw new errors.InvalidTarget();
+    const allowed =
+      body.grant_type === "authorization_code"
+        ? [
+            "grant_type",
+            "client_id",
+            "code",
+            "code_verifier",
+            "redirect_uri",
+            "resource",
+          ]
+        : ["grant_type", "client_id", "refresh_token", "resource"];
+    if (
+      (body.grant_type !== "authorization_code" &&
+        body.grant_type !== "refresh_token") ||
+      Object.keys(body).some(
+        (k) => !allowed.includes(k) || typeof body[k] !== "string",
+      )
+    )
+      throw new errors.InvalidRequest();
+  }
   class Adapter {
     constructor(private model: string) {}
     async upsert(id: string, payload: any, expiresIn: number) {
       authority.protocolUpsert(this.model, id, payload, expiresIn);
     }
     async find(id: string) {
+      if (this.model === "AuthorizationCode" || this.model === "RefreshToken")
+        validateTokenRequest(Provider.ctx.oidc.body);
       return authority.protocolFind(this.model, id);
     }
     async findByUid(uid: string) {
@@ -172,7 +200,14 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
         types: {
           [ACCESS_TYPE]: {
             validate: (_ctx: any, detail: any) => {
-              validateAccess([detail], true);
+              // The provider also calls this hook on /token before lookup.
+              try {
+                validateAccess([detail]);
+              } catch (error) {
+                if (error instanceof AuthorityError && error.kind === "invalid")
+                  throw new errors.InvalidAuthorizationDetails();
+                throw error;
+              }
             },
           },
         },
@@ -184,26 +219,7 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
           return grant.access;
         },
         authorizationDetailsForAccessToken: (ctx: any, token: any) => {
-          const allowed = [
-            "grant_type",
-            "client_id",
-            "code",
-            "code_verifier",
-            "redirect_uri",
-            "resource",
-            "refresh_token",
-          ];
-          if (
-            Object.keys(ctx.oidc.body).some(
-              (k) =>
-                !allowed.includes(k) || typeof ctx.oidc.body[k] !== "string",
-            ) ||
-            ctx.oidc.body.resource !== resource ||
-            !["authorization_code", "refresh_token"].includes(
-              ctx.oidc.body.grant_type,
-            )
-          )
-            throw new errors.InvalidRequest();
+          validateTokenRequest(ctx.oidc.body);
           const grant = projected(token.grantId, token.clientId);
           token.scope = grant.scopes.join(" ");
           token.expiresIn = remaining(grant, 3600);
@@ -228,6 +244,8 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
       ctx.body.response_modes_supported = ["form_post"];
       ctx.body.scopes_supported = scopes;
     }
+    if (ctx.path === "/token" && ctx.status >= 400 && ctx.body?.error)
+      ctx.body = { error: ctx.body.error };
     if (ctx.path === "/token" && ctx.status === 200) {
       const token = authority.protocolFind(
         "AccessToken",
@@ -246,10 +264,48 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
   return provider;
 }
 
-export function validateAuthorization(
+type AuthorizationErrorCode =
+  | "invalid_authorization_details"
+  | "invalid_request"
+  | "invalid_target"
+  | "invalid_scope";
+export type AuthorizationErrorPost = {
+  error: AuthorizationErrorCode;
+  callback: string;
+  state: string;
+};
+
+export function authorizationError(
   params: URLSearchParams,
   authority: AuthorizationRepository,
-): void {
+): { error: "invalid_request" } | AuthorizationErrorPost | undefined {
+  // A form may target only this registration, with one unambiguous state.
+  const client = authority.configuration.clients.find(
+    (c) => c.id === params.get("client_id"),
+  );
+  const state = params.get("state");
+  if (
+    !client ||
+    [
+      "client_id",
+      "redirect_uri",
+      "state",
+      "response_type",
+      "response_mode",
+    ].some((k) => params.getAll(k).length !== 1) ||
+    params.get("redirect_uri") !== client.redirectUri ||
+    params.get("response_type") !== "code" ||
+    params.get("response_mode") !== "form_post" ||
+    !state ||
+    !/^[A-Za-z0-9_-]{22,128}$/.test(state)
+  )
+    return { error: "invalid_request" };
+
+  const refuse = (error: AuthorizationErrorCode): AuthorizationErrorPost => ({
+    error,
+    callback: client.redirectUri,
+    state,
+  });
   const allowed = [
     "client_id",
     "redirect_uri",
@@ -264,24 +320,23 @@ export function validateAuthorization(
   ];
   for (const key of params.keys())
     if (!allowed.includes(key) || params.getAll(key).length !== 1)
-      throw new errors.InvalidRequest();
-  const client = authority.configuration.clients.find(
-    (c) => c.id === params.get("client_id"),
-  );
+      return refuse("invalid_request");
   if (
-    !client ||
-    params.get("redirect_uri") !== client.redirectUri ||
-    params.get("resource") !== authority.configuration.resource ||
-    params.get("response_type") !== "code" ||
-    params.get("response_mode") !== "form_post" ||
     params.get("code_challenge_method") !== "S256" ||
-    !/^[A-Za-z0-9_-]{43}$/.test(params.get("code_challenge") ?? "") ||
-    !/^[A-Za-z0-9_-]{22,128}$/.test(params.get("state") ?? "")
+    !/^[A-Za-z0-9_-]{43}$/.test(params.get("code_challenge") ?? "")
   )
-    throw new errors.InvalidRequest();
+    return refuse("invalid_request");
+  if (params.get("resource") !== authority.configuration.resource)
+    return refuse("invalid_target");
   if (params.has("scope") === params.has("authorization_details"))
-    throw new errors.InvalidRequest();
-  if (params.has("authorization_details"))
-    validateAccess(JSON.parse(params.get("authorization_details")!), true);
-  else scopeAccess(params.get("scope"));
+    return refuse("invalid_request");
+  try {
+    if (params.has("authorization_details"))
+      validateAccess(JSON.parse(params.get("authorization_details")!));
+    else scopeAccess(params.get("scope"));
+  } catch {
+    return refuse(
+      params.has("scope") ? "invalid_scope" : "invalid_authorization_details",
+    );
+  }
 }

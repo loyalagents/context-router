@@ -94,6 +94,33 @@ export interface ClientRegistration {
   notificationEndpoint?: string;
   legalRetention?: { record: string; obligation: string; period: string };
 }
+// Keep client projection separate from the management list at the type boundary.
+interface ClientGrant {
+  grantId: string;
+  subject: { id: string };
+  authorizingPrincipal: { id: string };
+  requestingParty: { type: "person"; id: string; name: string };
+  client: Pick<
+    ClientRegistration,
+    "id" | "name" | "operator" | "claims" | "legalRetention"
+  >;
+  status: "active";
+  grantType: "temporary" | "persistent";
+  access: {
+    type: typeof ACCESS_TYPE;
+    actions: ("read" | "write")[];
+    categories: string[];
+    purposes: { code: string; description: string }[];
+    narrowedTo?: { entryIds: string[] };
+  }[];
+  scopes: string[];
+  issuedAt: string;
+  expiresAt: string | null;
+}
+interface OwnGrantResult {
+  grant: ClientGrant;
+  directives: ReturnType<typeof matchingDirectives>;
+}
 export interface AuthorizationConfiguration {
   issuer: string;
   resource: string;
@@ -774,10 +801,15 @@ export class AuthorizationRepository {
         if (e instanceof AuthorityError) return undefined;
         throw e;
       }
-      return {
+      const result = {
         ...p,
         ...(row.consumed !== null ? { consumed: row.consumed } : {}),
       };
+      // Binding can cross a deadline while resolving narrowed references.
+      // The persisted token deadline is capped by both token and grant expiry.
+      if (model === "AccessToken" && row.expires_at <= this.kernel.now())
+        return undefined;
+      return result;
     });
   }
   protocolConsume(model: string, id: string): void {
@@ -857,30 +889,55 @@ export class AuthorizationRepository {
       denied();
     return assembled(row);
   }
-  private publicGrant(db: DatabaseSync, grant: any): any {
-    const result = structuredClone(grant);
-    for (const detail of result.access) {
-      if (detail.narrowedTo !== undefined) {
-        // Never omit unknown persisted restrictions. Unknown forms cannot authorize an entry.
-        if (
-          !Object.keys(detail.narrowedTo).every((key) => key === "entryIds") ||
-          !Array.isArray(detail.narrowedTo.entryIds)
-        )
-          denied();
-        detail.narrowedTo.entryIds = detail.narrowedTo.entryIds.map(
-          (id: string) => {
-            const row = db
-              .prepare(
-                "SELECT ref FROM grant_refs WHERE grant_id=? AND entry_id=?",
-              )
-              .get(grant.grantId, id);
-            if (!row) denied();
-            return row.ref;
-          },
-        );
-      }
+  private publicGrant(db: DatabaseSync, grant: ClientGrant): ClientGrant {
+    // Validate and copy the complete restriction before substituting client
+    // refs. An unknown restriction must fail closed, never disappear.
+    const access: ClientGrant["access"] = validateAccess(grant.access);
+    for (const detail of access) {
+      if (!detail.narrowedTo) continue;
+      detail.narrowedTo.entryIds = detail.narrowedTo.entryIds.map((id) => {
+        const row = db
+          .prepare("SELECT ref FROM grant_refs WHERE grant_id=? AND entry_id=?")
+          .get(grant.grantId, id);
+        if (typeof row?.ref !== "string") return denied();
+        return row.ref;
+      });
     }
-    return result;
+    // The stored document also serves management and notification delivery.
+    // Only project the fields this client is entitled to receive.
+    const { client, requestingParty } = grant;
+    const { operator, legalRetention } = client;
+    return {
+      grantId: grant.grantId,
+      subject: { id: grant.subject.id },
+      authorizingPrincipal: { id: grant.authorizingPrincipal.id },
+      requestingParty: {
+        type: requestingParty.type,
+        id: requestingParty.id,
+        name: requestingParty.name,
+      },
+      client: {
+        id: client.id,
+        name: client.name,
+        operator: { id: operator.id, name: operator.name },
+        ...(client.claims ? { claims: client.claims } : {}),
+        ...(legalRetention
+          ? {
+              legalRetention: {
+                record: legalRetention.record,
+                obligation: legalRetention.obligation,
+                period: legalRetention.period,
+              },
+            }
+          : {}),
+      },
+      access,
+      scopes: grant.scopes,
+      grantType: grant.grantType,
+      issuedAt: grant.issuedAt,
+      expiresAt: grant.expiresAt,
+      status: grant.status,
+    };
   }
   review(
     credential: string,
@@ -905,7 +962,7 @@ export class AuthorizationRepository {
     if (request.access !== undefined && request.scope !== undefined) invalid();
     const access =
       request.access !== undefined
-        ? validateAccess(request.access, true)
+        ? validateAccess(request.access)
         : scopeAccess(request.scope);
     const duration = selection.durationSeconds ?? 4 * 3600;
     if (!Number.isSafeInteger(duration) || duration < 1 || duration > 86400)
@@ -1172,11 +1229,11 @@ export class AuthorizationRepository {
         .map(assembled);
     });
   }
-  ownGrant(id: string, clientId: string): any {
+  ownGrant(id: string, clientId: string): OwnGrantResult {
     return this.kernel.read((db) => {
       const grant = this.active(db, id, clientId);
       return {
-        grants: [this.publicGrant(db, grant)],
+        grant: this.publicGrant(db, grant),
         directives: matchingDirectives(grant, policies(db, "directives")),
       };
     });
@@ -2397,7 +2454,9 @@ export class AuthorizationRepository {
         entryId: e.entry.id,
         version: e.entry.record.version,
         useUntil: iso(useUntil[i]),
-        categories: entries[i].classification.categories,
+        // §8.2 records membership at disclosure, including on historical gets.
+        // The client receives only the covered categories from project().
+        categories: e.current.classification.categories,
       }));
       const value = {
         ...(prepared.request.kind === "query"

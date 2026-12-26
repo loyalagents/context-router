@@ -1,3 +1,4 @@
+const { validCandidate } = require("./candidate-contract.cjs");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { fixture, OAuthDriver } = require("./authorization-fixture.cjs");
@@ -28,6 +29,7 @@ test("C3 actual HTTP: seed approval, A1/A2/B query/get, allowlist, history and r
   assert.deepEqual(result.json.minimization, { method: "lexical" });
   assert.deepEqual(result.json.categoriesSearched, ["general_preferences"]);
   assert.equal(result.json.entries.length, 1);
+  validCandidate("operations/query-result.json", result.json);
   const entry = result.json.entries[0];
   assert.deepEqual(Object.keys(entry).sort(), [
     "assertion",
@@ -65,6 +67,7 @@ test("C3 actual HTTP: seed approval, A1/A2/B query/get, allowlist, history and r
     purposeDescription: "Inspect prior wording",
   });
   assert.equal(old.status, 200);
+  validCandidate("operations/get-entry-result.json", old.json);
   assert.equal(old.json.entry.version, 1);
   assert.equal(
     old.json.entry.content.value,
@@ -80,7 +83,7 @@ test("C3 actual HTTP: seed approval, A1/A2/B query/get, allowlist, history and r
     assert.equal(denied.status, 403);
     assert.deepEqual(denied.json, (await get(f, a1, "absent")).json);
   }
-  const own = (await f.context("/v2/grants", a1)).json.grants[0];
+  const own = (await f.context("/v2/grants", a1)).json.grant;
   const history = (await f.management(`/v2/audit?grantId=${own.grantId}`)).json
     .events;
   const event = history.find(
@@ -153,10 +156,12 @@ test("C3 whole-request purpose/category denial, input validation and governance 
     ).status,
     422,
   );
-  const empty = await query(f, token, { categories: [] });
-  assert.equal(empty.status, 200);
-  assert.deepEqual(empty.json.entries, []);
-  assert.deepEqual(empty.json.categoriesSearched, []);
+  const invalid = await query(f, token, { categories: [] });
+  assert.equal(invalid.status, 422);
+  assert.equal(
+    invalid.json.type,
+    "https://hcp.example/problems/malformed-request",
+  );
   for (const route of [
     "/v2/audit",
     "/v2/export",
@@ -317,7 +322,7 @@ test("C3 current lifecycle/purpose and all-category rules filter before scoring;
   assert.deepEqual(narrowed[0].classification.categories, [
     "general_preferences",
   ]);
-  const grant = (await f.context("/v2/grants", narrow)).json.grants[0];
+  const grant = (await f.context("/v2/grants", narrow)).json.grant;
   assert.equal(grant.access[0].narrowedTo.entryIds[0], narrowed[0].ref);
   await f.management("/experiment/policy", {
     method: "PUT",
@@ -522,7 +527,7 @@ for (const categories of [["general_preferences", "work_context"], undefined])
     const initial = await query(f, token);
     assert.equal(initial.status, 200);
     assert.equal(initial.json.entries.length, 2);
-    const originalGrant = (await f.context("/v2/grants", token)).json.grants[0];
+    const originalGrant = (await f.context("/v2/grants", token)).json.grant;
     assert.equal(
       (
         await f.management("/experiment/policy", {
@@ -539,8 +544,8 @@ for (const categories of [["general_preferences", "work_context"], undefined])
     );
     const own = await f.context("/v2/grants", token);
     assert.equal(own.status, 200);
-    assert.equal(own.json.grants[0].status, "active");
-    assert.deepEqual(own.json.grants[0].access, originalGrant.access);
+    assert.equal(own.json.grant.status, "active");
+    assert.deepEqual(own.json.grant.access, originalGrant.access);
 
     const denied = await query(f, token, categories ? { categories } : {});
     assert.equal(denied.status, 403);
@@ -562,7 +567,7 @@ for (const categories of [["general_preferences", "work_context"], undefined])
     ]);
   });
 
-test("CR-Q8 empty categories require purpose admission and active grant authority", async (t) => {
+test("CR-Q8 empty categories are invalid under active authority and distinct from zero matches", async (t) => {
   const f = await fixture(t, { approveFixtures: true });
   const token = await authorize(f, "a", [
     detail(["general_preferences", "work_context"]),
@@ -574,10 +579,14 @@ test("CR-Q8 empty categories require purpose admission and active grant authorit
       directives: [],
     },
   });
-  const empty = await query(f, token, { categories: [] });
+  assert.equal((await query(f, token, { categories: [] })).status, 422);
+  const empty = await query(f, token, {
+    categories: ["general_preferences"],
+    query: "no-match",
+  });
   assert.equal(empty.status, 200);
   assert.deepEqual(empty.json.entries, []);
-  assert.deepEqual(empty.json.categoriesSearched, []);
+  assert.deepEqual(empty.json.categoriesSearched, ["general_preferences"]);
   assert.ok(empty.json.retrievalId);
   assert.ok(empty.json.timestamp);
   assert.deepEqual(empty.json.minimization, { method: "lexical" });
@@ -585,7 +594,7 @@ test("CR-Q8 empty categories require purpose admission and active grant authorit
   assert.equal(
     (
       await query(f, token, {
-        categories: [],
+        categories: ["general_preferences"],
         purpose: "https://purposes.example/unapproved",
       })
     ).status,
@@ -612,7 +621,7 @@ test("CR-Q8 empty categories require purpose admission and active grant authorit
   );
   assert.equal(reads.length, 1);
   assert.equal(reads[0].participants.retrievalId, empty.json.retrievalId);
-  assert.deepEqual(reads[0].data.categoriesSearched, []);
+  assert.deepEqual(reads[0].data.categoriesSearched, ["general_preferences"]);
   assert.deepEqual(reads[0].disclosed, []);
   assert.equal(reads[0].purpose, purpose);
 });
@@ -646,7 +655,7 @@ test("C3 relationships expose only same-response targets as grant refs", async (
 test("C3 human history pages all attempts and summarizes the conservative copy deadline", async (t) => {
   const f = await fixture(t, { approveFixtures: true }),
     token = await authorize(f);
-  const grant = (await f.context("/v2/grants", token)).json.grants[0];
+  const grant = (await f.context("/v2/grants", token)).json.grant;
   for (let i = 0; i < 23; i++)
     assert.equal((await query(f, token)).status, 200);
   let cursor,
@@ -698,4 +707,92 @@ test("C3 human history pages all attempts and summarizes the conservative copy d
     .exec(page.text)[1]
     .replaceAll("&amp;", "&");
   assert.ok((await driver.request(next)).text.includes("context.read"));
+});
+
+test("C8a JSON descriptions can be omitted or null without broadening requested scope", async (t) => {
+  const f = await fixture(t, { approveFixtures: true }),
+    token = await authorize(f);
+  for (const extra of [
+    { categories: null },
+    { maxEntries: null },
+    { categories: ["urn:"] },
+  ]) {
+    assert.equal((await query(f, token, extra)).status, 422);
+  }
+  for (const category of [
+    "urn:custom:category",
+    "purchase_history_preferences",
+  ]) {
+    const denied = await query(f, token, { categories: [category] });
+    assert.equal(denied.status, 403);
+    assert.doesNotMatch(denied.headers["www-authenticate"] ?? "", /scope="/);
+  }
+  const result = await query(f, token, { purposeDescription: null });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.json.categoriesSearched, ["general_preferences"]);
+  const audit = (await f.management("/v2/audit")).json;
+  assert.equal(
+    audit.events.filter((e) => e.eventType === "context.read").length,
+    1,
+  );
+  const event = audit.events.find(
+    (e) => e.participants.retrievalId === result.json.retrievalId,
+  );
+  assert.equal(event.purposeDescription, undefined);
+});
+
+test("C8a private audit snapshots all categories at read time while client sees only permitted categories", async (t) => {
+  const f = await fixture(t, { childProcess: true, approveFixtures: true });
+  const token = await authorize(f);
+  const first = (await query(f, token)).json;
+  const { ref, version } = first.entries[0];
+  const history = async () => (await f.management("/v2/audit?limit=100")).json;
+  const before = (await history()).events.find(
+    (e) => e.participants.retrievalId === first.retrievalId,
+  );
+  const id = before.disclosed[0].entryId;
+  const visible = ["general_preferences"],
+    both = [...visible, "work_context"];
+  const change = async (categories) => {
+    const r = await f.management(
+      `/v2/entries/${encodeURIComponent(id)}/categories`,
+      {
+        method: "PUT",
+        json: { expectedVersion: version, categories },
+      },
+    );
+    assert.equal(r.status, 200);
+  };
+  await change(both);
+  const current = (await query(f, token)).json;
+  const prior = (await get(f, token, ref, { version: 1 })).json;
+  for (const entry of [current.entries[0], prior.entry]) {
+    assert.deepEqual(entry.classification.categories, visible);
+    assert.equal(entry.ref, ref);
+    assert.equal(entry.id, undefined);
+  }
+  await change(visible);
+  await f.restart();
+  const audit = await history();
+  validCandidate("operations/audit-read-result.json", audit);
+  assert.deepEqual(
+    audit.events.find((e) => e.eventId === before.eventId),
+    before,
+  );
+  for (const result of [current, prior]) {
+    const event = audit.events.find(
+      (e) => e.participants.retrievalId === result.retrievalId,
+    );
+    validCandidate("audit-event.json#/$defs/storedEvent", event);
+    assert.equal(event.grantId, before.grantId);
+    assert.equal(event.purpose, purpose);
+    assert.deepEqual(event.disclosed, [
+      {
+        entryId: id,
+        version: result.entry?.version ?? version,
+        useUntil: (result.entry ?? result.entries[0]).useUntil,
+        categories: both,
+      },
+    ]);
+  }
 });

@@ -96,7 +96,10 @@ and trial evidence. C8 uses fresh managed spec and CR worktrees; the completed C
 branch and separately owned spec encryption work remain untouched. No full C6,
 artifact or conformance claim is made.
 
-[CR #226](https://github.com/loyalagents/context-router/pull/226) selects
+[C8a](active/hcp-alignment/c8a-draft4-adoption.md) advances both synthetic
+source pins to the [December 25 Draft 4 working revision](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad).
+C8b covers grant lifecycle and Activity, C8c connects the demo and C8d
+rehearses it. [CR #226](https://github.com/loyalagents/context-router/pull/226) selected
 [merged HCP Draft 4](active/hcp-alignment/c8-resolution-brief.md#draft-4-adoption-2026-12-18)
 for the synthetic source and its adoption materials. The [requirements matrix](active/hcp-alignment/gap-analysis.md#draft-4-adoption)
 tracks remaining capabilities and earlier data gates. The assisted pilot's

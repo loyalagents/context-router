@@ -6,6 +6,7 @@ import path from "node:path";
 import net from "node:net";
 import https from "node:https";
 import { X509Certificate } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
@@ -652,7 +653,7 @@ test(
   },
 );
 
-async function lifecycleFixture(t, { trusted = true } = {}) {
+async function lifecycleFixture(t, { trusted = true, profile = {} } = {}) {
   const sandbox = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "hcp-c6-browser-lifecycle-")),
   );
@@ -689,7 +690,12 @@ async function lifecycleFixture(t, { trusted = true } = {}) {
   await new Promise((r) => probe.listen(0, "127.0.0.1", r));
   const port = probe.address().port;
   await new Promise((r) => probe.close(r));
-  await initializeSource(sandbox, port, async (r) => `approve ${r.digest}`);
+  await initializeSource(
+    sandbox,
+    port,
+    async (r) => `approve ${r.digest}`,
+    profile,
+  );
   provider = await serveSource(sandbox);
   if (trusted) {
     const browser = await openSourceBrowser(sandbox, { headless: true });
@@ -924,6 +930,95 @@ test(
 );
 
 test(
+  "C8a declining consent reaches the real helper once without token exchange or grant",
+  { timeout: 60000 },
+  async (t) => {
+    const { openAuthorization, sourceJson } = await import(
+      "../../../scripts/hcp/authorize-host.mjs"
+    );
+    // Keep the callback port distinct while the provider selects its own.
+    const reservation = net.createServer();
+    await new Promise((r) => reservation.listen(0, "127.0.0.1", r));
+    const { sandbox } = await lifecycleFixture(t, {
+      trusted: false,
+      profile: {
+        profile: "claude-code",
+        callbackPort: reservation.address().port,
+      },
+    }).finally(() => new Promise((r) => reservation.close(r)));
+    const source = readSource(sandbox);
+    const { issuer, clients } = source.descriptor.configuration;
+    const redirect = clients[0].redirectUri;
+    const port = Number(new URL(issuer).port);
+    const history = () =>
+      sourceJson(source, "/v2/grants?status=all", {
+        token: source.humanCredential,
+      });
+    // Bootstrap already issued and revoked the fixture initializer's grant.
+    const before = await history();
+    assert.deepEqual(
+      before.grants.map((g) => [g.client.id, g.status]),
+      [["urn:context-router:synthetic-initializer", "revoked"]],
+    );
+    // A helper exchange runs in Node, outside the browser request stream.
+    const requests = channel("http.server.request.start");
+    let authorizations = 0,
+      exchanges = 0;
+    const observe = ({ request }) => {
+      if (request.socket.localPort !== port) return;
+      const route = request.url.split("?")[0];
+      if (route === "/auth") authorizations++;
+      if (route === "/token") exchanges++;
+    };
+    const flow = await openAuthorization(source);
+    let browser, refusalTimer;
+    requests.subscribe(observe);
+    try {
+      browser = await openSourceBrowser(sandbox, { headless: true });
+      const { page } = browser;
+      const callbacks = [];
+      page.on("request", (req) => {
+        if (req.url() === redirect) callbacks.push(req);
+      });
+      await page.goto(flow.url);
+      await page
+        .getByLabel("Human management credential")
+        .fill(source.humanCredential);
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.getByRole("button", { name: "Decline", exact: true }).click();
+      await page.waitForURL(redirect, { timeout: 5000 });
+      const timeout = new Promise((_, reject) => {
+        refusalTimer = setTimeout(
+          () => reject(new Error("Helper did not settle after decline")),
+          5000,
+        );
+      });
+      await assert.rejects(
+        Promise.race([flow.wait, timeout]),
+        /authorization refused \(access_denied\)/,
+      );
+      assert.equal(callbacks.length, 1);
+      assert.equal(callbacks[0].method(), "POST");
+      const form = new URLSearchParams(callbacks[0].postData());
+      assert.deepEqual([...form.keys()].sort(), ["error", "iss", "state"]);
+      assert.equal(form.get("error"), "access_denied");
+      assert.equal(form.get("iss"), issuer);
+      assert.ok(
+        form.get("state") === new URL(flow.url).searchParams.get("state"),
+      );
+      assert.deepEqual(await history(), before);
+      assert.equal(authorizations, 1);
+      assert.equal(exchanges, 0);
+    } finally {
+      clearTimeout(refusalTimer);
+      requests.unsubscribe(observe);
+      await flow.close();
+      await browser?.close();
+    }
+  },
+);
+
+test(
   "C7b localhost browser sends only the pinned form POST to its IP callback without provider cookies",
   { timeout: 90000 },
   async (t) => {
@@ -994,23 +1089,18 @@ test(
     assert.equal(callbacks.length, 0);
     const state = randomBytes(32).toString("base64url"),
       verifier = randomBytes(32).toString("base64url");
-    await page.goto(
-      issuer +
-        "/auth?" +
-        new URLSearchParams({
-          client_id: "claude-code-c7b",
-          redirect_uri: redirect,
-          response_type: "code",
-          response_mode: "form_post",
-          resource: issuer,
-          state,
-          code_challenge_method: "S256",
-          code_challenge: createHash("sha256")
-            .update(verifier)
-            .digest("base64url"),
-          scope: "hcp:general_preferences:read",
-        }),
-    );
+    const params = new URLSearchParams({
+      client_id: "claude-code-c7b",
+      redirect_uri: redirect,
+      response_type: "code",
+      response_mode: "form_post",
+      resource: issuer,
+      state,
+      code_challenge_method: "S256",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      scope: "hcp:general_preferences:read",
+    });
+    await page.goto(issuer + "/auth?" + params);
     if (await page.getByLabel("Human management credential").count()) {
       await page
         .getByLabel("Human management credential")
@@ -1043,5 +1133,33 @@ test(
       await page.locator("body").innerText(),
       /concise written summary/,
     );
+
+    // Exercise the refusal with an authenticated provider session and the
+    // trial browser's actual cross-origin POST allowlist.
+    const failedState = randomBytes(32).toString("base64url");
+    params.set("state", failedState);
+    params.delete("resource");
+    let tokenRequests = 0;
+    browser.context.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/token") tokenRequests++;
+    });
+    await page.goto(issuer + "/auth?" + params, { waitUntil: "commit" });
+    await page.waitForURL(redirect, { timeout: 5000 });
+    assert.equal(callbacks.length, 2);
+    const failure = callbacks[1];
+    assert.equal(failure.cookie, undefined);
+    assert.equal(failure.origin, issuer);
+    assert.equal(failure.host, `127.0.0.1:${callbackPort}`);
+    assert.equal(failure.method, "POST");
+    assert.equal(failure.path, "/callback");
+    assert.deepEqual([...failure.form.keys()].sort(), [
+      "error",
+      "iss",
+      "state",
+    ]);
+    assert.equal(failure.form.get("error"), "invalid_target");
+    assert.equal(failure.form.get("state"), failedState);
+    assert.equal(failure.form.get("iss"), issuer);
+    assert.equal(tokenRequests, 0);
   },
 );

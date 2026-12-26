@@ -27,7 +27,7 @@ const READ_VALIDATION = {
   query:
     "query must contain non-whitespace text and be at most 8192 UTF-16 code units.",
   categories:
-    "categories must be an array of at most 100 valid category codes, each at most 512 UTF-16 code units.",
+    "categories must be an array of 1 to 100 valid category codes, each at most 512 UTF-16 code units.",
   maxEntries: "maxEntries must be a positive safe integer.",
   version: "version must be a positive safe integer.",
   ref: "ref must be a nonempty string.",
@@ -73,6 +73,11 @@ export function readRequest(
   )
     throw new ReadValidationError("arguments");
   if (!purposeCode(input.purpose)) throw new ReadValidationError("purpose");
+  // Only the optional description has no separate omission semantics.
+  if (input.purposeDescription === null) {
+    input = { ...input };
+    delete input.purposeDescription;
+  }
   if (
     input.purposeDescription !== undefined &&
     (typeof input.purposeDescription !== "string" ||
@@ -90,6 +95,7 @@ export function readRequest(
     if (
       input.categories !== undefined &&
       (!Array.isArray(input.categories) ||
+        input.categories.length === 0 ||
         input.categories.length > 100 ||
         input.categories.some(
           (v: any) =>

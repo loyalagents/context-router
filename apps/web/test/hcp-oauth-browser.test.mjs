@@ -22,6 +22,68 @@ const root = path.resolve(import.meta.dirname, "../../..");
 const secret = () => randomBytes(32).toString("base64url");
 
 test(
+  "C8a browser posts trusted OAuth errors once without credentials or grants",
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t),
+      context = await trustedBrowser(f, async () => {});
+    try {
+      const page = await context.newPage();
+      const destinations = new Set([f.issuer, new URL(f.redirects.a).origin]);
+      await context.route("**/*", (route) =>
+        destinations.has(new URL(route.request().url()).origin)
+          ? route.continue()
+          : route.abort(),
+      );
+      const params = () => ({
+        client_id: "a",
+        redirect_uri: f.redirects.a,
+        response_type: "code",
+        response_mode: "form_post",
+        resource: f.issuer,
+        state: secret(),
+        code_challenge: secret(),
+        code_challenge_method: "S256",
+        scope: "hcp:unknown:read",
+      });
+      for (const patch of [
+        { state: "unsafe" },
+        { redirect_uri: f.redirects.b },
+      ]) {
+        const local = await page.goto(
+          f.issuer + "/auth?" + new URLSearchParams({ ...params(), ...patch }),
+        );
+        assert.equal(local.status(), 400);
+        assert.equal(new URL(page.url()).origin, f.issuer);
+      }
+      assert.equal(f.callbacks.length, 0);
+      let expected = 0;
+      for (const [patch, error] of [
+        [{}, "invalid_scope"],
+        [{ resource: "https://foreign.test" }, "invalid_target"],
+      ]) {
+        const request = { ...params(), ...patch };
+        await page.goto(f.issuer + "/auth?" + new URLSearchParams(request), {
+          waitUntil: "commit",
+        });
+        await page.waitForURL(f.redirects.a, { timeout: 5000 });
+        const result = JSON.parse(await page.locator("body").innerText());
+        assert.deepEqual(result, {
+          error,
+          state: request.state,
+          iss: f.issuer,
+        });
+        assert.equal(f.callbacks.length, ++expected);
+        assert.ok(f.callbacks.every((c) => !c.cookie));
+      }
+      assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+    } finally {
+      await context.close();
+    }
+  },
+);
+
+test(
   "C7c browser Activity filters, details, exact links, current access and restart retain recorded history",
   { timeout: 120_000 },
   async (t) => {
@@ -34,7 +96,7 @@ test(
     const token = await authorize(f, "a", [
       detail(["general_preferences", "work_context"]),
     ]);
-    const grant = (await f.context("/v2/grants", token)).json.grants[0];
+    const grant = (await f.context("/v2/grants", token)).json.grant;
     assert.equal(
       (await query(f, token, { categories: ["general_preferences"] })).status,
       200,
@@ -692,8 +754,7 @@ for (const approvedFixtures of [false, true])
             (c) => c.domain === "as.hcp.test" && c.secure && c.httpOnly,
           ),
         );
-        const grantId = (await f.context("/v2/grants", a1)).json.grants[0]
-          .grantId;
+        const grantId = (await f.context("/v2/grants", a1)).json.grant.grantId;
         const read = (token) =>
           f.context("/v2/entries/query", token, {
             method: "POST",
@@ -858,7 +919,7 @@ test(
       });
       assert.equal(exchange.status, 200);
       const token = exchange.json.access_token,
-        grant = (await f.context("/v2/grants", token)).json.grants[0];
+        grant = (await f.context("/v2/grants", token)).json.grant;
       assert.deepEqual(grant.access[0].actions, ["read", "write"]);
 
       await page.goto(f.issuer + "/manage/person/new");

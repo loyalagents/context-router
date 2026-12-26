@@ -17,21 +17,22 @@ writer, pending/draft and freeze-time passages below are historical. The current
 status and checkpoint map supersede their routing; old “C8 qualification” means
 current C9. Historical C7 references retain their original bounded MCP/host scope.
 
-The focused [CR-Q7/Q8 implementation plan](q7q8-implementation-plan.md) is active
-for **Context Router only**. Its bounded diagnostics, descriptor descriptions and
-regression tests use the current HCP pins and preserve query/get-only exposure.
-The hcp-spec candidate and upstream coordination are **parked**; spec landing,
-reporting-auth resolution and pin adoption are not prerequisites for this CR change.
-Lucas authorized a CR-only push, draft PR and required CI. Applicable exact-candidate
-Product CI and human merge approval remain landing gates; keep the PR in draft and
-do not merge in this task. Broader C8 ownership is unchanged.
+The [C8a implementation plan](c8a-draft4-adoption.md) advances both pins
+to the [December 25 working revision](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad)
+of Draft 4 for the synthetic source. The [CR-Q7/Q8 plan](q7q8-implementation-plan.md)
+landed in [CR #227](https://github.com/loyalagents/context-router/pull/227).
+When categories are omitted, deny the whole query if a standing rule blocks
+any purpose-approved category. Use #103's invalid-request rule for an empty
+array. Earlier empty-success passages are historical.
+The upstream candidate remains parked. C8b owns grant and Activity behavior,
+C8c connects the installed demo, C8d rehearses it and C9 qualifies claims.
 
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged.
-[CR #226](https://github.com/loyalagents/context-router/pull/226) selects
+[CR #226](https://github.com/loyalagents/context-router/pull/226) selected
 [spec #93](https://github.com/loyalagents/hcp-spec/pull/93) merge
 `ae20d35c95ebbd53c5b29956b11cdebcf80475c5` for both the normative
-`2.0-draft-4` target and matching adoption materials. This supersedes the two
+`2.0-draft-4` target and matching adoption materials. This superseded the two
 C0 pins for the synthetic source. See the [C8 adoption decision](c8-resolution-brief.md#draft-4-adoption-2026-12-18)
 and [remaining requirements](gap-analysis.md#draft-4-adoption).
 

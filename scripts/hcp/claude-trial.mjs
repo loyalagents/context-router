@@ -24,6 +24,10 @@ const {
 } = require("../../apps/backend/dist/infrastructure/hcp-experiment/source.js");
 const { openSourceBrowser } = require("../../apps/web/hcp-source-browser.mjs");
 
+export function trialGrantPath(grantId) {
+  return "/manage?grantId=" + encodeURIComponent(grantId);
+}
+
 export function bindTerminalStop(input, stop) {
   input.on("SIGINT", stop);
   input.once("close", stop);
@@ -228,7 +232,7 @@ async function main() {
       yield TRIAL_PROMPTS[1];
       await report();
       evidence.assertStage();
-      await browser.page.goto(provider.issuer + "/manage/grants");
+      await browser.page.goto(provider.issuer + trialGrantPath(auth.grantId));
       process.stdout.write("Revoke this trial grant in the owned browser.\n");
       await confirm("revoked");
       const grants = await sourceJson(source, "/v2/grants?status=all", {

@@ -2,9 +2,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { createRequire } from "node:module";
 import { TOOLS } from "./host-boundary.mjs";
-const { parseRequestJson } = createRequire(import.meta.url)(
-  "../../apps/backend/dist/infrastructure/hcp-experiment/request-json.js",
-);
+const require = createRequire(import.meta.url);
+const {
+  validCore,
+} = require("../../apps/backend/dist/infrastructure/hcp-experiment/core-contract.js");
+const {
+  parseRequestJson,
+} = require("../../apps/backend/dist/infrastructure/hcp-experiment/request-json.js");
 export const PURPOSE = "https://example.test/purpose/synthetic-review";
 export const ACCESS = {
   type: "https://hcp.example/spec/authorization/context-access",
@@ -22,7 +26,7 @@ export const TRIAL_PROMPTS = [
 const refuse = () => {
   throw new Error("C7b protocol boundary refused; no recovery attempted");
 };
-export function callbackCode({
+export function authorizationResponse({
   method,
   url,
   headers,
@@ -45,14 +49,29 @@ export function callbackCode({
     refuse();
   const values = new URLSearchParams(body),
     keys = [...values.keys()];
+  if (values.get("state") !== state || values.get("iss") !== issuer) refuse();
+  keys.sort();
+  if (isDeepStrictEqual(keys, ["error", "iss", "state"])) {
+    const error = values.get("error");
+    if (
+      ![
+        "invalid_target",
+        "invalid_scope",
+        "invalid_request",
+        "invalid_authorization_details",
+        "access_denied",
+      ].includes(error)
+    )
+      refuse();
+    return { error };
+  }
+  const code = values.get("code");
   if (
-    !isDeepStrictEqual(keys.slice().sort(), ["code", "iss", "state"]) ||
-    values.get("state") !== state ||
-    values.get("iss") !== issuer ||
-    !/^[A-Za-z0-9_-]{1,2048}$/.test(values.get("code") ?? "")
+    !isDeepStrictEqual(keys, ["code", "iss", "state"]) ||
+    !/^[A-Za-z0-9_-]{1,2048}$/.test(code ?? "")
   )
     refuse();
-  return values.get("code");
+  return { code };
 }
 export function validateGrant(token, own, now = Date.now()) {
   const scope = "hcp:general_preferences:read";
@@ -66,15 +85,31 @@ export function validateGrant(token, own, now = Date.now()) {
     token.expires_in <= 0 ||
     token.expires_in > 900 ||
     token.scope !== scope ||
-    own?.grants?.length !== 1 ||
-    !Array.isArray(own.directives)
+    !isDeepStrictEqual(token.authorization_details, [ACCESS]) ||
+    !own?.grant ||
+    Object.hasOwn(own, "grants") ||
+    !Array.isArray(own.directives) ||
+    !own.directives.every((d) => validCore("directive.json", d))
   )
     refuse();
-  const grant = own.grants[0],
-    end = Date.parse(grant.expiresAt),
+  // Only the registered, directly authorized synthetic trial client is in scope.
+  const grant = own.grant;
+  if (
+    !validCore("common.json#/$defs/urnUuid", grant.grantId) ||
+    !validCore("common.json#/$defs/urnUuid", grant.subject?.id) ||
+    !isDeepStrictEqual(grant.authorizingPrincipal, { id: grant.subject.id }) ||
+    !isDeepStrictEqual(grant.client, {
+      id: "claude-code-c7b",
+      name: "Claude Code C7b synthetic trial",
+      operator: { id: "https://www.anthropic.com", name: "Anthropic" },
+    }) ||
+    !validCore("common.json#/$defs/dateTime", grant.issuedAt) ||
+    !validCore("common.json#/$defs/dateTime", grant.expiresAt)
+  )
+    refuse();
+  const end = Date.parse(grant.expiresAt),
     start = Date.parse(grant.issuedAt);
   if (
-    grant.client?.id !== "claude-code-c7b" ||
     grant.status !== "active" ||
     grant.grantType !== "temporary" ||
     !Number.isFinite(end) ||

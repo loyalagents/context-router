@@ -1,10 +1,9 @@
 # CR-Q7/Q8 Implementation Plan
 
-- Status: **Context Router only** is active in draft
-  [PR #227](https://github.com/loyalagents/context-router/pull/227). The initial
-  candidate passed local checks and Product CI; Lucas authorized the review cleanup
-  below and renewed validation. **hcp-spec is parked**, including its local
-  candidate, coordination and proposed adoption work. Do not merge.
+- Status: [PR #227](https://github.com/loyalagents/context-router/pull/227)
+  merged. This plan records the prior target. [C8a](c8a-draft4-adoption.md)
+  replaces the empty-category success case with malformed input and keeps
+  the omission and standing-rule behavior. Separate hcp-spec work stays parked.
 - Activation: Lucas requested implementation and recording of the reviewed plan
   on 2026-12-18 (local date; 2026-12-19 UTC). Earlier discussion-only restrictions
   are superseded for local work. No publication, merge, live trial, installed-app

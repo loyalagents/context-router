@@ -73,7 +73,7 @@ test("C7 invalid and provider-owned writes reject before persistence while valid
   const writer = await authorize(f, "a", [
     detail(["general_preferences"], undefined, { actions: ["read", "write"] }),
   ]);
-  const grant = (await f.context("/v2/grants", writer)).json.grants[0];
+  const grant = (await f.context("/v2/grants", writer)).json.grant;
   const body = {
     purpose: "https://example.test/purpose/synthetic-review",
     schema: "https://hcp.example/spec/entry/2.0-draft-4",
@@ -345,7 +345,7 @@ for (const retained of ["current", "historical", "directive"])
     const f = await fixture(t, { approveFixtures: true, childProcess: true });
     const token = await authorize(f),
       other = await authorize(f, "b");
-    const grant = (await f.context("/v2/grants", token)).json.grants[0];
+    const grant = (await f.context("/v2/grants", token)).json.grant;
     let directiveId;
     if (retained === "directive") {
       const d = await f.management("/v2/directives", {
@@ -426,13 +426,25 @@ for (const retained of ["current", "historical", "directive"])
       }
     };
     const refsBefore = refs();
+    if (retained === "directive") {
+      const own = await f.context("/v2/grants", token);
+      assert.equal(own.status, 503);
+      assert.match(own.headers["content-type"], /^application\/problem\+json/);
+      assert.equal(own.json.type, "about:blank");
+      assert.equal(own.json.status, 503);
+      assert.equal(own.headers["www-authenticate"], undefined);
+      assert.ok(!own.text.includes(grant.grantId));
+      assert.ok(!own.text.includes(directiveId));
+      assert.doesNotMatch(own.text, /"grant"|"directives"|retained directive/);
+      assert.equal((await f.management("/v2/grants")).status, 200);
+    }
     const http =
       retained === "historical"
         ? await get(f, token, ref, { version: 3 })
         : await query(
             f,
             token,
-            retained === "directive" ? { categories: [] } : {},
+            retained === "directive" ? { query: "no-match" } : {},
           );
     assert.equal(http.status, 503);
     const mcp =
@@ -441,7 +453,7 @@ for (const retained of ["current", "historical", "directive"])
         : await mcpQuery(
             f,
             token,
-            retained === "directive" ? { categories: [] } : {},
+            retained === "directive" ? { query: "no-match" } : {},
           );
     assert.equal(mcp.status, 500);
     assert.equal(mcp.json.error.code, -32603);
@@ -457,7 +469,7 @@ for (const retained of ["current", "historical", "directive"])
         .status,
       204,
     );
-    if (directiveId)
+    if (directiveId) {
       assert.equal(
         (
           await f.management(`/v2/directives/${directiveId}`, {
@@ -466,11 +478,15 @@ for (const retained of ["current", "historical", "directive"])
         ).status,
         204,
       );
+      const recovered = await f.context("/v2/grants", other);
+      assert.equal(recovered.status, 200);
+      assert.deepEqual(recovered.json.directives, []);
+    }
     assert.equal(
-      (await mcpQuery(f, other, { categories: [] })).json.result.isError,
+      (await mcpQuery(f, other, { query: "no-match" })).json.result.isError,
       false,
     );
-    assert.equal((await query(f, other, { categories: [] })).status, 200);
+    assert.equal((await query(f, other, { query: "no-match" })).status, 200);
     await f.restart();
     assert.equal((await rpc(f, other, "tools/list")).status, 200);
     if (retained !== "directive") {

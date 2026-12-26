@@ -61,9 +61,9 @@ test("C7c JSON audit and export share documented beneficiary, initiator and hist
     tokenA = await authorize(f, "a", [
       detail(["general_preferences", "work_context"]),
     ]),
-    grantA = (await f.context("/v2/grants", tokenA)).json.grants[0],
+    grantA = (await f.context("/v2/grants", tokenA)).json.grant,
     tokenB = await authorize(f, "b", [detail(["general_preferences"])]),
-    grantB = (await f.context("/v2/grants", tokenB)).json.grants[0];
+    grantB = (await f.context("/v2/grants", tokenB)).json.grant;
   assert.equal(
     (await query(f, tokenA, { categories: ["general_preferences"] })).status,
     200,
@@ -174,7 +174,7 @@ for (const [path, operation, browser] of [
       route = `/manage/entries/${encodeURIComponent((await f.management("/v2/export")).json.entries[0].id)}`;
     if (path === "grant") {
       const token = await authorize(f);
-      route = `/manage?grantId=${encodeURIComponent((await f.context("/v2/grants", token)).json.grants[0].grantId)}`;
+      route = `/manage?grantId=${encodeURIComponent((await f.context("/v2/grants", token)).json.grant.grantId)}`;
     }
     await f.arm({
       operation,
@@ -533,7 +533,7 @@ for (const kind of ["confirmation", "keep-both"])
               actions: ["read", "write"],
             }),
           ]),
-          grant = (await f.context("/v2/grants", token)).json.grants[0];
+          grant = (await f.context("/v2/grants", token)).json.grant;
         for (const value of ["email", "phone"]) {
           const created = await f.context("/v2/entries", token, {
             method: "POST",
