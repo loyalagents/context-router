@@ -15,8 +15,19 @@ test('handled helper interrupt waits for normal owned-client exit before releasi
 test('abrupt helper loss retains its guard while the owned native client is still alive',async t=>{
  const f=await fixture(t),module=path.resolve(import.meta.dirname,'../../../backend/scripts/demo/installed-clients.mjs'),marker=path.join(f.root,'marker');
  const code=`import {withClientGuard,runForeground} from ${JSON.stringify('file://'+module)};await withClientGuard(${JSON.stringify(f.root)},'a',guard=>runForeground({executable:${JSON.stringify(f.executable)},args:['linger',${JSON.stringify(marker)}],env:{},cwd:${JSON.stringify(f.root)}},guard));`;
- const helper=spawn(process.execPath,['--input-type=module','-e',code],{env:{},stdio:['ignore','pipe','pipe']}),closed=once(helper,'close');
- const deadline=performance.now()+3000;while(!await fs.access(marker).then(()=>true,()=>false)){assert.ok(performance.now()<deadline);await new Promise(r=>setTimeout(r,10));}
- helper.kill('SIGKILL');assert.equal((await closed)[1],'SIGKILL');
- await assert.rejects(withClientGuard(f.root,'a',()=>{}));
+ const helper=spawn(process.execPath,['--input-type=module','-e',code],{env:{},stdio:['ignore','pipe','pipe']});
+ // The client inherits the helper's pipes, so 'close' can wait for both processes.
+ const exited=once(helper,'exit'),closed=once(helper,'close');
+ try{
+  const deadline=performance.now()+3000;
+  while(!await fs.access(marker).then(()=>true,()=>false)){assert.ok(performance.now()<deadline);await new Promise(r=>setTimeout(r,10));}
+  assert.ok(helper.kill('SIGKILL'));
+  assert.deepEqual(await exited,[null,'SIGKILL']);
+  await assert.rejects(withClientGuard(f.root,'a',()=>{}),/active or uncertain invocation/);
+ }finally{
+  await fs.writeFile(path.join(f.root,'release'),'done',{flag:'wx'});
+  await closed;
+ }
+ assert.equal(await fs.readFile(path.join(f.root,'released'),'utf8'),'done');
+ await assert.rejects(withClientGuard(f.root,'a',()=>{}),/active or uncertain invocation/);
 });
