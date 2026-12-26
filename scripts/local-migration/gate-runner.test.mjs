@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -1067,9 +1068,31 @@ test("phase summary failure cannot skip cleanup", async () => {
   assert.equal(cleanupRan, true);
 });
 
-test("real command runner enforces a bounded timeout and writes only sanitized output", async () => {
+// Observe the real child's output without assuming a data chunk is a full line.
+// Keep a wall-clock escape hatch even when the command timer is under test control.
+const watchdog = setTimeout;
+const cancelWatchdog = clearTimeout;
+function spawnUntilOutput(marker, onOutput) {
+  return (...args) => {
+    const child = spawn(...args);
+    const guard = watchdog(() => child.kill("SIGKILL"), 5000);
+    child.once("close", () => cancelWatchdog(guard));
+    let output = "";
+    function observe(chunk) {
+      output += chunk;
+      if (!output.includes(marker)) return;
+      child.stdout.off("data", observe);
+      onOutput(child);
+    }
+    child.stdout.on("data", observe);
+    return child;
+  };
+}
+
+test("real command runner enforces a bounded timeout and writes only sanitized output", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "lmbg-command-test-"));
   const logPath = path.join(root, "command.log");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     await assert.rejects(
       runCommand(
@@ -1078,7 +1101,10 @@ test("real command runner enforces a bounded timeout and writes only sanitized o
           "-e",
           "process.stdout.write('Authorization: Bea'); setTimeout(() => { process.stdout.write('rer command-secret\\n'); }, 5); setInterval(() => {}, 1000)",
         ],
-        { cwd: root, timeoutMs: 250, logPath },
+        {
+          cwd: root, timeoutMs: 250, logPath,
+          spawnProcess: spawnUntilOutput("command-secret\n", () => t.mock.timers.tick(250)),
+        },
       ),
       /timed out/,
     );
@@ -1086,6 +1112,7 @@ test("real command runner enforces a bounded timeout and writes only sanitized o
     assert.equal(log.includes("command-secret"), false);
     assert.match(log, /<redacted>/);
   } finally {
+    t.mock.timers.reset();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -1117,12 +1144,12 @@ test("real command runner aborts a process group and never waits forever for clo
   const root = await mkdtemp(path.join(os.tmpdir(), "lmbg-command-abort-test-"));
   const controller = new AbortController();
   try {
-    const startedAt = Date.now();
+    let startedAt, armedChild;
     const command = runCommand(
       [
         process.execPath,
         "-e",
-        "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {}); setInterval(() => {}, 1000)",
+        "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {}); console.log('armed'); setInterval(() => {}, 1000)",
       ],
       {
         cwd: root,
@@ -1130,12 +1157,17 @@ test("real command runner aborts a process group and never waits forever for clo
         terminationGraceMs: 100,
         closeDeadlineMs: 500,
         signal: controller.signal,
+        spawnProcess: spawnUntilOutput("armed\n", child => {
+          armedChild = child;
+          startedAt = performance.now();
+          controller.abort(new Error("received SIGTERM"));
+        }),
       },
     );
-    setTimeout(() => controller.abort(new Error("received SIGTERM")), 50);
     await assert.rejects(command, /received SIGTERM/);
+    if (process.platform !== "win32") assert.equal(armedChild.signalCode, "SIGKILL");
     assert.ok(
-      Date.now() - startedAt < 400,
+      performance.now() - startedAt < 400,
       "terminationGraceMs must bound SIGTERM, SIGKILL, and close observation together",
     );
   } finally {
@@ -1149,7 +1181,13 @@ test("command runner never releases cleanup before child close is proven", async
   child.stderr = new EventEmitter();
   child.stdout.setEncoding = () => {};
   child.stderr.setEncoding = () => {};
-  child.kill = () => true;
+  const overdue = Promise.withResolvers();
+  let escalations = 0;
+  child.kill = signal => {
+    // The runner repeats SIGKILL when the post-escalation close deadline expires.
+    if (signal === "SIGKILL" && ++escalations === 2) overdue.resolve();
+    return true;
+  };
   const controller = new AbortController();
   let settled = false;
   const running = runCommand(["synthetic-hung-child"], {
@@ -1169,9 +1207,15 @@ test("command runner never releases cleanup before child close is proven", async
     },
   );
   controller.abort(new Error("injected non-cooperative child cancellation"));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(settled, false);
-  child.emit("close", null, "SIGKILL");
+  const guard = setTimeout(() => overdue.reject(new Error("missing close deadline")), 2000);
+  try {
+    await overdue.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+  } finally {
+    clearTimeout(guard);
+    child.emit("close", null, "SIGKILL");
+  }
   await assert.rejects(
     running,
     /injected non-cooperative child cancellation.*did not settle/s,
@@ -1229,8 +1273,10 @@ test("explicit nested signal forwarding leaves no detached grandchild alive", as
   ).href;
   const grandchildSource = [
     "const fs = require('node:fs');",
-    `fs.writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));`,
     "process.on('SIGTERM', () => {});",
+    `const marker = ${JSON.stringify(pidPath)};`,
+    "fs.writeFileSync(marker + '.tmp', String(process.pid), {flag:'wx',mode:0o600});",
+    "fs.renameSync(marker + '.tmp', marker);",
     "setInterval(() => {}, 1000);",
   ].join(" ");
   await writeFile(
@@ -1252,18 +1298,26 @@ test("explicit nested signal forwarding leaves no detached grandchild alive", as
       terminationGraceMs: 1_000,
       closeDeadlineMs: 1_000,
     });
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline) {
-      try {
-        await readFile(pidPath, "utf8");
-        break;
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 20));
+    const rejected = assert.rejects(command, /received SIGTERM/);
+    let pid;
+    try {
+      const deadline = performance.now() + 5_000;
+      for (;;) {
+        try {
+          pid = Number(await readFile(pidPath, "utf8"));
+          break;
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+          assert.ok(performance.now() < deadline, "grandchild did not arm");
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
       }
+      assert.ok(Number.isSafeInteger(pid) && pid > 1 && pid <= 0x7fffffff);
+      assert.equal(await isProcessLive(pid), true);
+    } finally {
+      controller.abort(new Error("received SIGTERM"));
+      await rejected;
     }
-    const pid = Number(await readFile(pidPath, "utf8"));
-    controller.abort(new Error("received SIGTERM"));
-    await assert.rejects(command, /received SIGTERM/);
     let alive = true;
     for (let attempt = 0; attempt < 50; attempt += 1) {
       alive = await isProcessLive(pid);

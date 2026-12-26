@@ -4,6 +4,7 @@ import test from 'node:test';
 import https from 'node:https';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import { registerModelTimingTests } from '../../../../scripts/local-migration/test/model-client-timing.mjs';
 import { NativeCompletionClient, probeJson } from '../../dist/infrastructure/local-model/engine/client.mjs';
 import { createTlsFixture } from '../../../../scripts/local-migration/fixtures/local-model-feasibility/tls-fixture.mjs';
 
@@ -197,60 +198,7 @@ test('readiness negative controls require exact unauthorized status on the pinne
   await assert.rejects(probeJson(configuration, '/slots', undefined, { expectedStatus: 401 }));
 });
 
-test('deadline includes admission and leaves an unwitnessed dispatch latched', async (t) => {
-  const { client, state } = await fixture(t, async () => {});
-  const realSetTimeout = setTimeout; const realClearTimeout = clearTimeout;
-  let now = performance.now();
-  const deadline = now + 50;
-  t.mock.method(performance, 'now', () => now);
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  let watchdog;
-  try {
-    const progress = []; const writes = [];
-    const call = client.complete('synthetic', { deadline,
-      onProgress: (event) => progress.push(event),
-      onWriteFinished: (event) => writes.push(event) });
-    const rejected = assert.rejects(call, /^Error: Local model deadline$/);
-    // Establish real TLS receipt before expiring the unchanged logical budget.
-    // Captured timers keep this fixture watchdog independent of mocked time.
-    await Promise.race([state.completionReceived, new Promise((_, reject) => {
-      watchdog = realSetTimeout(() => reject(new Error('fixture did not receive its initial request')), 1000);
-    })]);
-    now = deadline + 1;
-    t.mock.timers.tick(51);
-    await rejected;
-    await client.settled();
-    assert.equal(client.state, 'unavailable');
-    assert.equal(state.completions, 1);
-    assert.deepEqual(writes, [{ writeFinished: true, headersObserved: false, admitted: false }]);
-    assert.deepEqual(progress, []);
-    const requests = [...state.requests]; const evidence = client.controlEvidence;
-    await assert.rejects(client.complete('second'), /^Error: Local model unavailable$/);
-    assert.deepEqual(state.requests, requests);
-    assert.deepEqual(client.controlEvidence, evidence);
-  } finally {
-    realClearTimeout(watchdog);
-    t.mock.timers.reset();
-    t.mock.restoreAll();
-  }
-});
-
-test('pre-abort outstanding idle poll cannot count as post-abort settlement', async (t) => {
-  const abort = new AbortController();
-  let statusCount = 0;
-  const { client, state } = await fixture(t, async (_, res, state) => {
-    res.setHeader('content-type', 'text/event-stream'); send(res, admission); state.processing = true;
-  });
-  state.statusHook = async (_, res) => {
-    if (++statusCount !== 2) return false;
-    abort.abort(); await delay(15);
-    res.end(JSON.stringify([{ id: 0, id_task: 42, is_processing: false }]));
-    return true;
-  };
-  await assert.rejects(client.complete('synthetic', { signal: abort.signal }), /Local model cancelled/);
-  await client.settled(); assert.equal(client.state, 'unavailable');
-  assert.ok(statusCount >= 3);
-});
+registerModelTimingTests({ fixture, admission, chunk, terminal, send });
 
 for (const phase of ['readiness', 'inference']) {
   test(`close during ${phase} awaits the operation and permanently prevents reuse`, async (t) => {
@@ -283,35 +231,6 @@ test('absolute deadline is enforced when readiness crosses it before its timer f
   state.statusHook = async () => { now = deadline + 1; return false; };
   await assert.rejects(client.complete('synthetic', { deadline }), /Local model deadline/);
   assert.equal(state.completions, 0);
-});
-
-test('late terminal callback cannot publish success before an overdue timer runs', async (t) => {
-  const { client } = await fixture(t, async (_, res) => {
-    res.setHeader('content-type', 'text/event-stream'); send(res, admission); send(res, chunk); send(res, terminal); res.end();
-  });
-  const deadline = performance.now() + 80;
-  await assert.rejects(client.complete('synthetic', { deadline, onProgress: (event) => {
-    if (event.terminal) while (performance.now() <= deadline + 5) { /* bounded event-loop stall */ }
-  } }), /Local model deadline/);
-  await client.settled();
-  assert.equal(client.state, 'ready');
-});
-
-test('successful terminal result survives intentional cleanup of an outstanding status poll', async (t) => {
-  let completionResponse;
-  const { client, state } = await fixture(t, async (_, res) => {
-    completionResponse = res;
-    res.setHeader('content-type', 'text/event-stream'); send(res, admission);
-  });
-  let statuses = 0;
-  state.statusHook = async () => {
-    if (++statuses !== 2) return false;
-    send(completionResponse, chunk); send(completionResponse, terminal); completionResponse.end();
-    return true;
-  };
-  assert.equal((await client.complete('synthetic')).text, 'ok');
-  assert.equal(client.state, 'ready');
-  assert.equal(statuses, 2);
 });
 
 test('active control polling uses its full readiness budget', async (t) => {
@@ -361,38 +280,6 @@ for (const responseKind of ['http-error', 'malformed-frame', 'truncated-frame'])
   });
 }
 
-test('fresh idle response beyond 500ms recovers within the original settlement deadline', async (t) => {
-  const abort = new AbortController();
-  const { client, state } = await fixture(t, async (_, res) => {
-    res.setHeader('content-type', 'text/event-stream'); send(res, admission);
-  }, { statusTimeoutMs: 1500, settleMs: 1200 });
-  let count = 0;
-  state.statusHook = async (_req, res) => {
-    if (++count === 1) return false;
-    await delay(650);
-    res.end(JSON.stringify([{ id: 0, is_processing: false }])); return true;
-  };
-  await assert.rejects(client.complete('synthetic', { signal: abort.signal,
-    onProgress: (event) => { if (event.admitted) abort.abort(); } }), /Local model cancelled/);
-  await client.settled();
-  assert.equal(client.state, 'ready');
-  assert.equal(state.controlSockets.size, 1);
-  assert.equal(count, 2);
-});
-
-test('event-loop delay after abort cannot restart the settlement deadline', async (t) => {
-  const abort = new AbortController();
-  const { client, state } = await fixture(t, async (_, res) => {
-    res.setHeader('content-type', 'text/event-stream'); send(res, admission);
-  });
-  let now = performance.now(); t.mock.method(performance, 'now', () => now);
-  await assert.rejects(client.complete('synthetic', { signal: abort.signal,
-    onProgress: (event) => { if (event.admitted) { abort.abort(); now += 200; } } }), /Local model cancelled/);
-  await client.settled();
-  assert.equal(client.state, 'unavailable');
-  assert.equal(state.requests.filter((path) => path === '/slots').length, 1);
-});
-
 test('a late post-abort idle response cannot publish readiness before its overdue timer fires', async (t) => {
   const abort = new AbortController();
   const { client, state } = await fixture(t, async (_, res) => {
@@ -409,42 +296,4 @@ test('a late post-abort idle response cannot publish readiness before its overdu
   await client.settled();
   assert.equal(client.state, 'unavailable');
   assert.equal(state.controlSockets.size, 1);
-});
-
-test('pre-abort poll drainage consumes the original settlement window and never becomes its witness', async (t) => {
-  const abort = new AbortController();
-  const { client, state } = await fixture(t, async (_, res) => {
-    res.setHeader('content-type', 'text/event-stream'); send(res, admission);
-  }, { statusTimeoutMs: 1500, settleMs: 180 });
-  let count = 0;
-  state.statusHook = async (_req, res) => {
-    if (++count !== 2) return false;
-    abort.abort(); await delay(650);
-    res.end(JSON.stringify([{ id: 0, is_processing: false }])); return true;
-  };
-  const started = performance.now();
-  await assert.rejects(client.complete('synthetic', { signal: abort.signal }), /Local model cancelled/);
-  await client.settled();
-  assert.equal(client.state, 'unavailable');
-  assert.equal(count, 2);
-  assert.ok(performance.now() - started < 500, 'drain must be bounded by settlement, not the old request timeout');
-});
-
-test('control evidence distinguishes a settlement timeout without retaining response or credential data', async (t) => {
-  const abort = new AbortController();
-  const { client, state, credentials } = await fixture(t, async (_, res) => {
-    res.setHeader('content-type', 'text/event-stream'); send(res, admission);
-  }, { statusTimeoutMs: 50, settleMs: 180 });
-  let count = 0;
-  state.statusHook = async () => ++count !== 1;
-  await assert.rejects(client.complete('PRIVATE_PROMPT', { signal: abort.signal,
-    onProgress: (event) => { if (event.admitted) abort.abort(); } }));
-  await client.settled();
-  const evidence = client.controlEvidence;
-  assert.equal(evidence.state, 'unavailable');
-  assert.equal(evidence.overflow, false);
-  assert.ok(evidence.records.some((record) => record.phase === 'settlement' && record.event === 'timeout'));
-  assert.ok(evidence.records.some((record) => record.event === 'close'));
-  const encoded = JSON.stringify(evidence);
-  for (const secret of ['PRIVATE_PROMPT', credentials.apiKey, '/slots', 'authorization']) assert.ok(!encoded.includes(secret));
 });

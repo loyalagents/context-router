@@ -2081,9 +2081,11 @@ test("managed child readiness rejection is observed before delayed journal work"
       canaries: [],
       readinessParser: () => null,
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const status = await waitWithTimeout(managed.closePromise, 5_000, "fast-exit child did not close");
+    assert.equal(status.exitCode, 17);
+    // Leave readiness unawaited through the unhandled-rejection check.
+    await new Promise((resolve) => setImmediate(resolve));
     await assert.rejects(managed.readyPromise, /exited before readiness/);
-    await managed.closePromise;
     await assert.rejects(
       stopManagedChild(managed, "SIGTERM"),
       /exited before shutdown was requested/,
