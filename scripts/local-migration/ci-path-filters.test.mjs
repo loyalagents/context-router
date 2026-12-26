@@ -73,7 +73,7 @@ test('fixed routing covers direct and cross-package consumers without unrelated 
     ['apps/web/lib/auth0.ts', ['packaging', 'restart', 'web']],
     ['apps/web/app/api/debug/token/route.ts', ['packaging', 'restart', 'web']],
     ['apps/web/middleware.ts', ['backend', 'desktop', 'packaging', 'restart', 'web']],
-    ['apps/web/hcp-source-browser.mjs', ['backend', 'desktop', 'packaging', 'web']],
+    ['apps/web/hcp-source-browser.mjs', ['backend', 'packaging', 'web']],
     ['apps/web/local-ui.mjs', ['backend', 'desktop', 'packaging', 'web']],
     ['apps/desktop/native/guardian.m', ['backend', 'desktop', 'packaging', 'web']],
     ['examples/demo-10-2026/001_user_001/home.jsonl', ['backend', 'desktop', 'packaging', 'web']],
@@ -91,6 +91,38 @@ test('fixed routing covers direct and cross-package consumers without unrelated 
   assert.deepEqual(selected([changed('apps/web/app/globals.css'), changed('apps/local-orchestrator/src/index.ts')]), ['orchestrator', 'packaging', 'web']);
 });
 
+test('portable changes keep Linux coverage, and a single native input still requires a Mac', () => {
+  const linuxProduct = product.filter(lane => lane !== 'desktop');
+  const isolated = [
+    'apps/backend/src/infrastructure/hcp-experiment/disclosure.ts',
+    'apps/backend/src/hcp-source.ts',
+    'apps/backend/test/local-database/hcp-experiment/read.test.cjs',
+    'apps/backend/test/local-database/backup.spec.ts',
+    'apps/backend/src/domains/preferences/service.spec.ts',
+  ];
+  for (const file of isolated) assert.deepEqual(selected([changed(file)]), linuxProduct, file);
+  for (const file of ['apps/backend/src/composition/hcp-authorization.ts', 'apps/backend/src/config/hcp-source-tools.ts']) {
+    assert.deepEqual(selected([changed(file)]), [...linuxProduct, 'restart'].sort(), file);
+  }
+  for (const file of ['apps/desktop/test/demo.test.mjs', 'examples/demo-10-2026/002_user_002/work.jsonl']) {
+    assert.deepEqual(selected([changed(file)]), ['backend', 'packaging', 'web'], file);
+  }
+  const changes = isolated.map(file => changed(file));
+  for (const file of [
+    'apps/desktop/test/native/menu.test.mjs', 'apps/desktop/test/fixtures/menu-state.m',
+    'apps/desktop/native/menu.m', 'apps/desktop/runtime/managed.mjs', 'apps/desktop/src/package.mjs',
+    'apps/backend/src/infrastructure/managed/managed-admission.ts', 'apps/backend/src/modules/auth/local-identity-filesystem.ts',
+    'apps/backend/src/infrastructure/storage/sqlite/sqlite-database.ts', 'apps/backend/src/infrastructure/unknown.ts',
+    'apps/backend/test/local-model/fixtures/session-fixture.mjs', 'apps/backend/test/fixtures/fake.test.cjs',
+    'apps/web/local-ui.mjs', 'examples/demo-10-2026/001_user_001/home.jsonl',
+    'examples/demo-10-2026/runtime.mjs', 'scripts/local-migration/ci-validation-policy.mjs', 'pnpm-lock.yaml',
+  ]) {
+    const lanes = classifyChanges([changed(file)]);
+    assert.ok(lanes.backend && lanes.desktop, file);
+    assert.ok(classifyChanges([...changes, changed(file)]).desktop, file);
+  }
+});
+
 test('unknown/shared/mechanism inputs and unsafe path/type/mode changes run every lane', () => {
   for (const file of ['.github/workflows/ci.yml', '.github/workflows/local-migration-baseline.yml', '.nvmrc', '.npmrc',
     'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'scripts/check-toolchain.mjs',
@@ -101,6 +133,7 @@ test('unknown/shared/mechanism inputs and unsafe path/type/mode changes run ever
   }
   for (const extra of [{ status: 'T', newMode: '120000' }, { newMode: '100755' }, { oldMode: '160000', newMode: '160000' }]) {
     assert.deepEqual(selected([changed('apps/web/app/page.tsx', extra)]), [...CI_LANES].sort());
+    assert.deepEqual(selected([changed('apps/desktop/test/demo.test.mjs', extra)]), [...CI_LANES].sort());
   }
   assert.deepEqual(selected([]), [...CI_LANES].sort());
 });
@@ -156,6 +189,119 @@ test('push comparison accepts merge and squash results with a verified ancestor'
     else await f.git('merge', '--no-ff', '-qm', 'merge', 'feature');
     assert.equal((await f.detect()).profile, 'nonruntime');
   });
+});
+
+// The workflow run's head_sha is the PR branch tip, not the tested merge.
+// GitHub may return an empty workflow_run.pull_requests after merge.
+function nativeHistory({ base, head, merge, tree, checkout }) {
+  const repo = { full_name: 'owner/product' };
+  const passed = { status: 'completed', conclusion: 'success' };
+  const pr = { number: 42, state: 'closed', merged_at: '2026-12-15T19:40:00Z', merge_commit_sha: checkout,
+    base: { repo, ref: 'main', sha: base }, head: { repo, sha: head } };
+  const run = { ...passed, id: 70, run_attempt: 2, event: 'pull_request', head_sha: head, repository: repo,
+    head_repository: repo, path: '.github/workflows/local-migration-baseline.yml', pull_requests: [] };
+  const job = { ...passed, id: 80, run_id: 70, run_attempt: 2, head_sha: head, labels: ['macos-15'], name: 'desktop-native',
+    steps: ['Check out ' + merge + ' for refs/pull/42/merge', 'Assert supported native architecture',
+      'Build native guardian and shell', 'Headless native fixtures'].map(name => ({ name, ...passed })) };
+  const commit = { sha: merge, tree: { sha: tree }, parents: [{ sha: base }, { sha: head }] };
+  return { pr, run, job, commit };
+}
+
+function githubFixture({ pr, run, job, commit }) {
+  return {
+    ['commits/' + pr.merge_commit_sha + '/pulls?per_page=2']: [pr],
+    ['actions/workflows/local-migration-baseline.yml/runs?event=pull_request&head_sha=' + pr.head.sha + '&per_page=2']:
+      { total_count: 1, workflow_runs: [run] },
+    ['actions/runs/' + run.id + '/jobs?filter=latest&per_page=100']: { total_count: 1, jobs: [job] },
+    ['git/commits/' + commit.sha]: commit,
+  };
+}
+
+test('only an independently verified PR test merge can replace native work on a main push', async () => {
+  const { selectValidation } = await import('./ci-validation-policy.mjs');
+  for (const squash of [true, false]) await policyFixture(async f => {
+    await f.git('switch', '-qc', 'feature');
+    await f.put('apps/desktop/native/menu.m'); const head = await f.commit();
+    await f.git('switch', '-q', 'main');
+    await f.git('merge', '--no-ff', '-qm', 'test merge', 'feature');
+    const merge = await f.git('rev-parse', 'HEAD');
+    const tree = await f.git('rev-parse', 'HEAD^{tree}');
+    await f.git('switch', '-qc', 'landed', f.base);
+    if (squash) { await f.git('merge', '--squash', 'feature'); await f.commit(); }
+    else await f.git('merge', '--no-ff', '-qm', 'real merge', 'feature');
+    const normal = await f.detect();
+    assert.equal(normal.lanes.desktop, true);
+    const data = nativeHistory({ base: f.base, head, merge, tree, checkout: normal.checkoutSha });
+    const args = { cwd: f.cwd, event: f.event, environment: { ...f.environment, GITHUB_REPOSITORY: 'owner/product' } };
+    const select = (records, override = {}) => selectValidation({ ...args, github: async key => records[key], ...override });
+    const records = githubFixture(data);
+    const reused = await select(records);
+    assert.deepEqual(reused.lanes, { ...normal.lanes, desktop: false });
+    assert.notEqual(reused.binding, normal.binding);
+    assert.equal(reused.nativeReuse.tree, tree);
+    assert.equal(reused.nativeReuse.merge, merge);
+    assert.equal(reused.nativeReuse.job, 80);
+    const exported = { profile: reused.profile, lanes: reused.lanes, binding: reused.binding };
+    const outcomes = { selection: 'success', contracts: 'success',
+      ...Object.fromEntries(CI_LANES.map(lane => [lane, reused.lanes[lane] ? 'success' : 'skipped'])) };
+    assert.doesNotThrow(() => validateSelectionResults(reused, exported, outcomes));
+    assert.throws(() => validateSelectionResults(normal, exported, outcomes));
+    for (const desktop of ['failure', 'cancelled', 'abandoned', undefined]) {
+      assert.throws(() => validateSelectionResults(reused, exported, { ...outcomes, desktop }));
+    }
+    const changedJob = structuredClone(data); changedJob.job.id++;
+    const other = await select(githubFixture(changedJob));
+    assert.throws(() => validateSelectionResults(other, exported, outcomes));
+    const forced = await select(records, { event: { ...f.event, forced: true } });
+    assert.deepEqual(forced, normal);
+    await f.git('checkout', '-q', merge);
+    let requests = 0;
+    const pr = await select(records, { environment: { ...args.environment, GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_REF: 'refs/pull/42/merge', GITHUB_SHA: merge },
+      event: { pull_request: { base: data.pr.base, head: data.pr.head } }, github: () => { requests++; } });
+    assert.equal(pr.lanes.desktop, true);
+    assert.equal(requests, 0);
+  });
+});
+
+test('stale, missing or ambiguous GitHub results never grant a native exemption', async () => {
+  const { verifiedNativePass } = await import('./ci-native-reuse.mjs');
+  const ids = { base: 'a'.repeat(40), head: 'b'.repeat(40), merge: 'c'.repeat(40), tree: 'd'.repeat(40), checkout: 'e'.repeat(40) };
+  const check = records => verifiedNativePass({ ...ids, repository: 'owner/product', github: async key => records[key] });
+  const valid = nativeHistory(ids);
+  const original = githubFixture(valid);
+  assert.ok(await check(original));
+  for (const corrupt of [
+    x => x.pr.merged_at = null, x => x.pr.merged_at = 'invalid', x => x.pr.base.ref = 'other', x => x.pr.base.sha = ids.head,
+    x => x.pr.merge_commit_sha = ids.head, x => x.pr.head.repo = { full_name: 'other/product' },
+    x => x.run.head_sha = ids.merge, x => x.run.path = '.github/workflows/ci.yml',
+    x => x.run.head_repository = { full_name: 'fork/product' }, x => x.run.event = 'push',
+    x => x.run.status = 'in_progress', x => x.run.conclusion = 'failure',
+    x => x.job.run_id++, x => x.job.run_attempt--, x => x.job.labels = ['ubuntu-latest'],
+    x => x.job.name = 'other', x => x.job.conclusion = 'skipped', x => x.job.conclusion = 'cancelled',
+    x => x.job.steps.pop(), x => x.job.steps[2].conclusion = 'failure',
+    x => x.job.steps[0].name = 'Check out ' + ids.merge + ' for refs/pull/43/merge',
+    x => x.commit.parents.reverse(), x => x.commit.parents.pop(), x => x.commit.sha = ids.head,
+    x => x.commit.tree.sha = ids.head,
+  ]) {
+    // Keep the same request keys when corrupting the response fields.
+    const data = structuredClone(valid);
+    const records = githubFixture(data);
+    corrupt(data);
+    assert.equal(await check(records), null, String(corrupt));
+  }
+  for (const key of Object.keys(original)) {
+    assert.equal(await check({ ...original, [key]: undefined }), null);
+  }
+  for (const key of Object.keys(original).slice(0, 3)) {
+    const copy = structuredClone(original);
+    const list = copy[key].jobs ?? copy[key].workflow_runs ?? copy[key];
+    list.push(list[0]);
+    if (!Array.isArray(copy[key])) copy[key].total_count++;
+    assert.equal(await check(copy), null);
+  }
+  assert.equal(await verifiedNativePass({ ...ids, repository: 'owner/product',
+    github: async () => { throw new Error('API unavailable'); } }), null);
 });
 
 test('valid criss-cross PR history requires full qualification and binds every merge base', async () => {
@@ -292,6 +438,20 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   assert.deepEqual(aggregate.needs, ['validation-selection', 'contracts', ...CI_LANES]);
   const verdict = aggregate.steps.find(step => step.run === 'node scripts/local-migration/ci-validation-policy.mjs --aggregate');
   assert.equal(verdict.env.NEEDS_JSON, '${{ toJSON(needs) }}');
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (['validation-selection', 'local-migration-baseline'].includes(name)) {
+      assert.deepEqual(job.permissions, { contents: 'read', actions: 'read', 'pull-requests': 'read' });
+      assert.equal(job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with['persist-credentials'], false);
+      assert.equal(job.steps.at(-1).env.CI_NATIVE_TOKEN, "${{ github.event_name == 'push' && github.token || '' }}");
+    } else assert.equal(job.permissions, undefined);
+  }
+  const desktop = workflow.jobs.desktop;
+  assert.equal(desktop.name, 'desktop-native');
+  assert.equal(desktop.steps[0].name, 'Check out ${{ github.sha }} for ${{ github.ref }}');
+  for (const name of ['Assert supported native architecture', 'Build native guardian and shell', 'Headless native fixtures']) {
+    assert.equal(desktop.steps.filter(step => step.name === name && !step.if).length, 1, name);
+  }
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   assert.deepEqual(maintenance.on.push.branches, ['hosted-v1-maintenance']);
   assert.deepEqual(maintenance.on.pull_request.branches, ['hosted-v1-maintenance']);
@@ -326,7 +486,11 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   });
   assert.ok(commands('web').includes('pnpm --filter web test:local-ui'));
   assert.ok(commands('web').includes('node --test --test-concurrency=1 examples/demo-10-2026/*.test.mjs'));
-  for (const command of ['test', 'build:native', 'test:native']) assert.ok(commands('desktop').includes('pnpm --filter desktop ' + command));
+  const portable = 'pnpm --filter desktop test';
+  assert.equal(jobs.backend['runs-on'], 'ubuntu-latest');
+  assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(portable)), ['backend']);
+  assert.ok(backend.indexOf(portable) > backend.indexOf('pnpm --filter backend build'));
+  for (const command of ['build:native', 'test:native']) assert.ok(commands('desktop').includes('pnpm --filter desktop ' + command));
   assert.equal(jobs.desktop['runs-on'], 'macos-15');
   assert.ok(commands('packaging').includes('pnpm migration:smoke:packaging'));
   assert.ok(commands('restart').includes('pnpm migration:smoke:restart'));
@@ -387,12 +551,60 @@ test('selection CLI binds lane outputs and actual needs without exposing raw fil
   });
 });
 
+test('CLI rechecks a native skip, but API recovery cannot replace a scheduled Mac result', async () => {
+  await policyFixture(async f => {
+    await f.put('apps/desktop/native/menu.m');
+    const checkout = await f.commit();
+    const normal = await f.detect();
+    const tree = await f.git('rev-parse', 'HEAD^{tree}');
+    const data = nativeHistory({ base: f.base, head: 'b'.repeat(40), merge: 'c'.repeat(40), tree, checkout });
+    const io = await mkdtemp(path.join(os.tmpdir(), 'ci-metadata-'));
+    try {
+      const mock = path.join(io, 'mock.mjs'), event = path.join(io, 'event.json'), output = path.join(io, 'output');
+      await writeFile(event, JSON.stringify(f.event));
+      await writeFile(mock, `
+        const responses = ${JSON.stringify(githubFixture(data))};
+        globalThis.fetch = async (url, options) => {
+          const prefix = 'https://api.github.com/repos/owner/product/';
+          if (!url.startsWith(prefix) || options.redirect !== 'error' ||
+              options.headers.authorization !== 'Bearer fixture-token' || process.env.OFFLINE === '1')
+            return new Response(null, {status: 403});
+          return Response.json(responses[url.slice(prefix.length)]);
+        };`);
+      const run = (mode, offline, needs) => execFileAsync(process.execPath,
+        ['--import', mock, path.join(repositoryRoot, 'scripts/local-migration/ci-validation-policy.mjs'), mode], {
+          cwd: f.cwd, timeout: 30000, env: { PATH: process.env.PATH, ...f.environment, GITHUB_EVENT_PATH: event,
+            GITHUB_REPOSITORY: 'owner/product', CI_NATIVE_TOKEN: 'fixture-token', OFFLINE: offline ? '1' : '0',
+            GITHUB_OUTPUT: output, NEEDS_JSON: JSON.stringify(needs) },
+        });
+      for (const offline of [false, true]) {
+        await writeFile(output, '');
+        const { stdout } = await run('--select', offline);
+        assert.doesNotMatch(stdout, /fixture-token/);
+        const outputs = Object.fromEntries((await readFile(output, 'utf8')).trim().split('\n').map(line => line.split('=')));
+        const lanes = JSON.parse(outputs.lanes);
+        assert.deepEqual(lanes, { ...normal.lanes, desktop: offline });
+        const needs = { 'validation-selection': { result: 'success', outputs }, contracts: { result: 'success' },
+          ...Object.fromEntries(CI_LANES.map(lane => [lane, { result: lanes[lane] ? 'success' : 'skipped' }])) };
+        const verdict = await run('--aggregate', false, needs);
+        if (offline) {
+          needs.desktop.result = 'failure';
+          await assert.rejects(run('--aggregate', false, needs), /mismatch/);
+        } else {
+          assert.match(verdict.stdout, /Native coverage from PR #42.*run 70, attempt 2, job 80/);
+          await assert.rejects(run('--aggregate', true, needs), /mismatch/);
+        }
+      }
+    } finally { await rm(io, { recursive: true, force: true }); }
+  });
+});
+
 test('nonruntime checker actually compares the base and rejects changed documentation consumers', async () => {
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'ci-doc-consumer-'));
   const checkout = path.join(scratch, 'repository');
   try {
     await execFileAsync('git', ['-c', 'core.hooksPath=/dev/null', 'clone', '--shared', '--no-hardlinks', '--quiet', repositoryRoot, checkout], { timeout: 30000 });
-    for (const file of ['ci-validation-policy.mjs', 'check-nonruntime.mjs']) {
+    for (const file of ['ci-validation-policy.mjs', 'ci-native-reuse.mjs', 'check-nonruntime.mjs']) {
       await cp(path.join(repositoryRoot, 'scripts/local-migration', file), path.join(checkout, 'scripts/local-migration', file));
     }
     // The checker only reads dependencies; builds and package installs never run.

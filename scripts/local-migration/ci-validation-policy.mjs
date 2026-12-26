@@ -6,6 +6,7 @@ import { appendFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { githubReader, verifiedNativePass } from './ci-native-reuse.mjs';
 
 // Adding a consumer of one of these files requires adding its checks to the
 // contracts job or removing the exemption. Policy/checker edits are full.
@@ -17,11 +18,21 @@ export const NONRUNTIME_PATHS = Object.freeze([
   'docs/useful/AGENT_WORKFLOW.md', 'print-repo-structure.sh',
   'scripts/print-repo-structure.test.mjs',
 ]);
-const POLICY_VERSION = 3;
+const POLICY_VERSION = 4;
 // Fixed job coverage, not commands or a general dependency scheduler.
 export const CI_LANES = Object.freeze(['backend', 'postgres', 'web', 'packaging', 'desktop', 'orchestrator', 'eval', 'harbor', 'restart']);
 const PRODUCT_LANES = ['backend', 'postgres', 'web', 'packaging', 'desktop', 'eval'];
 const DESKTOP_LANES = ['backend', 'web', 'packaging', 'desktop'];
+// Only remove Mac coverage for inputs outside the installed app and its
+// native fixtures. Keep the Linux backend job (including portable desktop).
+function portableOnly(file) {
+  if (file.startsWith('apps/backend/src/infrastructure/hcp-experiment/') ||
+      /^apps\/backend\/src\/(?:hcp-source|composition\/hcp-(?:authorization|experiment)|config\/hcp-source-tools)\.ts$/.test(file) ||
+      file === 'apps/web/hcp-source-browser.mjs') return true;
+  if (file.startsWith('examples/demo-10-2026/002_user_002/')) return true; // Workshop only. The app ships 001.
+  if (/^apps\/desktop\/test\/[^/]+\.test\.mjs$/.test(file)) return true;
+  return /^apps\/backend\/(?:src|test)\/.*\.(?:spec\.ts|test\.[cm]js)$/.test(file) && !file.includes('/fixtures/');
+}
 const allLanes = () => Object.fromEntries(CI_LANES.map(lane => [lane, true]));
 // Maintained prose only: no hidden/traversal components, whitespace, control
 // characters or Markdown syntax. Unusual names conservatively select full CI.
@@ -44,8 +55,12 @@ function lanesForChange(change) {
       !((status === 'M' && regular(oldMode) && oldMode === newMode) ||
         (status === 'A' && oldMode === '000000' && regular(newMode)) ||
         (status === 'D' && regular(oldMode) && newMode === '000000'))) return CI_LANES;
+  const lanes = lanesForFile(file);
+  return portableOnly(file) ? lanes.filter(lane => lane !== 'desktop') : lanes;
+}
+function lanesForFile(file) {
   if (file.startsWith('apps/backend/')) {
-    // Even backend fixtures are browser/native inputs. Keep broad product coverage.
+    // Shared fixtures, workers and managed backend modules are native inputs.
     const restart = file.split('/').length === 3 || /^apps\/backend\/(?:prisma\/|test\/(?:contracts|local-model)\/fixtures\/|src\/(?:bootstrap\/|composition\/|config\/|mcp\/|common\/guards\/|modules\/(?:auth|external-identity)\/|main\.ts$|app\.module\.ts$|schema\.gql$))/.test(file);
     return [...PRODUCT_LANES, ...(restart ? ['restart'] : [])];
   }
@@ -117,7 +132,7 @@ function parseDiff(output) {
   return changes;
 }
 
-export async function selectValidation({ cwd, environment = process.env, event, git = args => runGit(cwd, args) }) {
+export async function selectValidation({ cwd, environment = process.env, event, github, git = args => runGit(cwd, args) }) {
   const eventName = environment.GITHUB_EVENT_NAME;
   if (!['push', 'pull_request'].includes(eventName)) fail('event');
   const checkoutSha = sha(environment.GITHUB_SHA, 'checkout');
@@ -161,10 +176,19 @@ export async function selectValidation({ cwd, environment = process.env, event, 
   }
   const paths = [...new Set(changes.map(c => c.file))].sort();
   const lanes = ambiguousBaseShas.length || advancedBase ? allLanes() : classifyChanges(changes);
+  let nativeReuse = null;
+  if (github && eventName === 'push' && lanes.desktop && changes.length && !event.forced &&
+      parents[1] === baseSha && parents.length <= 3) {
+    const tree = sha((await git(['rev-parse', 'HEAD^{tree}'])).trim(), 'checkout');
+    nativeReuse = await verifiedNativePass({ repository: environment.GITHUB_REPOSITORY,
+      checkout: checkoutSha, base: baseSha, tree, github });
+    if (nativeReuse && (parents.length === 2 || parents[2] === nativeReuse.head)) lanes.desktop = false;
+    else nativeReuse = null;
+  }
   const profile = Object.values(lanes).every(Boolean) ? 'full' : Object.values(lanes).some(Boolean) ? 'selective' : 'nonruntime';
-  const reason = ambiguousBaseShas.length ? 'ambiguous-base' : advancedBase ? 'advanced-base' : !changes.length ? 'empty-diff' : profile === 'full' ? 'full-required' : 'affected-consumers';
-  const identity = { policyVersion: POLICY_VERSION, eventName, checkoutSha, baseSha, branchBaseSha, ambiguousBaseShas, pullRequestHeadSha, profile, reason, lanes, changes };
-  return { policyVersion: POLICY_VERSION, profile, reason, lanes, baseSha, checkoutSha, paths,
+  const reason = nativeReuse ? 'verified-pr-native' : ambiguousBaseShas.length ? 'ambiguous-base' : advancedBase ? 'advanced-base' : !changes.length ? 'empty-diff' : profile === 'full' ? 'full-required' : 'affected-consumers';
+  const identity = { policyVersion: POLICY_VERSION, eventName, checkoutSha, baseSha, branchBaseSha, ambiguousBaseShas, pullRequestHeadSha, profile, reason, lanes, changes, nativeReuse };
+  return { policyVersion: POLICY_VERSION, profile, reason, lanes, baseSha, checkoutSha, paths, nativeReuse,
     binding: createHash('sha256').update(JSON.stringify(identity)).digest('hex') };
 }
 
@@ -185,17 +209,25 @@ async function main() {
   if (!['--select', '--aggregate'].includes(mode) || extra.length) fail('invocation');
   const eventBytes = await readFile(process.env.GITHUB_EVENT_PATH);
   if (eventBytes.length > MAX_GIT_BYTES) fail('event');
-  const selection = await selectValidation({ cwd: process.cwd(), event: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(eventBytes)) });
+  const needs = mode === '--aggregate' ? JSON.parse(process.env.NEEDS_JSON ?? '{}') : null;
+  const exported = needs?.['validation-selection']?.outputs ?? {};
+  const lanes = JSON.parse(exported.lanes ?? 'null');
+  // Independently reverify every claimed skip. If selection scheduled a Mac
+  // (including on an API outage), never replace its real outcome retroactively.
+  const github = mode === '--select' || lanes?.desktop === false
+    ? githubReader(process.env.GITHUB_REPOSITORY, process.env.CI_NATIVE_TOKEN) : undefined;
+  const selection = await selectValidation({ cwd: process.cwd(), github,
+    event: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(eventBytes)) });
   if (mode === '--aggregate') {
-    const needs = JSON.parse(process.env.NEEDS_JSON ?? '{}');
-    const exported = needs['validation-selection']?.outputs ?? {};
     validateSelectionResults(selection,
-      { profile: exported.profile, binding: exported.binding, lanes: JSON.parse(exported.lanes ?? 'null') },
+      { profile: exported.profile, binding: exported.binding, lanes },
       { selection: needs['validation-selection']?.result, contracts: needs.contracts?.result,
         ...Object.fromEntries(CI_LANES.map(lane => [lane, needs[lane]?.result])) });
   }
   const required = CI_LANES.filter(lane => selection.lanes[lane]);
-  const message = `${mode === '--aggregate' ? 'Selected checks passed' : 'Selected checks'}: contracts${required.length ? ', ' + required.join(', ') : ' only; runtime checks not applicable'}; policy v${POLICY_VERSION}, ${selection.reason}.`;
+  const reuse = selection.nativeReuse;
+  const evidence = reuse ? `\n\nNative coverage from PR #${reuse.pr}, head ${reuse.head}, test merge ${reuse.merge}, tree ${reuse.tree}, run ${reuse.run}, attempt ${reuse.attempt}, job ${reuse.job}.` : '';
+  const message = `${mode === '--aggregate' ? 'Selected checks passed' : 'Selected checks'}: contracts${required.length ? ', ' + required.join(', ') : ' only; runtime checks not applicable'}; policy v${POLICY_VERSION}, ${selection.reason}.${evidence}`;
   // Fixed lane names and verified hashes only; never print raw diff paths.
   console.log(message);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,

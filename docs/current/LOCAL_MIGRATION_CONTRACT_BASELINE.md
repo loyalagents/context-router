@@ -244,11 +244,11 @@ mechanism tests. Independent jobs run affected suites once:
 
 | Job | Evidence and selection |
 | --- | --- |
-| Backend | Generate/build once, unit tests, complete SQLite persistence/worker, local model, MCP and browser-boundary suites. SQLite uses the existing `test:local-database:tests-only` entry after the build. No hosted database/admin environment or PostgreSQL service. Backend changes retain browser/native coverage because their fixtures are shared. |
+| Backend | Generate/build once on Linux, then run unit tests, complete SQLite persistence/worker, local model, MCP, browser-boundary and portable desktop suites. SQLite uses the existing `test:local-database:tests-only` entry after the build. No hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
 | Web | Backend/web production builds, complete authenticated browser/helper umbrella, bounded historical demo foundation and one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation; logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | Portable contracts plus real headless Apple Silicon macOS native build/tests. Desktop, backend and web launcher/configuration inputs select it; ordinary web presentation changes do not. |
+| Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
 
@@ -260,8 +260,10 @@ closure fixtures consume them. The I-9 PDF additionally selects both smokes;
 Maya corpus validation reports select Harbor. Direct source-smoke contract/SDL
 and model fixtures select restart. Edits confined to web `test/*.test.mjs`
 entrypoints run the complete web suite without the unrelated packaged smoke.
-Mixed changes take the union. This is a small
-fixed mapping, not per-test impact inference or a generic scheduler.
+Top-level portable desktop tests, backend test entries outside fixture directories,
+isolated HCP experiment sources and browser, and the workshop-only `002_user_002`
+dataset keep their Linux checks without requesting a Mac. Shared HCP helpers and
+the shipped `001_user_001` demo retain native coverage. Mixed changes take the union.
 
 Each job checks out the same immutable `github.sha` and owns separate runner
 resources. Node jobs use pinned Node 24.21.0; jobs using packages select pnpm
@@ -277,7 +279,22 @@ skipped. Failure, cancellation, missing results or unexplained skips fail. It
 reports the checkout/base identities and selection binding. The PR head and actual
 test-merge SHA remain distinct; final PR reporting records both. Successful jobs
 from an earlier attempt of the same immutable Actions run may be retained by a
-failed-job rerun. Results from another run/candidate cannot substitute.
+failed-job rerun.
+
+The only cross-run reuse is [verified native coverage](../../scripts/local-migration/ci-native-reuse.mjs)
+on a main push. The selector uses read-only GitHub metadata to identify one
+same-repository PR merged into the previous main tip and one successful Product CI
+run for its head. The latest attempt must have a successful `desktop-native`
+job with successful checkout, architecture, build and fixture steps. The checkout
+step records the actual PR merge ref and SHA. Its Git parents must match the
+previous main tip and PR head, and its entire Git tree must match the push.
+This covers both merge and squash commits. Direct pushes, forced updates and
+missing, stale or ambiguous evidence retain the selected Mac job.
+
+The selector binds and reports the PR, head, tested merge, tree, run, attempt
+and job IDs. The aggregate independently fetches and verifies the same evidence
+for a skip. If that verification fails, the aggregate fails. A scheduled Mac
+job must succeed even if prior evidence becomes available later.
 
 Routine CI no longer copies the entire checkout/dependencies into an outer gate
 workspace for ordinary source/browser tests, transports three qualification

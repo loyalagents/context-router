@@ -337,14 +337,20 @@ uncertain; that alone does not select a full local run.
 Product CI binds every job to the immutable Actions checkout and independently
 checks selection and actual job outcomes in `local-migration-baseline`. Require
 all selected jobs and contracts checks to succeed on the final candidate. Unknown,
-shared and CI/gate inputs run all jobs. Maintained prose additions, deletions,
+shared and CI/gate inputs select all jobs. Maintained prose additions, deletions,
 renames and content edits can use the contracts/documentation job; it must retain
 actual document consumers. Failure, cancellation and missing outcomes never mean
 not applicable. See the [selection and evidence policy](../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles).
 
 Routine main CI has no three-receipt transport or same-attempt requirement; a
-failed-job rerun can retain successful jobs within the same immutable run. The
-legacy profiles' receipts and full local aggregate evidence retain their original
+failed-job rerun can retain successful jobs within the same immutable run.
+Portable desktop tests run on Linux. PRs affecting native inputs still require
+the Apple Silicon build and headless fixtures. A main push may skip repeating
+that job only when selection and aggregation independently verify a successful
+PR native job on the identical Git tree with matching base and head. Record
+the linked PR run and job when relying on this evidence.
+
+The legacy profiles' receipts and full local aggregate evidence retain their original
 meanings when explicitly used. Installed-artifact evidence stays separate from
 source CI. CI/gate changes receive all final Product CI jobs; their local evidence
 is selected by the matrix above, not a reflexive duplicate full local run.
