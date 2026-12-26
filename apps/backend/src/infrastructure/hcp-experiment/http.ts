@@ -19,6 +19,8 @@ import {
   AuthorityError,
   CATEGORIES,
   CONTEXT_SCOPES,
+  demoClient,
+  DEMO_SECONDS,
   PURPOSES,
   denied,
   invalid,
@@ -38,7 +40,6 @@ import { CONFLICT_DETECTION } from "./conflicts";
 import { GENERAL_PROFILE } from "./fixtures";
 import { requestJson, RequestJsonError } from "./request-json";
 import { mcpHandler } from "./mcp";
-import { ReadResultError, validCore } from "./core-contract";
 import { ReadValidationError } from "./disclosure";
 const HCP_VERSION = "2.0-draft-4";
 const COOKIE = "__Host-hcp-human";
@@ -178,13 +179,27 @@ async function body(req: IncomingMessage, maximum = 32768): Promise<any> {
   for (const key of form.keys()) if (form.getAll(key).length !== 1) invalid();
   return Object.fromEntries(form);
 }
+function formFields(form: any, ...required: string[]): void {
+  if (
+    !form ||
+    typeof form !== "object" ||
+    Array.isArray(form) ||
+    Object.values(form).some((v) => typeof v !== "string") ||
+    required.some(
+      (k) => !Object.prototype.hasOwnProperty.call(form, k) || !form[k].trim(),
+    )
+  )
+    invalid();
+}
 function selection(form: any): any {
   keys(form, ["csrf", "purposes", "categories", "entryIds", "durationSeconds"]);
   const chosen: any = {};
   for (const k of ["purposes", "categories", "entryIds"])
     if (form[k] !== undefined && form[k] !== "") chosen[k] = form[k].split(",");
-  if (form.durationSeconds !== undefined)
+  if (form.durationSeconds !== undefined) {
+    if (!/^[1-9]\d*$/.test(form.durationSeconds)) invalid();
     chosen.durationSeconds = Number(form.durationSeconds);
+  }
   return chosen;
 }
 export function authorizationHandler(
@@ -276,6 +291,7 @@ export function authorizationHandler(
     res.setHeader("cache-control", "no-store");
     res.setHeader("referrer-policy", "strict-origin");
     res.setHeader("x-content-type-options", "nosniff");
+    authority.assertServing();
     if (req.url?.split("?")[0] === "/v2/mcp") return mcp(req, res);
     if (req.url?.startsWith("/v2/")) res.setHeader("hcp-version", HCP_VERSION);
     if (
@@ -390,6 +406,8 @@ export function authorizationHandler(
       );
     if (interactionMatch) {
       if (url.search || req.headers.authorization) invalid();
+      // Do not hold a consent snapshot while a POST body is in flight.
+      const form = req.method === "POST" ? await body(req) : undefined;
       let interaction: any;
       try {
         interaction = await provider.interactionDetails(req, res);
@@ -397,7 +415,8 @@ export function authorizationHandler(
         if (error.statusCode === 400) denied();
         throw error;
       }
-      if (interaction.uid !== interactionMatch[1]) denied();
+      if (interaction.uid !== interactionMatch[1] || interaction.result)
+        denied();
       const base = `/interaction/${interaction.uid}`,
         action = interactionMatch[2];
       if (req.method === "GET" && !action) {
@@ -411,9 +430,12 @@ export function authorizationHandler(
         const requested = params.authorization_details
           ? validateAccess(JSON.parse(params.authorization_details))
           : scopeAccess(params.scope);
+        const demo = demoClient(client);
         const purposesMissing = requested.some((d) => !d.purposes);
         const available = purposesMissing
-          ? PURPOSES
+          ? demo
+            ? [PURPOSES[0]]
+            : PURPOSES
           : requested.flatMap((d) => d.purposes);
         return page(
           res,
@@ -421,7 +443,7 @@ export function authorizationHandler(
           "Review requested access",
           `<p>${escape(client.name)} · ${escape(client.operator.name)} (${escape(client.operator.id)})</p>
           ${accessSummary(requested)}
-          <p>Temporary: four hours by default, up to 24 hours. Client copies have a one-hour maximum use period. Grant expiry stops retrieval; an existing copy follows its own use-until. Clients must stop using copies when notified of revocation, or at use-until. These controlled clients make no directive-following claim.</p>
+          <p>Temporary access ${demo ? "for up to 15 minutes. This client has no notification endpoint." : "for four hours by default, up to 24 hours."} Client copies have a one-hour maximum use period. Grant expiry stops retrieval; an existing copy follows its own use-until. Clients must stop using copies when notified of revocation, or at use-until. These controlled clients make no directive-following claim.</p>
           <pre>${escape(JSON.stringify(requested, null, 2))}</pre><dl>${Object.entries(
             CATEGORIES,
           )
@@ -432,16 +454,33 @@ export function authorizationHandler(
             .join("")}</dl>
           <form method="post" action="${base}/review">${hidden("csrf", s.csrf)}
           ${purposesMissing ? `<label>Choose a purpose <select name="purposes" required><option value="">Choose…</option>${available.map((p) => `<option value="${escape(p.code)}">${escape(p.description)}</option>`).join("")}</select></label>` : ""}
-          <label>Duration in seconds (maximum 86400) <input type="number" name="durationSeconds" min="1" max="86400" value="14400" required></label>
-          <label>Narrow categories (comma-separated; blank keeps requested categories) <input name="categories"></label>
+          <label>Duration in seconds (maximum ${demo ? DEMO_SECONDS : 86400}) <input type="number" name="durationSeconds" min="1" max="${demo ? DEMO_SECONDS : 86400}" value="${demo ? DEMO_SECONDS : 14400}" required></label>
+          ${
+            demo
+              ? ""
+              : `          <label>Narrow categories (comma-separated; blank keeps requested categories) <input name="categories"></label>
           <label>Narrow to private entry IDs (comma-separated; blank keeps requested restriction) <input name="entryIds"></label>
-          <details><summary>Synthetic entry labels for narrowing</summary><pre>${escape(JSON.stringify(entryLabels(), null, 2))}</pre></details>
+          <details><summary>Synthetic entry labels for narrowing</summary><pre>${escape(JSON.stringify(entryLabels(), null, 2))}</pre></details>`
+          }
           <button>Review exact grant</button></form><form method="post" action="${base}/decline">${hidden("csrf", s.csrf)}<button>Decline</button></form>`,
         );
       }
       if (req.method !== "POST" || !action) invalid();
-      const form = await body(req);
+      formFields(
+        form,
+        "csrf",
+        ...(["approve", "persist"].includes(action)
+          ? ["reviewId"]
+          : action === "login"
+            ? ["credential"]
+            : []),
+      );
       if (action === "login") {
+        if (
+          interaction.prompt.name !== "login" &&
+          authority.isManagement(cookie(req))
+        )
+          denied();
         keys(form, ["csrf", "credential"]);
         csrf(req, form.csrf);
         const s = authority.loginBrowser(
@@ -464,7 +503,11 @@ export function authorizationHandler(
         );
         return;
       }
-      if (!authority.isManagement(cookie(req))) denied();
+      if (
+        interaction.prompt.name !== "consent" ||
+        !authority.isManagement(cookie(req))
+      )
+        denied();
       if (req.headers.origin !== issuer) denied();
       if (action === "review" || action === "persist") {
         if (action === "review") csrf(req, form.csrf);
@@ -502,12 +545,13 @@ export function authorizationHandler(
           <dl>${Object.entries(CATEGORIES)
             .map(([c, d]) => `<dt>${escape(c)}</dt><dd>${escape(d)}</dd>`)
             .join("")}</dl>
-          <form method="post" action="${base}/approve">${hidden("reviewId", reviewed.reviewId)}${hidden("csrf", reviewed.csrf)}<button${reviewed.access.length ? "" : " disabled"}>Approve access</button></form>${reviewed.grantType === "temporary" ? `<p>Optional persistent access survives this interaction and remains in effect until you revoke it. Electing it here does not approve access; you must still approve the exact grant.</p><form method="post" action="${base}/persist">${hidden("reviewId", reviewed.reviewId)}${hidden("csrf", reviewed.csrf)}<button>Elect persistent access</button></form>` : ""}`,
+          <form method="post" action="${base}/approve">${hidden("reviewId", reviewed.reviewId)}${hidden("csrf", reviewed.csrf)}<button${reviewed.access.length ? "" : " disabled"}>Approve access</button></form>${reviewed.grantType === "temporary" && !demoClient(reviewed.client) ? `<p>Optional persistent access survives this interaction and remains in effect until you revoke it. Electing it here does not approve access; you must still approve the exact grant.</p><form method="post" action="${base}/persist">${hidden("reviewId", reviewed.reviewId)}${hidden("csrf", reviewed.csrf)}<button>Elect persistent access</button></form>` : ""}`,
         );
       }
       if (action === "decline") {
         keys(form, ["csrf"]);
         csrf(req, form.csrf);
+        authority.decline(cookie(req), interaction.uid);
         await provider.interactionFinished(
           req,
           res,
@@ -530,11 +574,13 @@ export function authorizationHandler(
         clientId: committed.client.id,
       });
       grant.addResourceScope(issuer, committed.scopes.join(" "));
-      for (const d of authority.ownGrant(committed.grantId, committed.client.id)
-        .grant.access)
+      for (const d of authority.oauthGrant(
+        committed.grantId,
+        committed.client.id,
+      ).access)
         grant.addRar(d);
       await grant.save();
-      authority.ownGrant(committed.grantId, committed.client.id);
+      authority.oauthGrant(committed.grantId, committed.client.id);
       await provider.interactionFinished(
         req,
         res,
@@ -604,7 +650,9 @@ export function authorizationHandler(
         for (const key of url.searchParams.keys())
           if (url.searchParams.getAll(key).length !== 1) invalid();
         const query: any = Object.fromEntries(
-          [...url.searchParams].filter(([, value]) => value !== ""),
+          [...url.searchParams].filter(
+            ([key, value]) => key === "cursor" || value !== "",
+          ),
         );
         keys(query, [
           "client",
@@ -1153,13 +1201,17 @@ export function authorizationHandler(
             ? Number(url.searchParams.get("version"))
             : undefined,
         );
-        const history = authority.audit(s.token, {
-          entryId: id!,
-          limit: 20,
-          ...(url.searchParams.has("cursor")
-            ? { cursor: url.searchParams.get("cursor")! }
-            : {}),
-        });
+        const history = authority.audit(
+          s.token,
+          {
+            entryId: id!,
+            limit: 20,
+            ...(url.searchParams.has("cursor")
+              ? { cursor: url.searchParams.get("cursor")! }
+              : {}),
+          },
+          `entry-history:${url.searchParams.has("version") ? result.entry.record.version : "latest"}`,
+        );
         return managementPage(
           s.token,
           res,
@@ -1171,6 +1223,7 @@ export function authorizationHandler(
             s.csrf,
             editableStatement(result.entry),
             PURPOSES,
+            url.searchParams.has("version"),
           ),
         );
       }
@@ -1191,6 +1244,7 @@ export function authorizationHandler(
       if (route === "/manage/revoke" && req.method === "POST") {
         const form = await body(req);
         keys(form, ["csrf", "grantId"]);
+        formFields(form, "csrf", "grantId");
         csrf(req, form.csrf);
         authority.revoke(s.token, form.grantId);
         res.writeHead(303, { location: "/manage?status=all" });
@@ -1208,21 +1262,21 @@ export function authorizationHandler(
         : grants;
       for (const key of url.searchParams.keys())
         if (url.searchParams.getAll(key).length !== 1) invalid();
+      if (!id && url.searchParams.has("cursor")) invalid();
       const history = id
-        ? authority.audit(s.token, {
-            grantId: id,
-            limit: 20,
-            ...(url.searchParams.has("cursor")
-              ? { cursor: url.searchParams.get("cursor")! }
-              : {}),
-          })
+        ? authority.audit(
+            s.token,
+            {
+              grantId: id,
+              limit: 20,
+              ...(url.searchParams.has("cursor")
+                ? { cursor: url.searchParams.get("cursor")! }
+                : {}),
+            },
+            "grant-history",
+          )
         : { events: [], nextCursor: null };
-      const copies = new Map(
-        selected.map((g) => [
-          g.grantId,
-          authority.lastPossibleCopyUseUntil(s.token, g.grantId),
-        ]),
-      );
+      const copies = authority.copyStatus(s.token);
       return managementPage(
         s.token,
         res,
@@ -1393,10 +1447,6 @@ export function authorizationHandler(
           const result = contextOperation(credential, () =>
             authority.ownGrant(token.grantId, token.clientId),
           );
-          // A retained directive may predate admission checks. Never return a
-          // malformed restriction or omit it from the caller's grant.
-          if (result.directives.some((d) => !validCore("directive.json", d)))
-            throw new ReadResultError();
           return json(res, 200, result, "application/ld+json", () => {
             // Serialization can cross either the token or grant deadline.
             const current = authority.protocolFind("AccessToken", credential);
@@ -1412,11 +1462,7 @@ export function authorizationHandler(
           if (human) authority.revoke(credential, grantMatch[1]);
           else
             contextOperation(credential, () =>
-              authority.relinquish(
-                token.grantId,
-                token.clientId,
-                grantMatch[1],
-              ),
+              authority.relinquish(credential, grantMatch[1]),
             );
           return json(res, 204, undefined);
         }

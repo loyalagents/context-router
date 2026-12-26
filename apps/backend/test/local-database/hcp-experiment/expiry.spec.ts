@@ -63,7 +63,7 @@ describe("HCP C1 offline entry expiry recovery (application evidence only)", () 
       expired.every(
         (e) =>
           e.timestamp === new Date(now).toISOString() &&
-          e.data.effectiveAt === new Date(deadline).toISOString(),
+          e.data.validUntil === new Date(deadline).toISOString(),
       ),
     ).toBe(true);
     const versioned = after.find((e) => e.record.version === 2)!;
@@ -83,7 +83,7 @@ describe("HCP C1 offline entry expiry recovery (application evidence only)", () 
       expired.every(
         (e) =>
           e.timestamp === new Date(now).toISOString() &&
-          e.data.effectiveAt === new Date(deadline).toISOString(),
+          e.data.validUntil === new Date(deadline).toISOString(),
       ),
     ).toBe(true);
     store.close();

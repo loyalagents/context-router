@@ -24,8 +24,11 @@ landed in [CR #227](https://github.com/loyalagents/context-router/pull/227).
 When categories are omitted, deny the whole query if a standing rule blocks
 any purpose-approved category. Use #103's invalid-request rule for an empty
 array. Earlier empty-success passages are historical.
-The upstream candidate remains parked. C8b owns grant and Activity behavior,
-C8c connects the installed demo, C8d rehearses it and C9 qualifies claims.
+The upstream candidate remains parked. [C8b](c8b-grants-and-permissions.md)
+bounds synthetic Claude Code approval and checks the grant through Activity,
+revocation and restart. Use fresh version 5 stores. After review and merge,
+C8c verifies the inventory, runs discovery before authorization and connects
+the existing demo. C8d rehearses it under separate approval. C9 qualifies claims.
 
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged.

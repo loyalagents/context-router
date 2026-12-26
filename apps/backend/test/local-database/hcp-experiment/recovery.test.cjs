@@ -207,7 +207,7 @@ test("48h process dormancy reconciles once with effective deadlines, failure ref
   const events = audit.filter((e) => e.eventType === "grant.expired");
   assert.equal(events.length, 1);
   assert.equal(events[0].timestamp, new Date(later).toISOString());
-  assert.equal(events[0].data.effectiveAt, deadline);
+  assert.equal(events[0].data.expiredAt, deadline);
   assert.equal(
     (await f.management("/v2/grants?status=all")).json.grants.find(
       (g) => g.grantId === old.grantId,
@@ -346,3 +346,130 @@ for (const [operation, point, duration] of [
     assert.equal(result.headers["hcp-version"], "2.0-draft-4");
     assert.match(result.headers["www-authenticate"], /^Bearer /);
   });
+
+for (const point of ["after-operation", "before-commit"])
+  test(
+    "C8b token expiry " +
+      point +
+      " prevents relinquishment of a still active grant",
+    async (t) => {
+      const f = await fixture(t, { childProcess: true }),
+        d = new OAuthDriver(f, "a"),
+        now = Date.now();
+      await f.clock(now);
+      await d.begin();
+      await d.login();
+      const token = (await d.consentAndExchange()).json.access_token;
+      const grant = (await f.context("/v2/grants", token)).json.grant;
+      const route = "/v2/grants/" + grant.grantId;
+      await f.arm({
+        operation:
+          point === "after-operation"
+            ? "protocolFind:AccessToken"
+            : "relinquish",
+        point,
+        action: "advance",
+        now: now + 3600000,
+      });
+      assert.equal(
+        (await f.context(route, token, { method: "DELETE" })).status,
+        401,
+      );
+      await f.restart({ now: now + 3600000 });
+      assert.equal(
+        (await f.management("/v2/grants")).json.grants[0].grantId,
+        grant.grantId,
+      );
+      assert.equal(
+        (await f.management("/v2/audit?eventType=grant.revoked")).json.events
+          .length,
+        0,
+      );
+    },
+  );
+for (const fail of [false, true])
+  test(
+    "C8b scheduled expiry without requests " +
+      (fail ? "closes service on failed audit" : "persists while idle"),
+    async (t) => {
+      t.mock.timers.enable({ apis: ["setInterval"] });
+      const { DatabaseSync } = require("node:sqlite");
+      const {
+        syntheticFixtures,
+      } = require("../../../dist/infrastructure/hcp-experiment/fixtures.js");
+      const fixtures = syntheticFixtures();
+      let now = Date.now(),
+        failed = false,
+        armed = false;
+      fixtures[0].versions.at(-1).assertion.validUntil = new Date(
+        now + 60000,
+      ).toISOString();
+      const f = await fixture(t, {
+        fixtures,
+        approveFixtures: true,
+        clock: () => now,
+        fault: (p) => {
+          if (armed && p === "before-audit") {
+            failed = true;
+            throw Error("expiry failure");
+          }
+        },
+      });
+      const d = new OAuthDriver(f, "a");
+      await d.begin();
+      await d.login();
+      const r = await d.consentAndExchange({ durationSeconds: "60" });
+      assert.equal(r.status, 200);
+      const g = (await f.management("/v2/grants")).json.grants[0];
+      armed = fail;
+      now += 3600000;
+      t.mock.timers.tick(3600000);
+      if (fail) {
+        assert.equal(failed, true);
+        for (const route of [
+          "/.well-known/oauth-protected-resource",
+          "/experiment/capabilities",
+          "/v2/grants",
+        ])
+          assert.equal((await f.management(route)).status, 503);
+        assert.equal(
+          (
+            await require("./mcp-helpers.cjs").rpc(
+              f,
+              undefined,
+              "server/discover",
+            )
+          ).status,
+          503,
+        );
+      } else {
+        const db = new DatabaseSync(
+          require("node:path").join(f.sandbox, "experiment", "entries.sqlite"),
+          { readOnly: true },
+        );
+        try {
+          assert.equal(
+            db.prepare("SELECT status FROM grants WHERE id=?").get(g.grantId)
+              .status,
+            "expired",
+          );
+          const rows = db
+            .prepare(
+              "SELECT event FROM audit_events WHERE json_extract(event,'$.eventType') IN ('context.expired','grant.expired')",
+            )
+            .all()
+            .map((r) => JSON.parse(r.event));
+          assert.equal(rows.length, 2);
+          assert.equal(
+            rows.find((e) => e.grantId === g.grantId).data.expiredAt,
+            g.expiresAt,
+          );
+          assert.ok(
+            rows.every((e) => e.timestamp === new Date(now).toISOString()),
+          );
+        } finally {
+          db.close();
+        }
+      }
+    },
+  );

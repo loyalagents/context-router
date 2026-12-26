@@ -95,12 +95,16 @@ function dataConnection(lease: ExperimentLease): DatabaseSync {
     throw e;
   }
 }
-function append(db: DatabaseSync, event: AuditEvent, fault?: Fault): void {
+function append(
+  db: DatabaseSync,
+  event: AuditEvent,
+  fault?: Fault,
+  acknowledgedAt?: string,
+): void {
   fault?.("before-audit");
-  db.prepare("INSERT INTO audit_events(event_id,event) VALUES(?,?)").run(
-    event.eventId,
-    JSON.stringify(event),
-  );
+  db.prepare(
+    "INSERT INTO audit_events(event_id,event,acknowledged_at) VALUES(?,?,?)",
+  ).run(event.eventId, JSON.stringify(event), acknowledgedAt ?? null);
   // Credential saves do not change semantic state; restored values cannot revive reviews.
   if (
     /^(context\.(created|revised|recategorized|restricted|withdrawn|confirmed|expired|imported)|conflict\.|rule\.|directive\.)/.test(
@@ -272,6 +276,9 @@ export class SyntheticExperiment {
       throw e;
     }
   }
+  sweepExpiry(): void {
+    this.reconcile();
+  }
   private reconcile(): void {
     this.#assert();
     try {
@@ -365,7 +372,7 @@ export class SyntheticExperiment {
               grantId: null,
               data: {
                 version: row.current_version,
-                effectiveAt: new Date(Number(row.valid_until)).toISOString(),
+                validUntil: new Date(Number(row.valid_until)).toISOString(),
                 previousStatus: row.status,
                 status: "expired",
                 relationships: {
@@ -439,8 +446,10 @@ export class SyntheticExperiment {
     humanCredential: string,
   ): AuthorizationRepository {
     // Method-only infrastructure boundary; no database handle reaches the HTTP composition.
+    const endings: (() => void)[] = [];
     return new AuthorizationRepository(
       {
+        onGrantEnd: (action) => endings.push(action),
         assertUnchangedOwner: () => {
           this.#assertOwner();
         },
@@ -474,6 +483,7 @@ export class SyntheticExperiment {
             this.#fault?.("before-commit");
             this.#assert();
             if (beforeCommit) this.#fault?.("before-authorized-commit");
+            for (const end of endings) end();
             beforeCommit?.();
             commitAttempted = true;
             this.#db.exec("COMMIT");
@@ -512,10 +522,13 @@ export class SyntheticExperiment {
                 "Native commit outcome unresolved",
               );
             throw error;
+          } finally {
+            endings.length = 0;
           }
         },
         now: () => Date.parse(timestamp(this.#clock)),
-        append: (db, event) => append(db, event, this.#fault),
+        append: (db, event, acknowledgedAt) =>
+          append(db, event, this.#fault, acknowledgedAt),
       },
       configuration,
       humanCredential,

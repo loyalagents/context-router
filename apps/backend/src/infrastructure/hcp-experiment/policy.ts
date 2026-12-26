@@ -1,6 +1,10 @@
 import { permitsPurpose } from "./use-policy";
 /** Bounded experiment policy vocabulary; authority is never inferred from login. */
-import { validCore, validDirectiveInput } from "./core-contract";
+import {
+  ReadResultError,
+  validCore,
+  validDirectiveInput,
+} from "./core-contract";
 export const CREDENTIAL_FAMILY_SECONDS = 30 * 86400;
 export const ACCESS_TYPE =
   "https://hcp.example/spec/authorization/context-access";
@@ -178,6 +182,32 @@ export function scopeAccess(scope: any): any[] {
     true,
   );
 }
+// Only provider-validated registrations reach this policy.
+export const DEMO_SECONDS = 900;
+export const demoClient = (client: { id: string }) =>
+  client.id === "claude-code-c7b";
+export function checkDemoAccess(
+  client: { id: string },
+  access: any[],
+  scopeOnly = false,
+): void {
+  if (!demoClient(client)) return;
+  const [d] = access;
+  if (
+    access.length !== 1 ||
+    d.actions.length !== 1 ||
+    d.actions[0] !== "read" ||
+    d.categories.length !== 1 ||
+    d.categories[0] !== "general_preferences" ||
+    d.narrowedTo !== undefined ||
+    (!scopeOnly &&
+      (d.purposes?.length !== 1 ||
+        d.purposes[0].code !== PURPOSES[0].code ||
+        d.purposes[0].description !== PURPOSES[0].description))
+  )
+    invalid();
+}
+
 export function matchesOperator(id: string, operators?: string[]): boolean {
   if (operators === undefined) return true;
   return operators.some((value) => {
@@ -258,12 +288,49 @@ export function hasReadReach(
     );
   });
 }
+function validOperators(values: unknown): boolean {
+  return (
+    strings(values) &&
+    values.every(
+      (v) =>
+        uri(v) ||
+        /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i.test(v),
+    )
+  );
+}
+// Only a separately valid selector can exclude a retained restriction.
+export function clientDirectives(
+  operator: string,
+  reached: string[],
+  directives: any[],
+): any[] {
+  return directives.filter((d) => {
+    if (!object(d)) throw new ReadResultError();
+    const ops = d.operators,
+      cats = d.categories;
+    const validOps = ops === undefined || validOperators(ops);
+    const validCats =
+      cats === undefined ||
+      (strings(cats) &&
+        cats.every((c) => Object.prototype.hasOwnProperty.call(CATEGORIES, c)));
+    if (validOps && !matchesOperator(operator, ops)) return false;
+    if (validCats && cats && !cats.some((c: string) => reached.includes(c)))
+      return false;
+    if (!validOps || !validCats || !validCore("directive.json", d))
+      throw new ReadResultError();
+    return true;
+  });
+}
 export function matchingDirectives(grant: any, directives: any[]): any[] {
   const reached = grant.access.flatMap((d: any) => d.categories);
   return directives.filter(
     (d) =>
+      object(d) &&
+      (d.operators === undefined || validOperators(d.operators)) &&
       matchesOperator(grant.client.operator.id, d.operators) &&
-      (!d.categories || d.categories.some((c: string) => reached.includes(c))),
+      (d.categories === undefined ||
+        (strings(d.categories) &&
+          d.categories.some((c: string) => reached.includes(c)))),
   );
 }
 export function effectiveDirective(
@@ -292,18 +359,7 @@ export function validatePolicy(input: any): {
           : ["action", "effect", "text", "categories", "operators"],
       );
       if (p.categories !== undefined) categories(p.categories);
-      if (
-        p.operators !== undefined &&
-        (!strings(p.operators) ||
-          p.operators.some(
-            (v: string) =>
-              !uri(v) &&
-              !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i.test(
-                v,
-              ),
-          ))
-      )
-        invalid();
+      if (p.operators !== undefined && !validOperators(p.operators)) invalid();
       if (kind === "rules") {
         if (p.operators === undefined && p.requires === undefined) invalid();
         if (

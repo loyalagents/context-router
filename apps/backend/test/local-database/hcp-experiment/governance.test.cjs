@@ -56,7 +56,7 @@ test("C5 audit cursor binds filters and its snapshot across restart and concurre
   }
   assert.deepEqual(ids, expected);
 });
-test("C7c JSON audit and export share documented beneficiary, initiator and historical policy-scope client filters", async (t) => {
+test("C8b JSON audit and export use recorded client participation and top-level categories", async (t) => {
   const f = await fixture(t, { approveFixtures: true }),
     tokenA = await authorize(f, "a", [
       detail(["general_preferences", "work_context"]),
@@ -109,7 +109,10 @@ test("C7c JSON audit and export share documented beneficiary, initiator and hist
     );
   }
   for (const [filter, expected] of [
-    [{ client: "a" }, [issued, read, set, removed, revoked]],
+    [{ client: "a" }, [issued, read, revoked]],
+    [{ category: "work_context", eventType: "rule.set" }, [set]],
+    [{ category: "general_preferences", eventType: "context.read" }, [read]],
+    [{ client: f.issuer, eventType: "grant.issued" }, []],
     [
       { client: "b" },
       [find("grant.issued", (e) => e.grantId === grantB.grantId)],
@@ -831,3 +834,73 @@ for (const [point, prefix] of [
       );
     },
   );
+
+test("C8b audit cursors require the original filters, caller and view across a restart", async (t) => {
+  const f = await fixture(t, { approveFixtures: true, childProcess: true });
+  const list = (q) => f.management("/v2/audit?" + q);
+  const first = await list("eventType=context.created&limit=1");
+  const c = first.json.nextCursor;
+  assert.ok(c);
+  await f.restart();
+  for (const q of [
+    "cursor=" + c,
+    "cursor=",
+    "cursor=garbage",
+    "cursor=" + c + "&eventType=context.read",
+    "eventType=context.created&cursor=" + c + "&cursor=" + c,
+    "cursor=" + c + "&category=general_preferences&eventType=context.created",
+  ])
+    assert.equal((await list(q)).status, 422, q);
+  const page = await list("limit=3&cursor=" + c + "&eventType=context.created");
+  assert.equal(page.status, 200);
+  assert.equal(page.json.events.length, 3);
+  const same = (await list("eventType=context.created&limit=1")).json;
+  assert.notEqual(same.nextCursor, c);
+  const browser = new OAuthDriver(f, "a");
+  await browser.begin();
+  await browser.login();
+  assert.equal(
+    (
+      await browser.request(
+        "/manage/audit?eventType=context.created&cursor=" + c,
+      )
+    ).status,
+    400,
+  );
+  assert.equal((await browser.request("/manage/audit?cursor=")).status, 400);
+  const later = Date.now() + 601000;
+  await f.clock(later);
+  const fresh = await list("eventType=context.created&limit=1");
+  assert.notEqual(fresh.json.nextCursor, c);
+  assert.equal(
+    (await list("eventType=context.created&cursor=" + c)).status,
+    422,
+  );
+  // Emulate a cursor issued for a second principal in a closed disposable store.
+  await f.close();
+  const db = new (require("node:sqlite").DatabaseSync)(
+    require("node:path").join(f.sandbox, "experiment", "entries.sqlite"),
+  );
+  try {
+    const key = require("node:crypto")
+      .createHash("sha256")
+      .update(fresh.json.nextCursor)
+      .digest("hex");
+    assert.equal(
+      db
+        .prepare(
+          "UPDATE audit_cursors SET document=json_set(document,'$.caller','another-principal') WHERE id_hash=?",
+        )
+        .run(key).changes,
+      1,
+    );
+  } finally {
+    db.close();
+  }
+  await f.restart({ now: later });
+  assert.equal(
+    (await list("eventType=context.created&cursor=" + fresh.json.nextCursor))
+      .status,
+    403,
+  );
+});

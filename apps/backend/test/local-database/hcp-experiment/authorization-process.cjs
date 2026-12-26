@@ -20,6 +20,7 @@ for (const name of [
   "confirmEntry",
   "listGrants",
   "revoke",
+  "relinquish",
   "replacePolicy",
   "protocolUpsert",
   "protocolConsume",

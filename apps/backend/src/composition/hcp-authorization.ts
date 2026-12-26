@@ -48,6 +48,7 @@ export async function createSyntheticAuthorization(
   const store = options.reopen
     ? SyntheticExperiment.open(paths, options)
     : SyntheticExperiment.create(paths, options);
+  let sweep: NodeJS.Timeout | undefined;
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   try {
@@ -94,12 +95,23 @@ export async function createSyntheticAuthorization(
     const notifications = options.notificationCa
       ? startNotifications(authority, options.notificationCa)
       : undefined;
+    // Access reconciles synchronously. Bound the delay while idle as well.
+    sweep = setInterval(() => {
+      try {
+        store.sweepExpiry();
+      } catch {
+        // Reconciliation already closed admission until a successful reopen.
+        clearInterval(sweep);
+      }
+    }, 3600_000);
+    sweep.unref();
     let closed = false;
     return Object.freeze({
       issuer,
       async close() {
         if (closed) return;
         closed = true;
+        clearInterval(sweep);
         await notifications?.close();
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -107,6 +119,7 @@ export async function createSyntheticAuthorization(
       },
     });
   } catch (error) {
+    clearInterval(sweep);
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();

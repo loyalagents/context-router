@@ -2,9 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 
 export const DATA_APPLICATION_ID = 0x48435031;
 export const LEASE_APPLICATION_ID = 0x48434c31;
-// Earlier experiments lack version-specific use policies. Refuse admission;
-// the isolated experiment has no in-place migration or automatic reset.
-export const SCHEMA_VERSION = 4;
+// v5 stores immutable notice identities and private acknowledgement times.
+// Admission refuses older data and leases without migration or reset.
+export const SCHEMA_VERSION = 5;
 export const DATA_SCHEMA = [
   `CREATE TABLE store_metadata (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), root_id TEXT NOT NULL,
@@ -40,7 +40,7 @@ export const DATA_SCHEMA = [
   ) STRICT`,
   `CREATE TABLE audit_events (
     sequence INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE,
-    event TEXT NOT NULL CHECK(json_valid(event))
+    event TEXT NOT NULL CHECK(json_valid(event)), acknowledged_at TEXT
   ) STRICT`,
   `CREATE TABLE confirmations (
     sequence INTEGER PRIMARY KEY, entry_id TEXT NOT NULL, version INTEGER NOT NULL,
@@ -78,12 +78,12 @@ export const DATA_SCHEMA = [
   ) STRICT`,
   `CREATE TABLE revocation_outbox (
     grant_id TEXT PRIMARY KEY REFERENCES grants(id), client_id TEXT NOT NULL, endpoint TEXT NOT NULL,
-    revoked_at TEXT NOT NULL, last_use_until TEXT NOT NULL, token TEXT,
+    revoked_at TEXT NOT NULL, last_use_until TEXT NOT NULL, jti TEXT NOT NULL UNIQUE,
+    deferred TEXT CHECK(deferred IN ('destination','signing')),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0 AND attempts<=5), next_attempt INTEGER NOT NULL,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','delivered','abandoned'))
   ) STRICT`,
-  `CREATE TRIGGER notification_identity_immutable BEFORE UPDATE OF grant_id,client_id,endpoint,revoked_at,last_use_until ON revocation_outbox BEGIN SELECT RAISE(ABORT,'immutable notification'); END`,
-  `CREATE TRIGGER notification_token_immutable BEFORE UPDATE OF token ON revocation_outbox WHEN OLD.token IS NOT NULL BEGIN SELECT RAISE(ABORT,'immutable notification token'); END`,
+  `CREATE TRIGGER notification_identity_immutable BEFORE UPDATE OF grant_id,client_id,endpoint,revoked_at,last_use_until,jti ON revocation_outbox BEGIN SELECT RAISE(ABORT,'immutable notification'); END`,
   `CREATE TABLE grant_permissions (
     grant_id TEXT PRIMARY KEY REFERENCES grants(id), revision INTEGER NOT NULL CHECK(revision>=1)
   ) STRICT`,

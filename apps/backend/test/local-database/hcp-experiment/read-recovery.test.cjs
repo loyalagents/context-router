@@ -113,6 +113,24 @@ for (const deadline of [
     );
     assert.equal(result.json.entries, undefined);
     assert.equal(result.json.entry, undefined);
+    if (["grant", "current-entry"].includes(deadline)) {
+      const db = new (require("node:sqlite").DatabaseSync)(
+        require("node:path").join(f.sandbox, "experiment", "entries.sqlite"),
+        { readOnly: true },
+      );
+      try {
+        assert.equal(
+          db
+            .prepare(
+              "SELECT count(*) n FROM audit_events WHERE json_extract(event,'$.eventType')=?",
+            )
+            .get(deadline === "grant" ? "grant.expired" : "context.expired").n,
+          1,
+        );
+      } finally {
+        db.close();
+      }
+    }
     const events = await reads(f);
     assert.equal(events.length, 2);
     assert.equal(events[1].data.release, "attempted");

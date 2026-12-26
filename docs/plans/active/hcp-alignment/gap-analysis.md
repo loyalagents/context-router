@@ -11,8 +11,13 @@
 for both pins. The plan maps all 32 review items, including the existing
 OAuth and audit gaps and the new #103 read and grant contracts. The
 synthetic source keeps its experimental discovery pointer and makes no
-binding or interoperability claim. C8b owns grant lifecycle and audit
-navigation. C8c and C8d own the installed connection and fresh rehearsal.
+binding or interoperability claim. [C8b](c8b-grants-and-permissions.md) covers G02–G05,
+G09 and G13–G16 for the synthetic journey. `source-host.test.cjs` checks
+bounded issuance, the returned reference, exact Activity and fresh denial
+after revocation and restart. `read-contract.test.cjs` covers uncertain
+directives. `activity.test.cjs` and `governance.test.cjs` distinguish
+Activity associations from client participation and bind audit cursors
+to the caller, view, filters and snapshot. C8c and C8d own the installed connection and fresh rehearsal.
 
 Previously [CR #226](https://github.com/loyalagents/context-router/pull/226) selected the
 [merged Draft 4 snapshot](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5)
@@ -35,11 +40,11 @@ gaps and test them before C9 qualification. Earlier gates still apply.
 | Requirement | Comparison and next check |
 | --- | --- |
 | Read release (#2, §6.2.2) | `releaseRead` serializes and orders authority checks with revocation, then checks deadlines before transport handoff. `read-recovery.test.cjs` and `mcp-release.test.cjs` cover both orderings and deadline crossings. Recheck any future cached read path. |
-| Dormant expiry (#3, §§8.1–8.2) | Expiry still takes effect on time. The recording window counts 24 running hours, with overdue work committed before serving after restart. CR reconciles on startup but records `effectiveAt`. Implement and verify `grant.expired.data.expiredAt` and `context.expired.data.validUntil` with actual append timestamps and the first-access deadline. |
+| Dormant expiry (#3, §§8.1–8.2) | C8b reconciles on startup, access and hourly during service. `expiry.spec.ts` and recovery tests cover idle recording, failure and restart. `grant.expired.data.expiredAt` and `context.expired.data.validUntil` retain the original deadlines alongside actual append time. |
 | Hard deletion (#23, #39, §§5.4.2, 8.7, 9.6) | D3 must remove disclosing results, retain content-free duplicate protection, deny retries, redact copied audit content and reasons as prescribed, and preserve other entries' facts. Verify restart and shared events before **any personal-data extension**. Withdrawal retains history. |
-| Notifications (#41, §9.9) | CR caches the signed token. Sign each attempt with fresh `iat`, stable `jti` and event. Test receiver deduplication, retry duration, actual attempt count and resumption before independent receivers. |
+| Notifications (#41, §9.9) | C8b signs each attempt with fresh `iat`, stable `jti` and event. `notifications.spec.ts` and `notifications.test.cjs` cover recipient binding, late retries, uncertain sends, deduplication and per-grant cutoffs. Independent receivers remain outside this fixture. |
 | Sharing reports (#42, #44, §§5.2.8, 8.2) | CR requires active read authority and records prohibited reports in the older format. The current recipient parser rejects `recipient.identifiedBy` and `recipient.statement` before audit. A valid new report can return 422 without a `context.shared` event. The sharing-report owner must validate both identification methods, preserve reported statement URLs and record attributable prohibited reports exactly once with `permitted: false` and 403. Before sharing or C9 qualification, also support report-only authentication through the last copy deadline, evaluate terms at `sharedAt`, record receipt time, deduplicate and prove access stays revoked. |
-| Revocation (#58, §§6.2–6.4, 9.9) | Management retries of revoked grants already avoid duplicate events. CR can still revoke an expired grant. Implement the required no-op for expired grants, check unknown IDs, combined standing rules, relinquishment load isolation and notice reasons. Review delegation end rules before enabling delegation. |
+| Revocation (#58, §§6.2–6.4, 9.9) | C8b keeps both terminal states unchanged on authorized deletion. Activity, expiry and governance tests cover access checks, stale bearers, standing rules, self-relinquishment and notice suppression. Review delegation end rules before enabling delegation. |
 
 ## Baseline And Method
 

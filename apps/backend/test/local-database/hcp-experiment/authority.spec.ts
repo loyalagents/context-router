@@ -340,7 +340,30 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     expect(refs.every((r) => /^r_[A-Za-z0-9_-]{32}$/.test(r))).toBe(true);
     expect(JSON.stringify(publicA1).includes(entry.id)).toBe(false);
     expect(() => authority.ownGrant(a1.grantId, "b")).toThrow();
-    expect(() => authority.relinquish(a1.grantId, "a", a2.grantId)).toThrow();
+    function bearer(g: any) {
+      const token = randomBytes(24).toString("base64url");
+      const publicGrant = authority.ownGrant(g.grantId, g.client.id).grant;
+      authority.protocolUpsert(
+        "AccessToken",
+        token,
+        {
+          kind: "AccessToken",
+          jti: token,
+          grantId: g.grantId,
+          clientId: g.client.id,
+          accountId: authority.accountId(),
+          rar: publicGrant.access,
+          scope: g.scopes.join(" "),
+          aud: config.resource,
+          exp: now / 1000 + 60,
+        },
+        60,
+      );
+      return token;
+    }
+    const aToken = bearer(a1),
+      bToken = bearer(b);
+    expect(() => authority.relinquish(aToken, a2.grantId)).toThrow();
     expect(() =>
       issue("a", [
         detail(["general_preferences"], {
@@ -356,7 +379,7 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     expect(authority.ownGrant(b.grantId, "b").grant.grantId).toBe(b.grantId);
     expect(authority.listGrants(human)).toHaveLength(2);
     expect(authority.listGrants(human, "all")).toHaveLength(3);
-    authority.relinquish(b.grantId, "b", b.grantId);
+    authority.relinquish(bToken, b.grantId);
     expect(
       store
         .inspectAudit()
@@ -421,7 +444,7 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     expect(lateEvent.timestamp).toBe(new Date(now).toISOString());
     expect(lateEvent.data).toMatchObject({
       reason: "expiresAt",
-      effectiveAt: later.expiresAt,
+      expiredAt: later.expiresAt,
     });
     expect(
       authority
@@ -469,6 +492,30 @@ describe("C2 durable grant authority (internal boundary; no public disclosure)",
     expect(() => authority.audit("context-token", {})).toThrow();
   });
 
+  it("never revives a continuation when different page sizes later reach the same position", () => {
+    issue();
+    issue("b");
+    const first = authority.audit(human, { limit: 1 });
+    const expired = authority.audit(human, {
+      cursor: first.nextCursor,
+      limit: 2,
+    });
+    expect(expired.nextCursor).toBeTruthy();
+    now += 550_000;
+    const middle = authority.audit(human, {
+      cursor: first.nextCursor,
+      limit: 1,
+    });
+    now += 100_000;
+    const repeated = authority.audit(human, {
+      cursor: middle.nextCursor,
+      limit: 1,
+    });
+    expect(repeated.nextCursor).not.toEqual(expired.nextCursor);
+    expect(() =>
+      authority.audit(human, { cursor: expired.nextCursor }),
+    ).toThrow();
+  });
   it("binds protocol objects to durable authority, consumes codes once and retains replay revocation", () => {
     const grant = issue(),
       projected = authority.ownGrant(grant.grantId, "a").grant;

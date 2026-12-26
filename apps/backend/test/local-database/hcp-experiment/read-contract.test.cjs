@@ -674,3 +674,124 @@ for (const version of [1, 2])
         assert.deepEqual((await query(f, token)).json.entries, []);
     },
   );
+
+for (const [name, selectors, ownDenied, emptyDenied] of [
+  ["category", { categories: [], operators: ["example.test"] }, true, true],
+  ["operator", { operators: [] }, true, true],
+  ["both", { operators: [], categories: [] }, true, true],
+  [
+    "hidden membership",
+    { operators: [], categories: ["work_context"] },
+    false,
+    false,
+  ],
+])
+  test(
+    "C8b malformed retained selector " +
+      name +
+      " fails safely for applicable disclosures",
+    async (t) => {
+      const fixtures = syntheticFixtures();
+      fixtures[0].classification.categories = [
+        "general_preferences",
+        "work_context",
+      ];
+      const f = await fixture(t, {
+        approveFixtures: true,
+        childProcess: true,
+        separateOperators: true,
+        fixtures,
+      });
+      const token = await authorize(f),
+        other = await authorize(f, "b");
+      const grant = (await f.context("/v2/grants", token)).json.grant;
+      const ref = (await query(f, token)).json.entries[0].ref;
+      const input = {
+        action: "share",
+        effect: "deny",
+        text: "private directive",
+      };
+      assert.equal(
+        (
+          await f.management("/v2/directives", {
+            method: "POST",
+            json: { ...input, ...selectors },
+          })
+        ).status,
+        422,
+      );
+      const directive = (
+        await f.management("/v2/directives", { method: "POST", json: input })
+      ).json;
+      const file = path.join(f.sandbox, "experiment", "entries.sqlite");
+      await f.close();
+      const db = new DatabaseSync(file);
+      try {
+        const row = db
+          .prepare("SELECT document FROM policies WHERE id=?")
+          .get(directive.directiveId);
+        db.prepare("UPDATE policies SET document=? WHERE id=?").run(
+          JSON.stringify({ ...JSON.parse(row.document), ...selectors }),
+          directive.directiveId,
+        );
+      } finally {
+        db.close();
+      }
+      await f.restart();
+      const reads = async () =>
+        (await audit(f)).filter((e) => e.eventType === "context.read");
+      const before = await reads();
+      const own = await f.context("/v2/grants", token);
+      assert.equal(own.status, ownDenied ? 503 : 200);
+      for (const r of [
+        await query(f, token),
+        await get(f, token, ref),
+        await get(f, token, ref, { version: 1 }),
+      ]) {
+        assert.equal(r.status, 503);
+        assert.equal(r.headers["www-authenticate"], undefined);
+        assert.doesNotMatch(r.text, /private directive|written notes|r_/);
+      }
+      for (const r of [
+        await mcpQuery(f, token),
+        await mcpGet(f, token, ref),
+        await mcpGet(f, token, ref, { version: 1 }),
+      ]) {
+        assert.equal(r.status, 500);
+        assert.equal(r.json.error.code, -32603);
+      }
+      assert.deepEqual(await reads(), before);
+      assert.equal(
+        (await query(f, token, { query: "no-match" })).status,
+        emptyDenied ? 503 : 200,
+      );
+      assert.equal(
+        (await mcpQuery(f, token, { query: "no-match" })).status,
+        emptyDenied ? 500 : 200,
+      );
+      if (name === "category") {
+        assert.equal((await query(f, other)).status, 200);
+        assert.equal((await f.context("/v2/grants", other)).status, 200);
+      }
+      assert.equal((await f.management("/v2/directives")).status, 200);
+      assert.equal(
+        (
+          await f.management("/v2/grants/" + grant.grantId, {
+            method: "DELETE",
+          })
+        ).status,
+        204,
+      );
+      assert.equal(
+        (
+          await f.management("/v2/directives/" + directive.directiveId, {
+            method: "DELETE",
+          })
+        ).status,
+        204,
+      );
+      await f.restart();
+      assert.equal((await query(f, token)).status, 401);
+      assert.equal((await query(f, other)).status, 200);
+    },
+  );

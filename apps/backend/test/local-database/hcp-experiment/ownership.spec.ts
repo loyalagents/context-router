@@ -124,6 +124,33 @@ describe("HCP C1 owned synthetic store", () => {
     expect(() => store!.inspectEntries()).toThrow();
   });
 
+  it.each(["data", "lease", "both"])(
+    "C8b refuses v4 %s without modifying either file",
+    (which) => {
+      store = createSyntheticExperiment(options());
+      store.close();
+      const files = ["entries.sqlite", "lease.sqlite"].map((n) =>
+        path.join(root, n),
+      );
+      for (const [index, file] of files.entries()) {
+        if (which !== "both" && which !== (index === 0 ? "data" : "lease"))
+          continue;
+        const db = new DatabaseSync(file);
+        try {
+          db.exec("PRAGMA user_version=4");
+        } finally {
+          db.close();
+        }
+      }
+      const snapshot = () =>
+        files.map((f) => fs.readFileSync(f).toString("base64"));
+      const before = snapshot();
+      expect(() => openSyntheticExperiment(options())).toThrow();
+      expect(() => resetSyntheticExperiment(options())).toThrow();
+      expect(snapshot()).toEqual(before);
+    },
+  );
+
   it.each([1, 3, 999])(
     "refuses obsolete or foreign format %s without writing even the ownership record",
     (version) => {

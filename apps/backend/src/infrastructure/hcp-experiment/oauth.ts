@@ -7,6 +7,7 @@ import {
   CONTEXT_SCOPES,
   denied,
   scopeAccess,
+  checkDemoAccess,
   validateAccess,
 } from "./policy";
 // Node 24's synchronous ESM loader; this module is qualified in native child tests.
@@ -43,7 +44,7 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
       ),
     );
   const projected = (id: string, clientId: string) =>
-    authority.ownGrant(id, clientId).grant;
+    authority.oauthGrant(id, clientId);
   const remaining = (grant: any, max: number) => {
     const deadline =
       grant.expiresAt === null
@@ -251,14 +252,12 @@ export function authorizationProvider(authority: AuthorizationRepository): any {
         "AccessToken",
         ctx.body?.access_token,
       );
-      if (!token) {
+      const remainingSeconds = token?.exp - Math.ceil(Date.now() / 1000);
+      if (!token || !(remainingSeconds > 0) || !(ctx.body.expires_in > 0)) {
         ctx.status = 400;
         ctx.body = { error: "invalid_grant" };
       } else
-        ctx.body.expires_in = Math.min(
-          ctx.body.expires_in,
-          token.exp - Math.ceil(Date.now() / 1000),
-        );
+        ctx.body.expires_in = Math.min(ctx.body.expires_in, remainingSeconds);
     }
   });
   return provider;
@@ -331,9 +330,10 @@ export function authorizationError(
   if (params.has("scope") === params.has("authorization_details"))
     return refuse("invalid_request");
   try {
-    if (params.has("authorization_details"))
-      validateAccess(JSON.parse(params.get("authorization_details")!));
-    else scopeAccess(params.get("scope"));
+    const access = params.has("authorization_details")
+      ? validateAccess(JSON.parse(params.get("authorization_details")!))
+      : scopeAccess(params.get("scope"));
+    checkDemoAccess(client, access, params.has("scope"));
   } catch {
     return refuse(
       params.has("scope") ? "invalid_scope" : "invalid_authorization_details",

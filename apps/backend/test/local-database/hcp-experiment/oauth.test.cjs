@@ -650,3 +650,93 @@ test("own-grant and token restrictions use only this grant refs; policy withdraw
     401,
   );
 });
+
+test("C8b one consent decision wins even when the competing POST body arrives later", async (t) => {
+  const f = await fixture(t);
+  for (const first of ["decline", "approve"]) {
+    const d = new OAuthDriver(f, "a");
+    await d.begin();
+    await d.login();
+    const csrf = inputs(d.page.text).csrf;
+    await d.review();
+    const post = (action, holdBody) =>
+      d.request(d.interactionPath + "/" + action, {
+        method: "POST",
+        headers: {
+          origin: f.issuer,
+          ...(holdBody ? { expect: "100-continue" } : {}),
+        },
+        form: action === "approve" ? d.reviewed : { csrf },
+        holdBody,
+      });
+    let response;
+    const losing = await post(
+      first === "approve" ? "decline" : "approve",
+      async () => {
+        response = await d.follow(await post(first));
+      },
+    );
+    assert.ok(losing.status >= 400 && losing.status < 500);
+    if (first === "decline")
+      assert.equal(inputs(response.text).error, "access_denied");
+    else assert.ok(inputs(response.text).code);
+    assert.equal(
+      (await f.management("/v2/grants")).json.grants.length,
+      first === "approve" ? 1 : 0,
+    );
+  }
+});
+test("C8b malformed approval and revoke fields cannot take valid revocation offline", async (t) => {
+  const f = await fixture(t),
+    d = new OAuthDriver(f, "a");
+  await d.begin();
+  await d.login();
+  await d.consentAndExchange();
+  const [grant] = (await f.management("/v2/grants")).json.grants;
+  await d.begin();
+  const csrf = inputs(d.page.text).csrf;
+  await d.review();
+  const post = (path, form) =>
+    d.request(path, { method: "POST", headers: { origin: f.issuer }, form });
+  for (const action of ["persist", "approve"])
+    for (const form of [
+      { csrf },
+      { reviewId: d.reviewed.reviewId },
+      { reviewId: "", csrf },
+    ]) {
+      const r = await post(d.interactionPath + "/" + action, form);
+      assert.ok(r.status >= 400 && r.status < 500);
+    }
+  assert.ok(
+    [400, 403, 422].includes((await post("/manage/revoke", { csrf })).status),
+  );
+  assert.equal((await f.management("/v2/grants")).json.grants.length, 1);
+  assert.equal(
+    (await f.management("/v2/grants/" + grant.grantId, { method: "DELETE" }))
+      .status,
+    204,
+  );
+});
+
+test("C8b relinquishment authenticates each retry independently and isolates sibling grants", async (t) => {
+  const f = await fixture(t),
+    a = new OAuthDriver(f, "a");
+  await a.begin();
+  await a.login();
+  const token = (await a.consentAndExchange()).json.access_token;
+  const grant = (await f.context("/v2/grants", token)).json.grant;
+  await a.begin();
+  const sibling = (await a.consentAndExchange()).json.access_token;
+  const path = "/v2/grants/" + grant.grantId;
+  const del = (token) => f.context(path, token, { method: "DELETE" });
+  assert.equal((await del(sibling)).status, 403);
+  assert.equal((await del(token)).status, 204);
+  assert.equal((await del(token)).status, 401);
+  assert.equal((await del(sibling)).status, 403);
+  assert.equal((await f.management(path, { method: "DELETE" })).status, 204);
+  assert.equal((await f.context("/v2/grants", sibling)).status, 200);
+  const events = (await f.management("/v2/audit?eventType=grant.revoked")).json
+    .events;
+  assert.equal(events.length, 1);
+  assert.equal(events[0].participants.initiator.role, "context-client");
+});

@@ -150,8 +150,14 @@ conflict-lifecycle [#37](https://github.com/loyalagents/hcp-spec/issues/37),
 mutation-purpose [#38](https://github.com/loyalagents/hcp-spec/issues/38), and
 extension-presentation evidence on [#29](https://github.com/loyalagents/hcp-spec/issues/29#issuecomment-6885856155).
 The Draft 4 snapshot includes the #34/#36 and #38 resolutions. The original
-issue submissions remain historical evidence. C8a keeps schema version 4.
-Compatible prior version 4 stores retain their earlier audit semantics.
+issue submissions remain historical evidence.
+[C8b](../plans/active/hcp-alignment/c8b-grants-and-permissions.md) retains
+the C8a pin. The controlled Claude Code registration gets one temporary
+read scope with a 900-second maximum. Own-grant, query and get withhold
+affected results when the source cannot validate retained directives.
+Activity keeps policy matches for people. Protocol filters use recorded
+client participation and categories. Copy deadlines reflect the individual
+grant's notice outcome. C8b requires version 5 data and lease files.
 Use a fresh synthetic sandbox for C8d and leave prior stores untouched.
 Incompatible formats are refused without migration or reset. SQLite hot-journal recovery
 may precede application admission.

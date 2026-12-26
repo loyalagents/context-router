@@ -16,7 +16,7 @@ const waitFor = async (predicate) => {
   throw new Error("Notification fixture timed out");
 };
 for (const [operation, point] of [
-  ["prepareNotification", "before-commit"],
+  ["prepareNotification", "after-operation"],
   ["finishNotification", "before-audit"],
   ["finishNotification", "before-commit"],
 ])
@@ -41,7 +41,8 @@ for (const [operation, point] of [
     await f.boundary();
     await f.kill();
     const priorToken = f.notificationRequests[0]?.token;
-    await f.restart();
+    const restartAt = Date.now() + 60000;
+    await f.restart({ now: restartAt });
     const event = await waitFor(
       async () =>
         (await f.management("/v2/audit?eventType=revocation.notified")).json
@@ -52,7 +53,13 @@ for (const [operation, point] of [
     assert.equal((await f.context("/v2/grants", token)).status, 401);
     if (priorToken) {
       assert.equal(f.notificationRequests.length, 2);
-      assert.equal(f.notificationRequests[1].token, priorToken);
+      const unpack = (t) =>
+        JSON.parse(Buffer.from(t.split(".")[1], "base64url"));
+      assert.deepEqual(unpack(f.notificationRequests[1].token), {
+        ...unpack(priorToken),
+        iat: Math.floor(restartAt / 1000),
+      });
+      assert.equal(f.notificationHandled.size, 1);
     }
   });
 test("C5 a stalled receiver never delays a later human revocation", async (t) => {
@@ -178,7 +185,7 @@ for (const status of [202, 400])
       assert.equal(event.data.error, undefined);
     });
 for (const strict of [false, true])
-  test(`C5 exact signed SET survives restart and stale receiver ${strict ? "rejects" : "accepts by explicit exception"}`, async (t) => {
+  test(`C8b signs a fresh retry after 48h, receiver checks age ${strict}`, async (t) => {
     const f = await fixture(t, {
       approveFixtures: true,
       childProcess: true,
@@ -222,21 +229,39 @@ for (const strict of [false, true])
       ),
     );
     const pending = (await f.management("/v2/disclosures")).json.clients[0];
-    assert.equal(pending.notification, "none");
-    assert.deepEqual(pending.pendingNotifications, [grant.grantId]);
+    assert.equal(pending.notification, undefined);
+    assert.equal(pending.pendingNotifications, undefined);
+    assert.deepEqual(pending.grants, [
+      { grantId: grant.grantId, status: "revoked", notification: "pending" },
+    ]);
     // First failed response has completed before restart; no catch-up delivery burst.
     await new Promise((r) => setTimeout(r, 100));
     const later = Date.now() + 48 * 3600_000;
     f.notificationClock(later);
     await f.restart({ now: later });
     await waitFor(() => f.notificationRequests.length === 2);
-    assert.equal(f.notificationRequests[1].token, first.token);
+    const [rh, rp, rs] = f.notificationRequests[1].token.split(".");
+    assert.deepEqual(JSON.parse(Buffer.from(rp, "base64url")), {
+      ...payload,
+      iat: Math.floor(later / 1000),
+    });
+    assert.ok(
+      verify(
+        "RSA-SHA256",
+        Buffer.from(rh + "." + rp),
+        createPublicKey({ key, format: "jwk" }),
+        Buffer.from(rs, "base64url"),
+      ),
+    );
     const event = await waitFor(
       async () =>
         (await f.management("/v2/audit?eventType=revocation.notified")).json
           ?.events[0],
     );
-    assert.equal(event.data.outcome, strict ? "abandoned" : "delivered");
+    assert.equal(event.data.outcome, "delivered");
+    const resolved = (await f.management("/v2/disclosures")).json.clients[0];
+    assert.equal(resolved.grants[0].notification, "delivered");
+    assert.equal(resolved.usableUntil, pending.usableUntil);
     assert.equal(event.data.attempts, 2);
     assert.equal(
       payload.events["https://hcp.example/spec/events/grant-revoked"].grantId,
