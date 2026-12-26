@@ -196,20 +196,26 @@ for (const mode of ["committed-lost", "unforwarded", "malformed"])
           });
         else await route.abort("failed");
       });
+      const isInspection = (req) =>
+        req.url() === f.ready.origin + "/api/local/mcp/inspect" &&
+        req.method() === "POST" &&
+        req.postDataJSON().id === client.id;
       f.page.on("request", (req) => {
-        if (req.url().endsWith("/api/local/mcp/inspect")) reads++;
+        if (isInspection(req)) reads++;
       });
+      async function clickAndWaitForInspection(name) {
+        const [response] = await Promise.all([
+          f.page.waitForResponse((res) => isInspection(res.request())),
+          panel.getByRole("button", { name, exact: true }).click(),
+        ]);
+        assert.equal(response.status(), 200);
+        assert.equal(await response.finished(), null);
+      }
       await preview(panel);
-      await panel
-        .getByRole("button", { name: "Save permissions", exact: true })
-        .click();
+      // Finish the automatic read so it cannot satisfy the manual read's wait.
+      await clickAndWaitForInspection("Save permissions");
       await panel.getByText("Save not confirmed", { exact: true }).waitFor();
-      await panel
-        .getByRole("button", { name: "Read current permissions" })
-        .waitFor();
-      await panel
-        .getByRole("button", { name: "Read current permissions" })
-        .click();
+      await clickAndWaitForInspection("Read current permissions");
       assert.equal(saves, 1);
       assert.ok(reads >= 2);
       await panel.getByText("Save not confirmed", { exact: true }).waitFor();
