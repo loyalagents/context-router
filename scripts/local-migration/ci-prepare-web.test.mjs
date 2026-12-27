@@ -19,16 +19,19 @@ set -eu
 case "$*" in
   '--kill-after=10s 10m pnpm --filter web exec playwright install --with-deps chromium')
     [[ "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" && -z "\${NODE_ENV:-}" ]]
-    name=install other=build code=$INSTALL ;;
+    name=install code=$INSTALL ;;
   '--kill-after=10s 5m pnpm --filter web build')
     [[ "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
-    name=build other=install code=$BUILD ;;
+    name=build code=$BUILD ;;
+  '--kill-after=10s 5m pnpm --filter backend build')
+    [[ "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
+    name=backend code=$BACKEND ;;
   *) exit 80 ;;
 esac
 trap 'echo stopped > "$name.done"; exit 1' TERM
 echo ready > "$name.ready"
 for _ in {1..300}; do
-  if [[ -f "$other.ready" ]]; then
+  if [[ -f build.ready && -f backend.ready && -f install.ready ]]; then
     if [[ "$CANCEL" == yes ]]; then
       echo ready
       for _ in {1..300}; do sleep 0.01; done
@@ -41,28 +44,44 @@ for _ in {1..300}; do
 done
 exit 81
 `, { mode: 0o700 });
+  await writeFile(path.join(root, 'node'), `#!/usr/bin/env bash
+[[ "$1" == scripts/local-migration/build-diagnostics.mjs ]] || exit 80
+[[ -f install.done && -f backend.done && -f build.done ]] || exit 81
+echo attempted > diagnostic.done
+exit 9
+`, { mode: 0o700 });
   const result = run('bash', [prepare], {
     cwd: root, timeout: 10000,
-    env: { PATH: root + ':/usr/bin:/bin', RUNNER_TEMP: root, CANCEL: 'no', ...scenario },
+    env: { PATH: root + ':/usr/bin:/bin', RUNNER_TEMP: root, CANCEL: 'no', BACKEND: '0', ...scenario },
   });
   if (scenario.CANCEL === 'yes') result.child.stdout.once('data', () => result.child.kill('SIGTERM'));
   const done = async name => (await readFile(path.join(root, name + '.done'), 'utf8')).trim();
   return { result, done };
 }
 
-test('web setup overlaps both bounded commands, waits for both and propagates either failure', async t => {
-  for (const [install, build] of [['0', '0'], ['124', '0'], ['0', '9'], ['5', '3']]) {
-    const { result, done } = await start(t, { INSTALL: install, BUILD: build });
-    if (install === '0' && build === '0') await result;
-    else await assert.rejects(result, { code: 1 });
+test('web setup overlaps three bounded commands, waits for all and propagates any failure', async t => {
+  for (const [install, build, backend] of [
+    ['0', '0', '0'], ['124', '0', '0'], ['0', '9', '0'], ['5', '3', '0'],
+    ['0', '0', '124'], ['2', '0', '1'], ['0', '2', '1'], ['3', '2', '1'],
+  ]) {
+    const { result, done } = await start(t, { INSTALL: install, BUILD: build, BACKEND: backend });
+    if (install === '0' && build === '0' && backend === '0') {
+      await result;
+      assert.equal(await done('diagnostic'), 'attempted');
+    } else {
+      await assert.rejects(result, { code: 1 });
+      await assert.rejects(done('diagnostic'), { code: 'ENOENT' });
+    }
     assert.equal(await done('install'), install);
     assert.equal(await done('build'), build);
+    assert.equal(await done('backend'), backend);
   }
 });
 
-test('web setup cancels and reaps both timed commands on termination', async t => {
+test('web setup cancels and reaps all three timed commands on termination', async t => {
   const { result, done } = await start(t, { INSTALL: '0', BUILD: '0', CANCEL: 'yes' });
   await assert.rejects(result, { code: 1 });
   assert.equal(await done('install'), 'stopped');
   assert.equal(await done('build'), 'stopped');
+  assert.equal(await done('backend'), 'stopped');
 });

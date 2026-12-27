@@ -2018,16 +2018,6 @@ export async function cloneCorepackCache(
   return cachedPnpmVersions.map((entry) => entry.name).sort();
 }
 
-// Claim a top-level entry only after the previous subtree is complete.
-// Each worker has its own listing copy and all four share just the cursor.
-export function* claimStoreEntries(entries, cursor) {
-  for (;;) {
-    const index = Atomics.add(cursor, 0, 1);
-    if (index >= entries.length) return;
-    yield entries[index];
-  }
-}
-
 function startCopyWorker(workerData) {
   return new Worker(new URL("./dependency-copy-worker.mjs", import.meta.url), {
     workerData, env: {}, execArgv: [],

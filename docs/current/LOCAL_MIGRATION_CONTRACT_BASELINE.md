@@ -247,9 +247,9 @@ mechanism tests. Independent jobs run affected suites once:
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP, browser-boundary and portable desktop suites. Each Node suite runs up to two files at once. |
 | SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read and write HTTP. Another runs governance HTTP and source. The third runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
-| Web | Three Linux jobs each build the backend, then run the production web build and pinned Chromium installation concurrently. Both must succeed before tests. One job runs the demo dashboard, Activity, MCP grant and OAuth suites. Another runs demo launch, refresh and permissions tests followed by the bounded historical demo. The remaining browser and helper files run with one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
+| Web | After Prisma generation, three Linux jobs each run both production builds and the pinned Chromium installation concurrently. All three commands must succeed before tests. One job runs the demo dashboard, Activity, MCP grant and OAuth suites. Another runs demo launch, refresh and permissions tests followed by the bounded historical demo. The remaining browser and helper files run with one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts three concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Eight suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses neither guardian port range. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
+| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts three concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Eight suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses neither guardian port range. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
 
@@ -527,7 +527,10 @@ outstanding copies before cleanup.
 
 After Prisma generation, Nest and Next build concurrently with separate
 output directories, homes, caches, temporary files and logs. Web codegen
-reads the tracked SDL. The web build receives no database URL. Failure
+reads the tracked SDL. Next runs server file tracing alongside the rest of
+the build. The generated `.next/package.json` can be absent from the two server
+trace lists. Packaging requires a regular CommonJS marker in both the standalone
+app and local UI before sealing. The web build receives no database URL. Failure
 cancels the other build, and both commands settle before the source snapshot,
 deployment or cleanup. Workers copy the staged payloads and exit before verification begins.
 During cleanup a worker checks the root identity and prepares only directories
@@ -537,12 +540,14 @@ sealed payloads, writes the manifest atomically and computes the reference diges
 Each recheck reads the entire stage again while independently parsing, hashing
 and comparing the manifest. Up to three workers share one root listing, read
 regular files synchronously and validate links against the whole stage. On
-each pass the local UI and web workers share a fresh sorted listing of the
-local UI pnpm store. The web worker takes the first three entries of each
-seven and the local UI worker takes the rest and all parent directories.
-Both check the directory identities before and after scanning. Smaller stores
-and other layouts use the normal traversal. The coordinator sorts all entries by path and hashes the same inventory format as
-the reference. Both checks settle and all workers exit before cleanup.
+each pass, the three scanners walk their assigned payloads first. Only the
+local UI scanner contributes the pnpm store directory and its parents. All
+scanners then claim entries from one fresh store listing using a shared atomic
+cursor. They check ancestor identities before the fixed walk, immediately
+before claiming entries and after scanning. Smaller stores and other layouts
+use the normal traversal. The coordinator sorts all entries by path and hashes
+the same inventory format as the reference. Both checks settle and all workers
+exit before cleanup.
 
 The optional `packaging-smoke: filesystem` record reports clone workers,
 logical file and byte counts, files per second and private root removal time.
@@ -557,6 +562,19 @@ per slot. The backend, local UI and web scans time traversal and file hashing
 across all rechecks. The four dependency copies, two caller slots and hardlink
 audit include scheduling and worker shutdown. Unused slots report zero.
 These fixed numeric fields exclude paths and never affect success.
+
+The optional `packaging-smoke: cpu` record reports available parallelism,
+host CPU utilization in thousandths during the paired builds and repeated
+stage checks, and process CPU milliseconds during those checks. Process time
+includes the scan threads and can exceed elapsed time. Host load includes
+other work on the runner.
+
+The optional `packaging-smoke: next` and `frontend-build: next` records project
+numeric durations from the most recent Next build trace. The phases can
+overlap. `postStaticMs` measures the gap between static generation finishing
+and standalone copying starting. Parallel tracing can run earlier and may
+have no separate span. Missing, oversized or malformed traces omit this
+diagnostic without changing the build outcome.
 
 Both staged Node entrypoints disable global module lookup with
 `--no-global-search-paths`. Its exact dependency-materializer allowlist excludes

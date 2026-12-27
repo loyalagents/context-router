@@ -1,5 +1,6 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { cpuFields, nextFields } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
   'context-prepared',
@@ -156,6 +157,8 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const operationTimings = parseOperationTimings(lines, unfinished, truncated);
   const filesystem = !truncated && parseNumericRecord(lines, filesystemPrefix, filesystemFields);
   const workerTimings = !truncated && parseNumericRecord(lines, workerPrefix, workerFields);
+  const cpu = !truncated && parseNumericRecord(lines, 'packaging-smoke: cpu ', cpuFields);
+  const nextBuild = !truncated && parseNumericRecord(lines, 'packaging-smoke: next ', nextFields);
   return {
     schemaVersion: 1, availability, milestones,
     ...(!complete && { reason: truncated ? 'truncated' : invalid ? 'invalid-sequence' :
@@ -163,6 +166,9 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(operationTimings && { operationTimings }),
     ...(filesystem && { filesystem }),
     ...(workerTimings && { workerTimings }),
+    ...(cpu && cpu.availableCpus > 0 && cpu.buildBusyPermille <= 1000 &&
+      cpu.verifyBusyPermille <= 1000 && { cpu }),
+    ...(nextBuild && { nextBuild }),
   };
 }
 

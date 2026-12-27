@@ -2,6 +2,7 @@
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
+import { createCpuMonitor, reportNextBuild } from './build-diagnostics.mjs';
 import { createPackagingOperationTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
 
 import assert from "node:assert/strict";
@@ -1350,6 +1351,14 @@ async function assertRegularFile(filePath, label) {
   return info;
 }
 
+// Parallel Next tracing can finish before this generated file enters the
+// server trace lists. Both real payloads still need the CommonJS boundary.
+export async function assertNextModuleType(appRoot) {
+  const marker = path.join(appRoot, ".next/package.json");
+  await assertRegularFile(marker, "Next module type marker");
+  assert.equal(JSON.parse(await readFile(marker, "utf8")).type, "commonjs");
+}
+
 async function findFiles(root, predicate) {
   const results = [];
   async function visit(directory) {
@@ -1643,6 +1652,8 @@ async function assembleAndSealStage({
     stageRoot,
   });
   await measure('payload-copy', () => copyPayloadInWorker(layout.standaloneRoot, layout.stagedWebRoot));
+  await assertNextModuleType(layout.stagedAppRoot);
+  await assertNextModuleType(stageLocalUi);
   const sourceStatic = path.join(sourceRoot, "apps/web/.next/static");
   const stagedStatic = path.join(layout.stagedAppRoot, ".next/static");
   await mkdir(path.dirname(stagedStatic), { recursive: true });
@@ -3580,6 +3591,7 @@ async function runPackagingSmokeWithPrivateUmask({
   const startedAt = Date.now();
   const progress = createPackagingProgressReporter();
   const operationTimer = createPackagingOperationTimer();
+  const cpu = createCpuMonitor();
   const { measure, recordWorker } = operationTimer;
   const requestedDiagnostics =
     diagnosticsDirectory ?? environment.MIGRATION_PACKAGING_SMOKE_DIAGNOSTICS_DIR;
@@ -3729,6 +3741,7 @@ async function runPackagingSmokeWithPrivateUmask({
       canaries: commandCanaries,
       signal,
     }));
+    const finishBuild = cpu.begin('build');
     await buildPackagingOutputs(runtimeRoot, toolEnvironment, signal,
       (env, childSignal) => measure('backend-build', () => runCommand(assertApprovedPackagingChildCommand(
         "backend-build", ["pnpm", "--filter", "backend", "build"],
@@ -3746,6 +3759,8 @@ async function runPackagingSmokeWithPrivateUmask({
       })),
     );
 
+    finishBuild();
+    await reportNextBuild(path.join(context.sourceRoot, "apps/web/.next"));
     sourceSnapshot = await measure('source-snapshot', () => captureCallerIntegrity(
       [context.sourceRoot, context.corepackHome],
       { signal },
@@ -3777,8 +3792,14 @@ async function runPackagingSmokeWithPrivateUmask({
         stageTreeSha256: stage.sealed.stageTreeSha256,
       },
     });
-    const verifyArtifact = () => measure('stage-verify', () =>
-      verifySealedStage(stage.stageRoot, stage.sealed, recordWorker));
+    const verifyArtifact = () => measure('stage-verify', async () => {
+      const finishVerify = cpu.begin('verify');
+      try {
+        return await verifySealedStage(stage.stageRoot, stage.sealed, recordWorker);
+      } finally {
+        finishVerify();
+      }
+    });
     await verifyArtifact();
     progress('stage-sealed');
 
@@ -4308,6 +4329,7 @@ async function runPackagingSmokeWithPrivateUmask({
     });
     progress('finalization-complete');
     operationTimer.finish(context?.dependencyCounts, stage?.sealed?.manifest?.inventory);
+    cpu.report();
   }
 
   if (

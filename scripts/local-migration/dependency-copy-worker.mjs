@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
-import { claimStoreEntries, cloneDirectoryIsolated } from "./gate-runner.mjs";
+import { cloneDirectoryIsolated } from "./gate-runner.mjs";
+import { claimStoreEntries } from "./store-entries.mjs";
 
 // Each worker owns disjoint top-level package names. One synchronous file
 // copy at a time keeps all four workers within the original copy bound.
