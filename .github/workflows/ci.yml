@@ -347,7 +347,7 @@ jobs:
 
       - name: Test historical demo foundation without provider sessions
         timeout-minutes: 5
-        run: node --test --test-concurrency=1 examples/demo-10-2026/*.test.mjs
+        run: node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs
         working-directory: .
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright

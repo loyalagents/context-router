@@ -485,7 +485,13 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     env: { ...process.env, ...scenario.env },
   });
   assert.ok(commands('web').includes('pnpm --filter web test:local-ui'));
-  assert.ok(commands('web').includes('node --test --test-concurrency=1 examples/demo-10-2026/*.test.mjs'));
+  const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
+  const maintenance = parse(await readFile(ciPath, 'utf8'));
+  for (const job of [jobs.web, maintenance.jobs['frontend-build']]) {
+    const demo = job.steps.filter(step => step.run?.includes('examples/demo-10-2026/'));
+    assert.deepEqual(demo.map(step => step.run), [demoCommand]);
+    assert.equal(demo[0].if, undefined);
+  }
   const portable = 'pnpm --filter desktop test';
   assert.equal(jobs.backend['runs-on'], 'ubuntu-latest');
   assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(portable)), ['backend']);

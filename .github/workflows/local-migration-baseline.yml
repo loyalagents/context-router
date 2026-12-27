@@ -246,7 +246,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - name: Historical demo without provider sessions
-        run: node --test --test-concurrency=1 examples/demo-10-2026/*.test.mjs
+        run: node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs
         timeout-minutes: 5
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright

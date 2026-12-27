@@ -377,7 +377,7 @@ also retain inspection-based recovery; the graceful handler covers import cleanu
 ## Validation and acceptance
 
 ```sh
-node --test --test-concurrency=1 examples/demo-10-2026/*.test.mjs
+node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs
 node scripts/check-markdown-links.mjs
 # Optional installed CLI probes; no login or model call:
 CR_DEMO_TEST_CODEX=1 CR_DEMO_TEST_CLAUDE=1 node --test examples/demo-10-2026/clients.test.mjs
@@ -397,9 +397,7 @@ and separately changed permissions. That evidence belongs to its retained v1
 instance. New durable preparation, stable-profile login and Desktop switching
 need their own human acceptance after local checks and independent reviews.
 See the [plan and evidence](PLAN.md) for checkpoint results and review status.
-Later CI, PR and merge acceptance remain pending; existing migration/contract/CI
-gates are unchanged.
-The current GitHub workflows do **not** run this example's test suite; a green
-PR does not replace the local command above. Record that command's result for
-each candidate. Installed CLI probes and live provider acceptance are separate
-from CI coverage.
+The frontend jobs in Product CI and hosted maintenance run this suite with
+up to two test files at a time. Each file keeps its own processes and temporary
+state. Record the local command's result for each candidate. Installed CLI
+probes and live provider acceptance remain separate from CI coverage.
