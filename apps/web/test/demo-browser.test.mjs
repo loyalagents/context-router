@@ -104,7 +104,7 @@ test('demo plain-text editor preserves string type, pending draft identity and p
 });
 
 test('demo structured editor validates JSON and a session lock clears a pending editor', {timeout:60000},async t=>{
- const f=await browserFixture(t,{demo:true,compactDemo:true});f.page.setDefaultTimeout(10000);
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);
  const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
  const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-a.token'),slug='home.demo001.boolean_trial';
  try{await call(peer,'mutatePreferences',{operation:'CREATE_DEFINITION',definition:{slug,description:'Synthetic boolean editor fixture',valueType:'BOOLEAN',scope:'GLOBAL',isSensitive:false}});await call(peer,'mutatePreferences',{operation:'SET_PREFERENCE',preference:{slug,value:'false'}});}finally{await peer.close();}
@@ -271,7 +271,7 @@ test('demo navigation retains its shell, protects edits and makes memory selecti
 });
 
 test('demo connection details, inspect focus and current labels stay attached to their exact connection', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true,compactDemo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
  const rows=f.page.locator('.demo-client-card');await rows.first().waitFor();
  const labels=await rows.locator('.demo-client-name').allTextContents();assert.match(labels[0],/Claude Code — reader/);assert.match(labels.at(-1),/revoked/);
@@ -303,7 +303,7 @@ test('demo preserves permission drafts during passive refresh and keeps a tab st
 });
 
 test('demo access summaries preserve mixed, unavailable and definition-management distinctions', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true,compactDemo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
  const {readFile}=await import('node:fs/promises'),receipt=JSON.parse(await readFile(f.root+'/demo/generation.json'));
  await f.page.route('**/api/local/mcp/list',async route=>{
   const response=await route.fetch(),body=await response.json();

@@ -31,7 +31,7 @@ async function completedDemoPoll(page, matches) {
 }
 
 test('Claude launch is explicit, remembers in-flight state on reload, and reports only recent exact-client reads', {timeout:60000},async t=>{
- const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await f.page.clock.install();
+ const f=await browserFixture(t,{demo:true,demoSample:'readable-work'});f.page.setDefaultTimeout(10000);await f.page.clock.install();
  const fs=await import('node:fs'),path=await import('node:path'),{createRequire}=await import('node:module');
  const require=createRequire(new URL('../../backend/package.json',import.meta.url));
  const {Client}=require('@modelcontextprotocol/sdk/client/index.js'),{StreamableHTTPClientTransport}=require('@modelcontextprotocol/sdk/client/streamableHttp.js');
@@ -163,7 +163,7 @@ test('demo profile drafts warn on navigation and a completed save clears the war
 
 
 test('Review access opens the selected assistant exact permissions and preserves existing drafts', {timeout:60000},async t=>{
- const f=await browserFixture(t,{demo:true,compactDemo:true});f.page.setDefaultTimeout(10000);
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);
  const {readFile}=await import('node:fs/promises'),receipt=JSON.parse(await readFile(f.root+'/demo/generation.json'));
  const a=receipt.clients.agentA,b=receipt.clients.agentB;
  f.cli('local-mcp.js','rename','--id',a,'--label','Z renamed assistant');
@@ -271,7 +271,7 @@ test('passive context refresh updates sensitivity and preserves manual field int
 });
 
 test('failed passive refresh is a quiet stale-data notice with an explicit read retry', {timeout:60000},async t=>{
- const f=await browserFixture(t,{demo:true,compactDemo:true});f.page.setDefaultTimeout(10000);await openDemo(f);let fail=true;
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);let fail=true;
  await f.page.route('**/graphql',route=>route.request().postDataJSON().query.includes('LocalSavedPreferences')&&fail?route.fulfill({status:503,json:{}}):route.continue());
  await f.page.evaluate(()=>window.dispatchEvent(new Event('focus')));await f.page.getByText('Context may be out of date. Could not refresh in the background.',{exact:true}).waitFor();assert.equal(await f.page.getByText('Context may be out of date. Could not refresh in the background.',{exact:true}).locator('..').getAttribute('role'),'status');
  fail=false;await f.page.getByRole('button',{name:'Retry saved preferences refresh',exact:true}).click();await f.page.getByText('Context may be out of date.',{exact:false}).waitFor({state:'hidden'});

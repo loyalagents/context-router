@@ -5,13 +5,17 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
+import { after } from 'node:test';
+import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
-export async function browserFixture(t, { model = false, demo = false, healthDemo = false, compactDemo = false } = {}) {
+const cacheEnv = fixtureCacheEnv(after);
+
+export async function browserFixture(t, { model = false, demo = false, healthDemo = false, demoSample = 'full' } = {}) {
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
-  if (compactDemo && (!demo || model || healthDemo)) throw new Error('Compact seed is only for basic demo UI fixtures');
+  if (demoSample !== 'full' && (!demo || model || healthDemo)) throw new Error('Compact seed is only for basic demo UI fixtures');
   const timing = createFixtureTiming({
     enabled: process.env.LOCAL_UI_TEST_TIMING === '1', model, demo,
     report: row => t.diagnostic(JSON.stringify(row)),
@@ -23,6 +27,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   const exportRoot = path.join(root, 'exports');
   fs.mkdirSync(exportRoot, { mode: 0o700 });
   const env = {
+    ...cacheEnv,
     PATH: process.env.PATH,
     HOME: root,
     NODE_ENV: 'production',
@@ -45,7 +50,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     return result;
   };
   let child,
-    browser,
+    session,
     closed,
     peer,
     peerCleanup,
@@ -57,28 +62,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   t.after(async () => {
     timing.cleanupStarted();
     try {
-      await browser?.close();
-      if (child && child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGTERM');
-        let timer;
-        try {
-          await Promise.race([
-            closed,
-            new Promise((_, reject) => {
-              timer = setTimeout(
-                () => reject(new Error('Local UI shutdown deadline')),
-                12000,
-              );
-            }),
-          ]);
-        } catch (error) {
-          child.kill('SIGKILL');
-          await closed;
-          throw error;
-        } finally {
-          clearTimeout(timer);
-        }
-      }
+      await session?.close();
       assert.equal(
         stderr.includes('LOCAL_UI_TEST_FORBIDDEN_EGRESS'),
         false,
@@ -110,7 +94,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     await seedDemo({
       configuration: configuration(root),
       directory,
-      seed: await loadBrowserDemoSeed({ compactDemo }),
+      seed: await loadBrowserDemoSeed({ sample: demoSample }),
       storeId: 'b'.repeat(32),
       installationId: 'a'.repeat(32),
     });
@@ -158,8 +142,31 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   child.stderr.on('data', (chunk) => {
     stderr += chunk;
   });
+  async function stopServer() {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      let timer;
+      try {
+        await Promise.race([
+          closed,
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error('Local UI shutdown deadline')),
+              12000,
+            );
+          }),
+        ]);
+      } catch (error) {
+        child.kill('SIGKILL');
+        await closed;
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
   let timer, tick;
-  const ready = await Promise.race([
+  const uiReady = Promise.race([
     new Promise((resolve, reject) => {
       tick = setInterval(() => {
         const line = stdout
@@ -181,12 +188,13 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     clearTimeout(timer);
     clearInterval(tick);
   });
-  browser = await chromium.launch({
+  session = startBrowser(uiReady, () => chromium.launch({
     headless: true,
     ...(process.env.LOCAL_UI_BROWSER_EXECUTABLE
       ? { executablePath: process.env.LOCAL_UI_BROWSER_EXECUTABLE }
       : {}),
-  });
+  }), stopServer);
+  const [ready, browser] = await session.ready;
   const context = await browser.newContext();
   await context.route('**/*', (route) => {
     if (new URL(route.request().url()).origin !== ready.origin) {
