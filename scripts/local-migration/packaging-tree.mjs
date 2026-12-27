@@ -2,6 +2,7 @@ import { hash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
+import { claimStoreEntries } from "./store-entries.mjs";
 import { isDigest, recordWorkerTime, waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
 
 export function sha256(value) {
@@ -66,7 +67,7 @@ async function linkRow(rootReal, absolute, rowPath, info, io, stopped) {
 const storeParts = ["local-ui", "node_modules", ".pnpm"];
 const storePrefix = storeParts.join("/");
 
-async function splitStageStore(stage) {
+async function stageStoreQueue(stage) {
   const ancestors = [];
   let directory = stage;
   for (const part of storeParts) {
@@ -78,13 +79,11 @@ async function splitStageStore(stage) {
     if (!info?.isDirectory()) return;
     ancestors.push({ dev: info.dev, ino: info.ino });
   }
-  // Read one fresh listing per verification. Both workers use this exact
-  // partition, so a name cannot move between independently enumerated lists.
-  const names = (await fs.readdir(directory)).sort();
-  if (names.length < 7) return;
-  const web = [], local = [];
-  names.forEach((name, i) => (i % 7 < 3 ? web : local).push(name));
-  return { web: { ancestors, entries: web }, local: { ancestors, entries: local } };
+  // Fresh for every recheck. Worker data copies the listing but shares the cursor.
+  const entries = (await fs.readdir(directory)).sort();
+  if (entries.length < 7) return;
+  const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  return { ancestors, entries, cursor };
 }
 
 function checkedStore(root, store, io) {
@@ -114,10 +113,9 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
         rows.push(fileRow(rowPath, info, io.readFile(absolute)));
       } else if (info.isDirectory()) {
         rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
-        // Only the local UI worker contributes the store's directory rows.
-        const children = store && rowPath === storePrefix
-          ? store.entries : io.readdir(absolute).sort();
-        await visit(absolute, rowPath + "/", children);
+        // Keep the store directory row here. All scanners share its children.
+        if (store && rowPath === storePrefix) continue;
+        await visit(absolute, rowPath + "/", io.readdir(absolute).sort());
       } else if (info.isSymbolicLink()) {
         rows.push(await linkRow(root, absolute, rowPath, info, io, () => false));
       } else {
@@ -128,12 +126,13 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
   const info = io.lstat(root);
   if (!info.isDirectory()) throw new Error("stage root must be a directory");
   if (includeRoot) rows.push({ path: ".", type: "directory", mode: normalizedMode(info) });
+  if (store) checkedStore(root, store, io);
+  await visit(root, "", rootEntries);
   if (store) {
     const directory = checkedStore(root, store, io);
-    if (includeRoot) await visit(directory, storePrefix + "/", store.entries);
+    await visit(directory, storePrefix + "/", claimStoreEntries(store.entries, store.cursor));
+    checkedStore(root, store, io);
   }
-  await visit(root, "", rootEntries);
-  if (store) checkedStore(root, store, io);
   return rows;
 }
 
@@ -261,12 +260,12 @@ export async function parallelStageDigest(root, scan = scanInWorker, scanRemaini
   const names = (await fs.readdir(stage)).sort();
   const delegated = names.filter(name => name === "backend" || name === "local-ui");
   const rootEntries = names.filter(name => !delegated.includes(name));
-  const split = scanRemaining && names.includes("local-ui") ? await splitStageStore(stage) : undefined;
+  const store = scanRemaining && names.includes("local-ui") ? await stageStoreQueue(stage) : undefined;
   // A synchronous Worker constructor failure must still drain its siblings.
   const results = await Promise.allSettled([
-    ...delegated.map(async name => scan(stage, name, name === "local-ui" ? split?.local : undefined, times)),
+    ...delegated.map(async name => scan(stage, name, store, times)),
     Promise.resolve().then(() => scanRemaining
-      ? scanRemaining(stage, rootEntries, split?.web)
+      ? scanRemaining(stage, rootEntries, store)
       : walkTree(stage, { includeRoot: true, rootEntries })),
   ]);
   const failure = results.find(result => result.status === "rejected");

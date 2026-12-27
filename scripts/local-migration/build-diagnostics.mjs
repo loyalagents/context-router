@@ -1,0 +1,108 @@
+import { constants, writeSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { availableParallelism, cpus } from 'node:os';
+import path from 'node:path';
+
+export const cpuFields = ['availableCpus', 'buildBusyPermille', 'verifyBusyPermille', 'verifyCpuMs'];
+export const nextFields = ['nextMs', 'serverMs', 'edgeMs', 'clientMs', 'lintMs', 'typesMs',
+  'staticMs', 'postStaticMs', 'standaloneMs'];
+
+const output = line => writeSync(process.stdout.fd, line);
+
+function report(write, label, fields, values) {
+  if (!values.every(value => Number.isSafeInteger(value) && value >= 0)) return;
+  write(label + ' ' + fields.map((field, i) => field + '=' + values[i]).join(' ') + '\n');
+}
+
+// Host utilization includes child builds and other activity. Process time
+// covers the verification coordinator and its threads, excluding children.
+function sampleCpu() {
+  const { user, system } = process.cpuUsage();
+  let total = 0, idle = 0;
+  for (const { times } of cpus()) {
+    idle += times.idle;
+    total += times.idle + times.user + times.nice + times.sys + times.irq;
+  }
+  return { total, idle, cpu: user + system };
+}
+
+export function createCpuMonitor(sample = sampleCpu) {
+  const build = { total: 0, idle: 0, cpu: 0 };
+  const verify = { ...build };
+  let failed = false;
+  function read() {
+    try { return sample(); } catch { failed = true; }
+  }
+  const busy = slot => Math.round(1000 * (slot.total - slot.idle) / slot.total);
+  return {
+    begin(phase) {
+      const slot = phase === 'build' ? build : verify;
+      const start = read();
+      return () => {
+        const end = read();
+        if (!start || !end) return;
+        for (const key of ['total', 'idle', 'cpu']) {
+          const delta = end[key] - start[key];
+          if (delta < 0) failed = true;
+          slot[key] += delta;
+        }
+      };
+    },
+    report(write = output) {
+      if (failed) return;
+      try {
+        report(write, 'packaging-smoke: cpu', cpuFields,
+          [availableParallelism(), busy(build), busy(verify), Math.round(verify.cpu / 1000)]);
+      } catch { /* CPU counters and the log sink are optional. */ }
+    },
+  };
+}
+
+const traceLimit = 8 * 1024 * 1024;
+
+// Next emits newline-separated arrays. Only the last build and its direct
+// children count. Parallel tracing may run outside this trace, so report the
+// remaining time after static generation separately from standalone copying.
+function phaseTimes(text) {
+  const spans = text.trim().split('\n').flatMap(line => JSON.parse(line));
+  const build = spans.findLast(span => span.name === 'next-build');
+  if (!build?.traceId || !Number.isSafeInteger(build.id)) return;
+  const children = spans.filter(span => span.traceId === build.traceId && span.parentId === build.id);
+  const phases = ['worker-main-server', 'worker-main-edge-server', 'worker-main-client',
+    'verify-and-lint', 'verify-typescript-setup', 'static-generation', 'write-standalone-directory'];
+  const selected = phases.map(name => {
+    const matches = children.filter(span => span.name === name);
+    return matches.length === 1 ? matches[0] : undefined;
+  });
+  const end = span => span.timestamp + span.duration;
+  if (![build, ...selected].every(span => span && Number.isSafeInteger(span.timestamp) &&
+      Number.isSafeInteger(span.duration) && span.duration >= 0 &&
+      span.timestamp >= build.timestamp && end(span) <= end(build))) return;
+  const standalone = selected.pop();
+  const postStatic = standalone.timestamp - end(selected.at(-1));
+  if (postStatic < 0) return;
+  return [build.duration, ...selected.map(span => span.duration), postStatic, standalone.duration]
+    .map(duration => Math.round(duration / 1000));
+}
+
+export async function reportNextBuild(nextRoot, write = output, label = 'packaging-smoke: next') {
+  try {
+    const file = await open(path.join(nextRoot, 'trace'),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size <= 0 || info.size > traceLimit) return;
+      const bytes = Buffer.alloc(info.size);
+      const { bytesRead } = await file.read(bytes);
+      if (bytesRead !== bytes.length || (await file.stat()).size !== info.size) return;
+      const values = phaseTimes(bytes.toString('utf8'));
+      if (values) report(write, label, nextFields, values);
+    } finally {
+      await file.close();
+    }
+  } catch { /* A missing or malformed diagnostic cannot change build success. */ }
+}
+
+if (import.meta.main) {
+  await reportNextBuild(path.resolve('apps/web/.next'), output, 'frontend-build: next');
+}

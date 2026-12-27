@@ -569,7 +569,8 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const steps = jobs[lane].steps;
     assert.ok(steps.every(step => !step.if));
     const builds = ['pnpm install --frozen-lockfile', 'pnpm --filter backend prisma:generate',
-      build, prepareWeb, web(lane)];
+      prepareWeb, web(lane)];
+    assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
     assert.equal(steps.find(step => step.run === prepareWeb)['timeout-minutes'], 11);
     assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
@@ -594,6 +595,12 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.backend['runs-on'], 'ubuntu-latest');
   assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(portable)), ['backend']);
   assert.ok(backend.indexOf(portable) > backend.indexOf('pnpm --filter backend build'));
+  const nativeInstall = "pnpm --filter context-router-monorepo --filter 'backend...' --filter 'desktop...' install --frozen-lockfile";
+  assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(nativeInstall)), ['desktop']);
+  assert.deepEqual(commands('desktop').filter(cmd => cmd.includes('install --frozen-lockfile')), [nativeInstall]);
+  for (const lane of ['web', 'browser', 'demo', 'backend', 'sqlite', 'hcp', 'governance', 'packaging', 'restart']) {
+    assert.ok(commands(lane).includes('pnpm install --frozen-lockfile'), lane);
+  }
   assert.deepEqual(commands('desktop').slice(-3), [
     'pnpm --filter backend prisma:generate',
     'node scripts/local-migration/ci-build-desktop.mjs',
