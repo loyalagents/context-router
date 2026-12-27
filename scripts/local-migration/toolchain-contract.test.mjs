@@ -25,6 +25,22 @@ async function readJson(relativePath) {
   );
 }
 
+test("only the web build applies the pinned Next trace worker shutdown fix", async () => {
+  const { withTraceShutdown } = await import("./build-next.mjs");
+  const manifest = await readJson("apps/web/package.json");
+  assert.equal(manifest.scripts.build, "node ../../scripts/local-migration/build-next.mjs");
+  const source = await readFile(path.join(repositoryRoot, "apps/web/node_modules/next/dist/build/index.js"), "utf8");
+  const expected = "}).finally(()=>buildTraceWorker.end()).catch((err)=>{";
+  const fixed = withTraceShutdown(source);
+  assert.equal(fixed.split(expected).length, 2);
+  assert.equal(fixed.replace(expected, "}).catch((err)=>{"), source);
+  for (const changed of [source + source, source.replace("buildTraceWorker", "other"), fixed, ""]) {
+    assert.throws(() => withTraceShutdown(changed), /review.*Next/i);
+  }
+  assert.doesNotMatch(await readFile(path.join(repositoryRoot, "pnpm-workspace.yaml"), "utf8"),
+    /next@15\.5\.7/);
+});
+
 function actionSelections(workflowText, actionName) {
   const lines = workflowText.split(/\r?\n/);
   const selections = [];

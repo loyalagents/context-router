@@ -1,0 +1,45 @@
+import { hash } from 'node:crypto';
+import { createRequire, registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+// Next 15.5.7 leaves a parallel tracing worker until process exit. Await the
+// same shutdown used for its other workers, including on trace failure.
+// A workspace patch would leak the source path into pnpm deploy metadata.
+export function withTraceShutdown(source) {
+  const call = 'buildTracesPromise = buildTraceWorker.collectBuildTraces(';
+  const start = source.indexOf(call);
+  const end = source.indexOf('}).catch((err)=>{', start);
+  if (start < 0 || source.lastIndexOf(call) !== start || end < 0 ||
+      hash('sha256', source) !== '326e61e25cd3db708a31abc4e4d1f51a249c4a5b3ead7aceffdd2f332565341c') {
+    throw new Error('Review the Next tracing worker lifecycle before changing the pinned build');
+  }
+  return source.slice(0, end + 2) + '.finally(()=>buildTraceWorker.end())' + source.slice(end + 2);
+}
+
+if (import.meta.main) {
+  const web = createRequire(new URL('../../apps/web/package.json', import.meta.url));
+  const cli = web.resolve('next/dist/bin/next');
+  const build = pathToFileURL(web.resolve('next/dist/build')).href;
+  // The CLI loads the compiler asynchronously. Refuse success if an upgrade
+  // changed the entry point and our hook never ran.
+  const missing = code => {
+    if (code === 0) {
+      console.error('Next build did not load the expected tracing worker lifecycle fix');
+      process.exitCode = 1;
+    }
+  };
+  process.once('exit', missing);
+  const hook = registerHooks({
+    load(url, context, nextLoad) {
+      const result = nextLoad(url, context);
+      if (url !== build) return result;
+      const source = withTraceShutdown(Buffer.from(result.source).toString('utf8'));
+      hook.deregister();
+      process.off('exit', missing);
+      return { ...result, source };
+    },
+  });
+  // Invoke the real CLI in this process. No loader options reach child processes.
+  process.argv.splice(1, 1, cli, 'build');
+  web(cli);
+}

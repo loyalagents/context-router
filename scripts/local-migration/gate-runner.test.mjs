@@ -1529,7 +1529,7 @@ test("dependency trees are isolated copies with repository-contained relative sy
 });
 
 test("copy workers claim the next available store entry lazily without duplication", async () => {
-  const { claimStoreEntries } = await import("./gate-runner.mjs");
+  const { claimStoreEntries } = await import("./store-entries.mjs");
   const entries = Array.from({ length: 47 }, (_, i) => "pkg-" + i);
   const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
   const slots = Array.from({ length: 4 }, () => claimStoreEntries(entries, cursor));

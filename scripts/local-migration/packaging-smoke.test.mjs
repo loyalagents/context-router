@@ -88,6 +88,78 @@ const timingNames = packagingProgress.PACKAGING_MILESTONES.filter((name) => name
 const timingLine = (name, elapsedMs) => `packaging-smoke: milestone=${name} elapsedMs=${elapsedMs}\n`;
 const completeTimingLog = () => timingNames.map((name, index) => timingLine(name, index)).join("");
 
+test("CPU diagnostics aggregate stage samples and never expose host details or affect outcomes", async () => {
+  const { createCpuMonitor } = await import("./build-diagnostics.mjs");
+  const samples = [
+    [0, 0, 0], [800, 200, 12], [1000, 300, 20], [1200, 400, 20020],
+    [2000, 400, 90000], [2200, 400, 120000],
+  ];
+  const monitor = createCpuMonitor(() => {
+    const [total, idle, cpu] = samples.shift();
+    return { total, idle, cpu, private: "secret" };
+  });
+  const lines = [];
+  monitor.begin("build")();
+  monitor.begin("verify")();
+  monitor.begin("verify")();
+  monitor.report(line => lines.push(line));
+  const parsed = packagingProgress.parsePackagingTimings(Buffer.from(lines.join("")));
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0], /secret/);
+  assert.ok(parsed.cpu.availableCpus > 0);
+  assert.equal(parsed.cpu.buildBusyPermille, 750);
+  assert.equal(parsed.cpu.verifyBusyPermille, 750);
+  assert.equal(parsed.cpu.verifyCpuMs, 50);
+  monitor.report(() => { throw new Error("pipe"); });
+  const broken = createCpuMonitor(() => { throw new Error("unavailable"); });
+  broken.begin("verify")();
+  broken.report(line => lines.push(line));
+  assert.equal(lines.length, 1);
+  for (const invalid of [lines[0].replace("750", "1001"), lines[0].repeat(2), lines[0].trimEnd()]) {
+    assert.equal(packagingProgress.parsePackagingTimings(Buffer.from(invalid)).cpu, undefined);
+  }
+});
+
+test("Next trace build diagnostics select only bounded phase numbers from the current build", async () => {
+  const { reportNextBuild } = await import("./build-diagnostics.mjs");
+  await temporaryDirectory("build-trace-", async root => {
+    const file = path.join(root, "trace");
+    const records = [];
+    const report = () => reportNextBuild(root, line => records.push(line));
+    const span = (name, ms, start) => ({ name, traceId: "private", parentId: 1,
+      timestamp: start * 1000, duration: ms * 1000, tags: { canary: "secret" } });
+    const head = { ...span("next-build", 20, 1), id: 1, parentId: undefined };
+    const rows = [span("worker-main-server", 3, 2), span("worker-main-edge-server", 1, 5),
+      span("worker-main-client", 2, 6), span("verify-and-lint", 1, 8),
+      span("verify-typescript-setup", 3, 8), span("static-generation", 2, 12),
+      span("write-standalone-directory", 1, 19), head];
+    const trace = JSON.stringify([{ ...head, traceId: "old" }]) + "\n" + JSON.stringify(rows) + "\n";
+    await writeFile(file, trace);
+    await report();
+    assert.equal(records.length, 1);
+    assert.doesNotMatch(records[0], /secret|private|canary|traceId/);
+    const parse = text => packagingProgress.parsePackagingTimings(Buffer.from(text));
+    assert.deepEqual(parse(records[0]).nextBuild, { nextMs: 20, serverMs: 3, edgeMs: 1, clientMs: 2,
+      lintMs: 1, typesMs: 3, staticMs: 2, postStaticMs: 5, standaloneMs: 1 });
+    for (const bad of [records[0].repeat(2), records[0].replace("=20", "=-1"), records[0].trimEnd()]) {
+      assert.equal(parse(bad).nextBuild, undefined);
+    }
+    await reportNextBuild(root, () => { throw new Error("pipe"); });
+    for (const bad of ["", "secret", JSON.stringify([head]), JSON.stringify([...rows, rows[0]]),
+      trace.replace('"duration":3000', '"duration":-1'), trace + " ".repeat(8 * 1024 * 1024)]) {
+      await writeFile(file, bad);
+      await report();
+    }
+    await writeFile(file, trace);
+    await rename(file, file + ".old");
+    await symlink("trace.old", file);
+    await report();
+    await rm(file);
+    await report();
+    assert.equal(records.length, 1);
+  });
+});
+
 test("filesystem diagnostic reports only bounded counts and rates without changing old timing records", async () => {
   let clock = 0;
   const lines = [];
@@ -523,12 +595,33 @@ for (const reason of ["failure", "abort"]) {
   });
 }
 
+test("both traced payloads require the generated regular CommonJS package marker", async () => {
+  const { assertNextModuleType } = await import("./packaging-smoke.mjs");
+  await temporaryDirectory("traced-package-", async root => {
+    const next = path.join(root, ".next");
+    const file = path.join(next, "package.json");
+    await mkdir(next);
+    await assert.rejects(assertNextModuleType(root), /regular file/);
+    await writeFile(file, '{"type":"module"}');
+    await assert.rejects(assertNextModuleType(root), /commonjs/);
+    await writeFile(file, '{"type":"commonjs"}');
+    await assertNextModuleType(root);
+    await rename(file, file + ".original");
+    await symlink("package.json.original", file);
+    await assert.rejects(assertNextModuleType(root), /regular file/);
+  });
+});
+
 test("Next standalone configuration is module-relative and derives apps/web", async () => {
   const source = await readFile(
     path.join(repositoryRoot, "apps/web/next.config.mjs"),
     "utf8",
   );
   assert.match(source, /output:\s*["']standalone["']/);
+  const { default: config } = await import("../../apps/web/next.config.mjs");
+  assert.equal(config.experimental.parallelServerBuildTraces, true);
+  assert.equal(config.outputFileTracingRoot, repositoryRoot);
+  assert.equal(config.outputFileTracingExcludes, undefined);
   assert.match(source, /fileURLToPath\(import\.meta\.url\)/);
   assert.doesNotMatch(source, /process\.cwd\(/);
 
@@ -1589,7 +1682,7 @@ test("balanced stage workers recheck every store partition, metadata and new ent
   });
 });
 
-test("both stage partitions refuse a replaced store before reading its children", async () => {
+test("all three stage scanners claim one fresh listing and reject a replaced store", async () => {
   const { parallelStageDigest, scanStageEntries } = await import("./packaging-tree.mjs");
   const fs = await import("node:fs");
   await temporaryDirectory("changed-store-", async root => {
@@ -1597,21 +1690,63 @@ test("both stage partitions refuse a replaced store before reading its children"
     const store = path.join(stage, "local-ui/node_modules/.pnpm");
     await mkdir(store, { recursive: true });
     for (let i = 0; i < 7; i++) await writeFile(path.join(store, String(i)), "file");
-    let local, web;
+    await mkdir(path.join(stage, "backend"));
+    const partitions = {};
     await parallelStageDigest(stage, (_, name, partition) => {
-      local = partition;
+      partitions[name] = structuredClone(partition);
       return [];
     }, (_, entries, partition) => {
-      web = partition;
+      partitions.web = structuredClone(partition);
       return [];
     });
-    assert.deepEqual(local.entries, ["3", "4", "5", "6"]);
-    assert.deepEqual(web.entries, ["0", "1", "2"]);
+    const { backend, "local-ui": local, web } = partitions;
+    const { claimStoreEntries } = await import("./store-entries.mjs");
+    const slots = [backend, local, web].map(({ entries, cursor }) => {
+      assert.deepEqual(entries, ["0", "1", "2", "3", "4", "5", "6"]);
+      return claimStoreEntries(entries, cursor);
+    });
+    // A faster scanner takes another subtree without waiting on its peers.
+    assert.deepEqual([0, 1, 1, 2, 0, 2, 2].map(i => slots[i].next().value),
+      ["0", "1", "2", "3", "4", "5", "6"]);
+    assert.ok(slots.every(slot => slot.next().done));
     await rename(store, store + "-old");
     await mkdir(store);
     const io = { realpath: fs.realpathSync.native, lstat: fs.lstatSync };
+    await assert.rejects(scanStageEntries(stage, ["backend"], false, io, backend), /store changed/);
     await assert.rejects(scanStageEntries(stage, ["local-ui"], false, io, local), /store changed/);
     await assert.rejects(scanStageEntries(stage, [], true, io, web), /store changed/);
+  });
+});
+
+test("scanners recheck store identity after fixed work and after claiming children", async () => {
+  const { scanStageEntries } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  await temporaryDirectory("store-identity-", async root => {
+    const stage = await realpath(root);
+    const store = path.join(stage, "local-ui/node_modules/.pnpm");
+    await mkdir(store, { recursive: true });
+    await writeFile(path.join(stage, "backend"), "fixed");
+    await writeFile(path.join(store, "dep"), "dynamic");
+    for (const replaceAfter of ["fixed", "dynamic"]) {
+      const ancestors = ["local-ui", "local-ui/node_modules", "local-ui/node_modules/.pnpm"]
+        .map(name => fs.lstatSync(path.join(stage, name)));
+      const reads = [];
+      const io = { realpath: fs.realpathSync.native, lstat: fs.lstatSync, readFile(file) {
+        const contents = fs.readFileSync(file);
+        reads.push(contents.toString());
+        if (contents.toString() === replaceAfter) {
+          fs.renameSync(store, store + "-old");
+          fs.mkdirSync(store);
+        }
+        return contents;
+      } };
+      const cursor = new Int32Array(new SharedArrayBuffer(4));
+      await assert.rejects(scanStageEntries(stage, ["backend"], false, io,
+        { entries: ["dep"], cursor, ancestors }), /store changed/);
+      assert.deepEqual(reads, replaceAfter === "fixed" ? ["fixed"] : ["fixed", "dynamic"]);
+      await rm(store, { recursive: true });
+      await rename(store + "-old", store);
+    }
   });
 });
 
