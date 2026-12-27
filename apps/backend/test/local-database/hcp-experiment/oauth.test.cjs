@@ -820,3 +820,21 @@ for (const action of ["review", "decline", "persist", "approve", "revoke"]) {
     },
   );
 }
+
+test("TLS material is reused only as private copies, without sharing fixture state", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const first = await fixture(t);
+  const original = Buffer.from(first.tls.cert);
+  first.tls.cert.fill(0);
+  fs.writeFileSync(path.join(first.sandbox, "tls", "leaf.pem"), "changed");
+  const second = await fixture(t);
+  assert.ok(original.equals(second.tls.cert));
+  assert.notEqual(first.sandbox, second.sandbox);
+  assert.ok(first.human !== second.human);
+  assert.notEqual(first.issuer, second.issuer);
+  const file = path.join(second.sandbox, "tls", "leaf.pem");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.ok(original.equals(fs.readFileSync(file)));
+  assert.equal((await second.management("/v2/audit")).status, 200);
+});

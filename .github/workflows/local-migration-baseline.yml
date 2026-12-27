@@ -113,9 +113,6 @@ jobs:
       - name: Unit tests
         run: pnpm --filter backend test:unit
         timeout-minutes: 5
-      - name: SQLite persistence and workers
-        run: pnpm --filter backend test:local-database:tests-only
-        timeout-minutes: 10
       - name: Local model boundary
         run: pnpm --filter backend test:local-model
         timeout-minutes: 5
@@ -129,6 +126,80 @@ jobs:
         run: pnpm --filter desktop test
         timeout-minutes: 8
     name: backend-tests
+  sqlite:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).sqlite) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build backend
+        run: pnpm --filter backend build
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+      - name: SQLite persistence and workers
+        run: CI_SQLITE_PARTITION=sqlite pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs
+        timeout-minutes: 10
+    name: sqlite-tests
+  hcp:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).hcp) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build backend
+        run: pnpm --filter backend build
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+      - name: SQLite HCP boundary suites
+        run: CI_SQLITE_PARTITION=hcp pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs
+        timeout-minutes: 10
+    name: sqlite-hcp-tests
   postgres:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).postgres) }}
@@ -191,7 +262,7 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        options: --health-cmd "pg_isready -U postgres -d context_router_test" --health-interval 10s --health-timeout 5s --health-retries 5
   web:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).web) }}
@@ -241,12 +312,12 @@ jobs:
         env:
           NODE_ENV: production
       - name: Authenticated dashboard and browser helpers
-        run: pnpm --filter web test:local-ui
+        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - name: Historical demo without provider sessions
-        run: node --test --test-concurrency=1 examples/demo-10-2026/*.test.mjs
+        run: node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs
         timeout-minutes: 5
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
@@ -254,6 +325,55 @@ jobs:
         run: node scripts/local-migration/check-generated-integrity.mjs
         timeout-minutes: 5
     name: frontend-build
+  browser:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).browser) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Generate backend Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build backend
+        run: pnpm --filter backend build
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+      - name: Install pinned Chromium
+        run: pnpm --filter web exec playwright install --with-deps chromium
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - name: Build web
+        run: pnpm --filter web build
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+      - name: Demo, OAuth and permissions browsers
+        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs browser
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+    name: frontend-browser-tests
   desktop:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).desktop) }}
@@ -439,7 +559,7 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        options: --health-cmd "pg_isready -U postgres -d context_router_test" --health-interval 10s --health-timeout 5s --health-retries 5
   restart:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).restart) }}
@@ -505,7 +625,7 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        options: --health-cmd "pg_isready -U postgres -d context_router_test" --health-interval 10s --health-timeout 5s --health-retries 5
   local-migration-baseline:
     permissions:
       contents: read
@@ -515,8 +635,11 @@ jobs:
       - validation-selection
       - contracts
       - backend
+      - sqlite
+      - hcp
       - postgres
       - web
+      - browser
       - packaging
       - desktop
       - orchestrator

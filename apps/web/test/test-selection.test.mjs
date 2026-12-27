@@ -10,6 +10,8 @@ test('focused direct web commands partition every umbrella test and include irre
   const { helpers, browser } = validateWebTestGroups(manifest.scripts, files);
   assert.deepEqual([...helpers, ...browser].sort(), [...files].sort());
   assert.ok(browser.includes('client-names.test.mjs'));
+  assert.ok(browser.includes('demo-browser.test.mjs'));
+  assert.ok(browser.includes('demo-activity-browser.test.mjs'));
   assert.ok(helpers.includes('client-name-format.test.mjs'));
   assert.equal(manifest.scripts['test:local-ui'], 'node --unhandled-rejections=strict --test --test-concurrency=2 test/*.test.mjs');
   assert.equal(manifest.scripts.test, 'pnpm test:local-ui');

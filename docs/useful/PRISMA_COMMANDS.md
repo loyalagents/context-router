@@ -41,7 +41,7 @@ Use `pnpm exec prisma migrate dev --name <change_name>` when you need to create 
 ```bash
 pnpm test:db:up
 pnpm test:db:migrate
-pnpm test:e2e:tests-only
+DATABASE_URL="$TEST_DB" pnpm test:e2e:tests-only
 pnpm test:db:down
 ```
 

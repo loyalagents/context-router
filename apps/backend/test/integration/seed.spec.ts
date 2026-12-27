@@ -13,7 +13,7 @@ import { PREFERENCE_CATALOG } from "../../src/config/preferences.catalog";
 import { getPrismaClient, resetDb } from "../setup/test-db";
 import { PrismaClient } from "../../src/infrastructure/prisma/generated-client";
 import catalogBaseline from "../contracts/fixtures/preference-catalog.v1.json";
-import { PostgresPreferenceDefinitionRepository as PreferenceDefinitionRepository } from '@/infrastructure/storage/postgres/postgres-preference-definition.repository';
+import { PostgresPreferenceDefinitionRepository as PreferenceDefinitionRepository } from "@/infrastructure/storage/postgres/postgres-preference-definition.repository";
 
 const CATALOG_COUNT = Object.keys(PREFERENCE_CATALOG).length;
 
@@ -28,18 +28,22 @@ describe("seed: seedPreferenceDefinitions()", () => {
     // Global beforeEach already ran resetDb + seedPreferenceDefinitions (test-db version).
     // Reset again and run the real seed function so we specifically test seed.ts.
     await resetDb();
-    await seedPreferenceDefinitions();
+    await seedPreferenceDefinitions(prisma);
   });
 
-  it("seeds the correct number of definitions", async () => {
-    const defs = await prisma.preferenceDefinition.findMany();
-    expect(defs).toHaveLength(CATALOG_COUNT);
-  });
-
-  it("matches all catalog semantic fields exactly", async () => {
+  it("seeds exactly the catalog slugs, semantic fields and global ownership", async () => {
     const defs = await prisma.preferenceDefinition.findMany({
       orderBy: { slug: "asc" },
     });
+    expect(defs).toHaveLength(CATALOG_COUNT);
+    expect(defs.map((def) => def.slug).sort()).toEqual(
+      Object.keys(PREFERENCE_CATALOG).sort(),
+    );
+    for (const def of defs) {
+      expect(def.namespace).toBe("GLOBAL");
+      expect(def.isCore).toBe(true);
+      expect(def.ownerUserId).toBeNull();
+    }
     expect(
       defs.map((def) => ({
         slug: def.slug,
@@ -59,29 +63,13 @@ describe("seed: seedPreferenceDefinitions()", () => {
     );
   });
 
-  it("sets namespace=GLOBAL, isCore=true, ownerUserId=null on all definitions", async () => {
-    const defs = await prisma.preferenceDefinition.findMany();
-    for (const def of defs) {
-      expect(def.namespace).toBe("GLOBAL");
-      expect(def.isCore).toBe(true);
-      expect(def.ownerUserId).toBeNull();
-    }
-  });
-
-  it("seeds exactly the slugs in the catalog", async () => {
-    const defs = await prisma.preferenceDefinition.findMany();
-    const seededSlugs = defs.map((d) => d.slug).sort();
-    const catalogSlugs = Object.keys(PREFERENCE_CATALOG).sort();
-    expect(seededSlugs).toEqual(catalogSlugs);
-  });
-
   it("is idempotent — running twice does not create duplicates or throw", async () => {
     const before = await prisma.preferenceDefinition.findMany({
       where: { namespace: "GLOBAL", archivedAt: null },
       orderBy: { slug: "asc" },
       select: { id: true, slug: true },
     });
-    await seedPreferenceDefinitions();
+    await seedPreferenceDefinitions(prisma);
     const defs = await prisma.preferenceDefinition.findMany({
       where: { namespace: "GLOBAL", archivedAt: null },
       orderBy: { slug: "asc" },
@@ -108,7 +96,7 @@ describe("seed: seedPreferenceDefinitions()", () => {
       },
     });
 
-    await seedPreferenceDefinitions();
+    await seedPreferenceDefinitions(prisma);
     const repaired = await prisma.preferenceDefinition.findUniqueOrThrow({
       where: { id: original.id },
     });
@@ -144,7 +132,7 @@ describe("seed: seedPreferenceDefinitions()", () => {
       .spyOn(console, "warn")
       .mockImplementation(() => undefined);
     try {
-      await seedPreferenceDefinitions();
+      await seedPreferenceDefinitions(prisma);
       expect(warning).toHaveBeenCalledWith(
         expect.stringContaining(
           'GLOBAL slug "profile.full_name" collides with 1',
@@ -180,7 +168,7 @@ describe("seed: seedPreferenceDefinitions()", () => {
       where: { id: original.id },
       data: { archivedAt: new Date() },
     });
-    await seedPreferenceDefinitions();
+    await seedPreferenceDefinitions(prisma);
     const all = await prisma.preferenceDefinition.findMany({
       where: { namespace: "GLOBAL", slug: "system.response_length" },
       orderBy: { createdAt: "asc" },
@@ -200,7 +188,7 @@ describe("seed: seedPreferenceDefinitions()", () => {
         scope: "GLOBAL",
       },
     });
-    await seedPreferenceDefinitions();
+    await seedPreferenceDefinitions(prisma);
     expect(
       await prisma.preferenceDefinition.findUnique({ where: { id: stale.id } }),
     ).toMatchObject({ archivedAt: null });

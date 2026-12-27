@@ -8,7 +8,7 @@ it("qualifies compiled C3 HTTP reads and durable disclosure boundaries", async (
       process.execPath,
       [
         "--test",
-        "--test-concurrency=1",
+        "--test-concurrency=2",
         path.join(__dirname, "read.test.cjs"),
         path.join(__dirname, "read-recovery.test.cjs"),
       ],

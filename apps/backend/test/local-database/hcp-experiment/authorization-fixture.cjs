@@ -75,12 +75,36 @@ function certificates(directory) {
   ]);
   for (const file of fs.readdirSync(directory))
     fs.chmodSync(path.join(directory, file), 0o600);
+  return readCertificates(directory);
+}
+
+function readCertificates(directory) {
   return {
     key: fs.readFileSync(path.join(directory, "leaf.key")),
     cert: fs.readFileSync(path.join(directory, "leaf.pem")),
     ca: fs.readFileSync(path.join(directory, "ca.pem")),
   };
 }
+
+// node:test isolates files in separate processes. Keep a private template for
+// this process only. Tests can replace certificates or sign another leaf in
+// their own directory without changing a later fixture or the cached bytes.
+let tlsTemplate;
+function fixtureCertificates(directory) {
+  if (!tlsTemplate) {
+    const tls = certificates(directory);
+    tlsTemplate = fs.readdirSync(directory).map((name) => [
+      name,
+      fs.readFileSync(path.join(directory, name)),
+    ]);
+    return tls;
+  }
+  for (const [name, data] of tlsTemplate) {
+    fs.writeFileSync(path.join(directory, name), data, { flag: "wx", mode: 0o600 });
+  }
+  return readCertificates(directory);
+}
+
 const listen = (server) =>
   new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -154,7 +178,7 @@ async function fixture(t, options = {}) {
   fs.chmodSync(sandbox, 0o700);
   const certDir = path.join(sandbox, "tls");
   fs.mkdirSync(certDir, { mode: 0o700 });
-  const tls = certificates(certDir),
+  const tls = fixtureCertificates(certDir),
     human = secret(),
     callbacks = [],
     notificationRequests = [],

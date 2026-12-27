@@ -18,9 +18,9 @@ export const NONRUNTIME_PATHS = Object.freeze([
   'docs/useful/AGENT_WORKFLOW.md', 'print-repo-structure.sh',
   'scripts/print-repo-structure.test.mjs',
 ]);
-const POLICY_VERSION = 4;
+const POLICY_VERSION = 6;
 // Fixed job coverage, not commands or a general dependency scheduler.
-export const CI_LANES = Object.freeze(['backend', 'postgres', 'web', 'packaging', 'desktop', 'orchestrator', 'eval', 'harbor', 'restart']);
+export const CI_LANES = Object.freeze(['backend', 'sqlite', 'hcp', 'postgres', 'web', 'browser', 'packaging', 'desktop', 'orchestrator', 'eval', 'harbor', 'restart']);
 const PRODUCT_LANES = ['backend', 'postgres', 'web', 'packaging', 'desktop', 'eval'];
 const DESKTOP_LANES = ['backend', 'web', 'packaging', 'desktop'];
 // Only remove Mac coverage for inputs outside the installed app and its
@@ -88,6 +88,9 @@ function lanesForFile(file) {
 export function classifyChanges(changes) {
   if (!changes.length) return allLanes();
   const required = new Set(changes.flatMap(lanesForChange));
+  // Every partition follows its parent, including selective runs.
+  if (required.has('backend')) required.add('sqlite').add('hcp');
+  if (required.has('web')) required.add('browser');
   return Object.fromEntries(CI_LANES.map(lane => [lane, required.has(lane)]));
 }
 const exec = promisify(execFile);

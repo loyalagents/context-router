@@ -1,0 +1,114 @@
+import { readFile } from 'node:fs/promises';
+
+const workflow = 'local-migration-baseline.yml';
+const path = '.github/workflows/' + workflow;
+const id = value => Number.isSafeInteger(value) && value > 0;
+const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+
+export function githubClient(repository, token, fetchImpl = fetch) {
+  if (!token || !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Missing GitHub credentials');
+  return async (endpoint, method = 'GET') => {
+    const response = await fetchImpl(`https://api.github.com/repos/${repository}/${endpoint}`, {
+      method, redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' },
+    });
+    if (method === 'POST' ? response.status !== 201 : !response.ok) {
+      throw new Error(`GitHub ${method} failed (${response.status})`);
+    }
+    if (method === 'GET') return response.json();
+  };
+}
+
+function eligible(run, repository) {
+  return id(run.id) && id(run.workflow_id) && id(run.check_suite_id) && sha(run.head_sha) &&
+    run.name === 'Product CI' && run.path === path && run.run_attempt === 1 &&
+    run.status === 'completed' && run.conclusion === 'failure' &&
+    run.repository?.full_name === repository && run.head_repository?.full_name === repository &&
+    ((run.event === 'push' && run.head_branch === 'main') ||
+     (run.event === 'pull_request' && run.pull_requests?.length === 1 && id(run.pull_requests[0].number)));
+}
+
+// Fail closed if the workflow changes its job inventory. The fixture test
+// derives the expected successful case directly from the Product CI YAML.
+const expectedJobs = new Set([
+  'contracts', 'validation-selection', 'backend-tests', 'sqlite-tests', 'sqlite-hcp-tests',
+  'postgres-tests', 'frontend-build', 'frontend-browser-tests', 'desktop-native',
+  'packaging-qualification', 'local-orchestrator-checks', 'eval-fixture-checks',
+  'eval-harbor-checks', 'restart-smoke', 'local-migration-baseline',
+]);
+
+function unassignedMac({ jobs, total_count }, run) {
+  if (!Array.isArray(jobs) || jobs.length !== total_count || total_count !== expectedJobs.size ||
+      new Set(jobs.map(job => job.name)).size !== total_count ||
+      new Set(jobs.map(job => job.id)).size !== total_count ||
+      jobs.some(job => !expectedJobs.has(job.name) || !id(job.id) || job.run_id !== run.id || job.run_attempt !== 1 ||
+        job.head_sha !== run.head_sha || job.status !== 'completed')) return;
+  const results = new Map(jobs.map(job => [job.name, job.conclusion]));
+  if (results.get('contracts') !== 'success' || results.get('validation-selection') !== 'success' ||
+      results.get('local-migration-baseline') !== 'failure' || results.get('desktop-native') !== 'cancelled') return;
+  results.delete('desktop-native');
+  results.delete('local-migration-baseline');
+  if (![...results.values()].every(result => ['success', 'skipped'].includes(result))) return;
+  const mac = jobs.find(job => job.name === 'desktop-native');
+  if (mac.labels?.length === 1 && mac.labels[0] === 'macos-15' && mac.runner_id === 0 &&
+      mac.runner_name === '' && Array.isArray(mac.steps) && mac.steps.length === 0) return mac;
+}
+
+async function capacityFailure(github, repository, run, mac) {
+  // Extract a numeric ID only. Never follow URLs supplied by the run.
+  const prefix = `https://api.github.com/repos/${repository}/check-runs/`;
+  if (!mac.check_run_url?.startsWith(prefix)) return false;
+  const checkId = Number(mac.check_run_url.slice(prefix.length));
+  if (!id(checkId) || prefix + checkId !== mac.check_run_url) return false;
+  const endpoint = 'check-runs/' + checkId;
+  const check = await github(endpoint);
+  if (check.id !== checkId || check.check_suite?.id !== run.check_suite_id || check.app?.slug !== 'github-actions' ||
+      check.name !== mac.name || check.head_sha !== run.head_sha || check.status !== 'completed' ||
+      check.conclusion !== 'cancelled' || check.output?.annotations_count !== 2) return false;
+  const notes = await github(endpoint + '/annotations?per_page=100');
+  return Array.isArray(notes) && notes.length === 2 && notes.every(note => note.path === '.github') &&
+    notes.some(note => note.annotation_level === 'failure' &&
+      note.message === 'The job was not acquired by Runner of type hosted even after multiple attempts') &&
+    notes.some(note => note.annotation_level === 'notice' &&
+      note.message === 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.');
+}
+
+async function currentTarget(github, repository, run) {
+  if (run.event === 'push') return (await github('commits/main')).sha === run.head_sha;
+  const [original] = run.pull_requests;
+  const pr = await github('pulls/' + original.number);
+  return pr.number === original.number && pr.state === 'open' && pr.base?.ref === 'main' &&
+    pr.base.repo?.full_name === repository && pr.head?.repo?.full_name === repository &&
+    pr.head.sha === run.head_sha && original.head?.sha === run.head_sha &&
+    sha(pr.base.sha) && pr.base.sha === original.base?.sha;
+}
+
+export async function retryMac({ repository, trustedSha, run, github }) {
+  if (!sha(trustedSha) || !eligible(run, repository)) return false;
+  const mac = unassignedMac(await github(`actions/runs/${run.id}/attempts/1/jobs?per_page=100`), run);
+  if (!mac || !await capacityFailure(github, repository, run, mac)) return false;
+
+  // GitHub reruns dependents too. Only allow the reviewed Product CI graph,
+  // where the aggregate is the sole dependent. Compare blobs without executing PR code.
+  const trusted = await github(`contents/${path}?ref=${trustedSha}`);
+  const candidate = await github(`contents/${path}?ref=${run.head_sha}`);
+  if (!sha(trusted.sha) || trusted.sha !== candidate.sha) return false;
+
+  // A stale PR retry could cancel a newer run in the same concurrency group.
+  const runs = await github(`actions/workflows/${workflow}/runs?event=${run.event}&head_sha=${run.head_sha}&per_page=2`);
+  if (runs.total_count !== 1 || runs.workflow_runs?.length !== 1 || runs.workflow_runs[0].id !== run.id) return false;
+  const latest = await github('actions/runs/' + run.id);
+  if (!eligible(latest, repository) || latest.id !== run.id || latest.workflow_id !== run.workflow_id ||
+      latest.check_suite_id !== run.check_suite_id || latest.event !== run.event || latest.head_sha !== run.head_sha ||
+      !await currentTarget(github, repository, run)) return false;
+
+  await github(`actions/jobs/${mac.id}/rerun`, 'POST');
+  return true;
+}
+
+if (import.meta.main) {
+  const { GITHUB_EVENT_PATH, GITHUB_REPOSITORY: repository, GITHUB_SHA: trustedSha, GH_TOKEN } = process.env;
+  const { workflow_run: run } = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
+  const sent = await retryMac({ repository, trustedSha, run, github: githubClient(repository, GH_TOKEN) });
+  console.log(sent ? 'Requested one desktop-native retry and its aggregate.' : 'No eligible Mac capacity failure.');
+}

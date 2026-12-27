@@ -375,3 +375,23 @@ test("CI and supported Docker stages select only the exact pair", async () => {
     { code: "ENOENT" },
   );
 });
+
+test("workspace tests finish the backend build and tests before desktop or web consume dist", async () => {
+  const { scripts } = await readJson("package.json");
+  // The backend integration tests themselves rebuild dist. A separate prebuild
+  // alone would still let consumers race a deletion during the backend suite.
+  const [first, remaining] = scripts.test.split(" && ");
+  assert.equal(first, "pnpm --filter backend test");
+  assert.equal(remaining, "pnpm -r --filter './apps/**' --filter '!backend' test");
+  const { stdout } = await execFileAsync("pnpm", [
+    "-r", "--filter", "./apps/**", "--filter", "!backend", "list", "--depth=-1", "--json",
+  ], { cwd: repositoryRoot });
+  const selected = JSON.parse(stdout).map(p => p.name).sort();
+  const applications = await readdir(path.join(repositoryRoot, "apps"), {withFileTypes:true});
+  const expected = [];
+  for (const entry of applications.filter(entry => entry.isDirectory())) {
+    const pkg = await readJson(`apps/${entry.name}/package.json`);
+    if (pkg.name !== "backend" && pkg.scripts.test) expected.push(pkg.name);
+  }
+  assert.deepEqual(selected, expected.sort());
+});

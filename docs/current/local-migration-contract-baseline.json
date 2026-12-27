@@ -2506,6 +2506,45 @@
       ]
     },
     {
+      "id": "product-ci-mac-retry",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-retry-macos.mjs",
+          "fingerprints": [
+            "await fetchImpl(`https://api.github.com/repos/${repository}/${endpoint}`",
+            "redirect: 'error', signal: AbortSignal.timeout(10000)",
+            "await github(`actions/jobs/${mac.id}/rerun`, 'POST')"
+          ]
+        }
+      ],
+      "destination": "GitHub REST API for this repository from the default-branch Mac capacity retry workflow",
+      "payload": "Job-scoped Actions token with rerun permission and repository, workflow, commit, pull request, check and job identifiers. The sole write requests a rerun of an unassigned native job and its aggregate.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
+      "id": "product-ci-web-tests",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-test-partitions.mjs",
+          "fingerprints": [
+            "spawnSync(process.execPath, webArguments(process.argv[2])",
+            "'--unhandled-rejections=strict', '--test', '--test-concurrency=2'"
+          ]
+        }
+      ],
+      "destination": "The current Node executable on the web test runner",
+      "payload": "Strict Node test flags, selected web test paths and the inherited web test environment.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
       "id": "migration-gate-loopback-probes",
       "sources": [
         {
@@ -6082,6 +6121,18 @@
       "path": "scripts/local-migration/ci-native-reuse.mjs",
       "sinks": {
         "fetch": 1
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-retry-macos.mjs",
+      "sinks": {
+        "fetch": 1
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-test-partitions.mjs",
+      "sinks": {
+        "spawn": 1
       }
     },
     {
