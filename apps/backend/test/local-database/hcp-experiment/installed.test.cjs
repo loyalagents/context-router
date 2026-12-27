@@ -11,7 +11,7 @@ const {
 } = require("../../../dist/infrastructure/hcp-experiment/source.js");
 const { request, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 const { mcpQuery, mcpGet } = require("./mcp-helpers.cjs");
-async function setup(t) {
+async function setup(t, profile = "claude-code") {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "c8c-source-")),
   );
@@ -37,6 +37,7 @@ async function setup(t) {
     "openssl",
     await free(),
     await free(),
+    profile,
   );
   const source = readSource(root);
   const { issuer, clients } = source.descriptor.configuration;
@@ -46,14 +47,14 @@ async function setup(t) {
     seal,
     issuer,
     human: source.humanCredential,
-    redirects: { "claude-code-c7b": clients[0].redirectUri },
+    redirects: { [clients[0].id]: clients[0].redirectUri },
     request: (route, options) =>
       request(new URL(route, issuer), source.tls, options),
     get server() {
       return server;
     },
     async open() {
-      server = await serveInstalled(root, seal);
+      server = await serveInstalled(root, seal, profile);
     },
   };
   await f.open();
@@ -152,6 +153,268 @@ for (const [name, sql] of Object.entries({
   });
 const helper = () =>
   import("../../../../../apps/desktop/runtime/hcp/discovery.mjs");
+for (const [profile, id, name, other] of [
+  [
+    "local-review",
+    "cr-local-review",
+    "Context Router · Local review",
+    "desktop-rehearsal",
+  ],
+  [
+    "desktop-rehearsal",
+    "cr-desktop-rehearsal",
+    "Context Router · Desktop MCP (offline)",
+    "local-review",
+  ],
+])
+  test(
+    profile +
+      " binds a distinct installed identity and the same temporary consent limits",
+    async (t) => {
+      const f = await setup(t, profile);
+      const {
+        inspectInstalled,
+        serveSource,
+      } = require("../../../dist/infrastructure/hcp-experiment/source.js");
+      const { connect, discover } = await helper();
+      const { openAuthorization } = await import(
+        "../../../../../scripts/hcp/authorize-host.mjs"
+      );
+      const client = f.source.descriptor.configuration.clients[0];
+      assert.equal(client.id, id);
+      assert.equal(client.name, name);
+      assert.deepEqual(client.operator, {
+        id: "https://example.test/operators/local-demo-person",
+        name: "You (local demo operator)",
+      });
+      assert.throws(() => inspectInstalled(f.root, f.seal));
+      assert.throws(() => inspectInstalled(f.root, f.seal, other));
+      await assert.rejects(
+        discover(
+          f.source,
+          () => assert.fail("unexpected request"),
+          undefined,
+          other,
+        ),
+        /validation failed/,
+      );
+      await assert.rejects(discover(f.source));
+      await assert.rejects(openAuthorization(f.source));
+      await assert.rejects(openAuthorization(f.source, { profile }));
+      for (const patch of [
+        { id: "claude-code-c7b" },
+        { id: "cr-" + other },
+        { name: "Claude Code C7b synthetic trial" },
+        { operator: { id: "https://www.anthropic.com", name: "Anthropic" } },
+      ]) {
+        const clone = structuredClone(f.source.descriptor);
+        Object.assign(clone.configuration.clients[0], patch);
+        await assert.rejects(
+          discover(
+            { ...f.source, descriptor: clone },
+            () => assert.fail("unexpected request"),
+            undefined,
+            profile,
+          ),
+          /validation failed/,
+        );
+      }
+      const flow = await connect(
+        f.source,
+        f.server.installed,
+        undefined,
+        profile,
+      );
+      t.after(() => flow.close());
+      const d = new OAuthDriver(f, client.id);
+      await d.follow(await d.request(flow.url));
+      await d.login();
+      assert.match(d.page.text, /You \(local demo operator\)/);
+      assert.ok(d.page.text.includes(name));
+      assert.match(d.page.text, /max="900"/);
+      const csrf = inputs(d.page.text).csrf;
+      const over = await d.request(d.interactionPath + "/review", {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form: { csrf, durationSeconds: "901" },
+      });
+      assert.ok([400, 403].includes(over.status));
+      await d.review({ durationSeconds: "900" });
+      assert.doesNotMatch(d.page.text, /Elect persistent access/);
+      const form = inputs((await d.approve()).text);
+      assert.equal(
+        (
+          await request(client.redirectUri, f.source.tls, {
+            method: "POST",
+            headers: { origin: f.issuer },
+            form,
+          })
+        ).status,
+        200,
+      );
+      const { token, grantId } = await flow.wait;
+      const grant = f.server.installed.approved;
+      assert.equal(grant.grantId, grantId);
+      assert.equal(grant.client.id, client.id);
+      assert.deepEqual(grant.client.operator, client.operator);
+      assert.equal(grant.grantType, "temporary");
+      assert.deepEqual(grant.scopes, ["hcp:general_preferences:read"]);
+      assert.ok(
+        Date.parse(grant.expiresAt) - Date.parse(grant.issuedAt) <= 900000,
+      );
+      assert.equal(
+        (await mcpQuery(f, token, { categories: ["work_context"] })).status,
+        403,
+      );
+      await f.server.close();
+      await assert.rejects(serveSource(f.root));
+      await assert.rejects(serveInstalled(f.root, f.seal));
+      await assert.rejects(serveInstalled(f.root, f.seal, other));
+      await f.open();
+    },
+  );
+async function localSession(t, profile = "local-review") {
+  const f = await setup(t, profile);
+  const id = "cr-" + profile;
+  const { connect } = await helper();
+  const flow = await connect(f.source, f.server.installed, undefined, profile);
+  t.after(() => flow.close());
+  const d = new OAuthDriver(f, id);
+  await d.follow(await d.request(flow.url));
+  await d.login();
+  await d.review();
+  const form = inputs((await d.approve()).text);
+  assert.equal(
+    (
+      await request(f.redirects[id], f.source.tls, {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form,
+      })
+    ).status,
+    200,
+  );
+  const { token, grantId } = await flow.wait;
+  await flow.close();
+  const session = f.server.installed;
+  const { LocalReview } = await import(
+    "../../../../../apps/desktop/runtime/hcp/local-review.mjs"
+  );
+  const { reviewedPlan } = await import(
+    "../../../../../apps/desktop/runtime/hcp/plan.mjs"
+  );
+  const auth = { token, grantId, until: session.current(token) };
+  const other =
+    profile === "local-review" ? "desktop-rehearsal" : "local-review";
+  assert.throws(
+    () =>
+      new LocalReview(f.source, session, auth, reviewedPlan, () => {}, other),
+  );
+  const wrong = structuredClone(session.approved);
+  wrong.client.operator.name = "Anthropic";
+  assert.throws(
+    () =>
+      new LocalReview(
+        f.source,
+        { approved: wrong },
+        auth,
+        reviewedPlan,
+        () => {},
+        profile,
+      ),
+  );
+  const review = new LocalReview(
+    f.source,
+    session,
+    auth,
+    reviewedPlan,
+    () => {},
+    profile,
+  );
+  session.guardReads((...args) => review.admit(...args));
+  t.after(() => review.close());
+  const revoke = async () => {
+    const controls = await d.request(
+      "/manage?grantId=" + encodeURIComponent(grantId),
+    );
+    const result = await d.request("/manage/revoke", {
+      method: "POST",
+      headers: { origin: f.issuer },
+      form: { csrf: inputs(controls.text).csrf, grantId },
+    });
+    assert.equal(result.status, 303);
+  };
+  return { f, d, review, auth, session, revoke };
+}
+for (const profile of ["local-review", "desktop-rehearsal"])
+  test(
+    profile + " consumes each action once and proves both denials on the wire",
+    async (t) => {
+      const { review, auth, session, revoke } = await localSession(t, profile);
+      assert.equal(review.desktop, profile === "desktop-rehearsal");
+      await review.list();
+      assert.equal(
+        await review.preference(),
+        "Synthetic C7b persona prefers a concise written summary.",
+      );
+      await review.work();
+      assert.ok(
+        Date.parse(review.useUntil) <= auth.until &&
+          Date.parse(review.useUntil) > Date.now(),
+      );
+      review.prepare();
+      await revoke();
+      assert.equal(session.revoked, auth.grantId);
+      await review.check();
+      assert.equal(review.current(), false);
+      assert.deepEqual(review.evidence, [
+        "list:200",
+        "query:200",
+        "get:200",
+        "work:403",
+        "fresh:401",
+      ]);
+      await assert.rejects(review.check());
+    },
+  );
+test("local review cancellation stops the next read and stale results", async (t) => {
+  const { review } = await localSession(t);
+  await review.list();
+  const read = review.preference();
+  review.close();
+  await assert.rejects(read);
+  await assert.rejects(review.work());
+  assert.deepEqual(review.evidence, ["list:200"]);
+});
+test("local review refuses unexpected read, prior denial and expired bearer as fresh evidence", async (t) => {
+  const { review, auth } = await localSession(t);
+  await review.list();
+  assert.throws(() => review.admit(auth.token));
+  await assert.rejects(review.check());
+  await assert.rejects(review.preference());
+  assert.deepEqual(review.evidence, ["list:200"]);
+});
+test("local review cannot turn token expiry into proof of manual revocation", async (t) => {
+  const { review, auth, revoke } = await localSession(t);
+  await review.list();
+  await review.preference();
+  await review.work();
+  review.prepare();
+  await revoke();
+  t.mock.timers.enable({ apis: ["Date"], now: auth.until });
+  await assert.rejects(review.check());
+  assert.equal(review.evidence.includes("fresh:401"), false);
+});
+test("legacy installed profile cannot be opened as the local reviewer", async (t) => {
+  const f = await setup(t);
+  const { discover } = await helper();
+  await assert.rejects(
+    discover(f.source, undefined, undefined, "local-review"),
+  );
+  await f.server.close();
+  await assert.rejects(serveInstalled(f.root, f.seal, "local-review"));
+  await f.open();
+});
 async function start(t, f, review = true) {
   const { connect } = await helper();
   const flow = await connect(f.source, f.server.installed);

@@ -87,6 +87,7 @@ import {
   validateAccess,
   validatePolicy,
   DEMO_SECONDS,
+  localRegistration,
   demoClient,
   checkDemoAccess,
   clientDirectives,
@@ -427,13 +428,14 @@ export class AuthorizationRepository {
       ]);
       keys(client.operator, ["id", "name"]);
       if (
-        !(hostTrial ? ["claude-code-c7b"] : ["a", "b"]).includes(client.id) ||
+        !(hostTrial ? demoClient(client) : ["a", "b"].includes(client.id)) ||
         !client.name?.trim() ||
         !client.operator.name?.trim() ||
         !uri(client.operator.id)
       )
         invalid();
       const callback = new URL(client.redirectUri);
+      const local = localRegistration(client.id);
       if (
         callback.protocol !== "https:" ||
         callback.hostname !==
@@ -450,9 +452,13 @@ export class AuthorizationRepository {
           !/^\d+$/.test(callback.port) ||
           Number(callback.port) < 1024 ||
           callback.port === issuer.port ||
-          client.name !== "Claude Code C7b synthetic trial" ||
-          client.operator.id !== "https://www.anthropic.com" ||
-          client.operator.name !== "Anthropic" ||
+          (local
+            ? client.name !== local.name ||
+              client.operator.id !== local.operator.id ||
+              client.operator.name !== local.operator.name
+            : client.name !== "Claude Code C7b synthetic trial" ||
+              client.operator.id !== "https://www.anthropic.com" ||
+              client.operator.name !== "Anthropic") ||
           client.notificationEndpoint !== undefined ||
           client.legalRetention !== undefined)
       )

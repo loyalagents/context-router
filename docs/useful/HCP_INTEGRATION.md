@@ -162,6 +162,14 @@ Use a fresh synthetic sandbox for C8d and leave prior stores untouched.
 Incompatible formats are refused without migration or reset. SQLite hot-journal recovery
 may precede application admission.
 
+[C8d HCP verification](../plans/active/hcp-alignment/c8d-offline-recovery.md)
+uses a fixed local client or an offline Desktop rehearsal registration.
+The [separate profile demo](../plans/active/hcp-alignment/c8d-demo-profiles.md)
+pairs a local stdio connection with permission to read a public sample.
+It has no HCP token, HCP grant or access to the provider store. Keep
+[local client authorization and external processing](../plans/active/hcp-alignment/c8d-demo-profiles.md#open-alignment-decisions)
+separate when evaluating interoperability. Neither pin changes.
+
 [Draft 3 observations and current dispositions](../plans/active/hcp-alignment/spec-questions.md)
 stay in Context Router while the upgrade tests the current HCP specification,
 schemas, guides, and tooling. The plan's [adoption approach](../plans/active/hcp-alignment/README.md#test-the-current-adoption-experience)

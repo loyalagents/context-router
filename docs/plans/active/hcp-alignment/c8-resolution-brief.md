@@ -22,8 +22,11 @@ has also merged. Its explicit empty-category result is superseded by #103.
 [C8b](c8b-grants-and-permissions.md) retains the C8a pin and uses fresh
 version 5 synthetic stores. It bounds issuance, enforces read and grant
 termination, separates Activity from protocol filters and records notice
-outcomes per grant. C8c connects the installed demo and Claude Code. C8d
-requires fresh evidence. C9 owns broader capabilities and qualification.
+outcomes per grant. [C8c](c8c-installed-claude-demo.md) verified the
+installed Claude Code fixture offline. [C8d](c8d-demo-profiles.md) exercised
+a standalone synthetic profile with Claude Desktop. Its local permission
+does not authorize HCP access. [Grant and recovery checks](c8d-offline-recovery.md)
+remain offline. C9 owns broader capabilities and qualification.
 Keep #75 and Provider Interop separate. D3 remains required before personal
 data and CR-Q9 before sensitive real data.
 

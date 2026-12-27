@@ -9,7 +9,14 @@ import {
 import path from "node:path";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
-export async function stageHcp(workspace, resources, { offline = false } = {}) {
+import { reviewedPlan, validatePlan } from "../runtime/hcp/plan.mjs";
+export async function stageHcp(
+  workspace,
+  resources,
+  { offline = false, localReview = false, plan = reviewedPlan } = {},
+) {
+  assert.ok(!localReview || offline);
+  const selected = validatePlan(plan);
   const root = path.join(resources, "desktop/hcp");
   const files = [
     "apps/web/hcp-source-browser.mjs",
@@ -24,6 +31,8 @@ export async function stageHcp(workspace, resources, { offline = false } = {}) {
     ...[
       "instance",
       "controller",
+      "plan",
+      "local-review",
       "conversation",
       "discovery",
       "host",
@@ -40,7 +49,13 @@ export async function stageHcp(workspace, resources, { offline = false } = {}) {
     "../../../app/node_modules/backend",
     path.join(root, "apps/backend"),
   );
-  await writeFile(path.join(root, "profile.json"), JSON.stringify({ offline }));
+  await writeFile(
+    path.join(root, "profile.json"),
+    JSON.stringify(localReview ? { offline, localReview } : { offline }),
+  );
+  await writeFile(path.join(root, "plan.json"), JSON.stringify(selected), {
+    flag: "wx",
+  });
   const resolve = createRequire(
     path.join(root, "apps/web/hcp-source-browser.mjs"),
   ).resolve;

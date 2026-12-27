@@ -17,6 +17,7 @@ import { openSourceBrowser } from "../hcp-source-browser.mjs";
 const require = createRequire(import.meta.url);
 const {
   readSource,
+  initializeInstalled,
   initializeSource,
   serveSource,
 } = require("../../backend/dist/infrastructure/hcp-experiment/source.js");
@@ -653,6 +654,41 @@ test(
   },
 );
 
+for (const profile of ["local-review", "desktop-rehearsal"])
+  test(
+    "source browser cannot take an installed-only lease for " + profile,
+    async (t) => {
+      const root = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "hcp-source-isolation-")),
+      );
+      fs.chmodSync(root, 0o700);
+      t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+      await initializeInstalled(
+        root,
+        async (review) => "approve " + review.digest,
+        "openssl",
+        19443,
+        19444,
+        profile,
+      );
+      const launch = t.mock.method(
+        chromium,
+        "launchPersistentContext",
+        async () => {
+          throw Error("unexpected launch");
+        },
+      );
+      for (const installed of [false, "true", 1]) {
+        await assert.rejects(
+          openSourceBrowser(root, { installed, headless: true }),
+          /Owned source browser refused/,
+        );
+        assert.equal(launch.mock.callCount(), 0);
+        assert.deepEqual(fs.readdirSync(path.join(root, "browser")), []);
+      }
+    },
+  );
+
 async function lifecycleFixture(t, { trusted = true, profile = {} } = {}) {
   const sandbox = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "hcp-c6-browser-lifecycle-")),
@@ -928,6 +964,165 @@ test(
     assert.deepEqual((await exported()).json, before);
   },
 );
+
+for (const decision of ["approve", "decline", "deliver decline"]) {
+  test(
+    decision === "deliver decline"
+      ? "installed browser delivers one decline to the helper"
+      : "installed browser blocks replay after " +
+          decision +
+          " while waiting and after closure",
+    { timeout: 60000 },
+    async (t) => {
+      const { openAuthorization } = await import(
+        "../../../scripts/hcp/authorize-host.mjs"
+      );
+      const reservation = net.createServer();
+      await new Promise((r) => reservation.listen(0, "127.0.0.1", r));
+      const { sandbox } = await lifecycleFixture(t, {
+        trusted: false,
+        profile: {
+          profile: "claude-code",
+          callbackPort: reservation.address().port,
+        },
+      }).finally(() => new Promise((r) => reservation.close(r)));
+      const source = readSource(sandbox);
+      const { issuer, clients } = source.descriptor.configuration;
+      const callback = clients[0].redirectUri;
+      const flow = await openAuthorization(source, { installed: true });
+      let pending = true,
+        browser,
+        refusalTimer,
+        callbacks = 0,
+        arrivals = 0;
+      const requests = channel("http.server.request.start");
+      const observe = ({ request }) => {
+        if (request.socket.localPort === Number(new URL(callback).port))
+          callbacks++;
+        if (
+          request.socket.localPort === Number(new URL(issuer).port) &&
+          !request.url.startsWith("/manage") &&
+          request.url !== "/favicon.ico"
+        )
+          arrivals++;
+      };
+      requests.subscribe(observe);
+      try {
+        browser = await openSourceBrowser(sandbox, {
+          headless: true,
+          installed: true,
+          callbackAllowed: () => pending,
+        });
+        const { page } = browser;
+        await page.goto(flow.url);
+        await page
+          .getByLabel("Human management credential")
+          .fill(source.humanCredential);
+        await page
+          .getByRole("button", { name: "Sign in", exact: true })
+          .click();
+        if (decision === "approve")
+          await page
+            .getByRole("button", { name: "Review exact grant" })
+            .click();
+        if (decision === "deliver decline") {
+          await page
+            .getByRole("button", { name: "Decline", exact: true })
+            .click();
+          const timeout = new Promise((_, reject) => {
+            refusalTimer = setTimeout(
+              () => reject(new Error("Missing decline")),
+              5000,
+            );
+          });
+          await assert.rejects(
+            Promise.race([flow.wait, timeout]),
+            /authorization refused \(access_denied\)/,
+          );
+          assert.equal(callbacks, 1);
+          return;
+        }
+        const failed = page.waitForEvent("requestfailed", {
+          predicate: (r) => r.url() === callback && r.method() === "POST",
+        });
+        const errorDocument = () =>
+          page.waitForEvent("framenavigated", {
+            predicate: (frame) =>
+              frame === page.mainFrame() &&
+              frame.url().startsWith("chrome-error:"),
+            timeout: 5000,
+          });
+        const loaded = errorDocument();
+        await page.route(callback, (r) => r.abort(), { times: 1 });
+        await page
+          .getByRole("button", {
+            name: decision === "approve" ? "Approve access" : "Decline",
+            exact: true,
+          })
+          .click({ noWaitAfter: true });
+        await Promise.all([failed, loaded]);
+        assert.ok(arrivals > 0);
+        const before = arrivals;
+        // The callback was lost. The controller is still waiting for its deadline.
+        const blocked = async (
+          navigate,
+          predicate = (r) => r.url().startsWith(issuer + "/"),
+        ) => {
+          const [failure] = await Promise.all([
+            page.waitForEvent("requestfailed", {
+              predicate: (r) => r.isNavigationRequest() && predicate(r),
+              timeout: 5000,
+            }),
+            errorDocument(),
+            navigate().catch(() => undefined),
+          ]);
+          assert.equal(failure.failure()?.errorText, "net::ERR_FAILED");
+        };
+        await blocked(() => page.goBack({ timeout: 5000 }));
+        assert.equal(arrivals, before);
+        await blocked(() => page.goto(issuer + "/auth/stale"));
+        // The listener never saw the lost POST. The browser must block a
+        // second one itself, without relying on the helper's consumed flag.
+        await page.goto("about:blank");
+        await blocked(
+          () =>
+            page.evaluate((action) => {
+              const form = document.createElement("form");
+              form.method = "post";
+              form.action = action;
+              document.body.append(form);
+              form.submit();
+            }, callback),
+          (r) => r.url() === callback && r.method() === "POST",
+        );
+        assert.equal(callbacks, 0);
+        pending = false;
+        await blocked(() => page.goto(issuer + "/interaction/stale"));
+        await page.goto(issuer + "/manage?status=all");
+        assert.equal(
+          await page.getByRole("button", { name: "Revoke grant" }).count(),
+          Number(decision === "approve"),
+        );
+        assert.equal(arrivals, before);
+        await browser.close();
+        browser = await openSourceBrowser(sandbox, {
+          headless: true,
+          installed: true,
+        });
+        await assert.rejects(
+          browser.page.goto(issuer + "/auth/stale"),
+          /net::ERR_FAILED/,
+        );
+        assert.equal(arrivals, before);
+      } finally {
+        clearTimeout(refusalTimer);
+        requests.unsubscribe(observe);
+        await flow.close();
+        await browser?.close();
+      }
+    },
+  );
+}
 
 test(
   "C8a declining consent reaches the real helper once without token exchange or grant",

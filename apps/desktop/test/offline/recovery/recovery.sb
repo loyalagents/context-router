@@ -1,0 +1,5 @@
+(version 1)
+(allow default)
+(deny network-outbound)
+(deny mach-lookup (global-name "com.apple.dnssd.service"))
+(allow network-outbound (remote tcp4 "localhost:19443" "localhost:19444"))

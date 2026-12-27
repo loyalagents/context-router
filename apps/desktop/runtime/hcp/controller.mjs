@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import net from "node:net";
-import { frames, readCredential } from "./frames.mjs";
+import { frames } from "./frames.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { chromium } from "playwright";
@@ -27,21 +27,34 @@ const {
   serveInstalled,
 } = require("../../../backend/dist/infrastructure/hcp-experiment/source.js");
 const [mode, root, generation, permission, packageId] = process.argv.slice(2);
-const { offline } = JSON.parse(
+const profile = JSON.parse(
   fs.readFileSync(new URL("../../../../profile.json", import.meta.url)),
 );
+const offline = profile.offline;
+const local = offline === false || profile.localReview === true;
+const expectedProfile =
+  local && offline ? { offline: true, localReview: true } : { offline };
+if (
+  typeof offline !== "boolean" ||
+  JSON.stringify(profile) !== JSON.stringify(expectedProfile) ||
+  permission !== (local ? "local" : "inspect")
+)
+  throw Error("Invalid demo profile");
 const test =
   offline === true
     ? await import("../../test/fixtures/hcp-rehearsal.mjs")
     : undefined;
-const requireHost = !offline && permission === "authorized";
+// Only the separately sealed local test fixture provides the stdio peer.
+const desktop = offline && local && test?.desktopRehearsal === true;
+const clientProfile = desktop
+  ? "desktop-rehearsal"
+  : local
+    ? "local-review"
+    : "claude-code";
+const requireHost = false; // Only the separate pinned test driver enables this.
 const base = "https://localhost:19443",
   callback = "https://127.0.0.1:19444/callback";
-const subscriptionPipe = new net.Socket({
-  fd: 7,
-  readable: true,
-  writable: false,
-});
+let plan, reviewClient, localAction;
 const check = (v) => {
   if (!v) throw new Error("HCP demo stopped");
 };
@@ -104,6 +117,7 @@ let subscription,
   attempt = false,
   pending = false,
   management = "/manage/entries",
+  deferredAction,
   busy = false;
 let state = "starting",
   monitor,
@@ -123,18 +137,6 @@ const route = (type) =>
         : type === "activity"
           ? ""
           : "?status=all");
-function clearSecret() {
-  subscriptionPipe.destroy();
-  emit("seal-secret");
-}
-async function credential() {
-  if (test) {
-    clearSecret();
-    return test.canary;
-  }
-  check(permission === "authorized" && offline === false);
-  return readCredential(subscriptionPipe);
-}
 async function pageForDemo() {
   check(!stopping);
   if (browser && !browser.page.isClosed()) return browser.page;
@@ -231,13 +233,18 @@ function hostReady() {
     return true;
   } catch {
     attempt = true;
-    clearSecret();
     return false;
   }
 }
 async function initialize() {
   process.umask(0o077);
   check(/^[0-9A-F-]{36}$/.test(generation));
+  if (local) {
+    const { readPlan } = await import("./plan.mjs");
+    plan = readPlan(
+      fs.readFileSync(new URL("../../../../plan.json", import.meta.url)),
+    );
+  }
   owner = ownership();
   instance = openInstance(root, mode, { offline, packageId });
   let seal = instance.seal;
@@ -268,11 +275,14 @@ async function initialize() {
         }
       },
       openssl,
+      19443,
+      19444,
+      clientProfile,
     );
     instance.publish(seal);
   }
   check(!stopping);
-  source = inspectInstalled(instance.sandbox, seal);
+  source = inspectInstalled(instance.sandbox, seal, clientProfile);
   check(
     source.descriptor.configuration.issuer === base &&
       source.descriptor.configuration.clients[0].redirectUri === callback,
@@ -296,16 +306,21 @@ async function initialize() {
     verify();
     check(!stopping);
   }
-  provider = await serveInstalled(instance.sandbox, seal);
+  provider = await serveInstalled(instance.sandbox, seal, clientProfile);
   session().guardReads((token, name, args) => {
     const active = host;
     try {
       verify();
+      if (local) {
+        check(reviewClient);
+        return reviewClient.admit(token, name, args);
+      }
       check(
         active && active.launched && !active.ending && auth?.token === token,
       );
       return active.conversation.admit(name, args);
     } catch {
+      if (local) void terminate("Unexpected read. Inspect Activity.");
       if (active) {
         active.invalid = true;
         void terminate("Unexpected tool request. No retry.");
@@ -314,6 +329,20 @@ async function initialize() {
     }
   });
   session().onRevoke = () => {
+    if (
+      local &&
+      reviewClient?.prepared &&
+      state === "prepared" &&
+      reviewClient.current()
+    ) {
+      state = "revoked";
+      emit(
+        "clear",
+        "Grant revoked. Choose Check again for one fresh preference request.",
+      );
+      emit("step", "check");
+      return;
+    }
     if (host?.probe && state === "prepared" && Date.now() < auth.until) {
       state = "revoked";
       status("Grant revoked. Choose Check again for one fresh request.");
@@ -328,6 +357,8 @@ async function initialize() {
         void shutdown();
         return;
       }
+      if (reviewClient && !reviewClient.current())
+        void terminate("Access ended. Inspect Activity.");
       if (pending && !session().waiting())
         void terminate(
           "Authorization expired or incomplete. Inspect Grants before reconnecting.",
@@ -366,13 +397,14 @@ async function authorize() {
   }
   attempt = true;
   state = "authorizing";
-  if (!test) emit("reserved");
   try {
-    subscription = await credential();
+    if (!local) {
+      check(test && offline && permission === "inspect");
+      subscription = test.canary;
+    }
     cancel.signal.throwIfAborted();
-    clearSecret();
     status("Checking the provider and requested access…");
-    flow = await connect(source, session(), cancel.signal);
+    flow = await connect(source, session(), cancel.signal, clientProfile);
     cancel.signal.throwIfAborted();
     pending = true;
     const page = browser.page;
@@ -397,7 +429,12 @@ async function authorize() {
     const accepted = await Promise.race([flow.wait, navigation, aborted]);
     cancel.signal.throwIfAborted();
     session().pending();
-    auth = { ...accepted, until: session().current(accepted.token) };
+    auth = {
+      ...(local
+        ? { token: accepted.token, grantId: accepted.grantId }
+        : accepted),
+      until: session().current(accepted.token),
+    };
     await page.waitForURL(callback, {
       waitUntil: "domcontentloaded",
       timeout: 10000,
@@ -407,6 +444,26 @@ async function authorize() {
     flow = undefined;
     await navigate(route("grant"));
     cancel.signal.throwIfAborted();
+    if (local) {
+      const { LocalReview } = await import("./local-review.mjs");
+      cancel.signal.throwIfAborted();
+      reviewClient = new LocalReview(
+        source,
+        session(),
+        auth,
+        plan,
+        verify,
+        clientProfile,
+      );
+      await reviewClient.list();
+      check(reviewClient.current());
+      state = "connected";
+      status(
+        "Connected locally. Choose Read preference to find and open one match.",
+      );
+      emit("step", "preference");
+      return;
+    }
     if (test) fixture = await test.service(root, openssl);
     await startHost(false);
   } catch (e) {
@@ -464,6 +521,7 @@ function observe(run, event, wire) {
   }
 }
 async function startHost(probe) {
+  check(!local && offline && test && permission === "inspect");
   verify();
   cancel.signal.throwIfAborted();
   check(
@@ -474,10 +532,10 @@ async function startHost(probe) {
     guest = fs.mkdtempSync(path.join(root, "guest-"));
   for (const name of ["cwd", "profile", "tmp"])
     fs.mkdirSync(path.join(guest, name), { mode: 0o700 });
-  const local = "host-canary-" + randomBytes(32).toString("base64url");
+  const relayCanary = "host-canary-" + randomBytes(32).toString("base64url");
   const secrets = [
     ...auth.secrets,
-    local,
+    relayCanary,
     subscription,
     source.humanCredential,
   ];
@@ -516,10 +574,10 @@ async function startHost(probe) {
     );
   run.relay = await startModelRelay({
     subscription,
-    localToken: local,
+    localToken: relayCanary,
     secrets,
     conversation: run.conversation,
-    ...(test ? { upstream: fixture.upstream } : {}),
+    upstream: fixture.upstream,
     onStop: () => {
       if (!run.ending) void terminate("Model connection stopped. No retry.");
     },
@@ -581,7 +639,7 @@ async function startHost(probe) {
       relay: run.relay.origin,
       probe,
       sessionId: run.conversation.sessionId,
-      local,
+      local: relayCanary,
       token: auth.token,
     },
   });
@@ -699,10 +757,15 @@ async function terminate(message, discardPending = false) {
   )
     host.dropResult = host.conversation.pendingResult();
   state = "ending";
+  deferredAction = undefined;
+  if (local) {
+    reviewClient?.close();
+    reviewClient = undefined;
+    auth = undefined;
+  }
   pending = false;
   cancel.abort();
   session()?.cancel();
-  clearSecret();
   draining = (async () => {
     try {
       await Promise.all([flow?.close(), stopHost()]);
@@ -738,7 +801,7 @@ async function shutdown() {
         9500,
       );
       await drain(
-        () => Promise.allSettled([startup, connecting, opening]),
+        () => Promise.allSettled([startup, connecting, opening, localAction]),
         4000,
       );
       await Promise.all([
@@ -762,6 +825,52 @@ async function shutdown() {
     }
   })();
   return done;
+}
+async function localStep(action) {
+  const client = reviewClient;
+  check(local && client && client.current());
+  if (action === "check") {
+    check(state === "revoked");
+    state = "checking";
+    if (desktop) await test.exercise(client, action, emit);
+    else await client.check();
+    check(!stopping && state === "checking" && client === reviewClient);
+    if (test) observed.push(...client.evidence);
+    await terminate(
+      "Fresh preference request denied · 401 · revoked. No previous result was used.",
+    );
+    return;
+  }
+  check(state === "connected");
+  if (action === "preference") {
+    const answer = desktop
+      ? await test.exercise(client, action, emit)
+      : await client.preference();
+    check(client.current());
+    emit("answer", "Saved preference · " + answer);
+    status(
+      "Opened the preference returned by the search. Choose Check work to test the limit.",
+    );
+    emit("step", "work");
+  } else if (action === "work") {
+    if (desktop) await test.exercise(client, action, emit);
+    else await client.work();
+    check(client.current());
+    emit("outcome", "Work context denied · 403");
+    status(
+      "View Activity for the two reads. Choose Prepare fresh check before revoking.",
+    );
+    emit("step", "prepare");
+  } else {
+    check(action === "prepare");
+    client.prepare();
+    state = "prepared";
+    emit(
+      "clear",
+      "Revoke this grant in the browser, then return for a fresh check.",
+    );
+    await navigate(route("grant"));
+  }
 }
 function command({ generation: g, action, text }) {
   check(g === generation && typeof text === "string");
@@ -807,19 +916,24 @@ function command({ generation: g, action, text }) {
     return;
   }
   if (state === "starting") return;
+  // AppKit consumes a one-shot button on click. Keep that click if a
+  // management navigation is still settling. Cancel and Quit always win.
+  if (
+    local &&
+    busy &&
+    !stopping &&
+    !draining &&
+    ["connect", "preference", "work", "prepare", "check"].includes(action)
+  ) {
+    deferredAction ??= { generation: g, action, text };
+    return;
+  }
   if (action === "connect") {
-    if (
-      !busy &&
-      !stopping &&
-      !attempt &&
-      state === "ready" &&
-      (test || permission === "authorized")
-    )
+    if (!busy && !stopping && !attempt && state === "ready" && (test || local))
       connecting = authorize().catch(() =>
         terminate("Connection unavailable. Inspect Grants."),
       );
     else if (!attempt) {
-      clearSecret();
       attempt = true;
       status("Connection unavailable. Reopen before connecting.");
     }
@@ -831,7 +945,11 @@ function command({ generation: g, action, text }) {
     if (action === "login") await signIn();
     else if (["grant", "activity", "memories"].includes(action))
       await navigate(route(action));
-    else if (action === "prepare") await prepare();
+    else if (local) {
+      check(!text);
+      localAction = localStep(action);
+      await localAction;
+    } else if (action === "prepare") await prepare();
     else if (
       action === "send" &&
       state === "connected" &&
@@ -842,12 +960,15 @@ function command({ generation: g, action, text }) {
     else status("This action is unavailable at the current step.");
   })()
     .catch(() => {
-      if (["prepare", "check", "send"].includes(action))
+      if (["preference", "work", "prepare", "check", "send"].includes(action))
         void terminate("Conversation stopped. Inspect Activity.");
       else status("Action unavailable. Inspect the current demo window.");
     })
     .finally(() => {
       busy = false;
+      const next = deferredAction;
+      deferredAction = undefined;
+      if (next && !stopping && !draining) command(next);
     });
 }
 const fail = () => {
@@ -882,7 +1003,7 @@ startup
           !host,
       );
       verify();
-      inspectInstalled(instance.sandbox, instance.seal);
+      inspectInstalled(instance.sandbox, instance.seal, clientProfile);
       emit("retry", refusal);
       await shutdown();
       return;
@@ -892,11 +1013,13 @@ startup
         mode,
         signIn,
         authorize,
-        wait: async (predicate) => {
+        dispatch: (action) => command({ generation, action, text: "" }),
+        evidence: () => [...observed],
+        wait: async (predicate, { afterEnd = false } = {}) => {
           await bounded(
             (async () => {
-              while (!predicate(state, host?.conversation.phase)) {
-                check(!stopping && state !== "ended");
+              while (!predicate(state, host?.conversation.phase, !busy)) {
+                check(!stopping && (afterEnd || state !== "ended"));
                 await pause(40);
               }
             })(),

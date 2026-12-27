@@ -97,7 +97,17 @@ export async function sourceJson(
   });
 }
 export async function openAuthorization(source, options = {}) {
-  if (source.descriptor.profile?.profile !== "claude-code")
+  const profile = options.profile ?? "claude-code";
+  if (
+    source.descriptor.profile?.profile !== profile ||
+    (profile !== "claude-code" &&
+      !(
+        (profile === "local-review" || profile === "desktop-rehearsal") &&
+        options.installed === true &&
+        typeof options.checkToken === "function" &&
+        typeof options.checkGrant === "function"
+      ))
+  )
     throw new Error("C7b source profile required");
   const { issuer, clients } = source.descriptor.configuration;
   const client = clients[0],
@@ -214,7 +224,7 @@ export async function openAuthorization(source, options = {}) {
           signal: abort.signal,
           token: token.access_token,
         });
-        const grantId = validateGrant(token, own);
+        const grantId = validateGrant(token, own, Date.now(), profile);
         options.checkGrant?.(token, own);
         await complete(
           res,

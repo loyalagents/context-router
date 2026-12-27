@@ -629,8 +629,8 @@ remain separate; this narrower check does not replace them or human acceptance.
 
 ## Isolated HCP demo verification
 
-The [C8c plan](../plans/active/hcp-alignment/c8c-installed-claude-demo.md)
-covers a separate launch of the same verified Mac binary. This path starts no
+The [C8d plan](../plans/active/hcp-alignment/c8d-offline-recovery.md)
+covers a separate launch of the verified Mac binary. This path starts no
 personal or historical demo process. It needs ports 19443 and 19444 on IPv4
 loopback. The assisted build checks the pinned Playwright Chromium 1243
 installation and Homebrew OpenSSL 3.6.0. Keep the private CA local to this
@@ -666,8 +666,10 @@ startup. Resolve the cause and repeat `open` with the same package and path.
 Exit 1 or an ownership marker means preserve the instance. Never delete a
 marker to force a retry. A tool with a changed digest is an integrity failure.
 
-After verifying that test artifact and its offline profile, use an absent
-instance name. Preserve the final path for inspection.
+For the manual local review, use the verified ordinary package with its
+fixed plan. The legacy offline package uses the controlled fixture instead.
+Start with an absent instance name. Preserve the final path for inspection.
+Run the second command only after a clean Quit.
 
 ```sh
 instance="/private/tmp/cr-hcp-$(uuidgen)"
@@ -675,26 +677,122 @@ instance="/private/tmp/cr-hcp-$(uuidgen)"
 "$bundle/Contents/MacOS/context-router" hcp-demo open "$instance"
 ```
 
-In the manual UI, review the two statements, sign in, then choose **Connect
-Claude Code**. In a separately authorized trial, the exact executable and
-managed settings are checked before credential entry, again at Connect
-and before execution. If the client is unavailable, use the management
-views and reopen after correcting the prerequisite. The owned browser
-can require another explicit sign-in.
+1. Review the two synthetic statements and choose **Sign in** if prompted.
+   Choose **Connect**. The owned browser may request another sign-in.
+2. Confirm **Context Router · Local review**, **You (local demo operator)**,
+   the synthetic review purpose and only general preferences for up to
+   900 seconds. Inspect the exact grant before approving. Stop on any mismatch.
+3. Choose **Read preference** to search and open its match locally. Choose
+   **Check work** and expect 403. **View Activity** must show two reads on
+   this grant. Check the entries and purpose.
+4. Choose **Prepare fresh check** to clear the display and open this grant.
+   Choose **Revoke grant** in the browser, then **Check again** in the app.
+   Expect 401 from a new request with the same bearer before it expires.
+   Inspect Activity, quit and reopen. Verify two reads and one revocation.
+
 A failed callback may leave an active grant. Inspect **Grants** and **Activity**,
 revoke explicitly or wait for expiry, then quit and reopen for another attempt.
 Never delete the ownership record to clear a failed close. A clean reopen
-retains provider history and restores no chat. The installed launcher sets
-both `TMPDIR` and `CLAUDE_CODE_TMPDIR` inside the private guest directory.
-Do not grant access to a shared scratch directory.
+retains provider history and restores no chat. The manual path uses a
+reviewed static plan. There is no model call, guest launch, free text or
+credential prompt. The old live flag is refused.
 
 The [pinned offline check](../plans/active/hcp-alignment/c8c-installed-claude-demo.md#pr-237-review-corrections)
 used a separately sealed test artifact, Claude Code 2.1.299 and a local
 fake messages service. It exercised preference retrieval, work denial,
-revocation and a fresh denial with the original bearer. The commands above
-run the controlled fixture. Keep the two artifacts and their evidence
-separate. Stronger network confinement and further checks are required
-before live use. C8d and live credentials require separate approval.
+revocation and a fresh denial with the original bearer. Keep that evidence
+separate from the local client. **Do not supply real credentials.**
+
+### Separate Claude Desktop profile demo
+
+For the standalone synthetic permission screen use the
+[profile runbook](../plans/active/hcp-alignment/c8d-demo-profiles.md#supervised-desktop-runbook)
+or its [offline SDK journey](../plans/active/hcp-alignment/c8d-demo-profiles.md#offline-verification).
+It has its own sample registry, private directories, transport and Activity.
+Never configure Claude to use a sealed fixture, an installed HCP instance or
+a personal store for this demonstration.
+
+### Offline Desktop MCP
+
+Use the [C8d Desktop procedure](../plans/active/hcp-alignment/c8d-offline-recovery.md#desktop-mcp-rehearsal)
+only with fresh offline dependencies and the private work directory
+prepared below. For this scenario replace the last two runner commands
+with the following single invocation.
+
+```sh
+node "$driver/run.mjs" "$work" desktop
+```
+
+This scenario uses the sealed static plan and the bundled MCP SDK.
+It skips the planner service. It starts a local SDK test peer for each
+action. It never reads Claude configuration or starts Claude. Expect
+scope inspection, SDK preference and work denial, two Activity reads,
+SDK fresh denial after revocation and a clean history check on reopen.
+Require the completed result file. Stop on any failed milestone, unexpected
+peer, timeout, changed bytes or port conflict. Preserve that isolated
+instance and never point a Desktop connector at it. The same receipt
+checks below apply.
+
+The separate [public diagnostic](../../apps/desktop/test/offline/desktop-probe.cjs)
+is tested without touching a client setup. After the offline backend
+build, run `node --test apps/backend/test/local-database/hcp-experiment/desktop-mcp.test.cjs`.
+The host simulation uses `/usr/bin/env -i`, the absolute Node executable,
+`--no-global-search-paths` and the absolute diagnostic path alone. On
+macOS the probe discards the system-added text encoding variable and
+requires an empty environment. Its single tool can only return a fixed
+connection message. It cannot access a grant through the adapter. No
+Desktop configuration or actual host use is part of this procedure.
+
+### Offline callback loss
+
+Use a dedicated Mac worktree, Node 24.21.0 arm64, pnpm 10.25.0, Xcode
+command-line tools and the local browser and OpenSSL pins above. Start with
+the frozen, offline install and verified cached Prisma engine. Keep the two
+ports free, including UDP 19443 and IPv6 TCP 19443 for the controls.
+Run these checks serially, separate from the supervision suite. Stop on
+any failed command. Never supply a client, model archive or credential.
+
+```sh
+pnpm check:toolchain
+pnpm install --frozen-lockfile --offline --ignore-scripts
+pnpm --filter backend prisma:generate
+pnpm --filter backend build
+pnpm --filter desktop build:native
+driver=apps/desktop/test/offline/recovery
+export PATH="/opt/homebrew/Cellar/openssl@3/3.6.0/bin:$PATH"
+node --test --test-concurrency=1 "$driver/planner.test.mjs" "$driver/deadlines.test.mjs" "$driver/network.test.mjs"
+work="$(mktemp -d /private/tmp/cr-c8d-work.XXXXXXXX)"
+umask 077
+pnpm --offline --filter web deploy --prod --ignore-scripts "$work/web"
+pnpm --offline --filter desktop deploy --prod --ignore-scripts "$work/desktop"
+node "$driver/run.mjs" "$work" review
+node "$driver/run.mjs" "$work" loss
+```
+
+For review and loss, the [runner](../../apps/desktop/test/offline/recovery/run.mjs)
+first contacts a disposable loopback planner with a fixed request. The service
+closes before staging. Each scenario builds a separate HCP-only test app
+with its own entry point, no vendor executable and a new private instance.
+The runner checks the offline profile, ad hoc signature, manifest and byte
+inventory before create and every reopen. The review scenario verifies the
+two reads and both denials. The loss scenario drops the exact callback,
+checks Back, reopens to revoke and reopens again to confirm. Preserve
+the private evidence directory and bound root, including on failure.
+Never force a reopen or copy browser data to a different trial.
+Keep only sanitized milestones and digests in shared notes. A missing
+`result.json` means the full sequence was not verified.
+
+For independent verification, set `evidence` to the fresh evidence directory
+printed by the runner. Compare the file hashes below to its reported source,
+manifest and sealed digests in that order. The selected inputs include
+the native clock header. The full byte receipt covers the compiled
+executable. Stop if a hash or the expected source diff changes.
+
+```sh
+shasum -a 256 "$evidence/inputs.json" \
+  "$evidence/HCP Recovery Test.app/Contents/Resources/package-manifest.json" \
+  "$evidence/sealed.json"
+```
 
 ### Repeating the pinned offline check
 
