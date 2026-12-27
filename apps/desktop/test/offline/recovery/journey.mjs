@@ -114,6 +114,14 @@ export async function journey({
     .getByText("Synthetic C7b persona prefers a concise written summary.")
     .waitFor();
   await page.getByText(/Blue Lantern/).waitFor();
+  const memories = await page.locator("body").textContent();
+  assert.ok(
+    memories.includes(
+      "Context Router · Local review can read only the preference",
+    ) &&
+      !memories.includes("Claude Code") &&
+      !memories.includes("Anthropic"),
+  );
   const create = mode === "create";
   const n = Number(create);
   expected = {

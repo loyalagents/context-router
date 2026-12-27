@@ -60,6 +60,20 @@ async function setup(t, profile = "claude-code") {
   await f.open();
   return f;
 }
+async function demoMemories(f, d) {
+  const form = inputs((await d.request("/manage/entries")).text);
+  assert.equal(
+    (
+      await d.request("/manage/login", {
+        method: "POST",
+        headers: { origin: f.issuer },
+        form: { ...form, credential: f.human },
+      })
+    ).status,
+    303,
+  );
+  return { form, page: (await d.request("/manage/entries")).text };
+}
 test("installed mode closes direct write and independent authorization paths", async (t) => {
   const f = await setup(t);
   const { json } = await f.request("/experiment/capabilities");
@@ -83,18 +97,8 @@ test("installed mode closes direct write and independent authorization paths", a
       );
   }
   const d = new OAuthDriver(f, "claude-code-c7b");
-  const form = inputs((await d.request("/manage/entries")).text);
-  assert.equal(
-    (
-      await d.request("/manage/login", {
-        method: "POST",
-        headers: { origin: f.issuer },
-        form: { ...form, credential: f.human },
-      })
-    ).status,
-    303,
-  );
-  const page = (await d.request("/manage/entries")).text;
+  const { form, page } = await demoMemories(f, d);
+  assert.ok(page.includes("Claude Code C7b synthetic trial can read"));
   assert.match(page, /Blue Lantern/);
   assert.match(page, /concise written summary/);
   assert.doesNotMatch(page, /editor|Inspect memory|correction/);
@@ -183,6 +187,10 @@ for (const [profile, id, name, other] of [
       const client = f.source.descriptor.configuration.clients[0];
       assert.equal(client.id, id);
       assert.equal(client.name, name);
+      const { page: memories } = await demoMemories(f, new OAuthDriver(f, id));
+      assert.doesNotMatch(memories, /Claude Code|Anthropic/);
+      assert.ok(memories.includes(name + " can read only the preference"));
+      assert.match(memories, /The work item stays private/);
       assert.deepEqual(client.operator, {
         id: "https://example.test/operators/local-demo-person",
         name: "You (local demo operator)",

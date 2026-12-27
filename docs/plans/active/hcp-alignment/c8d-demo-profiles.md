@@ -71,6 +71,7 @@ Confirm **Marina**, **Locked** and empty Activity. Use an independent timer and 
 }
 ```
 
+- Arrange a separately reviewed local observer before discovery. It must detect disconnects and correlate distinct request and reply pairs without collecting prompts, arguments, codes or result text. Retain only counts and outcomes. The staged controller has no transport counter. A disconnect and reconnect while locked can leave Activity unchanged. Stop if continuity cannot be checked.
 - Recheck the map and relay bytes before opening the verified client. Confirm discovery of just the three expected demo tools. Stay locked. A previous discovery attempt disconnected unexpectedly. A subsequent check stayed connected for 20 seconds until quit. Any disconnect, unexpected tool, automatic call or configuration drift ends the attempt. Do not silently reconnect.
 - Stop here unless separately approved for the prompts. Confirm that only this connector is enabled in a new Incognito Chat outside any project, with no personal instructions, preferences, styles, files or other activity. Check the displayed model and agree on the destination (Anthropic), retention terms, possible account usage, one synthetic preference, pairing code, tool metadata and denials. [Incognito chat](https://support.claude.com/en/articles/12260368-use-incognito-chats) does not guarantee immediate deletion. Do not use a personal profile, API key or HCP credential.
 
