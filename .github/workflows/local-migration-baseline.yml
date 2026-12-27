@@ -375,7 +375,7 @@ jobs:
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
       - *font-save
-      - name: Demo dashboard, Activity and OAuth browsers
+      - name: Demo dashboard, Activity, MCP grants and OAuth browsers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs browser
         timeout-minutes: 10
         env:

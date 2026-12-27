@@ -242,20 +242,29 @@ umbrella and root `pnpm test:web` include both. The focused selector refuses a
 changed file census until every new suite is explicitly classified.
 The umbrella runs at most two isolated test files concurrently; tests within each
 file and the focused commands remain serial. Fixtures own separate temporary
-state, browser instances and ephemeral ports; application builds are read-only.
+state, browser instances and ephemeral ports. Application builds are read-only.
+Each dashboard fixture launches Chromium while waiting for its own UI server.
+It waits for both before opening a page and closes even a late browser on
+startup failure. The fixture's CLI and UI children reuse a private Node compile
+cache within one test file, removed at file teardown. Coverage runs and
+`NODE_DISABLE_COMPILE_CACHE=1` disable this cache.
 
 Main Product CI runs the [web suite in three groups](../../scripts/local-migration/ci-test-partitions.mjs).
 All three jobs are required together and each uses the same two-file limit.
-`frontend-browser-tests` runs demo dashboard, Activity and OAuth tests.
+`frontend-browser-tests` runs demo dashboard, Activity, MCP grant and OAuth tests.
 `frontend-demo-tests` runs demo launch and refresh tests alongside permissions,
-then the historical demo suite. `frontend-build` runs all other web files and
-the generated-client check. The local umbrella still runs all web files.
+then the historical demo suite. `frontend-build` runs the session and history
+tests, all other web files and the generated-client check. The local umbrella
+still runs all web files.
 
 Five UI cases (structured editing, connection details, access summaries,
 Review access and failed refresh) import one verified active record per category
-under a test-only seed identity. Each still imports through MCP with fresh clients,
-the original policies and importer revocation. Historical demo imports otherwise
-remain complete, including all health, model and full-list scenarios.
+under a test-only seed identity. Three more (live Activity polling, Claude
+launch and isolated demo permission Save) add a verified non-sensitive work
+record under a separate seed identity so the reader has a real search result.
+Each still imports through MCP with fresh clients, the original policies and
+importer revocation. Historical demo imports otherwise remain complete,
+including all health, model and full-list scenarios.
 
 Optional timing uses `LOCAL_UI_TEST_TIMING=1 pnpm --filter web test:browser`.
 Each fixture emits one diagnostic with fixed mode and numeric setup, body and

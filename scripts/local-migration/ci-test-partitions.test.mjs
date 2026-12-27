@@ -9,7 +9,7 @@ import { partition, webArguments } from './ci-test-partitions.mjs';
 const apps = path.resolve(import.meta.dirname, '../../apps');
 const sqlite = ['governance-http', 'mcp', 'oauth', 'read', 'write-http']
   .map(name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts'));
-const browser = ['demo-activity-browser', 'demo-browser', 'hcp-oauth-browser']
+const browser = ['demo-activity-browser', 'demo-browser', 'grant-browser', 'hcp-oauth-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
 const demo = ['demo-launch-browser', 'permissions-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
@@ -40,6 +40,7 @@ test('all three CI web commands retain strict settings and cover the full web um
   const heavy = webArguments('browser');
   const launch = webArguments('demo');
   assert.deepEqual(main.slice(0, 3), flags);
+  assert.ok(main.includes(path.join(root, 'session-browser.test.mjs')));
   assert.deepEqual(heavy, [...flags, ...browser]);
   assert.deepEqual(launch, [...flags, ...demo]);
   assert.deepEqual([...main.slice(3), ...heavy.slice(3), ...launch.slice(3)].sort(), all);

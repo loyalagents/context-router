@@ -4,9 +4,10 @@ import { loadBundledSeed } from '../../backend/scripts/demo/seed.mjs';
 
 const source = path.resolve(import.meta.dirname, '../../../examples/demo-10-2026/001_user_001');
 
-export async function loadBrowserDemoSeed({ compactDemo = false } = {}) {
+export async function loadBrowserDemoSeed({ sample = 'full' } = {}) {
   const seed = await loadBundledSeed(source);
-  if (!compactDemo) return seed;
+  if (sample === 'full') return seed;
+  if (sample !== 'categories' && sample !== 'readable-work') throw new Error('Unknown browser demo sample');
 
   // Keep every category (and therefore every policy target), with the real
   // evidence and sensitivity of its first active entry. Never publish the
@@ -16,6 +17,16 @@ export async function loadBrowserDemoSeed({ compactDemo = false } = {}) {
     if (!entry) throw new Error('Missing active browser demo category');
     return entry;
   });
+  let version = 'browser-sample-v1';
+  if (sample === 'readable-work') {
+    // The first work record is sensitive. Keep it and add a real match the
+    // reader can see, so a successful search must still report active results.
+    const work = seed.plan.entries.find(({ definition }) =>
+      definition.slug.startsWith('work.demo001.') && definition.isSensitive === false);
+    if (!work || entries.includes(work)) throw new Error('Expected a distinct readable work record');
+    entries.push(work);
+    version = 'browser-sample-work-v1';
+  }
   const plan = { ...seed.plan, entries, total: entries.length, skipped: [] };
-  return { plan, version: 'browser-sample-v1', sha256: hash(JSON.stringify(plan)) };
+  return { plan, version, sha256: hash(JSON.stringify(plan)) };
 }

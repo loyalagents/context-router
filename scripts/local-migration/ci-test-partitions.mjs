@@ -8,7 +8,7 @@ const webRoot = path.join(apps, 'web/test');
 // The source wrapper runs with SQLite persistence to balance the two jobs.
 const hcp = ['governance-http', 'mcp', 'oauth', 'read', 'write-http']
   .map(name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts'));
-const browser = ['demo-activity-browser', 'demo-browser', 'hcp-oauth-browser']
+const browser = ['demo-activity-browser', 'demo-browser', 'grant-browser', 'hcp-oauth-browser']
   .map(name => path.join(webRoot, name + '.test.mjs'));
 const demo = ['demo-launch-browser', 'permissions-browser']
   .map(name => path.join(webRoot, name + '.test.mjs'));

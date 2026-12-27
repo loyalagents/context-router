@@ -22,13 +22,14 @@ export async function openDemo(f) {
     .waitFor();
 }
 
-// Each test owns its clients and permissions. Opt into the full import only
-// for journeys that need historical content or the original demo identities.
+// Each test owns its clients and permissions. Opt into an import only for
+// journeys that need historical content or the original demo identities.
 export async function demoClientsFixture(
   t,
-  { seeded = false, controlPolling = false } = {},
+  { demoSample, controlPolling = false } = {},
 ) {
-  const f = await browserFixture(t, { demo: seeded });
+  const seeded = demoSample !== undefined;
+  const f = await browserFixture(t, { demo: seeded, demoSample });
   f.page.setDefaultTimeout(10000);
   if (controlPolling) await f.page.clock.install();
   if (seeded) {

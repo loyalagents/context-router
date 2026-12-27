@@ -176,7 +176,7 @@ cursor and cancel stale history reads. Empty activity still identifies the clien
 | SQLite metadata and projection | `apps/backend/src/infrastructure/storage/sqlite/sqlite-mcp-credentials.ts`; small shared types in `apps/backend/src/mcp/local/local-mcp-credentials.ts` if needed | `test/local-mcp/credentials.test.mjs`, real SQLite concurrency fixture; `test/local-ui/management.test.mjs` |
 | Browser administration boundary | `apps/backend/src/local-ui/local-ui-management.ts`, `local-ui-http.ts`; `apps/web/lib/local-transport.ts` | backend `test/local-ui/http.test.mjs`, web `test/transport.test.mjs` |
 | CLI/native parity | `apps/backend/src/local-mcp.ts`; `apps/desktop/native/maintenance.m`, `guardian.m`; `apps/desktop/runtime/maintenance.mjs` | backend `test/local-mcp/admin.test.mjs`; desktop `test/native/maintenance.test.mjs` and actual wrapper/runtime forwarding coverage |
-| Shared labels and editor | new bounded helper/hook/presentation under `apps/web/components/local/` or `apps/web/lib/`; `McpClients.tsx`, `LocalPage.tsx`; `app/dashboard/preferences/components/PreferenceItem.tsx` and its data-owning consumers as required | `apps/web/test/browser.test.mjs`, focused helper tests if behavior warrants |
+| Shared labels and editor | new bounded helper/hook/presentation under `apps/web/components/local/` or `apps/web/lib/`; `McpClients.tsx`, `LocalPage.tsx`; `app/dashboard/preferences/components/PreferenceItem.tsx` and its data-owning consumers as required | `apps/web/test/grant-browser.test.mjs`, `apps/web/test/session-browser.test.mjs`, focused helper tests if behavior warrants |
 | History/filter routing | `apps/web/app/dashboard/history/HistoryTabs.tsx`, `McpAccessHistoryTab.tsx`; `app/dashboard/preferences/components/AuditHistoryTab.tsx` | real-backend browser journeys; exact GraphQL filter assertions |
 | Operator/contract guidance | UI/MCP/installed runbooks, current application/history docs; this plan and portfolio routing | Markdown checker and discovered doc readers; contract checker |
 
@@ -427,7 +427,7 @@ pnpm --filter backend prisma:generate
 pnpm --filter backend build
 pnpm --filter backend exec node --unhandled-rejections=strict --test --test-concurrency=1 test/local-mcp/credentials.test.mjs test/local-mcp/admin.test.mjs test/local-ui/management.test.mjs test/local-ui/http.test.mjs
 pnpm --filter web build
-pnpm --filter web exec node --unhandled-rejections=strict --test --test-concurrency=1 test/browser.test.mjs test/transport.test.mjs
+pnpm --filter web exec node --unhandled-rejections=strict --test --test-concurrency=1 test/grant-browser.test.mjs test/session-browser.test.mjs test/transport.test.mjs
 pnpm --filter desktop exec node --test --test-concurrency=1 test/native/maintenance.test.mjs
 node --test scripts/check-markdown-links.test.mjs scripts/local-migration/check-contract-baseline.test.mjs
 node scripts/check-markdown-links.mjs

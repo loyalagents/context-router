@@ -63,7 +63,7 @@ async function advanceActivityPoll(page) {
 }
 
 test('demo Activity updates live and pauses while filter drafts or details are open', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t,{seeded:true,controlPolling:true}),{connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
+ const f=await demoConnectionsFixture(t,{demoSample:'readable-work',controlPolling:true}),{connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
  const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-a.token');t.after(()=>peer.close());
  const historyResponse=response=>response.url().endsWith('/graphql')&&response.request().postDataJSON().query.includes('McpAccessHistoryForTab');
  const initial=f.page.waitForResponse(historyResponse);

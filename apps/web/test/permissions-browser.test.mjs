@@ -406,7 +406,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const personal = await browserFixture(t),
-      f = await browserFixture(t, { demo: true });
+      f = await browserFixture(t, { demo: true, demoSample: "readable-work" });
     const personalBefore = clients(personal),
       before = clients(f),
       receipt = fs.readFileSync(path.join(f.root, "demo/generation.json"));
