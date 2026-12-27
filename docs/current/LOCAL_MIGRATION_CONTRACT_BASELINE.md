@@ -270,7 +270,12 @@ Each job checks out the same immutable `github.sha` and owns separate runner
 resources. Node jobs use pinned Node 24.21.0; jobs using packages select pnpm
 10.25.0 and frozen dependencies. Harbor uses Python 3.12. No
 build outputs move between jobs. PostgreSQL URLs are synthetic loopback fixtures
-and scoped to the jobs/steps needing them. Browser/client fixtures retain pinned
+and scoped to the jobs/steps needing them. The PostgreSQL services probe TCP on
+127.0.0.1 every two seconds with the configured role and database. This waits for
+the final server even if the bootstrap Unix socket is available earlier. The
+five-second probe timeout and 50-second retry window remain in place.
+
+Browser/client fixtures retain pinned
 Chromium/private Node; smoke jobs retain private caches, offline Corepack and
 Prisma engine prerequisites. macOS and Linux remain distinct evidence.
 
@@ -507,6 +512,11 @@ stage/source/caller integrity, platform-appropriate loopback isolation, bounded
 shutdown, and no live owned descendants. The backend deploy environment forces
 `npm_config_package_import_method=copy`, and the smoke rejects regular-file
 inodes shared between its private pnpm store and staged payload before sealing.
+A worker scans every staged inode and compares possible hardlinks against
+both the mutable source and the store without descending through symlinks.
+Packaging captures and verifies the caller's paths in two independent slots,
+retaining input order and each directory's original digest format. Errors stop
+new reads and all active workers settle before cleanup.
 The disposable workspace copies up to four regular dependency files at once
 across all roots. Standalone packaging drains the normal file queue before
 splitting the root pnpm virtual store across four workers. Each traverses a
@@ -525,8 +535,12 @@ A worker validates the full stage before changing permissions, inventories the
 sealed payloads, writes the manifest atomically and computes the reference digest.
 Each recheck reads the entire stage again while independently parsing, hashing
 and comparing the manifest. Up to three workers share one root listing, read
-regular files synchronously and validate links against the whole stage. The
-coordinator sorts all entries by path and hashes the same inventory format as
+regular files synchronously and validate links against the whole stage. On
+each pass the local UI and web workers share a fresh sorted listing of the
+local UI pnpm store. The web worker takes the first three entries of each
+seven and the local UI worker takes the rest and all parent directories.
+Both check the directory identities before and after scanning. Smaller stores
+and other layouts use the normal traversal. The coordinator sorts all entries by path and hashes the same inventory format as
 the reference. Both checks settle and all workers exit before cleanup.
 
 The optional `packaging-smoke: filesystem` record reports clone workers,
@@ -536,6 +550,13 @@ separately checked manifest. Clone counts are zero when the gate has already
 prepared the workspace. Copy-on-write can avoid physical writes. These rates
 measure logical work and do not determine the verdict. Concurrent operation
 times overlap, so use milestone differences for elapsed time.
+
+The optional `packaging-smoke: workers` record contains cumulative milliseconds
+per slot. The backend, local UI and web scans time traversal and file hashing
+across all rechecks. The four dependency copies, two caller slots and hardlink
+audit include scheduling and worker shutdown. Unused slots report zero.
+These fixed numeric fields exclude paths and never affect success.
+
 Both staged Node entrypoints disable global module lookup with
 `--no-global-search-paths`. Its exact dependency-materializer allowlist excludes
 installers and downloads, while an explicit source census covers every reviewed

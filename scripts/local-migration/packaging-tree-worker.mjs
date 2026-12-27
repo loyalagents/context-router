@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { sealStage } from "./packaging-seal.mjs";
-import { parallelStageDigest, scanStageEntries } from "./packaging-tree.mjs";
+import { normalizedRelative, parallelStageDigest, scanStageEntries } from "./packaging-tree.mjs";
 
 // Avoid thread-pool round trips for each small file without blocking the
 // smoke runner's event loop. The coordinator returns only a digest on rechecks.
@@ -14,6 +14,39 @@ const io = {
   readFile: fs.readFileSync,
   chmod: fs.chmodSync,
 };
+
+// Use lstat throughout. An internal hardlink is fine unless its inode also
+// appears in a mutable reference root. Never traverse a directory symlink.
+function auditHardlinks(root, referenceRoots) {
+  const stage = io.realpath(root);
+  const suspicious = new Map();
+  function visit(directory, staged) {
+    for (const name of io.readdir(directory)) {
+      const file = path.join(directory, name);
+      const info = io.lstat(file);
+      if (info.isDirectory()) visit(file, staged);
+      else if (info.isFile()) {
+        const key = `${info.dev}:${info.ino}`;
+        if (staged) {
+          if (info.nlink > 1) suspicious.set(key, normalizedRelative(stage, file));
+        } else if (suspicious.has(key)) {
+          throw new Error(`staged regular file ${suspicious.get(key)} is a hardlink to mutable source/store content`);
+        }
+      }
+    }
+  }
+  visit(stage, true);
+  if (!suspicious.size) return;
+  for (const reference of referenceRoots) {
+    let directory;
+    try { directory = io.realpath(reference); }
+    catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    visit(directory, false);
+  }
+}
 
 function copyPayload(source, target, kind) {
   const options = { recursive: true, dereference: false, verbatimSymlinks: true };
@@ -45,8 +78,20 @@ function prepareRemoval(directory, identity) {
   }
 }
 
-const { operation, root, metadata, name } = workerData;
+const { operation, root, metadata, name, times } = workerData;
+
+async function scan(stage, entries, store) {
+  const start = performance.now();
+  const rows = await scanStageEntries(stage, entries, operation === "verify", io, store);
+  if (times) times[name === "backend" ? 0 : name === "local-ui" ? 1 : 2] = performance.now() - start;
+  return rows;
+}
+
 switch (operation) {
+  case "audit":
+    auditHardlinks(root, workerData.referenceRoots);
+    parentPort.postMessage("checked");
+    break;
   case "copy":
     copyPayload(root, workerData.target, workerData.kind);
     parentPort.postMessage("copied");
@@ -59,11 +104,10 @@ switch (operation) {
     parentPort.postMessage(await sealStage(root, metadata, io));
     break;
   case "verify":
-    parentPort.postMessage(await parallelStageDigest(root, undefined,
-      (stage, entries) => scanStageEntries(stage, entries, true, io)));
+    parentPort.postMessage(await parallelStageDigest(root, undefined, scan, times));
     break;
   case "scan":
-    parentPort.postMessage(await scanStageEntries(root, [name], false, io));
+    parentPort.postMessage(await scan(root, [name], workerData.store));
     break;
   default:
     throw new Error("unknown packaging worker operation");

@@ -2,7 +2,7 @@ import { hash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import { isDigest, waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
+import { isDigest, recordWorkerTime, waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
 
 export function sha256(value) {
   return hash("sha256", value, "hex");
@@ -62,9 +62,47 @@ async function linkRow(rootReal, absolute, rowPath, info, io, stopped) {
     target: normalizedRelative(directory, lexicalTarget) };
 }
 
+// The local UI includes both the backend and the web dependency closure.
+const storeParts = ["local-ui", "node_modules", ".pnpm"];
+const storePrefix = storeParts.join("/");
+
+async function splitStageStore(stage) {
+  const ancestors = [];
+  let directory = stage;
+  for (const part of storeParts) {
+    directory = path.join(directory, part);
+    const info = await fs.lstat(directory).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    // Keep symlinks, unusual layouts and small fixtures on the full normal walk.
+    if (!info?.isDirectory()) return;
+    ancestors.push({ dev: info.dev, ino: info.ino });
+  }
+  // Read one fresh listing per verification. Both workers use this exact
+  // partition, so a name cannot move between independently enumerated lists.
+  const names = (await fs.readdir(directory)).sort();
+  if (names.length < 7) return;
+  const web = [], local = [];
+  names.forEach((name, i) => (i % 7 < 3 ? web : local).push(name));
+  return { web: { ancestors, entries: web }, local: { ancestors, entries: local } };
+}
+
+function checkedStore(root, store, io) {
+  let directory = root;
+  for (const [i, part] of storeParts.entries()) {
+    directory = path.join(directory, part);
+    const info = io.lstat(directory);
+    const expected = store.ancestors[i];
+    if (!info.isDirectory() || info.dev !== expected.dev || info.ino !== expected.ino) {
+      throw new Error("local UI store changed during verification");
+    }
+  }
+  return directory;
+}
+
 // Rechecks already run in workers with synchronous I/O. Process regular files
 // directly without yielding through an async generator at every directory level.
-export async function scanStageEntries(root, rootEntries, includeRoot, io) {
+export async function scanStageEntries(root, rootEntries, includeRoot, io, store) {
   validateListing(root, io.realpath(root), rootEntries);
   const rows = [];
   async function visit(directory, prefix, entries) {
@@ -76,7 +114,10 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io) {
         rows.push(fileRow(rowPath, info, io.readFile(absolute)));
       } else if (info.isDirectory()) {
         rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
-        await visit(absolute, rowPath + "/", io.readdir(absolute).sort());
+        // Only the local UI worker contributes the store's directory rows.
+        const children = store && rowPath === storePrefix
+          ? store.entries : io.readdir(absolute).sort();
+        await visit(absolute, rowPath + "/", children);
       } else if (info.isSymbolicLink()) {
         rows.push(await linkRow(root, absolute, rowPath, info, io, () => false));
       } else {
@@ -87,7 +128,12 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io) {
   const info = io.lstat(root);
   if (!info.isDirectory()) throw new Error("stage root must be a directory");
   if (includeRoot) rows.push({ path: ".", type: "directory", mode: normalizedMode(info) });
+  if (store) {
+    const directory = checkedStore(root, store, io);
+    if (includeRoot) await visit(directory, storePrefix + "/", store.entries);
+  }
   await visit(root, "", rootEntries);
+  if (store) checkedStore(root, store, io);
   return rows;
 }
 
@@ -177,6 +223,14 @@ function startWorker(workerData) {
   });
 }
 
+export async function assertNoSharedRegularFiles(root, referenceRoots, { signal, recordWorker } = {}) {
+  signal?.throwIfAborted();
+  const start = performance.now();
+  const worker = startWorker({ operation: "audit", root, referenceRoots });
+  await waitForWorkerResult(worker, "hardlink audit", result => result === "checked", signal);
+  recordWorkerTime(recordWorker, "auditMs", performance.now() - start);
+}
+
 export function copyPayloadInWorker(root, target, kind = "tree") {
   const worker = startWorker({ operation: "copy", root, target, kind });
   return waitForWorkerResult(worker, "payload copy", value => value === "copied");
@@ -193,8 +247,8 @@ export function sealInWorker(root, metadata) {
     Array.isArray(value?.manifest?.inventory) && isDigest(value.manifestSha256) && isDigest(value.stageTreeSha256));
 }
 
-function scanInWorker(root, name) {
-  const worker = startWorker({ operation: "scan", root, name });
+function scanInWorker(root, name, store, times) {
+  const worker = startWorker({ operation: "scan", root, name, store, times });
   return waitForWorkerResult(worker, "stage inventory", rows =>
     Array.isArray(rows) && rows.length > 0 && rows[0]?.path === name);
 }
@@ -202,16 +256,18 @@ function scanInWorker(root, name) {
 // Two payload workers plus the coordinator, which walks web, manifest.json,
 // the root itself and every other entry. Sort globally: backend.txt can sort
 // between backend and backend/a. No results are reused across checks.
-export async function parallelStageDigest(root, scan = scanInWorker,
-  scanRemaining = (stage, rootEntries) => walkTree(stage, { includeRoot: true, rootEntries })) {
+export async function parallelStageDigest(root, scan = scanInWorker, scanRemaining, times) {
   const stage = await fs.realpath(root);
   const names = (await fs.readdir(stage)).sort();
   const delegated = names.filter(name => name === "backend" || name === "local-ui");
   const rootEntries = names.filter(name => !delegated.includes(name));
+  const split = scanRemaining && names.includes("local-ui") ? await splitStageStore(stage) : undefined;
   // A synchronous Worker constructor failure must still drain its siblings.
   const results = await Promise.allSettled([
-    ...delegated.map(async name => scan(stage, name)),
-    Promise.resolve().then(() => scanRemaining(stage, rootEntries)),
+    ...delegated.map(async name => scan(stage, name, name === "local-ui" ? split?.local : undefined, times)),
+    Promise.resolve().then(() => scanRemaining
+      ? scanRemaining(stage, rootEntries, split?.web)
+      : walkTree(stage, { includeRoot: true, rootEntries })),
   ]);
   const failure = results.find(result => result.status === "rejected");
   if (failure) throw failure.reason;
@@ -219,8 +275,14 @@ export async function parallelStageDigest(root, scan = scanInWorker,
   return sha256(JSON.stringify(rows));
 }
 
-export function verifyTreeInWorker(root) {
-  return stageDigestResult(startWorker({ operation: "verify", root }));
+export async function verifyTreeInWorker(root, recordWorker) {
+  // Each scanner owns one number. Only read after all three workers exit.
+  // Timing data never travels through the digest/result validation channel.
+  const keys = ["stageBackendMs", "stageLocalUiMs", "stageWebMs"];
+  const times = recordWorker && new Float64Array(new SharedArrayBuffer(keys.length * Float64Array.BYTES_PER_ELEMENT));
+  const digest = await stageDigestResult(startWorker({ operation: "verify", root, times }));
+  if (times) keys.forEach((key, index) => recordWorkerTime(recordWorker, key, times[index]));
+  return digest;
 }
 
 export function stageDigestResult(worker) {

@@ -23,7 +23,7 @@ import { constants as fsConstants, createWriteStream } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import { waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
+import { recordWorkerTime, waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
 import { spawn } from "node:child_process";
 
 const DATABASE_NAME_PATTERN = /^context_router_[a-f0-9]{8,64}_test$/;
@@ -1899,22 +1899,41 @@ async function hashPath(targetPath, signal) {
   return { exists: true, kind: "other", mode: info.mode };
 }
 
-export async function captureCallerIntegrity(paths, { signal } = {}) {
-  const snapshot = new Map();
-  for (const targetPath of paths) {
-    throwIfAborted(signal, "caller integrity capture aborted");
-    snapshot.set(targetPath, await hashPath(targetPath, signal));
+// Packaging can read independent roots in two slots. Preserve the caller's
+// order regardless of completion order and drain cancelled workers on error.
+export async function readCallerPaths(paths, { signal, parallel, recordWorker }, read = hashPath) {
+  const results = new Array(paths.length);
+  const failure = new AbortController();
+  const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
+  let next = 0;
+  async function run(slot) {
+    const start = performance.now();
+    try {
+      while (!stop.aborted && next < paths.length) {
+        const index = next++;
+        results[index] = await read(paths[index], stop);
+      }
+    } catch (error) {
+      failure.abort(error);
+    }
+    recordWorkerTime(recordWorker, `caller${slot}Ms`, performance.now() - start);
   }
-  return snapshot;
+  await Promise.all(parallel ? [run(1), run(2)] : [run(1)]);
+  stop.throwIfAborted();
+  return results;
 }
 
-export async function assertCallerIntegrity(snapshot, { signal } = {}) {
-  const changed = [];
-  for (const [targetPath, before] of snapshot) {
-    throwIfAborted(signal, "caller integrity assertion aborted");
-    const after = await hashPath(targetPath, signal);
-    if (JSON.stringify(before) !== JSON.stringify(after)) changed.push(targetPath);
-  }
+export async function captureCallerIntegrity(paths, options = {}) {
+  const targets = [...paths];
+  const results = await readCallerPaths(targets, options);
+  return new Map(targets.map((target, index) => [target, results[index]]));
+}
+
+export async function assertCallerIntegrity(snapshot, options = {}) {
+  const paths = [...snapshot.keys()];
+  const results = await readCallerPaths(paths, options);
+  const changed = paths.filter((target, index) =>
+    JSON.stringify(snapshot.get(target)) !== JSON.stringify(results[index]));
   if (changed.length) throw new Error(`caller path changed during disposable gate: ${changed.join(", ")}`);
 }
 
@@ -2009,7 +2028,7 @@ export async function cloneDependencyTrees(
   sourceRoot,
   targetRoot,
   relativeRoots,
-  { signal, copy = copyFile, parallelStore = false, startWorker = startCopyWorker } = {},
+  { signal, copy = copyFile, parallelStore = false, startWorker = startCopyWorker, recordWorker } = {},
 ) {
   // One limit covers every depth and workspace root. The two pools never
   // overlap, and an error stops discovery without racing root cleanup.
@@ -2033,7 +2052,8 @@ export async function cloneDependencyTrees(
     stop.throwIfAborted();
     const batches = Array.from({ length: limit }, () => []);
     names.forEach((name, i) => batches[i % limit].push(name));
-    await Promise.all(batches.map(async entries => {
+    await Promise.all(batches.map(async (entries, index) => {
+      const start = performance.now();
       try {
         stop.throwIfAborted();
         const worker = startWorker({ source, target, allowedSourceRoot, entries });
@@ -2043,6 +2063,7 @@ export async function cloneDependencyTrees(
         counts.files += result.files;
         counts.bytes += result.bytes;
         counts.workers++;
+        recordWorkerTime(recordWorker, `clone${index + 1}Ms`, performance.now() - start);
       } catch (error) {
         failure.abort(error);
       }

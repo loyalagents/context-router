@@ -1542,7 +1542,13 @@ test("the parallel pnpm clone covers uneven partitions, root files and cross-pac
   await writeFile(path.join(source, "node_modules/.modules.yaml"), "abc");
   await writeFile(path.join(source, store, "lock.yaml"), "lock");
   await symlink("../../5/nested/file", path.join(source, store, "0/nested/link"));
-  const totals = await cloneDependencyTrees(source, target, [""], { parallelStore: true });
+  const slots = [];
+  const totals = await cloneDependencyTrees(source, target, [""], {
+    parallelStore: true,
+    recordWorker: (key, ms) => slots.push([key, ms]),
+  });
+  assert.deepEqual(slots.map(([key]) => key).sort(), ["clone1Ms", "clone2Ms", "clone3Ms", "clone4Ms"]);
+  assert.ok(slots.every(([, ms]) => Number.isFinite(ms) && ms >= 0));
   assert.deepEqual(totals, { files: 11, bytes: 16, workers: 4 });
   for (const file of await readdir(source, { recursive: true })) {
     const input = path.join(source, file), output = path.join(target, file);
@@ -1884,6 +1890,60 @@ test("caller integrity detects changes on both success and failure paths", async
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("parallel caller snapshots preserve order, all changed roots and the serial digest", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "caller-parallel-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dirs = ["a", "b"].map(name => path.join(root, name));
+  for (const dir of dirs) {
+    await mkdir(dir);
+    await writeFile(path.join(dir, "file"), "before");
+  }
+  const paths = [dirs[0], path.join(root, "absent"), dirs[1]];
+  const timings = new Map();
+  const options = { parallel: true, recordWorker: (key, ms) => timings.set(key, ms) };
+  const snapshot = await captureCallerIntegrity(paths, options);
+  assert.deepEqual([...snapshot], [...await captureCallerIntegrity(paths)]);
+  assert.deepEqual([...timings.keys()].sort(), ["caller1Ms", "caller2Ms"]);
+  await assertCallerIntegrity(snapshot, options);
+  for (const dir of dirs) await writeFile(path.join(dir, "file"), "change");
+  await assert.rejects(assertCallerIntegrity(snapshot, options), error =>
+    error.message.endsWith(dirs.join(", ")));
+});
+
+for (const reason of ["abort", "failure"]) {
+  test("parallel caller scans stop scheduling and drain both slots on " + reason, async () => {
+    const { readCallerPaths } = await import("./gate-runner.mjs");
+    const control = new AbortController();
+    const error = new Error(reason);
+    const gate = Promise.withResolvers(), ready = Promise.withResolvers();
+    const seen = [];
+    let settled = false;
+    const result = readCallerPaths(["first", "second", "unexpected"], {
+      signal: control.signal, parallel: true,
+    }, async (entry, signal) => {
+      seen.push(entry);
+      if (entry === "first") {
+        await ready.promise;
+        if (reason === "failure") throw error;
+        control.abort(error);
+      } else {
+        ready.resolve();
+        await gate.promise;
+        assert.equal(signal.aborted, true);
+      }
+    }).finally(() => { settled = true; });
+    const rejected = assert.rejects(result, err => err === error);
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(seen, ["first", "second"]);
+      assert.equal(settled, false);
+    } finally {
+      gate.resolve();
+      await rejected;
+    }
+  });
+}
 
 test("caller integrity preserves the ordered directory digest and re-reads bytes and link targets", async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "caller-tree-"));
