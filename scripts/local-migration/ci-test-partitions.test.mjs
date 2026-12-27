@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+import { partition, webArguments } from './ci-test-partitions.mjs';
+
+const apps = path.resolve(import.meta.dirname, '../../apps');
+const sqlite = ['governance-http', 'mcp', 'oauth', 'read', 'source', 'write-http']
+  .map(name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts'));
+const browser = ['demo-activity-browser', 'demo-browser', 'hcp-oauth-browser', 'permissions-browser']
+  .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
+
+test('both CI filters cover the complete Jest local-database discovery exactly once', async () => {
+  const list = async lane => {
+    const args = ['--selectProjects', 'local-database', '--runInBand', '--listTests', '--json'];
+    if (lane) args.push('--filter=../../scripts/local-migration/ci-sqlite-filter.cjs');
+    const { stdout } = await promisify(execFile)(process.execPath, ['node_modules/jest/bin/jest.js', ...args], {
+      cwd: path.join(apps, 'backend'), timeout: 30000, env: { ...process.env, CI_SQLITE_PARTITION: lane },
+    });
+    return JSON.parse(stdout).sort();
+  };
+  const all = await list('');
+  const workers = await list('sqlite');
+  const hcp = await list('hcp');
+  assert.deepEqual(hcp, sqlite);
+  assert.ok(workers.length > 0);
+  assert.deepEqual([...workers, ...hcp].sort(), all);
+});
+
+test('both CI web commands retain strict settings and cover the full web umbrella exactly once', async () => {
+  const root = path.join(apps, 'web/test');
+  const all = (await readdir(root)).filter(name => name.endsWith('.test.mjs')).map(name => path.join(root, name)).sort();
+  const flags = ['--unhandled-rejections=strict', '--test', '--test-concurrency=2'];
+  const main = webArguments('web');
+  const heavy = webArguments('browser');
+  assert.deepEqual(main.slice(0, 3), flags);
+  assert.deepEqual(heavy, [...flags, ...browser]);
+  assert.deepEqual([...main.slice(3), ...heavy.slice(3)].sort(), all);
+  assert.throws(() => webArguments('other'));
+});
+
+test('partitioning defaults new files to the remainder and rejects ambiguous or empty inventories', () => {
+  for (const [files, lane] of [[sqlite, 'sqlite'], [browser, 'web']]) {
+    const future = path.join(apps, 'future', path.basename(files[0]));
+    assert.deepEqual(partition([...files, future], lane), [future]);
+    for (const invalid of [[], files, [...files.slice(1), future], [...files, future, future], [...files, files[0], future]]) {
+      assert.throws(() => partition(invalid, lane));
+    }
+    assert.throws(() => partition([...files, future], 'typo'));
+  }
+});

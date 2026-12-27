@@ -7,6 +7,8 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 import { parse } from "yaml";
+import './ci-test-partitions.test.mjs';
+import './ci-retry-macos.test.mjs';
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const ciPath = path.join(repositoryRoot, ".github/workflows/ci.yml");
@@ -56,7 +58,7 @@ import { CI_LANES, classifyChanges, validateSelectionResults } from './ci-valida
 
 const changed = (file, extra = {}) => ({ file, status: 'M', oldMode: '100644', newMode: '100644', oldBlob: 'a'.repeat(40), newBlob: 'b'.repeat(40), ...extra });
 const selected = changes => Object.entries(classifyChanges(changes)).filter(([, value]) => value).map(([lane]) => lane).sort();
-const product = ['backend', 'desktop', 'eval', 'packaging', 'postgres', 'sqlite', 'web'];
+const product = ['backend', 'browser', 'desktop', 'eval', 'hcp', 'packaging', 'postgres', 'sqlite', 'web'];
 
 test('fixed routing covers direct and cross-package consumers without unrelated tooling', () => {
   const cases = [
@@ -67,28 +69,28 @@ test('fixed routing covers direct and cross-package consumers without unrelated 
     ['apps/backend/src/bootstrap/hosted-bootstrap.ts', [...product, 'restart']],
     ['apps/backend/src/config/preferences.catalog.json', [...product, 'restart']],
     ...['apps/backend/src/schema.gql', 'apps/backend/package.json', 'apps/backend/nest-cli.json', 'apps/backend/test/contracts/fixtures/http-contracts.v1.json', 'apps/backend/test/contracts/fixtures/mcp-contract-baseline.json', 'apps/backend/test/local-model/fixtures/qwen35-template.txt'].map(file => [file, [...product, 'restart']]),
-    ['apps/web/app/dashboard/page.tsx', ['packaging', 'web']],
-    ['apps/web/app/globals.css', ['packaging', 'web']],
-    ['apps/web/test/hcp-source-browser.test.mjs', ['web']],
-    ['apps/web/lib/auth0.ts', ['packaging', 'restart', 'web']],
-    ['apps/web/app/api/debug/token/route.ts', ['packaging', 'restart', 'web']],
-    ['apps/web/middleware.ts', ['backend', 'desktop', 'packaging', 'restart', 'sqlite', 'web']],
-    ['apps/web/hcp-source-browser.mjs', ['backend', 'packaging', 'sqlite', 'web']],
-    ['apps/web/local-ui.mjs', ['backend', 'desktop', 'packaging', 'sqlite', 'web']],
-    ['apps/desktop/native/guardian.m', ['backend', 'desktop', 'packaging', 'sqlite', 'web']],
-    ['examples/demo-10-2026/001_user_001/home.jsonl', ['backend', 'desktop', 'packaging', 'sqlite', 'web']],
+    ['apps/web/app/dashboard/page.tsx', ['browser', 'packaging', 'web']],
+    ['apps/web/app/globals.css', ['browser', 'packaging', 'web']],
+    ['apps/web/test/hcp-source-browser.test.mjs', ['browser', 'web']],
+    ['apps/web/lib/auth0.ts', ['browser', 'packaging', 'restart', 'web']],
+    ['apps/web/app/api/debug/token/route.ts', ['browser', 'packaging', 'restart', 'web']],
+    ['apps/web/middleware.ts', ['backend', 'browser', 'desktop', 'hcp', 'packaging', 'restart', 'sqlite', 'web']],
+    ['apps/web/hcp-source-browser.mjs', ['backend', 'browser', 'hcp', 'packaging', 'sqlite', 'web']],
+    ['apps/web/local-ui.mjs', ['backend', 'browser', 'desktop', 'hcp', 'packaging', 'sqlite', 'web']],
+    ['apps/desktop/native/guardian.m', ['backend', 'browser', 'desktop', 'hcp', 'packaging', 'sqlite', 'web']],
+    ['examples/demo-10-2026/001_user_001/home.jsonl', ['backend', 'browser', 'desktop', 'hcp', 'packaging', 'sqlite', 'web']],
     ['apps/local-orchestrator/test/readme.test.ts', ['orchestrator']],
     ['apps/local-orchestrator/README.md', ['orchestrator']],
-    ['examples/eval/scripts/generate.mjs', ['backend', 'eval', 'postgres', 'sqlite']],
-    ['examples/eval/users/elena-marquez/profile.json', ['backend', 'eval', 'postgres', 'sqlite']],
-    ['examples/eval/prompts/mcp-known-schema.md', ['backend', 'eval', 'postgres', 'sqlite']],
-    ['examples/eval/forms/i-9/form.pdf', ['backend', 'eval', 'packaging', 'postgres', 'restart', 'sqlite']],
-    ['examples/eval/users/maya-chen-newhire/corpora/packet-small/validation-report.json', ['backend', 'eval', 'harbor', 'postgres', 'sqlite']],
+    ['examples/eval/scripts/generate.mjs', ['backend', 'eval', 'hcp', 'postgres', 'sqlite']],
+    ['examples/eval/users/elena-marquez/profile.json', ['backend', 'eval', 'hcp', 'postgres', 'sqlite']],
+    ['examples/eval/prompts/mcp-known-schema.md', ['backend', 'eval', 'hcp', 'postgres', 'sqlite']],
+    ['examples/eval/forms/i-9/form.pdf', ['backend', 'eval', 'hcp', 'packaging', 'postgres', 'restart', 'sqlite']],
+    ['examples/eval/users/maya-chen-newhire/corpora/packet-small/validation-report.json', ['backend', 'eval', 'harbor', 'hcp', 'postgres', 'sqlite']],
     ['examples/eval-harbor/scripts/check_static.sh', ['harbor']],
     ['examples/eval_harbor_agents/agent.py', ['harbor']],
   ];
   for (const [file, lanes] of cases) assert.deepEqual(selected([changed(file)]), [...lanes].sort(), file);
-  assert.deepEqual(selected([changed('apps/web/app/globals.css'), changed('apps/local-orchestrator/src/index.ts')]), ['orchestrator', 'packaging', 'web']);
+  assert.deepEqual(selected([changed('apps/web/app/globals.css'), changed('apps/local-orchestrator/src/index.ts')]), ['browser', 'orchestrator', 'packaging', 'web']);
 });
 
 test('portable changes keep Linux coverage, and a single native input still requires a Mac', () => {
@@ -105,7 +107,7 @@ test('portable changes keep Linux coverage, and a single native input still requ
     assert.deepEqual(selected([changed(file)]), [...linuxProduct, 'restart'].sort(), file);
   }
   for (const file of ['apps/desktop/test/demo.test.mjs', 'examples/demo-10-2026/002_user_002/work.jsonl']) {
-    assert.deepEqual(selected([changed(file)]), ['backend', 'packaging', 'sqlite', 'web'], file);
+    assert.deepEqual(selected([changed(file)]), ['backend', 'browser', 'hcp', 'packaging', 'sqlite', 'web'], file);
   }
   const changes = isolated.map(file => changed(file));
   for (const file of [
@@ -118,7 +120,7 @@ test('portable changes keep Linux coverage, and a single native input still requ
     'examples/demo-10-2026/runtime.mjs', 'scripts/local-migration/ci-validation-policy.mjs', 'pnpm-lock.yaml',
   ]) {
     const lanes = classifyChanges([changed(file)]);
-    assert.ok(lanes.backend && lanes.sqlite && lanes.desktop, file);
+    assert.ok(lanes.backend && lanes.sqlite && lanes.hcp && lanes.desktop, file);
     assert.ok(classifyChanges([...changes, changed(file)]).desktop, file);
   }
 });
@@ -477,9 +479,9 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const commands = lane => jobs[lane].steps.flatMap(step => step.run?.trim().split('\n') ?? []);
   const backend = commands('backend');
-  const sqlite = 'pnpm --filter backend test:local-database:tests-only';
+  const sqlite = lane => `CI_SQLITE_PARTITION=${lane} pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs`;
   const build = 'pnpm --filter backend build';
-  for (const lane of ['backend', 'sqlite']) {
+  for (const lane of ['backend', 'sqlite', 'hcp']) {
     const steps = jobs[lane].steps;
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
     assert.equal(jobs[lane].services, undefined);
@@ -488,12 +490,15 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.ok(steps.every(step => !step.if));
     const prepared = ['pnpm install --frozen-lockfile', 'pnpm --filter backend prisma:generate', build];
     assert.deepEqual(commands(lane).filter(cmd => prepared.includes(cmd)), prepared);
-    assert.deepEqual(commands(lane).slice(commands(lane).indexOf(build) + 1), lane === 'sqlite'
-      ? [sqlite]
+    assert.deepEqual(commands(lane).slice(commands(lane).indexOf(build) + 1), lane !== 'backend'
+      ? [sqlite(lane)]
       : ['pnpm --filter backend test:unit', 'pnpm --filter backend test:local-model',
         'pnpm --filter backend test:local-mcp', 'pnpm --filter backend test:local-ui', 'pnpm --filter desktop test']);
   }
-  assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(sqlite)), ['sqlite']);
+  for (const lane of ['sqlite', 'hcp']) {
+    assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(sqlite(lane))), [lane]);
+  }
+  assert.deepEqual(jobs.hcp.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
   for (const command of ['typecheck:seed', 'test:integration', 'test:e2e:tests-only']) assert.ok(commands('postgres').includes('pnpm --filter backend ' + command));
   for (const scenario of ['samir-desai-i9-template-smoke', 'elena-marquez-i9-template-smoke']) assert.ok(commands('postgres').includes('pnpm eval:run --scenario ' + scenario));
   assert.equal(jobs.postgres.services.postgres.image, 'postgres:15-alpine');
@@ -504,7 +509,19 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     cwd: path.join(repositoryRoot, 'apps/backend'), timeout: 30000,
     env: { ...process.env, ...scenario.env },
   });
-  assert.ok(commands('web').includes('pnpm --filter web test:local-ui'));
+  const web = lane => `pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs ${lane}`;
+  for (const lane of ['web', 'browser']) {
+    const steps = jobs[lane].steps;
+    assert.ok(steps.every(step => !step.if));
+    const builds = ['pnpm install --frozen-lockfile', 'pnpm --filter backend prisma:generate',
+      build, 'pnpm --filter web build', web(lane)];
+    assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
+    assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(web(lane))), [lane]);
+    assert.equal(steps.find(step => step.run === web(lane)).env.PLAYWRIGHT_BROWSERS_PATH, '${{ runner.temp }}/playwright');
+  }
+  assert.deepEqual(jobs.browser.steps.slice(0, -1), jobs.web.steps.filter(step =>
+    step.name !== 'Bind tracked schema before generation').slice(0, -3));
+  assert.equal(jobs.browser.steps.at(-1).run, web('browser'));
   const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   for (const job of [jobs.web, maintenance.jobs['frontend-build']]) {
@@ -520,10 +537,10 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.desktop['runs-on'], 'macos-15');
   assert.ok(commands('packaging').includes('pnpm migration:smoke:packaging'));
   assert.ok(commands('restart').includes('pnpm migration:smoke:restart'));
-  for (const lane of ['web', 'packaging', 'restart']) {
+  for (const lane of ['web', 'browser', 'packaging', 'restart']) {
     assert.ok(commands(lane).includes('pnpm --filter web exec playwright install --with-deps chromium'));
   }
-  for (const lane of ['backend', 'sqlite', 'web', 'desktop', 'packaging', 'restart']) {
+  for (const lane of ['backend', 'sqlite', 'hcp', 'web', 'browser', 'desktop', 'packaging', 'restart']) {
     assert.ok(commands(lane).includes('bash scripts/local-migration/ci-private-node.sh'));
   }
   for (const lane of ['packaging', 'restart']) {
@@ -566,7 +583,7 @@ test('selection CLI binds lane outputs and actual needs without exposing raw fil
       const exports = await readFile(output, 'utf8');
       assert.match(exports, /profile=full/); assert.ok(exports.includes('lanes=' + JSON.stringify(selection.lanes)));
       for (const result of ['failure', 'cancelled', 'skipped']) {
-        for (const job of ['backend', 'sqlite']) {
+        for (const job of ['backend', 'sqlite', 'hcp', 'web', 'browser']) {
           const failed = { ...needs, [job]: { result } };
           await assert.rejects(run('--aggregate', { NEEDS_JSON: JSON.stringify(failed) }));
         }

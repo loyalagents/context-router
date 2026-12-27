@@ -245,9 +245,9 @@ mechanism tests. Independent jobs run affected suites once:
 | Job | Evidence and selection |
 | --- | --- |
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP, browser-boundary and portable desktop suites. Each Node suite runs up to two files at once. |
-| SQLite | Always selected alongside Backend. A separate Linux runner generates Prisma and builds the backend, then runs the full serial `test:local-database:tests-only` project. Neither job receives a hosted database/admin environment or PostgreSQL service. |
+| SQLite | Always selected alongside Backend. Two Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. Six HCP wrappers run together and the other job runs the remainder. Neither receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
-| Web | Backend/web production builds, complete authenticated browser/helper umbrella, bounded historical demo foundation and one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation; logs stay in runner temp. |
+| Web | Two Linux jobs each build backend and web for production and install pinned Chromium. The demo, OAuth and permissions browser files run together. The other job runs the remaining browser/helper files, bounded historical demo and one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
 | Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. The [native runner](../../apps/desktop/test/run-native.mjs) overlaps two serial groups. Only reviewed independent files run alongside the group that shares guardian ports. New files default to the latter. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
@@ -281,6 +281,15 @@ reports the checkout/base identities and selection binding. The PR head and actu
 test-merge SHA remain distinct; final PR reporting records both. Successful jobs
 from an earlier attempt of the same immutable Actions run may be retained by a
 failed-job rerun.
+
+The [Mac retry workflow](../../.github/workflows/retry-macos.yml) runs from the
+default branch. It can request one rerun of `desktop-native` and its dependent
+aggregate when the first attempt never acquired a runner and GitHub recorded
+both hosted acquisition failure and macOS capacity constraints. It checks the
+current same-repository PR head and base or main tip, unchanged workflow and
+other job outcomes. It never executes PR code. A started job, another failed
+suite or ambiguous evidence requires manual investigation. The aggregate
+still requires a successful Mac result when selected.
 
 The only cross-run reuse is [verified native coverage](../../scripts/local-migration/ci-native-reuse.mjs)
 on a main push. The selector uses read-only GitHub metadata to identify one

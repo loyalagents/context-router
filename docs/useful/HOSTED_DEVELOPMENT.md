@@ -278,9 +278,11 @@ script does not filter its explicit file list.
 Focused commands do not replace required final CI or the
 [validation policy](AGENT_WORKFLOW.md#default-and-exceptions).
 
-For current main Product CI SQLite failures, open **sqlite-tests → SQLite persistence
-and workers** in the Actions run. The direct Jest command reports failures in
-that step's log. Main no longer uploads the former seven-day
+For main Product CI SQLite failures, open **sqlite-hcp-tests → SQLite HCP boundary
+suites** for the governance HTTP, MCP, OAuth, read, source and write HTTP wrappers.
+Open **sqlite-tests → SQLite persistence and workers** for all other SQLite suites.
+Both run serially on separate runners. The local command still runs the entire
+project. Jest reports failures in each step's log. Main no longer uploads the former seven-day
 `local-database-failure-evidence` artifact or publishes the old gate summary.
 
 The full local migration gate still retains its bounded structured report for
