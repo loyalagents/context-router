@@ -717,12 +717,14 @@ test('nonruntime checker actually compares the base and rejects changed document
 test('PostgreSQL health checks use the configured role and test database', async () => {
   for (const file of [dedicatedPath, ciPath]) {
     const {jobs} = parse(await readFile(file, 'utf8'));
-    for (const {services} of Object.values(jobs)) {
-      const pg = services?.postgres;
-      if (!pg) continue;
-      assert.ok(pg.options.includes(
-        `--health-cmd "pg_isready -U ${pg.env.POSTGRES_USER} -d ${pg.env.POSTGRES_DB}"`
-      ));
+    const servicesWithPostgres = Object.entries(jobs).filter(([, job]) => job.services?.postgres);
+    assert.deepEqual(servicesWithPostgres.map(([id]) => id).sort(),
+      file === dedicatedPath ? ['packaging', 'postgres', 'restart'] : ['backend-tests']);
+    for (const [, {services}] of servicesWithPostgres) {
+      const pg = services.postgres;
+      assert.equal(pg.options.trim(),
+        `--health-cmd "pg_isready -h 127.0.0.1 -U ${pg.env.POSTGRES_USER} -d ${pg.env.POSTGRES_DB}" ` +
+        '--health-interval 2s --health-timeout 5s --health-retries 25');
     }
   }
 });

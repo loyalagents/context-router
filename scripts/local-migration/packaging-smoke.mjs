@@ -6,7 +6,7 @@ import { createPackagingOperationTimer, createPackagingProgressReporter } from '
 
 import assert from "node:assert/strict";
 import {
-  copyPayloadInWorker, normalizedRelative, pathIsWithin, prepareRemovalInWorker,
+  assertNoSharedRegularFiles, copyPayloadInWorker, normalizedRelative, pathIsWithin, prepareRemovalInWorker,
   sha256, sealInWorker, verifyTreeInWorker,
 } from "./packaging-tree.mjs";
 import { execFile, spawn } from "node:child_process";
@@ -231,51 +231,7 @@ export function deriveStandaloneLayout({ repositoryRoot, webRoot, stageRoot }) {
   };
 }
 
-export async function assertNoSharedRegularFiles(
-  stageRoot,
-  referenceRoots,
-  { signal } = {},
-) {
-  const stage = await realpath(stageRoot);
-  const suspicious = new Map();
-  async function collectStage(directory) {
-    for (const name of await readdir(directory)) {
-      if (signal?.aborted) throw signal.reason ?? new Error("hardlink audit aborted");
-      const candidate = path.join(directory, name);
-      const info = await lstat(candidate);
-      if (info.isDirectory()) await collectStage(candidate);
-      else if (info.isFile() && info.nlink > 1) {
-        suspicious.set(`${info.dev}:${info.ino}`, normalizedRelative(stage, candidate));
-      }
-    }
-  }
-  await collectStage(stage);
-  if (!suspicious.size) return;
-
-  async function inspectReference(directory) {
-    for (const name of await readdir(directory)) {
-      if (signal?.aborted) throw signal.reason ?? new Error("hardlink audit aborted");
-      const candidate = path.join(directory, name);
-      const info = await lstat(candidate);
-      if (info.isDirectory()) await inspectReference(candidate);
-      else if (info.isFile()) {
-        const stagedPath = suspicious.get(`${info.dev}:${info.ino}`);
-        if (stagedPath) {
-          throw new Error(
-            `staged regular file ${stagedPath} is a hardlink to mutable source/store content`,
-          );
-        }
-      }
-    }
-  }
-  for (const root of referenceRoots) {
-    const reference = await realpath(root).catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    if (reference) await inspectReference(reference);
-  }
-}
+export { assertNoSharedRegularFiles };
 
 export async function assertNoStageAncestorNodeModules(
   stageBackend,
@@ -304,11 +260,11 @@ export async function sealAndDescribeStage(stageRoot, metadata) {
   return sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata);
 }
 
-export async function verifySealedStage(stageRoot, expected) {
+export async function verifySealedStage(stageRoot, expected, recordWorker) {
   const stage = validateAbsoluteDirectory(stageRoot, "stage root");
   return verifyStageContents(expected,
     () => readFile(path.join(stage, "manifest.json")),
-    () => verifyTreeInWorker(stage));
+    () => verifyTreeInWorker(stage, recordWorker));
 }
 
 // The tree digest independently covers manifest.json as well. Always drain the
@@ -1194,6 +1150,7 @@ async function prepareExecutionContext({
   onPrivateRoot = () => {},
   protectedRoots = [],
   measure,
+  recordWorker,
 }) {
   const gate = await verifyGateWorkspaceOwnership(repositoryRoot, environment);
   const storeRoot = await readObservedPnpmStore(repositoryRoot);
@@ -1217,7 +1174,7 @@ async function prepareExecutionContext({
         path.join(gate.workspace, "apps/local-orchestrator/node_modules"),
         gate.corepackHome,
         storeRoot,
-      ])),
+      ], { signal, parallel: true, recordWorker })),
     };
   }
 
@@ -1252,7 +1209,7 @@ async function prepareExecutionContext({
       storeRoot,
       sourceCorepack,
     }),
-    { signal },
+    { signal, parallel: true, recordWorker },
   ));
   const sourceRoot = path.join(privateRoot, "source");
   await runCommand(
@@ -1292,7 +1249,7 @@ async function prepareExecutionContext({
     repositoryRoot,
     sourceRoot,
     ["", "apps/backend", "apps/web", "apps/local-orchestrator"],
-    { signal, parallelStore: true },
+    { signal, parallelStore: true, recordWorker },
   ));
   const corepackHome = path.join(privateRoot, "corepack");
   await measure('corepack-clone', () => cloneCorepackCache(sourceCorepack, corepackHome, {
@@ -1628,6 +1585,7 @@ async function assembleAndSealStage({
   storeRoot,
   signal,
   measure,
+  recordWorker,
 }) {
   const stageRoot = path.join(privateRoot, "stage");
   const stageBackend = path.join(stageRoot, "backend");
@@ -1723,7 +1681,7 @@ async function assembleAndSealStage({
     path.join(stageBackend, "dist/config/preferences.catalog.json"),
     "staged preference catalog",
   );
-  await measure('shared-file-exclusion', () => assertNoSharedRegularFiles(stageRoot, [sourceRoot, storeRoot], { signal }));
+  await measure('shared-file-exclusion', () => assertNoSharedRegularFiles(stageRoot, [sourceRoot, storeRoot], { signal, recordWorker }));
   await assertBuiltPublicUrls(stagedStatic, proxyOrigin);
   const stagedWebPackages = await measure('native-inventory', async () => {
     const packages = [];
@@ -3622,7 +3580,7 @@ async function runPackagingSmokeWithPrivateUmask({
   const startedAt = Date.now();
   const progress = createPackagingProgressReporter();
   const operationTimer = createPackagingOperationTimer();
-  const { measure } = operationTimer;
+  const { measure, recordWorker } = operationTimer;
   const requestedDiagnostics =
     diagnosticsDirectory ?? environment.MIGRATION_PACKAGING_SMOKE_DIAGNOSTICS_DIR;
   const protectedStoreRoot = await readObservedPnpmStore(repositoryRoot);
@@ -3696,6 +3654,7 @@ async function runPackagingSmokeWithPrivateUmask({
       signal,
       protectedRoots,
       measure,
+      recordWorker,
       async onPrivateRoot(ownership) {
         ownedPrivateRootOwnership = ownership;
         await journal.acquired("private-root", {
@@ -3810,6 +3769,7 @@ async function runPackagingSmokeWithPrivateUmask({
       storeRoot: context.storeRoot,
       signal,
       measure,
+      recordWorker,
     });
     await journal.acquired("sealed-stage", {
       identity: {
@@ -3817,7 +3777,9 @@ async function runPackagingSmokeWithPrivateUmask({
         stageTreeSha256: stage.sealed.stageTreeSha256,
       },
     });
-    await measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed));
+    const verifyArtifact = () => measure('stage-verify', () =>
+      verifySealedStage(stage.stageRoot, stage.sealed, recordWorker));
+    await verifyArtifact();
     progress('stage-sealed');
 
     administration = await prepareTestAdministration({
@@ -4063,7 +4025,7 @@ async function runPackagingSmokeWithPrivateUmask({
           localDatabaseUrl,
           "local-identity-database-migrate.log",
         ),
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-identity-complete');
     const localDatabase = await runLocalDatabaseSmoke({
@@ -4075,21 +4037,21 @@ async function runPackagingSmokeWithPrivateUmask({
       journal,
       environment,
       signal,
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-database-complete');
     const localModel = await runLocalModelSmoke({
       entrypoint: stage.localDatabaseEntrypoint, cwd: hostileCwd,
       home: path.join(runtimeRoot, 'local-model-home'), temporaryDirectory: path.join(runtimeRoot, 'local-model-tmp'),
       stateParent: secretDirectory, journal, environment, signal,
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-model-complete');
     const localMcp = await runLocalMcpSmoke({
       entrypoint: stage.localMcpEntrypoint, cwd: hostileCwd,
       home: path.join(runtimeRoot, 'local-mcp-home'), temporaryDirectory: path.join(runtimeRoot, 'local-mcp-tmp'),
       stateParent: secretDirectory, journal, environment, signal,
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-mcp-complete');
     const localUi = await runLocalUiSmoke({
@@ -4098,7 +4060,7 @@ async function runPackagingSmokeWithPrivateUmask({
       // enough for Linux's 108-byte sockaddr_un, inside the same owned tree.
       home: path.join(runtimeRoot, 'local-ui-home'), temporaryDirectory: path.join(runtimeRoot, 'ui'),
       stateParent: secretDirectory, journal, environment, signal,
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-ui-complete');
     assert.equal(localDatabase.sqlite, stage.native.sqlite.version);
@@ -4107,7 +4069,7 @@ async function runPackagingSmokeWithPrivateUmask({
       localDatabase.compileOptionsDigest,
       stage.native.sqlite.compileOptionsDigest,
     );
-    await measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed));
+    await verifyArtifact();
     await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { signal }));
     assert.equal(
       await readFile(path.join(hostileCwd, "src/schema.gql"), "utf8"),
@@ -4313,7 +4275,7 @@ async function runPackagingSmokeWithPrivateUmask({
             await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { signal: cleanupSignal }));
           }
           await measure('caller-verify', () => assertCallerIntegrity(context.callerIntegrity, {
-            signal: cleanupSignal,
+            signal: cleanupSignal, parallel: true, recordWorker,
           }));
           if (
             context.callerStatusBefore &&

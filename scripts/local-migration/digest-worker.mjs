@@ -1,3 +1,9 @@
+// Observability must not change worker success or interrupt sibling cleanup.
+export function recordWorkerTime(record, name, elapsedMs) {
+  try { record?.(name, elapsedMs); }
+  catch { /* Optional diagnostics. */ }
+}
+
 // Cleanup must never race a worker that still has files open. A message alone
 // is insufficient, including if cancellation arrives between message and exit.
 export function waitForWorkerResult(worker, label, valid, signal) {

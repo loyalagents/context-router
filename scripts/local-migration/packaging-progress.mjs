@@ -36,15 +36,21 @@ const filesystemFields = [
   'stageFiles', 'stageBytes', 'stageFilesPerSecond', 'removalMs',
 ];
 const filesystemPrefix = 'packaging-smoke: filesystem ';
+const workerPrefix = 'packaging-smoke: workers ';
+const workerFields = [
+  'stageBackendMs', 'stageLocalUiMs', 'stageWebMs',
+  'clone1Ms', 'clone2Ms', 'clone3Ms', 'clone4Ms',
+  'caller1Ms', 'caller2Ms', 'auditMs',
+];
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
 
-function parseFilesystem(lines) {
-  const rows = lines.filter(line => line.startsWith(filesystemPrefix));
+function parseNumericRecord(lines, prefix, names) {
+  const rows = lines.filter(line => line.startsWith(prefix));
   if (rows.length !== 1) return;
-  const fields = rows[0].slice(filesystemPrefix.length).split(' ');
-  if (fields.length !== filesystemFields.length) return;
+  const fields = rows[0].slice(prefix.length).split(' ');
+  if (fields.length !== names.length) return;
   const result = {};
-  for (const [i, name] of filesystemFields.entries()) {
+  for (const [i, name] of names.entries()) {
     const field = fields[i];
     const value = Number(field.slice(name.length + 1));
     if (!validCount(value) || field !== `${name}=${value}`) return;
@@ -148,13 +154,15 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const availability = complete ? 'complete' :
     (truncated || invalid || milestones.length) ? 'partial' : 'unavailable';
   const operationTimings = parseOperationTimings(lines, unfinished, truncated);
-  const filesystem = !truncated && parseFilesystem(lines);
+  const filesystem = !truncated && parseNumericRecord(lines, filesystemPrefix, filesystemFields);
+  const workerTimings = !truncated && parseNumericRecord(lines, workerPrefix, workerFields);
   return {
     schemaVersion: 1, availability, milestones,
     ...(!complete && { reason: truncated ? 'truncated' : invalid ? 'invalid-sequence' :
       earlyFailure ? 'failed-before-finalization' : milestones.length ? 'incomplete-sequence' : 'no-milestones' }),
     ...(operationTimings && { operationTimings }),
     ...(filesystem && { filesystem }),
+    ...(workerTimings && { workerTimings }),
   };
 }
 
@@ -165,6 +173,7 @@ export function createPackagingOperationTimer({
 } = {}) {
   const totals = new Map(PACKAGING_OPERATIONS.map((name) => [name, { count: 0, elapsedMs: 0 }]));
   const removal = { count: 0, elapsedMs: 0 };
+  const workers = new Map(workerFields.map(name => [name, 0]));
   let failed = false;
   let finished = false;
   let active = 0;
@@ -182,6 +191,11 @@ export function createPackagingOperationTimer({
   };
   readClock();
   return {
+    recordWorker(name, ms) {
+      if (finished || !workers.has(name) || !Number.isFinite(ms) || ms < 0) return;
+      const total = workers.get(name) + ms;
+      if (validCount(Math.round(total))) workers.set(name, total);
+    },
     async measure(name, operation) {
       const total = name === 'private-root-removal' ? removal : totals.get(name);
       if (!total || finished) failed = true;
@@ -213,6 +227,11 @@ export function createPackagingOperationTimer({
       }
       try { write(`packaging-smoke: operations=${failed ? 'partial' : 'complete'}\n`); }
       catch { failed = true; }
+      if (!failed && [...workers.values()].some(ms => ms > 0)) {
+        try {
+          write(workerPrefix + workerFields.map(name => `${name}=${Math.round(workers.get(name))}`).join(' ') + '\n');
+        } catch { /* Optional worker details do not affect the filesystem record. */ }
+      }
       if (!failed && inventory && removal.count === 1) {
         try {
           // Aggregate gate workspaces arrive pre-cloned.

@@ -1551,6 +1551,132 @@ test("stage verification refuses escaping, dangling and cyclic links added after
   });
 });
 
+test("balanced stage workers recheck every store partition, metadata and new entries", async () => {
+  const { verifyTreeInWorker, stageTreeDigest } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("balanced-stage-", async root => {
+    const store = path.join(root, "local-ui/node_modules/.pnpm");
+    await mkdir(store, { recursive: true });
+    await mkdir(path.join(root, "backend"));
+    await mkdir(path.join(root, "web"));
+    const entries = ["a", "a.txt", "b", "c", "d", "e", "f", "g", "h"];
+    for (const name of entries) {
+      await mkdir(path.join(store, name));
+      await writeFile(path.join(store, name, "file"), "original");
+    }
+    await symlink("../d/file", path.join(store, "a/link"));
+    await symlink("../a/file", path.join(store, "d/link"));
+    await symlink("../../../backend", path.join(store, "payload"));
+    const timings = new Map();
+    const digest = await stageTreeDigest(root);
+    assert.equal(await verifyTreeInWorker(root, (name, ms) => timings.set(name, ms)), digest);
+    assert.deepEqual([...timings.keys()].sort(), ["stageBackendMs", "stageLocalUiMs", "stageWebMs"]);
+    assert.ok([...timings.values()].every(ms => Number.isFinite(ms) && ms > 0));
+    assert.equal(await verifyTreeInWorker(root, () => { throw new Error("output failed"); }), digest);
+    for (const name of ["a", "d"]) {
+      const file = path.join(store, name, "file");
+      await writeFile(file, "replaced");
+      assert.notEqual(await verifyTreeInWorker(root), digest);
+      assert.equal(await verifyTreeInWorker(root), await stageTreeDigest(root));
+      await writeFile(file, "original");
+    }
+    await chmod(store, 0o555);
+    assert.notEqual(await verifyTreeInWorker(root), digest);
+    await chmod(store, 0o700);
+    await writeFile(path.join(store, "!new"), "new");
+    assert.equal(await verifyTreeInWorker(root), await stageTreeDigest(root));
+    await symlink("../../../../escape", path.join(store, "!escape"));
+    await assert.rejects(verifyTreeInWorker(root), /escapes the stage/);
+  });
+});
+
+test("both stage partitions refuse a replaced store before reading its children", async () => {
+  const { parallelStageDigest, scanStageEntries } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  await temporaryDirectory("changed-store-", async root => {
+    const stage = await realpath(root);
+    const store = path.join(stage, "local-ui/node_modules/.pnpm");
+    await mkdir(store, { recursive: true });
+    for (let i = 0; i < 7; i++) await writeFile(path.join(store, String(i)), "file");
+    let local, web;
+    await parallelStageDigest(stage, (_, name, partition) => {
+      local = partition;
+      return [];
+    }, (_, entries, partition) => {
+      web = partition;
+      return [];
+    });
+    assert.deepEqual(local.entries, ["3", "4", "5", "6"]);
+    assert.deepEqual(web.entries, ["0", "1", "2"]);
+    await rename(store, store + "-old");
+    await mkdir(store);
+    const io = { realpath: fs.realpathSync.native, lstat: fs.lstatSync };
+    await assert.rejects(scanStageEntries(stage, ["local-ui"], false, io, local), /store changed/);
+    await assert.rejects(scanStageEntries(stage, [], true, io, web), /store changed/);
+  });
+});
+
+test("balanced stage workers never descend through a linked store ancestor", async () => {
+  const { verifyTreeInWorker, stageTreeDigest } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("balanced-links-", async root => {
+    const stage = path.join(root, "stage");
+    const ui = path.join(stage, "local-ui");
+    await mkdir(ui, { recursive: true });
+    await mkdir(path.join(stage, "web/.pnpm"), { recursive: true });
+    await symlink("../web", path.join(ui, "node_modules"));
+    assert.equal(await verifyTreeInWorker(stage), await stageTreeDigest(stage));
+    await rm(path.join(ui, "node_modules"));
+    await symlink("../..", path.join(ui, "node_modules"));
+    await assert.rejects(verifyTreeInWorker(stage), /escapes the stage/);
+  });
+});
+
+test("hardlink audit worker scans all references, ignores symbolic links and honors cancellation", async () => {
+  await temporaryDirectory("audit-worker-", async root => {
+    const stage = path.join(root, "stage"), store = path.join(root, "store");
+    await mkdir(stage);
+    await mkdir(store);
+    const file = path.join(store, "original");
+    await writeFile(file, "external");
+    await symlink(store, path.join(stage, "symbolic"));
+    const refs = [path.join(root, "missing"), store];
+    const times = [];
+    await assertNoSharedRegularFiles(stage, refs, { recordWorker: (key, ms) => times.push([key, ms]) });
+    assert.equal(times[0][0], "auditMs");
+    await writeFile(path.join(stage, "internal"), "internal");
+    await link(path.join(stage, "internal"), path.join(stage, "peer"));
+    await assertNoSharedRegularFiles(stage, refs);
+    await link(file, path.join(stage, "hardlink"));
+    await assert.rejects(assertNoSharedRegularFiles(stage, refs), /hardlink to mutable/);
+    const controller = new AbortController();
+    const task = assertNoSharedRegularFiles(stage, refs, { signal: controller.signal });
+    const reason = new Error("stop audit");
+    controller.abort(reason);
+    await assert.rejects(task, error => error === reason);
+  });
+});
+
+test("filesystem worker timings are bounded, additive, optional and independent of operation timings", () => {
+  const lines = [];
+  const timer = packagingProgress.createPackagingOperationTimer({ write: line => lines.push(line) });
+  timer.recordWorker("stageLocalUiMs", 15);
+  timer.recordWorker("stageLocalUiMs", 26);
+  timer.recordWorker("clone4Ms", 8);
+  timer.recordWorker("private/root", 123);
+  timer.finish();
+  const row = lines.pop();
+  const base = completeTimingLog() + lines.join("");
+  const parse = extra => packagingProgress.parsePackagingTimings(Buffer.from(base + extra));
+  assert.doesNotMatch(row, /private/);
+  assert.equal(parse(row).workerTimings.stageLocalUiMs, 41);
+  assert.equal(parse(row).workerTimings.clone4Ms, 8);
+  for (const bad of [row + row, row.trimEnd(), row.replace("=41", "=-1"), row.replace("=41", "=9007199254740992")]) {
+    assert.deepEqual(parse(bad), parse(""));
+  }
+  const failed = packagingProgress.createPackagingOperationTimer({ write() { throw new Error("output failed"); } });
+  failed.recordWorker("stageBackendMs", 9);
+  failed.finish();
+});
+
 test("parallel verification preserves root, extras, global ordering and cross-payload links", async () => {
   const { stageTreeDigest, verifyTreeInWorker } = await import("./packaging-tree.mjs");
   await temporaryDirectory("packaging-parallel-", async root => {
