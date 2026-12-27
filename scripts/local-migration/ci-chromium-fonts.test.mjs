@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { syncFonts } from './ci-chromium-fonts.mjs';
+
+const data = Buffer.from('ubuntu font archive');
+const sha = createHash('sha256').update(data).digest('hex');
+const name = 'fonts-unifont_1%3a16.0.04-1build1_all.deb';
+const record = `Package: fonts-unifont
+Version: 1:16.0.04-1build1
+Architecture: all
+Size: ${data.length}
+SHA256: ${sha}
+`;
+
+function fixture(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ci-fonts-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cache = path.join(root, 'cache'), archives = path.join(root, 'apt');
+  mkdirSync(archives);
+  const published = [];
+  const sync = (mode, metadata = record) => syncFonts(mode, {
+    cache, archives, metadata, publish: (file, bytes) => published.push([file, bytes]),
+  });
+  return { root, cache, archives, sync, published };
+}
+
+test('a cold font cache stores only verified archives and restores exact APT epoch names', t => {
+  const { archives, cache, sync, published } = fixture(t);
+  assert.equal(sync('restore'), 0);
+  writeFileSync(path.join(archives, name), data);
+  writeFileSync(path.join(archives, 'other.deb'), data);
+  assert.equal(sync('save'), 1);
+  assert.deepEqual(readFileSync(path.join(cache, name)), data);
+  assert.equal(sync('restore'), 1);
+  assert.deepEqual(published, [[name, data]]);
+});
+
+test('cache misses, bad metadata, unrelated packages and corrupt archives never reach APT', t => {
+  const { archives, cache, sync, published } = fixture(t);
+  writeFileSync(path.join(archives, name), Buffer.alloc(data.length));
+  assert.equal(sync('save'), 0);
+  mkdirSync(cache, { recursive: true });
+  const file = path.join(cache, name);
+  writeFileSync(file, data);
+  for (const invalid of ['', record.replace('16.0', '17.0'), record.replace(sha, '0'.repeat(64)),
+    record.replace('all', 'amd64'), record.replace('1:16', '../16'), record.replace('SHA256:', 'MD5sum:')]) {
+    assert.equal(sync('restore', invalid), 0);
+  }
+  writeFileSync(path.join(cache, name.replace('fonts-unifont', 'unrelated')), data);
+  assert.equal(sync('restore', record.replace('fonts-unifont', 'unrelated')), 0);
+  for (const bytes of [Buffer.alloc(data.length), data.subarray(1)]) {
+    writeFileSync(file, bytes);
+    assert.equal(sync('restore'), 0);
+  }
+  assert.deepEqual(published, []);
+});
+
+test('a symlinked archive or cache directory cannot redirect cache reads or writes', t => {
+  const { archives, cache, sync, published } = fixture(t);
+  const archive = path.join(archives, name);
+  writeFileSync(archive, data);
+  mkdirSync(cache);
+  symlinkSync(archive, path.join(cache, name));
+  assert.equal(sync('restore'), 0);
+  assert.equal(sync('save'), 0);
+  rmSync(cache, { recursive: true });
+  symlinkSync(archives, cache);
+  assert.equal(sync('restore'), 0);
+  assert.equal(sync('save'), 0);
+  assert.deepEqual(published, []);
+  assert.deepEqual(readFileSync(archive), data);
+});

@@ -274,6 +274,14 @@ and scoped to the jobs/steps needing them. Browser/client fixtures retain pinned
 Chromium/private Node; smoke jobs retain private caches, offline Corepack and
 Prisma engine prerequisites. macOS and Linux remain distinct evidence.
 
+The five Product CI jobs that install Chromium can reuse downloaded Ubuntu font
+archives. Each runner checks the package name, version, architecture, size and
+SHA-256 against its APT index before copying the archive into APT's cache.
+Playwright always installs its system dependencies. A missing or invalid archive
+falls back to a normal download. Web jobs install both Chromium executables.
+Packaging and source restart use the pinned full Chromium executable and omit
+the separate headless shell.
+
 The aggregate independently recomputes selection from Git and requires success
 from selection, contracts and every selected job; every unselected job must be
 skipped. Failure, cancellation, missing results or unexplained skips fail. It

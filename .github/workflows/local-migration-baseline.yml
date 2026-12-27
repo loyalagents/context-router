@@ -301,9 +301,31 @@ jobs:
         timeout-minutes: 5
         env:
           NODE_ENV: production
+      - &font-image
+        name: Identify Ubuntu runner image
+        id: fonts
+        run: |
+          . /etc/os-release
+          echo "image=$VERSION_CODENAME-${ImageVersion:-default}" >> "$GITHUB_OUTPUT"
+        timeout-minutes: 1
+      - &font-cache
+        name: Cache Chromium font downloads
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/playwright-fonts
+          key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
+        timeout-minutes: 2
+      - &font-restore
+        name: Verify cached Ubuntu font archives
+        run: node scripts/local-migration/ci-chromium-fonts.mjs restore
+        timeout-minutes: 1
       - name: Build web and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
+      - &font-save
+        name: Collect verified Ubuntu font archives
+        run: node scripts/local-migration/ci-chromium-fonts.mjs save
+        timeout-minutes: 1
       - name: Authenticated dashboard and browser helpers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web
         timeout-minutes: 10
@@ -346,9 +368,13 @@ jobs:
         timeout-minutes: 5
         env:
           NODE_ENV: production
+      - *font-image
+      - *font-cache
+      - *font-restore
       - name: Build web and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
+      - *font-save
       - name: Demo dashboard, Activity and OAuth browsers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs browser
         timeout-minutes: 10
@@ -388,9 +414,13 @@ jobs:
         timeout-minutes: 5
         env:
           NODE_ENV: production
+      - *font-image
+      - *font-cache
+      - *font-restore
       - name: Build web and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
+      - *font-save
       - name: Demo launch, refresh and permissions browsers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs demo
         timeout-minutes: 10
@@ -565,11 +595,15 @@ jobs:
           corepack prepare pnpm@10.25.0 --activate
           pnpm --filter backend exec prisma --version
         timeout-minutes: 5
+      - *font-image
+      - *font-cache
+      - *font-restore
       - name: Install pinned Chromium
-        run: pnpm --filter web exec playwright install --with-deps chromium
+        run: pnpm --filter web exec playwright install --with-deps --no-shell chromium
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - *font-save
       - name: Sealed package lifecycle and dependency closure
         run: pnpm migration:smoke:packaging
         timeout-minutes: 35
@@ -631,11 +665,15 @@ jobs:
           corepack prepare pnpm@10.25.0 --activate
           pnpm --filter backend exec prisma --version
         timeout-minutes: 5
+      - *font-image
+      - *font-cache
+      - *font-restore
       - name: Install pinned Chromium
-        run: pnpm --filter web exec playwright install --with-deps chromium
+        run: pnpm --filter web exec playwright install --with-deps --no-shell chromium
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - *font-save
       - name: Source hosted OAuth and restart contracts
         run: pnpm migration:smoke:restart
         timeout-minutes: 20

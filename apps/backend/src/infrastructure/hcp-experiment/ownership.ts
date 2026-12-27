@@ -199,7 +199,8 @@ export class ExperimentLease {
       checkFiles(root);
       const manifestFile = path.join(root.path, MANIFEST);
       const manifestPin = pin(regular(manifestFile));
-      const m = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+      const manifestText = fs.readFileSync(manifestFile, "utf8");
+      const m = JSON.parse(manifestText);
       if (
         m.kind !== "cr-hcp-synthetic-c1" ||
         m.version !== 1 ||
@@ -213,15 +214,42 @@ export class ExperimentLease {
       if (!samePin(regular(manifestFile), manifestPin)) refused();
       const file = path.join(root.path, LEASE_FILE);
       const leasePin = pin(regular(file));
-      inspectJournal(file + "-journal");
-      db = driver(file);
-      // BEGIN EXCLUSIVE plus EXCLUSIVE mode holds the lock across all later commits.
-      // Other openers can briefly hold schema-read locks before lease admission.
-      // Wait only here; all owned-store operations retain their zero busy timeout.
-      db.exec(
-        "PRAGMA busy_timeout=1000; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE",
-      );
-      db.exec("PRAGMA busy_timeout=0");
+      // Waiting inside SQLite can leave both contenders holding schema read
+      // locks. Drop the losing connection before backing off. Only the first
+      // BEGIN can be retried, never recovery, admission checks or owned work.
+      const deadline = performance.now() + 1000;
+      for (;;) {
+        inspectJournal(file + "-journal");
+        db = driver(file);
+        db.exec("PRAGMA locking_mode=EXCLUSIVE");
+        try {
+          db.exec("BEGIN EXCLUSIVE");
+          break;
+        } catch (error) {
+          if (error?.code !== "ERR_SQLITE_ERROR" || error.errcode !== 5)
+            throw error;
+          const contender = db;
+          db = undefined;
+          contender.close();
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) throw error;
+          Atomics.wait(
+            new Int32Array(new SharedArrayBuffer(4)),
+            0,
+            0,
+            Math.min(remaining, 3 + Math.random() * 8),
+          );
+          checkFiles(root);
+          if (
+            !samePin(regular(manifestFile), manifestPin) ||
+            fs.readFileSync(manifestFile, "utf8") !== manifestText ||
+            !samePin(regular(manifestFile), manifestPin) ||
+            !samePin(regular(file), leasePin)
+          )
+            refused();
+          if (performance.now() >= deadline) throw error;
+        }
+      }
       validateSchema(db, LEASE_APPLICATION_ID, LEASE_SCHEMA);
       const rows = db.prepare("SELECT * FROM lease").all();
       if (rows.length !== 1 || rows[0].root_id !== m.rootId) refused();

@@ -80,7 +80,8 @@ export async function seedDemo({ configuration, directory, seed, storeId, instal
   } catch {
     if (importer && !revoked) { try { credentials.revoke(importer.id); revoked = true; } catch { /* retained, unconfirmed */ } }
     if (!complete) await writeSynced(path.join(directory, 'failed.json'), encoded({ version: 1, stage, importerRevoked: revoked, partialStateRetained: true })).catch(() => {});
-    throw safeError('Demo preparation stopped; retained candidate must never be replayed.');
+    // Only expose the fixed stage name. The underlying error may contain private data.
+    throw Object.assign(safeError('Demo preparation stopped; retained candidate must never be replayed.'), { demoStage: stage });
   } finally {
     let failure;
     try { await client?.close(); } catch (error) { failure = error; }
