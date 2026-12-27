@@ -16,6 +16,10 @@ const isolated = [
   'diagnostics.test.mjs',
   'download-transport.test.mjs',
   'lock-contender.test.mjs',
+  // These guardians use a second, disjoint set of ports (3220, 3221, 3223).
+  'maintenance-cancel.test.mjs',
+  'maintenance.test.mjs',
+  'managed-signals.test.mjs',
   'managed-installation-cases.test.mjs',
   'menu-claude-connect.test.mjs',
   'menu-demo-controls.test.mjs',

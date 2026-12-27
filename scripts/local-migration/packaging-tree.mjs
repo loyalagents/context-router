@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import { waitForDigest } from "./digest-worker.mjs";
+import { isDigest, waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
 
 export function sha256(value) {
-  return createHash("sha256").update(value).digest("hex");
+  return hash("sha256", value, "hex");
 }
 
 export function pathIsWithin(root, candidate) {
@@ -25,9 +25,17 @@ function normalizedMode(info) {
   return info.mode & 0o777;
 }
 
-export async function walkTree(root, { includeRoot = false, io = fs } = {}) {
+function compareRows(left, right) {
+  return left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
+}
+
+export async function walkTree(root, { includeRoot = false, io = fs, rootEntries } = {}) {
   const { realpath, lstat, readdir, readlink, readFile } = io;
   const rootReal = await realpath(root);
+  if (rootEntries && rootReal !== root) throw new Error("stage root changed during verification");
+  if (rootEntries?.some(name => !name || name === "." || name === ".." || path.basename(name) !== name)) {
+    throw new Error("invalid stage root entry");
+  }
   const rows = [];
   let stopped = false;
   async function* visit(absolute, relative) {
@@ -35,11 +43,15 @@ export async function walkTree(root, { includeRoot = false, io = fs } = {}) {
     const info = await lstat(absolute);
     if (stopped) return;
     const rowPath = relative || ".";
+    if (!relative && !info.isDirectory()) throw new Error("stage root must be a directory");
     if (info.isDirectory()) {
       if (relative || includeRoot) {
         rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
       }
-      for (const name of (await readdir(absolute)).sort()) {
+      // Parallel scans share one root listing. Keep absolute and relative link
+      // checks anchored to the entire stage, even across different payloads.
+      const names = !relative && rootEntries ? rootEntries : (await readdir(absolute)).sort();
+      for (const name of names) {
         if (stopped) return;
         yield* visit(path.join(absolute, name), relative ? `${relative}/${name}` : name);
       }
@@ -126,9 +138,7 @@ export async function walkTree(root, { includeRoot = false, io = fs } = {}) {
     catch (error) { if (!failed) { failed = true; failure = error; } }
   }
   if (failed) throw failure;
-  return rows.sort((left, right) =>
-    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
-  );
+  return rows.sort(compareRows);
 }
 
 // The seal and every recheck use the same traversal, byte hashes and ordering.
@@ -137,10 +147,45 @@ export async function stageTreeDigest(root, io) {
   return sha256(JSON.stringify(rows));
 }
 
+function startWorker(workerData) {
+  return new Worker(new URL("./packaging-tree-worker.mjs", import.meta.url), {
+    workerData, env: {}, execArgv: [],
+  });
+}
+
+export function sealInWorker(root, metadata) {
+  const worker = startWorker({ operation: "seal", root, metadata });
+  return waitForWorkerResult(worker, "stage seal", value =>
+    Array.isArray(value?.manifest?.inventory) && isDigest(value.manifestSha256) && isDigest(value.stageTreeSha256));
+}
+
+function scanInWorker(root, name) {
+  const worker = startWorker({ operation: "scan", root, name });
+  return waitForWorkerResult(worker, "stage inventory", rows =>
+    Array.isArray(rows) && rows.length > 0 && rows[0]?.path === name);
+}
+
+// Two payload workers plus the coordinator, which walks web, manifest.json,
+// the root itself and every other entry. Sort globally: backend.txt can sort
+// between backend and backend/a. No results are reused across checks.
+export async function parallelStageDigest(root, scan = scanInWorker, io = fs) {
+  const stage = await io.realpath(root);
+  const names = (await io.readdir(stage)).sort();
+  const delegated = names.filter(name => name === "backend" || name === "local-ui");
+  const rootEntries = names.filter(name => !delegated.includes(name));
+  // A synchronous Worker constructor failure must still drain its siblings.
+  const results = await Promise.allSettled([
+    ...delegated.map(async name => scan(stage, name)),
+    walkTree(stage, { includeRoot: true, rootEntries, io }),
+  ]);
+  const failure = results.find(result => result.status === "rejected");
+  if (failure) throw failure.reason;
+  const rows = results.flatMap(result => result.value).sort(compareRows);
+  return sha256(JSON.stringify(rows));
+}
+
 export function verifyTreeInWorker(root) {
-  return stageDigestResult(new Worker(new URL("./packaging-tree-worker.mjs", import.meta.url), {
-    workerData: root, env: {}, execArgv: [],
-  }));
+  return stageDigestResult(startWorker({ operation: "verify", root }));
 }
 
 export function stageDigestResult(worker) {
