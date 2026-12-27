@@ -1,0 +1,12 @@
+diff --git a/dist/build/index.js b/dist/build/index.js
+--- a/dist/build/index.js
++++ b/dist/build/index.js
+@@ -898,7 +898,7 @@
+                                     buildTraceContext,
+                                     outputFileTracingRoot,
+                                     isTurbopack: false
+-                                }).catch((err)=>{
++                                }).finally(()=>buildTraceWorker.end()).catch((err)=>{
+                                     console.error(err);
+                                     process.exit(1);
+                                 });

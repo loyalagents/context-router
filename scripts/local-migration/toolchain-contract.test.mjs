@@ -25,6 +25,15 @@ async function readJson(relativePath) {
   );
 }
 
+test("the pinned Next build drains its parallel trace worker on success and failure", async () => {
+  const web = path.join(repositoryRoot, "apps/web/node_modules/next");
+  const source = await readFile(path.join(web, "dist/build/index.js"), "utf8");
+  const start = source.indexOf("buildTracesPromise = buildTraceWorker.collectBuildTraces(");
+  const end = source.indexOf(".catch((err)=>", start);
+  assert.ok(start >= 0 && end > start, "review the worker lifecycle when Next changes");
+  assert.match(source.slice(start, end), /\.finally\(\(\)=>buildTraceWorker\.end\(\)\)$/);
+});
+
 function actionSelections(workflowText, actionName) {
   const lines = workflowText.split(/\r?\n/);
   const selections = [];
@@ -370,6 +379,10 @@ test("CI and supported Docker stages select only the exact pair", async () => {
   );
   assert.equal((backendDockerfile.match(/pnpm@10\.25\.0/g) ?? []).length, 2);
   assert.doesNotMatch(backendDockerfile, /node:20|pnpm@10\.24\.0/);
+  for (const stage of backendDockerfile.split(/^FROM /m).slice(1)) {
+    const patch = stage.indexOf("COPY scripts/local-migration/next-trace-worker.patch ./scripts/local-migration/next-trace-worker.patch");
+    assert.ok(patch >= 0 && patch < stage.indexOf("RUN pnpm install --frozen-lockfile"));
+  }
   await assert.rejects(
     readFile(path.join(repositoryRoot, "Dockerfile.dev"), "utf8"),
     { code: "ENOENT" },

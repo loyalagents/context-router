@@ -8,6 +8,7 @@ RUN corepack enable && corepack prepare pnpm@10.25.0 --activate
 
 # Copy package files from monorepo root and backend
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY scripts/local-migration/next-trace-worker.patch ./scripts/local-migration/next-trace-worker.patch
 COPY apps/backend/package.json ./apps/backend/package.json
 COPY apps/backend/prisma ./apps/backend/prisma/
 COPY scripts/check-toolchain.mjs ./scripts/check-toolchain.mjs
@@ -38,6 +39,7 @@ RUN corepack enable && corepack prepare pnpm@10.25.0 --activate
 
 # Copy package files from monorepo root and backend
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY scripts/local-migration/next-trace-worker.patch ./scripts/local-migration/next-trace-worker.patch
 COPY apps/backend/package.json ./apps/backend/package.json
 COPY apps/backend/prisma ./apps/backend/prisma/
 COPY scripts/check-toolchain.mjs ./scripts/check-toolchain.mjs
