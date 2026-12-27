@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { sealStage } from "./packaging-seal.mjs";
-import { parallelStageDigest, walkTree } from "./packaging-tree.mjs";
+import { parallelStageDigest, scanStageEntries } from "./packaging-tree.mjs";
 
 // Avoid thread-pool round trips for each small file without blocking the
 // smoke runner's event loop. The coordinator returns only a digest on rechecks.
@@ -59,10 +59,11 @@ switch (operation) {
     parentPort.postMessage(await sealStage(root, metadata, io));
     break;
   case "verify":
-    parentPort.postMessage(await parallelStageDigest(root, undefined, io));
+    parentPort.postMessage(await parallelStageDigest(root, undefined,
+      (stage, entries) => scanStageEntries(stage, entries, true, io)));
     break;
   case "scan":
-    parentPort.postMessage(await walkTree(root, { rootEntries: [name], io }));
+    parentPort.postMessage(await scanStageEntries(root, [name], false, io));
     break;
   default:
     throw new Error("unknown packaging worker operation");

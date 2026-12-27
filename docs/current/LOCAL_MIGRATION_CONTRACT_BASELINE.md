@@ -508,16 +508,34 @@ shutdown, and no live owned descendants. The backend deploy environment forces
 `npm_config_package_import_method=copy`, and the smoke rejects regular-file
 inodes shared between its private pnpm store and staged payload before sealing.
 The disposable workspace copies up to four regular dependency files at once
-across all roots. Failure or cancellation drains outstanding copies before
-cleanup. Workers copy the staged payloads and exit before verification begins.
+across all roots. Standalone packaging drains the normal file queue before
+splitting the root pnpm virtual store across four workers. Each traverses a
+disjoint set of entries under the same copy and link rules. The aggregate
+gate supplies its existing private clone. Failure or cancellation drains
+outstanding copies before cleanup.
+
+After Prisma generation, Nest and Next build concurrently with separate
+output directories, homes, caches, temporary files and logs. Web codegen
+reads the tracked SDL. The web build receives no database URL. Failure
+cancels the other build, and both commands settle before the source snapshot,
+deployment or cleanup. Workers copy the staged payloads and exit before verification begins.
 During cleanup a worker checks the root identity and prepares only directories
 for removal. The coordinator checks the root again before asynchronous removal.
 A worker validates the full stage before changing permissions, inventories the
 sealed payloads, writes the manifest atomically and computes the reference digest.
-Each recheck reads the entire stage again. Up to three workers share one root
-listing and validate links against the whole stage. The coordinator sorts all
-entries by path and hashes the same inventory format as the reference. A failed
-scan waits for the other workers to exit before cleanup.
+Each recheck reads the entire stage again while independently parsing, hashing
+and comparing the manifest. Up to three workers share one root listing, read
+regular files synchronously and validate links against the whole stage. The
+coordinator sorts all entries by path and hashes the same inventory format as
+the reference. Both checks settle and all workers exit before cleanup.
+
+The optional `packaging-smoke: filesystem` record reports clone workers,
+logical file and byte counts, files per second and private root removal time.
+Stage rates count each payload file once per verification, excluding the
+separately checked manifest. Clone counts are zero when the gate has already
+prepared the workspace. Copy-on-write can avoid physical writes. These rates
+measure logical work and do not determine the verdict. Concurrent operation
+times overlap, so use milestone differences for elapsed time.
 Both staged Node entrypoints disable global module lookup with
 `--no-global-search-paths`. Its exact dependency-materializer allowlist excludes
 installers and downloads, while an explicit source census covers every reviewed

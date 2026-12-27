@@ -45,6 +45,7 @@ import {
   assertPackagingDiagnosticsOwnership,
   assertPackagingPrivateRootOwnership,
   buildBackendDeployArgv,
+  buildPackagingOutputs,
   buildLocalUiDeployArgv,
   copyLocalUiDeployment,
   removeOwnedTree,
@@ -75,6 +76,7 @@ import {
   stopManagedChild,
   verifyGateWorkspaceOwnership,
   verifySealedStage,
+  verifyStageContents,
   waitWithTimeout,
   withPrivateFileCreationMask,
 } from "./packaging-smoke.mjs";
@@ -84,6 +86,41 @@ const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const timingNames = packagingProgress.PACKAGING_MILESTONES.filter((name) => name !== "failed");
 const timingLine = (name, elapsedMs) => `packaging-smoke: milestone=${name} elapsedMs=${elapsedMs}\n`;
 const completeTimingLog = () => timingNames.map((name, index) => timingLine(name, index)).join("");
+
+test("filesystem diagnostic reports only bounded counts and rates without changing old timing records", async () => {
+  let clock = 0;
+  const lines = [];
+  const timer = packagingProgress.createPackagingOperationTimer({ now: () => clock, write: line => lines.push(line) });
+  await timer.measure("dependency-clone", () => { clock += 100; });
+  await timer.measure("stage-verify", () => { clock += 30; });
+  await timer.measure("stage-verify", () => { clock += 50; });
+  await timer.measure("private-root-removal", () => { clock += 12; });
+  timer.finish({ workers: 4, files: 8, bytes: 1024, root: "secret" }, [
+    { type: "directory" }, { type: "file", path: "private", size: 33 }, { type: "symlink", target: "canary" },
+  ]);
+  const row = lines.pop();
+  const log = completeTimingLog() + lines.join("");
+  const parse = extra => packagingProgress.parsePackagingTimings(Buffer.from(log + extra));
+  assert.doesNotMatch(row, /private|secret|canary/);
+  assert.deepEqual(parse(row), { ...parse(""), filesystem: {
+    cloneWorkers: 4, cloneFiles: 8, cloneBytes: 1024, cloneFilesPerSecond: 80,
+    stageFiles: 1, stageBytes: 33, stageFilesPerSecond: 25, removalMs: 12,
+  } });
+  for (const extra of [row + row, row.trimEnd(), row.replace("=8 ", "=-8 "),
+    row.replace("=8 ", "=9007199254740992 "), row.replace("=8 ", "=canary ")]) {
+    assert.deepEqual(parse(extra), parse(""));
+  }
+});
+
+test("filesystem diagnostic write failures cannot fail successful operations", async () => {
+  let attempted = false;
+  const timer = packagingProgress.createPackagingOperationTimer({ write(line) {
+    if (line.includes("filesystem ")) { attempted = true; throw new Error("closed pipe"); }
+  } });
+  assert.equal(await timer.measure("private-root-removal", () => 42), 42);
+  timer.finish(undefined, []);
+  assert.equal(attempted, true);
+});
 
 test("packaging timing projection preserves a complete sequence across command chunk tags", () => {
   const expected = timingNames.map((milestone, elapsedMs) => ({ milestone, elapsedMs }));
@@ -403,6 +440,59 @@ async function close(server) {
   await new Promise((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
+}
+
+test("packaging builds overlap with separate writable homes, caches and temporary files", async () => {
+  await temporaryDirectory("packaging-builds-", async runtimeRoot => {
+    const env = { DATABASE_URL: "backend-only", TMPDIR: "/caller", COREPACK_HOME: "/prepared",
+      npm_config_offline: "true", NEXT_PUBLIC_BACKEND_URL: "http://127.0.0.1:3000" };
+    const started = Promise.withResolvers();
+    const environments = [];
+    const build = async (child, signal) => {
+      assert.equal(signal.aborted, false);
+      environments.push(child);
+      if (environments.length === 2) started.resolve();
+      await waitWithTimeout(started.promise, 2000, "builds did not overlap");
+      assert.equal(child.COREPACK_HOME, env.COREPACK_HOME);
+      assert.equal(child.npm_config_offline, "true");
+      assert.equal(child.NEXT_PUBLIC_BACKEND_URL, env.NEXT_PUBLIC_BACKEND_URL);
+      assert.equal(child.TMPDIR, child.TEMP);
+      assert.equal(child.TMP, child.TEMP);
+      await writeFile(path.join(child.TMPDIR, "same-name"), "private", { flag: "wx" });
+    };
+    await buildPackagingOutputs(runtimeRoot, env, undefined,
+      (child, signal) => { assert.equal(child.DATABASE_URL, env.DATABASE_URL); return build(child, signal); },
+      (child, signal) => { assert.ok(!("DATABASE_URL" in child)); return build(child, signal); });
+    for (const key of ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
+      assert.notEqual(environments[0][key], environments[1][key]);
+      for (const child of environments) assert.ok(child[key].startsWith(runtimeRoot + path.sep));
+    }
+    assert.equal(env.TMPDIR, "/caller");
+  });
+});
+
+for (const reason of ["failure", "abort"]) {
+  test(`parallel packaging builds stop and drain the other command on ${reason}`, async () => {
+    await temporaryDirectory("packaging-build-stop-", async root => {
+      const controller = new AbortController();
+      const error = new Error(reason);
+      const ready = Promise.withResolvers();
+      let drained = false;
+      const result = buildPackagingOutputs(root, {}, controller.signal, async () => {
+        await ready.promise;
+        if (reason === "abort") controller.abort(error);
+        else throw error;
+      }, async (_, signal) => {
+        const cancelled = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        ready.resolve();
+        await waitWithTimeout(cancelled, 2000, "sibling did not stop");
+        await new Promise(resolve => setImmediate(resolve));
+        drained = true;
+      });
+      await assert.rejects(result, e => e === error);
+      assert.equal(drained, true);
+    });
+  });
 }
 
 test("Next standalone configuration is module-relative and derives apps/web", async () => {
@@ -1487,6 +1577,58 @@ test("failure in the last payload leaves every payload unsealed and no manifest"
       assert.equal((await lstat(path.join(stage, name, "file"))).mode & 0o777, 0o600);
     }
     await assert.rejects(lstat(path.join(stage, "manifest.json")), { code: "ENOENT" });
+  });
+});
+
+test("a malformed manifest cannot leave an overlapping stage scan running during cleanup", async () => {
+  const reading = Promise.withResolvers(), scanning = Promise.withResolvers(), scan = Promise.withResolvers();
+  let finished = false;
+  const check = verifyStageContents({}, () => reading.promise, () => {
+    scanning.resolve();
+    return scan.promise;
+  }).finally(() => { finished = true; });
+  const rejected = assert.rejects(check, SyntaxError);
+  try {
+    await waitWithTimeout(scanning.promise, 2000, "scan must overlap manifest I/O");
+    reading.resolve(Buffer.from("{"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(finished, false);
+  } finally {
+    scan.resolve("digest");
+    await rejected;
+  }
+});
+
+test("stage verification compares parsed content even when both digests match", async () => {
+  const bytes = Buffer.from('{"test":1}');
+  const expected = { manifest: { test: 2 }, manifestSha256: createHash("sha256").update(bytes).digest("hex"),
+    stageTreeSha256: "digest" };
+  await assert.rejects(verifyStageContents(expected, () => bytes, () => "digest"), /stage integrity changed/);
+});
+
+test("a coordinator scan failure still drains both payload workers", async () => {
+  const { parallelStageDigest } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("packaging-coordinator-", async root => {
+    for (const name of ["backend", "local-ui"]) await mkdir(path.join(root, name));
+    const scans = Promise.withResolvers(), started = Promise.withResolvers();
+    let workers = 0, completed = false;
+    const checking = parallelStageDigest(root, () => {
+      workers++;
+      return scans.promise;
+    }, () => {
+      started.resolve();
+      throw new Error("coordinator failed");
+    }).finally(() => { completed = true; });
+    const failed = assert.rejects(checking, /coordinator failed/);
+    try {
+      await waitWithTimeout(started.promise, 2000, "coordinator did not start");
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(workers, 2);
+      assert.equal(completed, false);
+    } finally {
+      scans.resolve([]);
+      await failed;
+    }
   });
 });
 

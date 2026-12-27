@@ -23,7 +23,7 @@ import { constants as fsConstants, createWriteStream } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import { waitForDigest } from "./digest-worker.mjs";
+import { waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
 import { spawn } from "node:child_process";
 
 const DATABASE_NAME_PATTERN = /^context_router_[a-f0-9]{8,64}_test$/;
@@ -1923,21 +1923,34 @@ function pathIsWithin(root, candidate) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-async function cloneDirectoryIsolated(source, target, allowedSourceRoot, signal, copy = copyFile) {
+const cloneIO = { mkdir, readdir, lstat, readlink, symlink, copyFile };
+
+// The same traversal and link policy apply inside workers and to ordinary
+// gate copies. Only the coordinator can delegate a complete directory listing.
+export async function cloneDirectoryIsolated(source, target, allowedSourceRoot, options, entries) {
+  const { signal, io = cloneIO, copy = io.copyFile, splitStore, counts } = options;
   throwIfAborted(signal, "dependency clone aborted");
-  await mkdir(target, { recursive: true });
-  for (const name of (await readdir(source)).sort()) {
+  await io.mkdir(target, { recursive: true });
+  const names = entries ?? (await io.readdir(source)).sort();
+  if (splitStore && source === path.join(allowedSourceRoot, "node_modules", ".pnpm") && names.length >= 4) {
+    return splitStore(source, target, allowedSourceRoot, names);
+  }
+  for (const name of names) {
     throwIfAborted(signal, "dependency clone aborted");
     const sourcePath = path.join(source, name);
     const targetPath = path.join(target, name);
-    const info = await lstat(sourcePath);
+    const info = await io.lstat(sourcePath);
     throwIfAborted(signal, "dependency clone aborted");
     if (info.isDirectory()) {
-      await cloneDirectoryIsolated(sourcePath, targetPath, allowedSourceRoot, signal, copy);
+      await cloneDirectoryIsolated(sourcePath, targetPath, allowedSourceRoot, options);
     } else if (info.isFile()) {
       await copy(sourcePath, targetPath, fsConstants.COPYFILE_FICLONE);
+      if (counts) {
+        counts.files++;
+        counts.bytes += info.size;
+      }
     } else if (info.isSymbolicLink()) {
-      const linkTarget = await readlink(sourcePath);
+      const linkTarget = await io.readlink(sourcePath);
       throwIfAborted(signal, "dependency clone aborted");
       if (path.isAbsolute(linkTarget)) {
         throw new Error(`absolute dependency symlink is forbidden: ${sourcePath}`);
@@ -1946,7 +1959,7 @@ async function cloneDirectoryIsolated(source, target, allowedSourceRoot, signal,
       if (!pathIsWithin(allowedSourceRoot, resolved)) {
         throw new Error(`dependency symlink escapes the repository: ${sourcePath}`);
       }
-      await symlink(linkTarget, targetPath);
+      await io.symlink(linkTarget, targetPath);
     } else {
       throw new Error(`unsupported dependency entry: ${sourcePath}`);
     }
@@ -1982,18 +1995,26 @@ export async function cloneCorepackCache(
       `offline migration gate requires cached pnpm ${requiredPnpmVersion}`,
     );
   }
-  await cloneDirectoryIsolated(sourceRoot, target, sourceRoot, signal);
+  await cloneDirectoryIsolated(sourceRoot, target, sourceRoot, { signal });
   return cachedPnpmVersions.map((entry) => entry.name).sort();
+}
+
+function startCopyWorker(workerData) {
+  return new Worker(new URL("./dependency-copy-worker.mjs", import.meta.url), {
+    workerData, env: {}, execArgv: [],
+  });
 }
 
 export async function cloneDependencyTrees(
   sourceRoot,
   targetRoot,
   relativeRoots,
-  { signal, copy = copyFile } = {},
+  { signal, copy = copyFile, parallelStore = false, startWorker = startCopyWorker } = {},
 ) {
-  // Only regular file copies overlap. One limit covers every depth and
-  // workspace root. An error stops discovery but never races root cleanup.
+  // One limit covers every depth and workspace root. The two pools never
+  // overlap, and an error stops discovery without racing root cleanup.
+  const limit = 4;
+  const counts = { files: 0, bytes: 0, workers: 0 };
   const failure = new AbortController();
   const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
   const pending = new Set();
@@ -2003,7 +2024,29 @@ export async function cloneDependencyTrees(
       .catch(error => failure.abort(error))
       .finally(() => pending.delete(done));
     pending.add(done);
-    if (pending.size === 4) await Promise.race(pending);
+    if (pending.size === limit) await Promise.race(pending);
+    stop.throwIfAborted();
+  }
+
+  async function splitStore(source, target, allowedSourceRoot, names) {
+    await Promise.all(pending);
+    stop.throwIfAborted();
+    const batches = Array.from({ length: limit }, () => []);
+    names.forEach((name, i) => batches[i % limit].push(name));
+    await Promise.all(batches.map(async entries => {
+      try {
+        stop.throwIfAborted();
+        const worker = startWorker({ source, target, allowedSourceRoot, entries });
+        const result = await waitForWorkerResult(worker, "dependency copy", value =>
+          Number.isSafeInteger(value?.files) && value.files >= 0 &&
+          Number.isSafeInteger(value?.bytes) && value.bytes >= 0, stop);
+        counts.files += result.files;
+        counts.bytes += result.bytes;
+        counts.workers++;
+      } catch (error) {
+        failure.abort(error);
+      }
+    }));
     stop.throwIfAborted();
   }
 
@@ -2019,12 +2062,15 @@ export async function cloneDependencyTrees(
       });
       if (!info?.isDirectory()) continue;
       const target = path.join(targetRoot, relativeRoot, "node_modules");
-      await cloneDirectoryIsolated(source, target, allowedSourceRoot, stop, schedule);
+      await cloneDirectoryIsolated(source, target, allowedSourceRoot, {
+        signal: stop, copy: schedule, counts, splitStore: parallelStore ? splitStore : undefined,
+      });
     }
   } finally {
     await Promise.all(pending);
   }
   stop.throwIfAborted();
+  return counts;
 }
 
 export async function prepareOwnedTemporaryDirectory(

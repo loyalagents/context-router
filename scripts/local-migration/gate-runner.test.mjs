@@ -1528,6 +1528,79 @@ test("dependency trees are isolated copies with repository-contained relative sy
   }
 });
 
+test("the parallel pnpm clone covers uneven partitions, root files and cross-package links", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "gate-store-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const target = path.join(root, "target");
+  const store = "node_modules/.pnpm";
+  for (let i = 0; i < 9; i++) {
+    const folder = path.join(source, store, String(i), "nested");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "file"), String(i));
+  }
+  await writeFile(path.join(source, "node_modules/.modules.yaml"), "abc");
+  await writeFile(path.join(source, store, "lock.yaml"), "lock");
+  await symlink("../../5/nested/file", path.join(source, store, "0/nested/link"));
+  const totals = await cloneDependencyTrees(source, target, [""], { parallelStore: true });
+  assert.deepEqual(totals, { files: 11, bytes: 16, workers: 4 });
+  for (const file of await readdir(source, { recursive: true })) {
+    const input = path.join(source, file), output = path.join(target, file);
+    const info = await lstat(input);
+    if (info.isFile()) {
+      assert.notEqual((await lstat(output)).ino, info.ino);
+      assert.deepEqual(await readFile(output), await readFile(input));
+    }
+  }
+  assert.equal(await readFile(path.join(target, store, "0/nested/link"), "utf8"), "5");
+  for (const [id, link, message] of [["escape", "../../../../..", /escapes/], ["absolute", root, /absolute/]]) {
+    const file = path.join(source, store, "0/nested", id);
+    await symlink(link, file);
+    await assert.rejects(cloneDependencyTrees(source, path.join(root, id), [""], { parallelStore: true }), message);
+    await rm(file);
+  }
+});
+
+for (const reason of ["start failure", "abort"]) {
+  test(`pnpm clone drains all started workers on ${reason}`, async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "gate-store-exit-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = path.join(root, "source");
+    for (const name of ["a", "b", "c", "d"]) {
+      await mkdir(path.join(source, "node_modules/.pnpm", name), { recursive: true });
+    }
+    const controller = new AbortController();
+    const error = new Error(reason);
+    const terminated = Promise.withResolvers();
+    const active = [];
+    let stops = 0, finished = false;
+    const copying = cloneDependencyTrees(source, path.join(root, "copy"), [""], {
+      signal: controller.signal, parallelStore: true,
+      startWorker() {
+        if (active.length === 2 && reason === "start failure") throw error;
+        const worker = new EventEmitter();
+        worker.terminate = () => { stops++; terminated.resolve(); };
+        active.push(worker);
+        if (active.length === 4) queueMicrotask(() => controller.abort(error));
+        return worker;
+      },
+    }).finally(() => { finished = true; });
+    const failed = assert.rejects(copying, e => e === error);
+    const guard = setTimeout(() => terminated.reject(new Error("workers still running")), 3000);
+    try {
+      await terminated.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(active.length, reason === "abort" ? 4 : 2);
+      assert.equal(stops, active.length);
+      assert.equal(finished, false);
+    } finally {
+      clearTimeout(guard);
+      for (const worker of active) worker.emit("exit", 1);
+      await failed;
+    }
+  });
+}
+
 for (const outcome of ["success", "copy failure", "abort"]) {
   test(`dependency copies share a four-file limit and drain on ${outcome}`, async t => {
     const root = await mkdtemp(path.join(os.tmpdir(), "dependency-copies-"));
