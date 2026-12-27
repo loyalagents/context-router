@@ -21,6 +21,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { sealStage } from "./packaging-seal.mjs";
 import * as packagingProgress from "./packaging-progress.mjs";
 
 import {
@@ -1430,6 +1431,108 @@ test("stage verification refuses escaping, dangling and cyclic links added after
   });
 });
 
+test("parallel verification preserves root, extras, global ordering and cross-payload links", async () => {
+  const { stageTreeDigest, verifyTreeInWorker } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("packaging-parallel-", async root => {
+    const stage = path.join(root, "stage");
+    for (const name of ["backend", "web", "local-ui", "extra"]) {
+      await mkdir(path.join(stage, name), { recursive: true });
+      await writeFile(path.join(stage, name, "file"), "abc");
+    }
+    // Punctuation interleaves the root and entries from different workers.
+    for (const name of ["!first", "backend.txt", "local-ui.1"]) await writeFile(path.join(stage, name), "extra");
+    await symlink("../web/file", path.join(stage, "backend", "link"));
+    await symlink("../backend/link", path.join(stage, "local-ui", "chain"));
+    const sealed = await sealAndDescribeStage(stage, { localUiEntrypoint: "local-ui/file" });
+    assert.equal(await stageTreeDigest(stage), sealed.stageTreeSha256);
+    assert.equal(await verifyTreeInWorker(stage), sealed.stageTreeSha256);
+    assert.equal(await verifySealedStage(stage, sealed), sealed);
+    for (const name of ["backend", "web", "local-ui", "extra"]) {
+      const file = path.join(stage, name, "file");
+      const mode = (await lstat(file)).mode & 0o777;
+      await chmod(file, 0o600);
+      await writeFile(file, "xyz");
+      await chmod(file, mode);
+      await assert.rejects(verifySealedStage(stage, sealed), /stage integrity changed/);
+      await chmod(file, 0o600);
+      await writeFile(file, "abc");
+      await chmod(file, mode);
+    }
+    await chmod(stage, 0o755);
+    await assert.rejects(verifySealedStage(stage, sealed), /stage integrity changed/);
+    await chmod(stage, 0o555);
+    await verifySealedStage(stage, sealed);
+    const target = path.join(stage, "web", "file");
+    await chmod(path.dirname(target), 0o755);
+    await rm(target);
+    await writeFile(path.join(root, "outside"), "abc");
+    await symlink("../../outside", target);
+    await assert.rejects(verifySealedStage(stage, sealed), /escapes the stage/);
+  });
+});
+
+test("failure in the last payload leaves every payload unsealed and no manifest", async () => {
+  await temporaryDirectory("packaging-before-modes-", async root => {
+    const stage = path.join(root, "stage");
+    for (const name of ["backend", "local-ui", "web"]) {
+      await mkdir(path.join(stage, name), { recursive: true, mode: 0o700 });
+      await writeFile(path.join(stage, name, "file"), "abc", { mode: 0o600 });
+    }
+    await symlink("missing", path.join(stage, "web", "last"));
+    await assert.rejects(sealAndDescribeStage(stage, {}), /dangling stage symlink/);
+    for (const name of ["backend", "local-ui", "web"]) {
+      assert.equal((await lstat(path.join(stage, name))).mode & 0o777, 0o700);
+      assert.equal((await lstat(path.join(stage, name, "file"))).mode & 0o777, 0o600);
+    }
+    await assert.rejects(lstat(path.join(stage, "manifest.json")), { code: "ENOENT" });
+  });
+});
+
+test("parallel verification waits for all started scans even after a worker fails to start", async () => {
+  const { parallelStageDigest } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("packaging-drain-scans-", async root => {
+    for (const name of ["backend", "local-ui", "web"]) await mkdir(path.join(root, name));
+    const pending = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const names = [];
+    let complete = false;
+    const result = parallelStageDigest(root, (stage, name) => {
+      names.push(name);
+      if (name === "local-ui") {
+        started.resolve();
+        throw new Error("worker startup failed");
+      }
+      return pending.promise;
+    }).finally(() => { complete = true; });
+    const failed = assert.rejects(result, /worker startup failed/);
+    try {
+      await waitWithTimeout(started.promise, 2000, "worker start deadline");
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(complete, false);
+      assert.deepEqual(names, ["backend", "local-ui"]);
+    } finally {
+      pending.resolve([]);
+      await failed;
+    }
+  });
+});
+
+test("stage workers reject duplicate, undecodable and incomplete results after exit", async () => {
+  const { stageDigestResult } = await import("./packaging-tree.mjs");
+  for (const bad of ["duplicate", "messageerror", "missing"]) {
+    const worker = new EventEmitter();
+    let settled = false;
+    const result = stageDigestResult(worker).finally(() => { settled = true; });
+    if (bad !== "missing") worker.emit("message", "a".repeat(64));
+    if (bad === "duplicate") worker.emit("message", "b".repeat(64));
+    if (bad === "messageerror") worker.emit("messageerror", new Error("cannot decode"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    worker.emit("exit", 0);
+    await assert.rejects(result, /stage digest|cannot decode/);
+  }
+});
+
 test("stage verification waits for worker exit and refuses incomplete or failed reads", async () => {
   const { stageDigestResult } = await import("./packaging-tree.mjs");
   const digest = "1".repeat(64);
@@ -1494,7 +1597,9 @@ async function withTraversalProbe(t, operation) {
         syncBuiltinESMExports();
       },
       start() {
-        pending = sealAndDescribeStage(stage, {}).then(
+        // Exercise the worker's actual sealing algorithm in this process
+        // so the deferred I/O and iterator failures are observable.
+        pending = sealStage(stage, {}, fsPromises).then(
           (value) => ({ value }), (error) => ({ error }),
         );
         return pending;

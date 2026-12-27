@@ -5,11 +5,11 @@ import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {access,copyFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {editedFixture,replace,journal} from '../fixtures/revision-fixture.mjs';
-import {ended} from '../fixtures/supervisor-fixture.mjs';
+import {replace,journal} from '../fixtures/revision-fixture.mjs';
+import {maintenanceFixture,ended} from '../fixtures/supervisor-fixture.mjs';
 
 test('completion racing a queued quit survives command EPIPE with matching normal exit',async t=>{
-  const f=await editedFixture(t,'normal',async(runtime,f)=>{
+  const f=await maintenanceFixture(t,'normal',async(runtime,f)=>{
     const native=path.resolve(import.meta.dirname,'../../native'),marker=path.join(f.top,'quit-epipe');
     const sources=['guardian','hcp','package','envelope','supervisor','demo-ready','maintenance','model-cleanup','demo-operation','menu','diagnostics'];
     const build=spawnSync('/usr/bin/clang',['-Wall','-Wextra','-Werror','-fobjc-arc','-framework','Foundation','-framework','Security','-framework','AppKit',
@@ -43,7 +43,7 @@ test('completion racing a queued quit survives command EPIPE with matching norma
   assert.equal((await journal(f)).outcome,'ok');
 });
 for(const variant of ['signalled-after-ack','unresponsive'])test(`maintenance ${variant} cannot claim certain completion`,async t=>{
-  const f=await editedFixture(t,'normal',runtime=>writeFile(path.join(runtime,'maintenance.mjs'),`import fs from 'node:fs';const cap=JSON.parse(fs.readFileSync(4));fs.closeSync(4);const bytes=Buffer.alloc(16384);fs.readSync(5,bytes);fs.closeSync(5);
+  const f=await maintenanceFixture(t,'normal',runtime=>writeFile(path.join(runtime,'maintenance.mjs'),`import fs from 'node:fs';const cap=JSON.parse(fs.readFileSync(4));fs.closeSync(4);const bytes=Buffer.alloc(16384);fs.readSync(5,bytes);fs.closeSync(5);
 ${variant==='signalled-after-ack'?"fs.writeSync(6,JSON.stringify({version:1,generation:cap.generation,type:'maintenance-complete',exitCode:0})+'\\n');process.kill(process.pid,'SIGKILL');":"process.on('SIGTERM',()=>{});process.stdout.write('waiting\\n');setInterval(()=>{},1000);"}`));
   const run=f.launch(),ready=await run.event('ready');run.send('quit',ready.generation);await ended(run.child);
   const child=spawn(f.executable,['--root',f.envelope,'mcp','list'],{env:{},stdio:['ignore','pipe','pipe']});child.ended=once(child,'close');child.stderr.resume();
@@ -53,7 +53,7 @@ ${variant==='signalled-after-ack'?"fs.writeSync(6,JSON.stringify({version:1,gene
 });
 
 for(const signal of ['SIGINT','SIGTERM','SIGHUP'])test(`orderly installed CLI ${signal} leaves failed quiescence and permits subsequent administration`,async t=>{
-  const f=await editedFixture(t,'normal',runtime=>replace(path.join(runtime,'maintenance.mjs'),"await control.send('maintenance-complete',{exitCode:0});await control.close();process.exitCode=0;", "if(process.argv[3]==='rotate'){await control.stopped;await control.send('maintenance-complete',{exitCode:1});await control.close();process.exitCode=1;}else{await control.send('maintenance-complete',{exitCode:0});await control.close();}"));
+  const f=await maintenanceFixture(t,'normal',runtime=>replace(path.join(runtime,'maintenance.mjs'),"await control.send('maintenance-complete',{exitCode:0});await control.close();process.exitCode=0;", "if(process.argv[3]==='rotate'){await control.stopped;await control.send('maintenance-complete',{exitCode:1});await control.close();process.exitCode=1;}else{await control.send('maintenance-complete',{exitCode:0});await control.close();}"));
   const run=f.launch(),ready=await run.event('ready');run.send('quit',ready.generation);await ended(run.child);
   const child=spawn(f.executable,['--root',f.envelope,'identity','rotate'],{env:{},stdio:['ignore','pipe','pipe']});child.ended=once(child,'close');child.stderr.resume();
   await once(child.stdout,'data');child.stdout.resume();child.kill(signal);const result=await ended(child);
@@ -62,7 +62,7 @@ for(const signal of ['SIGINT','SIGTERM','SIGHUP'])test(`orderly installed CLI ${
   const next=spawnSync(f.executable,['--root',f.envelope,'mcp','list'],{env:{},encoding:'utf8',timeout:6000});assert.equal(next.status,0,next.stderr);await journal(f);
 });
 for(const entry of ['maintenance','prepare-store'])test(`actual ${entry} acknowledges explicit quit after native-owner drain`,async t=>{
-  const f=await editedFixture(t,'normal',async runtime=>{
+  const f=await maintenanceFixture(t,'normal',async runtime=>{
     await copyFile(path.resolve(import.meta.dirname,`../../runtime/${entry}.mjs`),path.join(runtime,`${entry}.mjs`));
     await writeFile(path.join(runtime,'managed.mjs'),`import fs from 'node:fs';import {openManagedControl} from './control.mjs';
 let control,drained=false;export const authority={revokeManagedAdmission(){}};

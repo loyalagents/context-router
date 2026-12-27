@@ -44,3 +44,18 @@ for(const commands of [['quit','restart'],['restart','quit']])test(`quit wins qu
   run.child.stdin.write([...commands,'unlock','model-unavailable'].map(command=>JSON.stringify({version:1,generation:ready.generation,command})+'\n').join(''));
   assert.equal((await ended(run.child))[0],0);assert.equal(run.events.filter(e=>e.type==='ready').length,1);assert.equal((await journal(f)).outcome,'ok');
 });
+
+test('edited guardian fixtures publish only the final signed payload before launch', async t => {
+  const { access, appendFile, readFile } = await import('node:fs/promises');
+  const { verifyPackage } = await import('../../src/package-manifest.mjs');
+  let bundle, manifest;
+  await editedFixture(t, 'normal', async (runtime, paths) => {
+    assert.equal(paths.launch, undefined);
+    bundle = path.join(paths.top, 'Fixture.app');
+    manifest = path.join(bundle, 'Contents/Resources/package-manifest.json');
+    await assert.rejects(access(manifest), { code: 'ENOENT' });
+    await assert.rejects(access(path.join(bundle, 'Contents/_CodeSignature')), { code: 'ENOENT' });
+    await appendFile(path.join(runtime, 'application.mjs'), '\n// final edit\n');
+  });
+  await verifyPackage(bundle, JSON.parse(await readFile(manifest, 'utf8')));
+});

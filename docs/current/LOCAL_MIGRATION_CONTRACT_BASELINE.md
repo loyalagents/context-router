@@ -249,7 +249,7 @@ mechanism tests. Independent jobs run affected suites once:
 | PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
 | Web | Two Linux jobs each build backend and web for production and install pinned Chromium. The demo, OAuth and permissions browser files run together. The other job runs the remaining browser/helper files, bounded historical demo and one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. The [native runner](../../apps/desktop/test/run-native.mjs) overlaps two serial groups. Only reviewed independent files run alongside the group that shares guardian ports. New files default to the latter. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
+| Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. The [native runner](../../apps/desktop/test/run-native.mjs) overlaps two serial groups. New files stay with the guardian tests on ports 3210–3213. The other group runs independent files and three maintenance and signal suites with their own ports (3220, 3221 and 3223). Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
 
@@ -499,6 +499,12 @@ stage/source/caller integrity, platform-appropriate loopback isolation, bounded
 shutdown, and no live owned descendants. The backend deploy environment forces
 `npm_config_package_import_method=copy`, and the smoke rejects regular-file
 inodes shared between its private pnpm store and staged payload before sealing.
+A worker validates the full stage before changing permissions, inventories the
+sealed payloads, writes the manifest atomically and computes the reference digest.
+Each recheck reads the entire stage again. Up to three workers share one root
+listing and validate links against the whole stage. The coordinator sorts all
+entries by path and hashes the same inventory format as the reference. A failed
+scan waits for the other workers to exit before cleanup.
 Both staged Node entrypoints disable global module lookup with
 `--no-global-search-paths`. Its exact dependency-materializer allowlist excludes
 installers and downloads, while an explicit source census covers every reviewed

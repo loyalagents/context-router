@@ -19,9 +19,21 @@ test('native groups cover every file once and keep port-sharing fixtures serial'
   assert.ok(shared.includes(future));
   assert.ok(isolated.includes('admission.test.mjs'));
   assert.throws(() => nativeGroups(files.filter(file => file !== 'admission.test.mjs')));
+  const maintenance = ['maintenance-cancel.test.mjs', 'maintenance.test.mjs', 'managed-signals.test.mjs'];
+  assert.deepEqual(isolated.filter(name => maintenance.includes(name)).sort(), maintenance);
   for (const file of isolated) {
     const source = await readFile(path.join(directory, file), 'utf8');
-    assert.doesNotMatch(source, /supervisor-fixture|revision-fixture|--(?:demo-)?mcp-port|--ui-port|\b321[0-3]\b/, file);
+    assert.doesNotMatch(source, /--(?:demo-)?mcp-port|--ui-port|\b321[0-3]\b/, file);
+    if (maintenance.includes(file)) {
+      assert.match(source, /await maintenanceFixture\(t[,)]/, file);
+      assert.doesNotMatch(source, /\b(?:fixture|editedFixture)\s*\(/, file);
+    } else {
+      assert.doesNotMatch(source, /supervisor-fixture|revision-fixture/, file);
+    }
+  }
+  for (const file of shared.filter(name => name !== future)) {
+    const source = await readFile(path.join(directory, file), 'utf8');
+    assert.doesNotMatch(source, /maintenanceFixture|\b322[013]\b/, file);
   }
 });
 
