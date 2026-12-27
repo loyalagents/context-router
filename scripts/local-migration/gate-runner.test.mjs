@@ -1528,6 +1528,18 @@ test("dependency trees are isolated copies with repository-contained relative sy
   }
 });
 
+test("copy workers claim the next available store entry lazily without duplication", async () => {
+  const { claimStoreEntries } = await import("./gate-runner.mjs");
+  const entries = Array.from({ length: 47 }, (_, i) => "pkg-" + i);
+  const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const slots = Array.from({ length: 4 }, () => claimStoreEntries(entries, cursor));
+  const claimed = slots.map(slot => slot.next().value);
+  // Three busy workers must not reserve pending work from the free one.
+  claimed.push(...slots[2]);
+  assert.deepEqual(claimed, entries);
+  for (const slot of slots) assert.equal(slot.next().done, true);
+});
+
 test("the parallel pnpm clone covers uneven partitions, root files and cross-package links", async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "gate-store-"));
   t.after(() => rm(root, { recursive: true, force: true }));

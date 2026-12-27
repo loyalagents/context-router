@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';import test from 'node:test';import {spawnSync} from 'node:child_process';
 import {writeFile,readFile,open,link,lstat,symlink,chmod} from 'node:fs/promises';import path from 'node:path';
-import {fixture,ended} from '../fixtures/supervisor-fixture.mjs';import {journal} from '../fixtures/revision-fixture.mjs';
+import {maintenanceFixture,ended} from '../fixtures/supervisor-fixture.mjs';import {journal} from '../fixtures/revision-fixture.mjs';
 const name='Qwen3.5-9B-Q4_K_M.gguf',stage=`.download-${'a'.repeat(32)}-${'b'.repeat(32)}.part`;
 const cli=(f,args=['cleanup-downloads'])=>spawnSync(f.executable,['--root',f.envelope,...args],{env:{},encoding:'utf8',timeout:6000});
-async function setup(t){const f=await fixture(t),run=f.launch(),ready=await run.event('ready');run.send('quit',ready.generation);assert.deepEqual(await ended(run.child),[0,null]);return {...f,models:path.join(f.envelope,'models')};}
+async function setup(t){const f=await maintenanceFixture(t),run=f.launch(),ready=await run.event('ready');run.send('quit',ready.generation);assert.deepEqual(await ended(run.child),[0,null]);return {...f,models:path.join(f.envelope,'models')};}
 async function sparse(file,size=5680522464){const fd=await open(file,'wx',0o600);try{await fd.truncate(size);}finally{await fd.close();}}
 test('offline cleanup removes only owned single-link leftovers and is idempotent',async t=>{
   const f=await setup(t),installation=await readFile(path.join(f.envelope,'installation.json'));const files=[stage,stage.replace('b'.repeat(32),'c'.repeat(32))];for(const file of files)await writeFile(path.join(f.models,file),'partial',{mode:0o600});
@@ -30,5 +30,5 @@ for(const variant of ['not-ready','pending','active','uncertain'])test(`cleanup 
   const original=await readFile(file);await writeFile(file,JSON.stringify(record));const ownerBefore=await readFile(path.join(f.envelope,'owner.json'));try{assert.equal(cli(f).status,1);assert.deepEqual(JSON.parse(await readFile(file)),record);assert.deepEqual(await readFile(path.join(f.envelope,'owner.json')),ownerBefore);}finally{await writeFile(file,original);}
 });
 test('cleanup excludes a running guardian',async t=>{
-  const f=await fixture(t),run=f.launch(),ready=await run.event('ready');assert.equal(cli(f).status,1);run.send('quit',ready.generation);assert.deepEqual(await ended(run.child),[0,null]);
+  const f=await maintenanceFixture(t),run=f.launch(),ready=await run.event('ready');assert.equal(cli(f).status,1);run.send('quit',ready.generation);assert.deepEqual(await ended(run.child),[0,null]);
 });

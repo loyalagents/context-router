@@ -2018,6 +2018,16 @@ export async function cloneCorepackCache(
   return cachedPnpmVersions.map((entry) => entry.name).sort();
 }
 
+// Claim a top-level entry only after the previous subtree is complete.
+// Each worker has its own listing copy and all four share just the cursor.
+export function* claimStoreEntries(entries, cursor) {
+  for (;;) {
+    const index = Atomics.add(cursor, 0, 1);
+    if (index >= entries.length) return;
+    yield entries[index];
+  }
+}
+
 function startCopyWorker(workerData) {
   return new Worker(new URL("./dependency-copy-worker.mjs", import.meta.url), {
     workerData, env: {}, execArgv: [],
@@ -2050,13 +2060,12 @@ export async function cloneDependencyTrees(
   async function splitStore(source, target, allowedSourceRoot, names) {
     await Promise.all(pending);
     stop.throwIfAborted();
-    const batches = Array.from({ length: limit }, () => []);
-    names.forEach((name, i) => batches[i % limit].push(name));
-    await Promise.all(batches.map(async (entries, index) => {
+    const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+    await Promise.all(Array.from({ length: limit }, async (_, index) => {
       const start = performance.now();
       try {
         stop.throwIfAborted();
-        const worker = startWorker({ source, target, allowedSourceRoot, entries });
+        const worker = startWorker({ source, target, allowedSourceRoot, entries: names, cursor });
         const result = await waitForWorkerResult(worker, "dependency copy", value =>
           Number.isSafeInteger(value?.files) && value.files >= 0 &&
           Number.isSafeInteger(value?.bytes) && value.bytes >= 0, stop);

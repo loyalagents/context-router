@@ -5,9 +5,11 @@ import path from 'node:path';
 
 const apps = path.resolve(import.meta.dirname, '../../apps');
 const webRoot = path.join(apps, 'web/test');
-// The source wrapper runs with SQLite persistence to balance the two jobs.
-const hcp = ['governance-http', 'mcp', 'oauth', 'read', 'write-http']
-  .map(name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts'));
+const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts');
+const databaseGroups = {
+  hcp: ['mcp', 'oauth', 'read', 'write-http'].map(wrapper),
+  governance: ['governance-http', 'source'].map(wrapper),
+};
 const browser = ['demo-activity-browser', 'demo-browser', 'grant-browser', 'hcp-oauth-browser']
   .map(name => path.join(webRoot, name + '.test.mjs'));
 const demo = ['demo-launch-browser', 'permissions-browser']
@@ -17,8 +19,8 @@ const webGroups = { browser, demo };
 // Pin only the time-consuming files. New suites run in the remainder by
 // default. A moved or removed pinned file must be reclassified explicitly.
 export function partition(files, lane) {
-  const database = lane === 'sqlite' || lane === 'hcp';
-  const groups = database ? { hcp } : webGroups;
+  const database = lane === 'sqlite' || Object.hasOwn(databaseGroups, lane);
+  const groups = database ? databaseGroups : webGroups;
   const remainder = database ? 'sqlite' : 'web';
   assert.ok(lane === remainder || Object.hasOwn(groups, lane), 'Unknown test partition');
   const heavy = Object.values(groups).flat();
