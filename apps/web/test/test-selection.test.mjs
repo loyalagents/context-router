@@ -12,6 +12,8 @@ test('focused direct web commands partition every umbrella test and include irre
   assert.ok(browser.includes('client-names.test.mjs'));
   assert.ok(browser.includes('demo-browser.test.mjs'));
   assert.ok(browser.includes('demo-activity-browser.test.mjs'));
+  assert.ok(browser.includes('demo-launch-browser.test.mjs'));
+  assert.ok(helpers.includes('demo-seed.test.mjs'));
   assert.ok(helpers.includes('client-name-format.test.mjs'));
   assert.equal(manifest.scripts['test:local-ui'], 'node --unhandled-rejections=strict --test --test-concurrency=2 test/*.test.mjs');
   assert.equal(manifest.scripts.test, 'pnpm test:local-ui');

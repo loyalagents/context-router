@@ -244,11 +244,18 @@ The umbrella runs at most two isolated test files concurrently; tests within eac
 file and the focused commands remain serial. Fixtures own separate temporary
 state, browser instances and ephemeral ports; application builds are read-only.
 
-Main Product CI runs the [web suite in two groups](../../scripts/local-migration/ci-test-partitions.mjs).
-Both use the same two-file limit. `frontend-browser-tests` runs the two demo
-files, OAuth and permissions. `frontend-build` runs every other web test file,
-the historical demo and the generated-client check. Both jobs are required
-whenever web tests are selected. The local umbrella still runs all web files.
+Main Product CI runs the [web suite in three groups](../../scripts/local-migration/ci-test-partitions.mjs).
+All three jobs are required together and each uses the same two-file limit.
+`frontend-browser-tests` runs demo dashboard, Activity and OAuth tests.
+`frontend-demo-tests` runs demo launch and refresh tests alongside permissions,
+then the historical demo suite. `frontend-build` runs all other web files and
+the generated-client check. The local umbrella still runs all web files.
+
+Five UI cases (structured editing, connection details, access summaries,
+Review access and failed refresh) import one verified active record per category
+under a test-only seed identity. Each still imports through MCP with fresh clients,
+the original policies and importer revocation. Historical demo imports otherwise
+remain complete, including all health, model and full-list scenarios.
 
 Optional timing uses `LOCAL_UI_TEST_TIMING=1 pnpm --filter web test:browser`.
 Each fixture emits one diagnostic with fixed mode and numeric setup, body and

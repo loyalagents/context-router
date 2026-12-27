@@ -32,7 +32,7 @@ function eligible(run, repository) {
 // derives the expected successful case directly from the Product CI YAML.
 const expectedJobs = new Set([
   'contracts', 'validation-selection', 'backend-tests', 'sqlite-tests', 'sqlite-hcp-tests',
-  'postgres-tests', 'frontend-build', 'frontend-browser-tests', 'desktop-native',
+  'postgres-tests', 'frontend-build', 'frontend-browser-tests', 'frontend-demo-tests', 'desktop-native',
   'packaging-qualification', 'local-orchestrator-checks', 'eval-fixture-checks',
   'eval-harbor-checks', 'restart-smoke', 'local-migration-baseline',
 ]);
