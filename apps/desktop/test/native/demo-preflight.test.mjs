@@ -4,10 +4,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {fixture,ended} from '../fixtures/supervisor-fixture.mjs';
+import {maintenanceFixture,ended} from '../fixtures/supervisor-fixture.mjs';
 
 for(const signal of ['SIGINT','SIGTERM','SIGHUP'])test(`interrupted synchronous preflight unwinds before profile mutation and releases its exact guard (${signal})`,async t=>{
- const f=await fixture(t),r=f.launch();let ready=await r.event('ready');const after=r.events.length;r.send('enter-demo',ready.generation);ready=await r.event('ready',after);
+ const f=await maintenanceFixture(t),r=f.launch();let ready=await r.event('ready');const after=r.events.length;r.send('enter-demo',ready.generation);ready=await r.event('ready',after);
  const state=JSON.parse(await fs.readFile(path.join(f.envelope,'installation.json'))),directory=path.join(f.envelope,'demo/client-fixture');await fs.mkdir(directory,{mode:0o700});
  const executable=path.join(directory,'claude'),built=spawnSync('/usr/bin/clang',[path.resolve(import.meta.dirname,'../fixtures/demo-preflight.c'),'-o',executable],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
  const spec={root:f.envelope,store:state.demoStore,generation:ready.generation,endpoint:ready.mcpOrigin},module=path.resolve(import.meta.dirname,'../../../backend/scripts/demo/installed-clients.mjs');
@@ -20,7 +20,7 @@ for(const signal of ['SIGINT','SIGTERM','SIGHUP'])test(`interrupted synchronous 
 });
 
 test('reset during qualified native client preflight refuses the old command before profile creation or session spawn',async t=>{
- const f=await fixture(t),r=f.launch();let ready=await r.event('ready');let after=r.events.length;r.send('enter-demo',ready.generation);ready=await r.event('ready',after);
+ const f=await maintenanceFixture(t),r=f.launch();let ready=await r.event('ready');let after=r.events.length;r.send('enter-demo',ready.generation);ready=await r.event('ready',after);
  const state=JSON.parse(await fs.readFile(path.join(f.envelope,'installation.json'))),directory=path.join(f.envelope,'demo/client-fixture');await fs.mkdir(directory,{mode:0o700});
  const executable=path.join(directory,'claude'),built=spawnSync('/usr/bin/clang',[path.resolve(import.meta.dirname,'../fixtures/demo-preflight.c'),'-o',executable],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
  const spec={root:f.envelope,store:state.demoStore,generation:ready.generation,endpoint:ready.mcpOrigin},module=path.resolve(import.meta.dirname,'../../../backend/scripts/demo/installed-clients.mjs');

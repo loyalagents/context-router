@@ -245,11 +245,11 @@ mechanism tests. Independent jobs run affected suites once:
 | Job | Evidence and selection |
 | --- | --- |
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP, browser-boundary and portable desktop suites. Each Node suite runs up to two files at once. |
-| SQLite | Always selected alongside Backend. Two Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. Five HCP wrappers run together. The HCP source wrapper runs with the remaining SQLite suites. Neither job receives a hosted database/admin environment or PostgreSQL service. |
+| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read and write HTTP. Another runs governance HTTP and source. The third runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
 | Web | Three Linux jobs each build the backend, then run the production web build and pinned Chromium installation concurrently. Both must succeed before tests. One job runs the demo dashboard, Activity, MCP grant and OAuth suites. Another runs demo launch, refresh and permissions tests followed by the bounded historical demo. The remaining browser and helper files run with one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. The [native runner](../../apps/desktop/test/run-native.mjs) overlaps two serial groups. Menu state, dashboard restart, unlock and new files run with the guardian tests on ports 3210–3213. The other group runs independent files and three maintenance and signal suites with their own ports (3220, 3221 and 3223). Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
+| Desktop | After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts three concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Eight suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses neither guardian port range. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
 
@@ -519,8 +519,9 @@ retaining input order and each directory's original digest format. Errors stop
 new reads and all active workers settle before cleanup.
 The disposable workspace copies up to four regular dependency files at once
 across all roots. Standalone packaging drains the normal file queue before
-splitting the root pnpm virtual store across four workers. Each traverses a
-disjoint set of entries under the same copy and link rules. The aggregate
+splitting the root pnpm virtual store across four workers. Each worker claims
+one top-level entry at a time using a shared atomic cursor over the same
+directory listing. The copy and link rules apply to every entry. The aggregate
 gate supplies its existing private clone. Failure or cancellation drains
 outstanding copies before cleanup.
 

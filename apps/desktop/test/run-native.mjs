@@ -3,9 +3,20 @@ import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 
-// Only reviewed fixtures with private resources may overlap the guardian
-// tests. The restart, unlock and menu state fixtures run with the shorter
-// group sharing ports 3210–3213, which also picks up new files by default.
+// The two guardian groups have disjoint ports. New files stay in the default
+// group (3210–3213) until their fixtures have been reviewed.
+const maintenance = [
+  'demo-preflight.test.mjs',
+  'maintenance-cancel.test.mjs',
+  'maintenance.test.mjs',
+  'managed-signals.test.mjs',
+  'model-cleanup.test.mjs',
+  'rotation-cancel.test.mjs',
+  'setup-recovery.test.mjs',
+  'sleep-clock.test.mjs',
+];
+
+// These tests do not use either guardian port range.
 const isolated = [
   'admission.test.mjs',
   'control.test.mjs',
@@ -17,10 +28,6 @@ const isolated = [
   'diagnostics.test.mjs',
   'download-transport.test.mjs',
   'lock-contender.test.mjs',
-  // These guardians use a second, disjoint set of ports (3220, 3221, 3223).
-  'maintenance-cancel.test.mjs',
-  'maintenance.test.mjs',
-  'managed-signals.test.mjs',
   'managed-installation-cases.test.mjs',
   'menu-claude-connect.test.mjs',
   'menu-demo-controls.test.mjs',
@@ -29,10 +36,12 @@ const isolated = [
 ];
 
 export function nativeGroups(files) {
-  const shared = files.filter(file => !isolated.includes(file));
-  assert.ok(shared.length && isolated.length, 'Both native groups must run');
-  assert.deepEqual([...shared, ...isolated].sort(), [...files].sort(), 'Invalid native test partition');
-  return [shared, isolated];
+  const shared = files.filter(file => !maintenance.includes(file) && !isolated.includes(file));
+  const groups = [shared, maintenance, isolated];
+  assert.ok(groups.every(group => group.length), 'All native groups must run');
+  assert.equal(new Set(files).size, files.length, 'Duplicate native file');
+  assert.deepEqual(groups.flat().sort(), [...files].sort(), 'Invalid native test partition');
+  return groups;
 }
 
 if (import.meta.main) {
@@ -49,7 +58,7 @@ if (import.meta.main) {
       }
     });
   }
-  // Neither group short-circuits the other. Let all children close on failure.
+  // Let all three children close on failure.
   for (const child of children) {
     child.on('error', error => {
       console.error(error);

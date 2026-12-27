@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';import test from 'node:test';import {spawn,spawnSync} from 'node:child_process';import {once} from 'node:events';
 import {readFile,writeFile,copyFile,rm,rename,lstat} from 'node:fs/promises';import path from 'node:path';
-import {editedFixture,journal} from '../fixtures/revision-fixture.mjs';import {ended} from '../fixtures/supervisor-fixture.mjs';
+import {journal} from '../fixtures/revision-fixture.mjs';import {maintenanceFixture,ended} from '../fixtures/supervisor-fixture.mjs';
 test('interrupted real SQLite rotation leaves named recovery reachable after published operation',async t=>{
   const dist=path.resolve(import.meta.dirname,'../../../backend/dist');
-  const f=await editedFixture(t,'normal',async(runtime,f)=>{
+  const f=await maintenanceFixture(t,'normal',async(runtime,f)=>{
     await copyFile(path.resolve(import.meta.dirname,'../../runtime/maintenance.mjs'),path.join(runtime,'maintenance.mjs'));
     await writeFile(path.join(runtime,'managed.mjs'),`import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';import {openManagedControl} from './control.mjs';
 const load=createRequire(import.meta.url),dist=${JSON.stringify(dist)};let control;

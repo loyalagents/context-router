@@ -7,14 +7,16 @@ import { promisify } from 'node:util';
 import { partition, webArguments } from './ci-test-partitions.mjs';
 
 const apps = path.resolve(import.meta.dirname, '../../apps');
-const sqlite = ['governance-http', 'mcp', 'oauth', 'read', 'write-http']
-  .map(name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts'));
+const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts');
+const boundaries = ['mcp', 'oauth', 'read', 'write-http'].map(wrapper);
+const governance = ['governance-http', 'source'].map(wrapper);
+const sqlite = [...boundaries, ...governance];
 const browser = ['demo-activity-browser', 'demo-browser', 'grant-browser', 'hcp-oauth-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
 const demo = ['demo-launch-browser', 'permissions-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
 
-test('both CI filters cover the complete Jest local-database discovery exactly once', async () => {
+test('all three CI filters cover the complete Jest local-database discovery exactly once', async () => {
   const list = async lane => {
     const args = ['--selectProjects', 'local-database', '--runInBand', '--listTests', '--json'];
     if (lane) args.push('--filter=../../scripts/local-migration/ci-sqlite-filter.cjs');
@@ -26,10 +28,11 @@ test('both CI filters cover the complete Jest local-database discovery exactly o
   const all = await list('');
   const workers = await list('sqlite');
   const hcp = await list('hcp');
-  assert.deepEqual(hcp, sqlite);
+  const source = await list('governance');
+  assert.deepEqual(hcp, boundaries);
+  assert.deepEqual(source, governance);
   assert.ok(workers.length > 0);
-  assert.ok(workers.includes(path.join(apps, 'backend/test/local-database/hcp-experiment/source.spec.ts')));
-  assert.deepEqual([...workers, ...hcp].sort(), all);
+  assert.deepEqual([...workers, ...hcp, ...source].sort(), all);
 });
 
 test('all three CI web commands retain strict settings and cover the full web umbrella exactly once', async () => {
@@ -54,6 +57,9 @@ test('partitioning defaults new files to the remainder and rejects ambiguous or 
     assert.deepEqual(partition([...files, future], lane), [future]);
     for (const invalid of [[], files, [...files.slice(1), future], [...files.slice(0, -1), future], [...files, future, future], [...files, files[0], future]]) {
       assert.throws(() => partition(invalid, lane));
+    }
+    for (const missing of files) {
+      assert.throws(() => partition([...files.filter(file => file !== missing), future], lane));
     }
     assert.throws(() => partition([...files, future], 'typo'));
   }

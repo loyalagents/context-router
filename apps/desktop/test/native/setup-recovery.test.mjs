@@ -4,12 +4,12 @@ import {spawnSync} from 'node:child_process';
 import {readFile,writeFile,copyFile,rename,rm,lstat} from 'node:fs/promises';
 import path from 'node:path';
 import {writeSignedFixture} from '../fixtures/signed-package.mjs';
-import {fixture,ended} from '../fixtures/supervisor-fixture.mjs';
+import {maintenanceFixture,ended} from '../fixtures/supervisor-fixture.mjs';
 
 // Real native CLI, admission, SQLite/identity, preparation and drain. Only the
 // web/model fixture payload and one explicit seed failure are synthetic.
 async function setup(t,{absentIdentity=false,occupied=false,stage=false}={}){
-  const f=await fixture(t),first=f.launch(),ready=await first.event('ready');first.send('quit',ready.generation);assert.equal((await ended(first.child))[0],0);
+  const f=await maintenanceFixture(t),first=f.launch(),ready=await first.event('ready');first.send('quit',ready.generation);assert.equal((await ended(first.child))[0],0);
   const metadata=path.join(f.envelope,'installation.json'),installation=JSON.parse(await readFile(metadata));installation.setup='failed';await writeFile(metadata,JSON.stringify(installation));
   const pair=path.join(f.envelope,'stores',installation.selectedStore),bundle=path.dirname(path.dirname(path.dirname(f.executable))),runtime=path.join(bundle,'Contents/Resources/desktop/runtime'),dist=path.resolve(import.meta.dirname,'../../../backend/dist'),fault=path.join(f.top,'fault');
   await rm(path.join(pair,'data'),{recursive:true});await rm(path.join(pair,'identity'),{recursive:true});

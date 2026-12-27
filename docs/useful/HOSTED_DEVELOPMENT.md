@@ -279,10 +279,11 @@ Focused commands do not replace required final CI or the
 [validation policy](AGENT_WORKFLOW.md#default-and-exceptions).
 
 For main Product CI SQLite failures, open **sqlite-hcp-tests → SQLite HCP boundary
-suites** for the governance HTTP, MCP, OAuth, read and write HTTP wrappers.
-Open **sqlite-tests → SQLite persistence and workers** for the HCP source wrapper
-and all other SQLite suites.
-Both run serially on separate runners. The local command still runs the entire
+suites** for the MCP, OAuth, read and write HTTP wrappers.
+Open **sqlite-governance-tests → SQLite governance and source suites** for the
+governance HTTP and source wrappers, and **sqlite-tests → SQLite persistence
+and workers** for all other SQLite suites.
+Each job runs serially on its own runner. The local command still runs the entire
 project. Jest reports failures in each step's log. Main no longer uploads the former seven-day
 `local-database-failure-evidence` artifact or publishes the old gate summary.
 

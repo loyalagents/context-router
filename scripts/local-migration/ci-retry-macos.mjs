@@ -31,7 +31,7 @@ function eligible(run, repository) {
 // Fail closed if the workflow changes its job inventory. The fixture test
 // derives the expected successful case directly from the Product CI YAML.
 const expectedJobs = new Set([
-  'contracts', 'validation-selection', 'backend-tests', 'sqlite-tests', 'sqlite-hcp-tests',
+  'contracts', 'validation-selection', 'backend-tests', 'sqlite-tests', 'sqlite-hcp-tests', 'sqlite-governance-tests',
   'postgres-tests', 'frontend-build', 'frontend-browser-tests', 'frontend-demo-tests', 'desktop-native',
   'packaging-qualification', 'local-orchestrator-checks', 'eval-fixture-checks',
   'eval-harbor-checks', 'restart-smoke', 'local-migration-baseline',
