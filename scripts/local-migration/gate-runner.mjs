@@ -1923,19 +1923,22 @@ function pathIsWithin(root, candidate) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-async function cloneDirectoryIsolated(source, target, allowedSourceRoot, signal) {
+async function cloneDirectoryIsolated(source, target, allowedSourceRoot, signal, copy = copyFile) {
+  throwIfAborted(signal, "dependency clone aborted");
   await mkdir(target, { recursive: true });
   for (const name of (await readdir(source)).sort()) {
-    if (signal?.aborted) throw signal.reason ?? new Error("dependency clone aborted");
+    throwIfAborted(signal, "dependency clone aborted");
     const sourcePath = path.join(source, name);
     const targetPath = path.join(target, name);
     const info = await lstat(sourcePath);
+    throwIfAborted(signal, "dependency clone aborted");
     if (info.isDirectory()) {
-      await cloneDirectoryIsolated(sourcePath, targetPath, allowedSourceRoot, signal);
+      await cloneDirectoryIsolated(sourcePath, targetPath, allowedSourceRoot, signal, copy);
     } else if (info.isFile()) {
-      await copyFile(sourcePath, targetPath, fsConstants.COPYFILE_FICLONE);
+      await copy(sourcePath, targetPath, fsConstants.COPYFILE_FICLONE);
     } else if (info.isSymbolicLink()) {
       const linkTarget = await readlink(sourcePath);
+      throwIfAborted(signal, "dependency clone aborted");
       if (path.isAbsolute(linkTarget)) {
         throw new Error(`absolute dependency symlink is forbidden: ${sourcePath}`);
       }
@@ -1987,21 +1990,41 @@ export async function cloneDependencyTrees(
   sourceRoot,
   targetRoot,
   relativeRoots,
-  { signal } = {},
+  { signal, copy = copyFile } = {},
 ) {
-  const allowedSourceRoot = await realpath(sourceRoot);
-  for (const relativeRoot of relativeRoots) {
-    const source = path.join(allowedSourceRoot, relativeRoot, "node_modules");
-    try {
-      const info = await stat(source);
-      if (!info.isDirectory()) continue;
-    } catch {
-      continue;
-    }
-    const target = path.join(targetRoot, relativeRoot, "node_modules");
-    await mkdir(path.dirname(target), { recursive: true });
-    await cloneDirectoryIsolated(source, target, allowedSourceRoot, signal);
+  // Only regular file copies overlap. One limit covers every depth and
+  // workspace root. An error stops discovery but never races root cleanup.
+  const failure = new AbortController();
+  const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
+  const pending = new Set();
+  async function schedule(from, to, flags) {
+    stop.throwIfAborted();
+    const done = copy(from, to, flags)
+      .catch(error => failure.abort(error))
+      .finally(() => pending.delete(done));
+    pending.add(done);
+    if (pending.size === 4) await Promise.race(pending);
+    stop.throwIfAborted();
   }
+
+  stop.throwIfAborted();
+  const allowedSourceRoot = await realpath(sourceRoot);
+  try {
+    for (const relativeRoot of relativeRoots) {
+      stop.throwIfAborted();
+      const source = path.join(allowedSourceRoot, relativeRoot, "node_modules");
+      const info = await stat(source).catch(error => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!info?.isDirectory()) continue;
+      const target = path.join(targetRoot, relativeRoot, "node_modules");
+      await cloneDirectoryIsolated(source, target, allowedSourceRoot, stop, schedule);
+    }
+  } finally {
+    await Promise.all(pending);
+  }
+  stop.throwIfAborted();
 }
 
 export async function prepareOwnedTemporaryDirectory(

@@ -5,7 +5,8 @@ import path from 'node:path';
 
 const apps = path.resolve(import.meta.dirname, '../../apps');
 const webRoot = path.join(apps, 'web/test');
-const hcp = ['governance-http', 'mcp', 'oauth', 'read', 'source', 'write-http']
+// The source wrapper runs with SQLite persistence to balance the two jobs.
+const hcp = ['governance-http', 'mcp', 'oauth', 'read', 'write-http']
   .map(name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts'));
 const browser = ['demo-activity-browser', 'demo-browser', 'hcp-oauth-browser']
   .map(name => path.join(webRoot, name + '.test.mjs'));

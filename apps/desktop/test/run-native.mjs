@@ -4,7 +4,8 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 
 // Only reviewed fixtures with private resources may overlap the guardian
-// tests. New files stay with the serial group sharing ports 3210–3213.
+// tests. The restart, unlock and menu state fixtures run with the shorter
+// group sharing ports 3210–3213, which also picks up new files by default.
 const isolated = [
   'admission.test.mjs',
   'control.test.mjs',
@@ -23,9 +24,6 @@ const isolated = [
   'managed-installation-cases.test.mjs',
   'menu-claude-connect.test.mjs',
   'menu-demo-controls.test.mjs',
-  'menu-restart-dashboard.test.mjs',
-  'menu-unlock.test.mjs',
-  'menu.test.mjs',
   'model-cleanup-race.test.mjs',
   'process.test.mjs',
 ];

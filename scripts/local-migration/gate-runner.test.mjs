@@ -1528,6 +1528,71 @@ test("dependency trees are isolated copies with repository-contained relative sy
   }
 });
 
+for (const outcome of ["success", "copy failure", "abort"]) {
+  test(`dependency copies share a four-file limit and drain on ${outcome}`, async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "dependency-copies-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = path.join(root, "source");
+    for (const name of ["node_modules/a", "node_modules/nested/b", "node_modules/nested/c",
+      "apps/web/node_modules/d", "apps/web/node_modules/z"]) {
+      const file = path.join(source, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, name);
+    }
+    const controller = new AbortController();
+    const full = Promise.withResolvers(), release = Promise.withResolvers();
+    const reason = new Error(outcome);
+    const started = [];
+    let active = 0, peak = 0, finished = false;
+    const result = cloneDependencyTrees(source, path.join(root, "target"), ["", "apps/web"], {
+      signal: controller.signal,
+      async copy(from) {
+        started.push(path.basename(from));
+        peak = Math.max(peak, ++active);
+        try {
+          if (started.length === 4) {
+            full.resolve();
+            if (outcome === "abort") controller.abort(reason);
+            if (outcome === "copy failure") throw reason;
+          }
+          await release.promise;
+        } finally {
+          active--;
+        }
+      },
+    }).finally(() => { finished = true; });
+    const guard = setTimeout(() => full.reject(new Error("copy limit not reached")), 3000);
+    try {
+      await Promise.race([full.promise, result]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(started, ["a", "b", "c", "d"]);
+      assert.equal(finished, false);
+    } finally {
+      clearTimeout(guard);
+      release.resolve();
+      if (outcome === "success") await result;
+      else await assert.rejects(result, error => error === reason);
+    }
+    assert.equal(peak, 4);
+    assert.equal(active, 0);
+    assert.equal(started.length, outcome === "success" ? 5 : 4);
+  });
+}
+
+test("dependency copies propagate a final failure below the concurrency limit", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dependency-final-copy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "node_modules"));
+  await writeFile(path.join(root, "node_modules", "only"), "last");
+  const reason = new Error("final copy failed");
+  await assert.rejects(cloneDependencyTrees(root, path.join(root, "target"), [""], {
+    async copy() {
+      await new Promise(resolve => setImmediate(resolve));
+      throw reason;
+    },
+  }), error => error === reason);
+});
+
 test("Corepack cache preparation fails closed when pnpm is not already cached", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "lmbg-corepack-clone-test-"));
   const empty = path.join(root, "empty");
