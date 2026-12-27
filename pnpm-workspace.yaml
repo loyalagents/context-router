@@ -2,9 +2,5 @@ packages:
   - 'apps/*'
 injectWorkspacePackages: true
 
-# Next 15.5.7 otherwise dispatches worker shutdown only at process exit.
-patchedDependencies:
-  next@15.5.7: scripts/local-migration/next-trace-worker.patch
-
 overrides:
   "pdfjs-dist@6.3.289>@napi-rs/canvas": "-"

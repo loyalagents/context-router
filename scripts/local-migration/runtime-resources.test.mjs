@@ -75,7 +75,6 @@ function disposableSourceFiles() {
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
-    "scripts/local-migration/next-trace-worker.patch",
     "scripts/check-toolchain.mjs",
     "apps/backend",
   ]);
@@ -271,7 +270,6 @@ test("built backend resources and production dependencies are cwd-independent an
       "LICENSE",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
-      "scripts/local-migration/next-trace-worker.patch",
       "apps/backend/package.json",
       "apps/backend/LICENSE",
       "apps/backend/nest-cli.json",

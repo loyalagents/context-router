@@ -528,9 +528,11 @@ outstanding copies before cleanup.
 After Prisma generation, Nest and Next build concurrently with separate
 output directories, homes, caches, temporary files and logs. Web codegen
 reads the tracked SDL. Next runs server file tracing alongside the rest of
-the build. A [pinned pnpm patch](../../scripts/local-migration/next-trace-worker.patch)
-awaits the Next 15.5.7 tracing worker's shutdown on success and failure. Keep
-the process-group checks intact when reviewing this patch on Next upgrades.
+the build. The [web build entry point](../../scripts/local-migration/build-next.mjs)
+runs the Next CLI with a process-local fix for 15.5.7. It waits for the
+parallel tracing worker to exit on success and failure. The fix matches
+only the pinned compiler file, leaves installed packages and deployment
+metadata unchanged, and requires review if the compiler changes.
 The generated `.next/package.json` can be absent from the two server
 trace lists. Packaging requires a regular CommonJS marker in both the standalone
 app and local UI before sealing. The web build receives no database URL. Failure
