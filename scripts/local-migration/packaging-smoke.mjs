@@ -1340,6 +1340,7 @@ export function strictToolEnvironment(
 // codegen use the tracked SDL and write only to the web workspace.
 export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, web) {
   const failure = new AbortController();
+  const additional = [];
   const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
   async function build(name, run) {
     try {
@@ -1355,12 +1356,25 @@ export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, w
       stop.throwIfAborted();
       await run(child, stop);
     } catch (error) {
-      failure.abort(error);
+      if (!stop.aborted) {
+        failure.abort(error);
+      } else {
+        // runCommand wraps cancellation and may also report independent
+        // process-group or log failures. Drop only the repeated abort reason.
+        if (error === stop.reason) return;
+        const primary = error?.primaryError ?? error;
+        if (primary === stop.reason || primary?.cause === stop.reason) {
+          additional.push(...(error?.secondaryErrors ?? []));
+        } else {
+          additional.push(error);
+        }
+      }
     }
   }
   // runCommand owns its process group. Do not snapshot or remove its inputs
   // until both commands have settled, even after cancellation or a failed spawn.
   await Promise.all([build("backend", backend), build("web", web)]);
+  if (additional.length) throw combineFailures(stop.reason, additional, "packaging builds");
   stop.throwIfAborted();
 }
 

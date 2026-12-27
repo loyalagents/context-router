@@ -29,6 +29,7 @@ import * as packagingProgress from "./packaging-progress.mjs";
 import {
   assertCallerIntegrity,
   captureCallerIntegrity,
+  combineFailures,
   createResourceLifecycleJournal,
   isProcessLive,
 } from "./gate-runner.mjs";
@@ -491,6 +492,33 @@ for (const reason of ["failure", "abort"]) {
       });
       await assert.rejects(result, e => e === error);
       assert.equal(drained, true);
+    });
+  });
+}
+
+for (const reason of ["failure", "abort"]) {
+  test(`parallel packaging builds retain command cleanup errors after ${reason}`, async () => {
+    await temporaryDirectory("packaging-build-log-", async root => {
+      const controller = new AbortController();
+      const primary = Object.assign(new Error(reason), { exitCode: 124 });
+      const cleanup = new Error("command log did not close");
+      const ready = Promise.withResolvers();
+      const result = buildPackagingOutputs(root, {}, controller.signal, async () => {
+        await ready.promise;
+        if (reason === "abort") controller.abort(primary);
+        else throw primary;
+      }, async (_, signal) => {
+        const stopped = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        ready.resolve();
+        await waitWithTimeout(stopped, 2000, "sibling did not stop");
+        throw combineFailures(new Error("command aborted", { cause: signal.reason }), [cleanup], "command");
+      });
+      await assert.rejects(result, error => {
+        assert.equal(error.primaryError, primary);
+        assert.equal(error.exitCode, primary.exitCode);
+        assert.deepEqual(error.secondaryErrors, [cleanup]);
+        return true;
+      });
     });
   });
 }
