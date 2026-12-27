@@ -29,6 +29,47 @@ export const PACKAGING_OPERATIONS = Object.freeze([
   'native-inventory', 'stage-seal', 'stage-verify', 'source-verify', 'caller-verify',
 ]);
 
+// Keep this optional record independent of the original operation inventory.
+// Counts describe logical work, including files cloned by copy-on-write.
+const filesystemFields = [
+  'cloneWorkers', 'cloneFiles', 'cloneBytes', 'cloneFilesPerSecond',
+  'stageFiles', 'stageBytes', 'stageFilesPerSecond', 'removalMs',
+];
+const filesystemPrefix = 'packaging-smoke: filesystem ';
+const validCount = value => Number.isSafeInteger(value) && value >= 0;
+
+function parseFilesystem(lines) {
+  const rows = lines.filter(line => line.startsWith(filesystemPrefix));
+  if (rows.length !== 1) return;
+  const fields = rows[0].slice(filesystemPrefix.length).split(' ');
+  if (fields.length !== filesystemFields.length) return;
+  const result = {};
+  for (const [i, name] of filesystemFields.entries()) {
+    const field = fields[i];
+    const value = Number(field.slice(name.length + 1));
+    if (!validCount(value) || field !== `${name}=${value}`) return;
+    result[name] = value;
+  }
+  return result;
+}
+
+function filesystemLine(clone, inventory, totals, removalMs) {
+  const rate = (files, { count, elapsedMs }) => elapsedMs ? Math.round(files * count * 1000 / elapsedMs) : 0;
+  let stageFiles = 0, stageBytes = 0;
+  for (const entry of inventory) {
+    if (entry.type !== 'file') continue;
+    if (!validCount(entry.size)) return;
+    stageFiles++;
+    stageBytes += entry.size;
+  }
+  const values = [
+    clone.workers, clone.files, clone.bytes, rate(clone.files, totals.get('dependency-clone')),
+    stageFiles, stageBytes, rate(stageFiles, totals.get('stage-verify')), removalMs,
+  ];
+  if (!values.every(validCount)) return;
+  return filesystemPrefix + filesystemFields.map((name, i) => `${name}=${values[i]}`).join(' ') + '\n';
+}
+
 function parseOperationTimings(lines, unfinished, truncated) {
   const operations = [];
   let observed = unfinished.includes('packaging-smoke: operation');
@@ -107,11 +148,13 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const availability = complete ? 'complete' :
     (truncated || invalid || milestones.length) ? 'partial' : 'unavailable';
   const operationTimings = parseOperationTimings(lines, unfinished, truncated);
+  const filesystem = !truncated && parseFilesystem(lines);
   return {
     schemaVersion: 1, availability, milestones,
     ...(!complete && { reason: truncated ? 'truncated' : invalid ? 'invalid-sequence' :
       earlyFailure ? 'failed-before-finalization' : milestones.length ? 'incomplete-sequence' : 'no-milestones' }),
     ...(operationTimings && { operationTimings }),
+    ...(filesystem && { filesystem }),
   };
 }
 
@@ -121,6 +164,7 @@ export function createPackagingOperationTimer({
   write = (line) => writeSync(process.stdout.fd, line),
 } = {}) {
   const totals = new Map(PACKAGING_OPERATIONS.map((name) => [name, { count: 0, elapsedMs: 0 }]));
+  const removal = { count: 0, elapsedMs: 0 };
   let failed = false;
   let finished = false;
   let active = 0;
@@ -139,7 +183,7 @@ export function createPackagingOperationTimer({
   readClock();
   return {
     async measure(name, operation) {
-      const total = totals.get(name);
+      const total = name === 'private-root-removal' ? removal : totals.get(name);
       if (!total || finished) failed = true;
       const startedAt = readClock();
       active++;
@@ -159,7 +203,7 @@ export function createPackagingOperationTimer({
         }
       }
     },
-    finish() {
+    finish(clone, inventory) {
       if (finished) return;
       finished = true;
       if (active) failed = true;
@@ -169,6 +213,13 @@ export function createPackagingOperationTimer({
       }
       try { write(`packaging-smoke: operations=${failed ? 'partial' : 'complete'}\n`); }
       catch { failed = true; }
+      if (!failed && inventory && removal.count === 1) {
+        try {
+          // Aggregate gate workspaces arrive pre-cloned.
+          const line = filesystemLine(clone ?? { workers: 0, files: 0, bytes: 0 }, inventory, totals, removal.elapsedMs);
+          if (line) write(line);
+        } catch { /* Diagnostics must never affect the verdict. */ }
+      }
     },
   };
 }

@@ -29,13 +29,72 @@ function compareRows(left, right) {
   return left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
 }
 
-export async function walkTree(root, { includeRoot = false, io = fs, rootEntries } = {}) {
-  const { realpath, lstat, readdir, readlink, readFile } = io;
-  const rootReal = await realpath(root);
+function validateListing(root, rootReal, rootEntries) {
   if (rootEntries && rootReal !== root) throw new Error("stage root changed during verification");
   if (rootEntries?.some(name => !name || name === "." || name === ".." || path.basename(name) !== name)) {
     throw new Error("invalid stage root entry");
   }
+}
+
+function fileRow(rowPath, info, content) {
+  return { path: rowPath, type: "file", mode: normalizedMode(info), size: info.size, sha256: sha256(content) };
+}
+
+async function linkRow(rootReal, absolute, rowPath, info, io, stopped) {
+  const target = await io.readlink(absolute);
+  if (stopped()) return;
+  const directory = path.dirname(absolute);
+  const lexicalTarget = path.resolve(directory, target);
+  if (path.isAbsolute(target) || !pathIsWithin(rootReal, lexicalTarget)) {
+    throw new Error(`stage symlink escapes the stage: ${rowPath}`);
+  }
+  let resolved;
+  try {
+    resolved = await io.realpath(absolute);
+  } catch (error) {
+    if (error.code === "ENOENT") throw new Error(`dangling stage symlink: ${rowPath}`);
+    if (error.code === "ELOOP") throw new Error(`ambiguous stage symlink cycle: ${rowPath}`);
+    throw error;
+  }
+  if (stopped()) return;
+  if (!pathIsWithin(rootReal, resolved)) throw new Error(`stage symlink escapes the stage: ${rowPath}`);
+  return { path: rowPath, type: "symlink", mode: normalizedMode(info),
+    target: normalizedRelative(directory, lexicalTarget) };
+}
+
+// Rechecks already run in workers with synchronous I/O. Process regular files
+// directly without yielding through an async generator at every directory level.
+export async function scanStageEntries(root, rootEntries, includeRoot, io) {
+  validateListing(root, io.realpath(root), rootEntries);
+  const rows = [];
+  async function visit(directory, prefix, entries) {
+    for (const name of entries) {
+      const absolute = path.join(directory, name);
+      const rowPath = prefix + name;
+      const info = io.lstat(absolute);
+      if (info.isFile()) {
+        rows.push(fileRow(rowPath, info, io.readFile(absolute)));
+      } else if (info.isDirectory()) {
+        rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
+        await visit(absolute, rowPath + "/", io.readdir(absolute).sort());
+      } else if (info.isSymbolicLink()) {
+        rows.push(await linkRow(root, absolute, rowPath, info, io, () => false));
+      } else {
+        throw new Error(`unsupported staged entry type: ${rowPath}`);
+      }
+    }
+  }
+  const info = io.lstat(root);
+  if (!info.isDirectory()) throw new Error("stage root must be a directory");
+  if (includeRoot) rows.push({ path: ".", type: "directory", mode: normalizedMode(info) });
+  await visit(root, "", rootEntries);
+  return rows;
+}
+
+export async function walkTree(root, { includeRoot = false, io = fs, rootEntries } = {}) {
+  const { realpath, lstat, readdir, readFile } = io;
+  const rootReal = await realpath(root);
+  validateListing(root, rootReal, rootEntries);
   const rows = [];
   let stopped = false;
   async function* visit(absolute, relative) {
@@ -62,37 +121,8 @@ export async function walkTree(root, { includeRoot = false, io = fs, rootEntries
       return;
     }
     if (info.isSymbolicLink()) {
-      const target = await readlink(absolute);
-      if (stopped) return;
-      if (path.isAbsolute(target)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      const lexicalTarget = path.resolve(path.dirname(absolute), target);
-      if (!pathIsWithin(rootReal, lexicalTarget)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      let resolved;
-      try {
-        resolved = await realpath(absolute);
-      } catch (error) {
-        if (error.code === "ENOENT") {
-          throw new Error(`dangling stage symlink: ${rowPath}`);
-        }
-        if (error.code === "ELOOP") {
-          throw new Error(`ambiguous stage symlink cycle: ${rowPath}`);
-        }
-        throw error;
-      }
-      if (stopped) return;
-      if (!pathIsWithin(rootReal, resolved)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      rows.push({
-        path: rowPath,
-        type: "symlink",
-        mode: normalizedMode(info),
-        target: normalizedRelative(path.dirname(absolute), lexicalTarget),
-      });
+      const link = await linkRow(rootReal, absolute, rowPath, info, io, () => stopped);
+      if (link) rows.push(link);
       return;
     }
     throw new Error(`unsupported staged entry type: ${rowPath}`);
@@ -117,13 +147,7 @@ export async function walkTree(root, { includeRoot = false, io = fs, rootEntries
       const { absolute, rowPath, info } = entry.result.value;
       pending = next();
       const content = await readFile(absolute);
-      rows.push({
-        path: rowPath,
-        type: "file",
-        mode: normalizedMode(info),
-        size: info.size,
-        sha256: sha256(content),
-      });
+      rows.push(fileRow(rowPath, info, content));
     }
   } catch (error) {
     failed = true;
@@ -141,7 +165,7 @@ export async function walkTree(root, { includeRoot = false, io = fs, rootEntries
   return rows.sort(compareRows);
 }
 
-// The seal and every recheck use the same traversal, byte hashes and ordering.
+// Reference digest for the seal. Rechecks must match these exact sorted bytes.
 export async function stageTreeDigest(root, io) {
   const rows = await walkTree(root, { includeRoot: true, io });
   return sha256(JSON.stringify(rows));
@@ -178,15 +202,16 @@ function scanInWorker(root, name) {
 // Two payload workers plus the coordinator, which walks web, manifest.json,
 // the root itself and every other entry. Sort globally: backend.txt can sort
 // between backend and backend/a. No results are reused across checks.
-export async function parallelStageDigest(root, scan = scanInWorker, io = fs) {
-  const stage = await io.realpath(root);
-  const names = (await io.readdir(stage)).sort();
+export async function parallelStageDigest(root, scan = scanInWorker,
+  scanRemaining = (stage, rootEntries) => walkTree(stage, { includeRoot: true, rootEntries })) {
+  const stage = await fs.realpath(root);
+  const names = (await fs.readdir(stage)).sort();
   const delegated = names.filter(name => name === "backend" || name === "local-ui");
   const rootEntries = names.filter(name => !delegated.includes(name));
   // A synchronous Worker constructor failure must still drain its siblings.
   const results = await Promise.allSettled([
     ...delegated.map(async name => scan(stage, name)),
-    walkTree(stage, { includeRoot: true, rootEntries, io }),
+    Promise.resolve().then(() => scanRemaining(stage, rootEntries)),
   ]);
   const failure = results.find(result => result.status === "rejected");
   if (failure) throw failure.reason;

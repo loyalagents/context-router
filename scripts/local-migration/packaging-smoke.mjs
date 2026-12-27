@@ -306,17 +306,26 @@ export async function sealAndDescribeStage(stageRoot, metadata) {
 
 export async function verifySealedStage(stageRoot, expected) {
   const stage = validateAbsoluteDirectory(stageRoot, "stage root");
-  const manifestContent = await readFile(path.join(stage, "manifest.json"));
-  const actual = {
-    manifest: JSON.parse(manifestContent.toString("utf8")),
-    manifestSha256: sha256(manifestContent),
-    stageTreeSha256: await verifyTreeInWorker(stage),
-  };
-  if (
-    actual.manifestSha256 !== expected.manifestSha256 ||
-    actual.stageTreeSha256 !== expected.stageTreeSha256 ||
-    JSON.stringify(actual.manifest) !== JSON.stringify(expected.manifest)
-  ) {
+  return verifyStageContents(expected,
+    () => readFile(path.join(stage, "manifest.json")),
+    () => verifyTreeInWorker(stage));
+}
+
+// The tree digest independently covers manifest.json as well. Always drain the
+// worker before reporting a manifest failure or allowing cleanup to start.
+export async function verifyStageContents(expected, readManifest, scanTree) {
+  const [manifest, tree] = await Promise.allSettled([
+    (async () => {
+      const bytes = await readManifest();
+      const parsed = JSON.parse(bytes.toString("utf8"));
+      return sha256(bytes) === expected.manifestSha256 &&
+        JSON.stringify(parsed) === JSON.stringify(expected.manifest);
+    })(),
+    Promise.resolve().then(scanTree),
+  ]);
+  if (manifest.status === "rejected") throw manifest.reason;
+  if (tree.status === "rejected") throw tree.reason;
+  if (!manifest.value || tree.value !== expected.stageTreeSha256) {
     throw new Error("stage integrity changed after sealing");
   }
   return expected;
@@ -1279,11 +1288,11 @@ async function prepareExecutionContext({
     presentFiles,
     { signal },
   ));
-  await measure('dependency-clone', () => cloneDependencyTrees(
+  const dependencyCounts = await measure('dependency-clone', () => cloneDependencyTrees(
     repositoryRoot,
     sourceRoot,
     ["", "apps/backend", "apps/web", "apps/local-orchestrator"],
-    { signal },
+    { signal, parallelStore: true },
   ));
   const corepackHome = path.join(privateRoot, "corepack");
   await measure('corepack-clone', () => cloneCorepackCache(sourceCorepack, corepackHome, {
@@ -1292,6 +1301,7 @@ async function prepareExecutionContext({
   }));
   return {
     mode: "direct",
+    dependencyCounts,
     sourceRoot,
     privateRoot,
     privateRootOwnership,
@@ -1324,6 +1334,48 @@ export function strictToolEnvironment(
     NEXT_PUBLIC_BACKEND_URL: proxyOrigin,
     NEXT_PUBLIC_GRAPHQL_URL: `${proxyOrigin}/graphql`,
   };
+}
+
+// Prisma is ready before the fork. Nest writes backend/dist, while Next and
+// codegen use the tracked SDL and write only to the web workspace.
+export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, web) {
+  const failure = new AbortController();
+  const additional = [];
+  const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
+  async function build(name, run) {
+    try {
+      stop.throwIfAborted();
+      const home = path.join(runtimeRoot, name + "-build");
+      const tmp = path.join(home, "tmp");
+      await mkdir(tmp, { recursive: true, mode: 0o700 });
+      const child = {
+        ...env, HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"),
+        XDG_CACHE_HOME: path.join(home, ".cache"), TMPDIR: tmp, TMP: tmp, TEMP: tmp,
+      };
+      if (name === "web") delete child.DATABASE_URL;
+      stop.throwIfAborted();
+      await run(child, stop);
+    } catch (error) {
+      if (!stop.aborted) {
+        failure.abort(error);
+      } else {
+        // runCommand wraps cancellation and may also report independent
+        // process-group or log failures. Drop only the repeated abort reason.
+        if (error === stop.reason) return;
+        const primary = error?.primaryError ?? error;
+        if (primary === stop.reason || primary?.cause === stop.reason) {
+          additional.push(...(error?.secondaryErrors ?? []));
+        } else {
+          additional.push(error);
+        }
+      }
+    }
+  }
+  // runCommand owns its process group. Do not snapshot or remove its inputs
+  // until both commands have settled, even after cancellation or a failed spawn.
+  await Promise.all([build("backend", backend), build("web", web)]);
+  if (additional.length) throw combineFailures(stop.reason, additional, "packaging builds");
+  stop.throwIfAborted();
 }
 
 async function sha256File(filePath) {
@@ -3718,29 +3770,22 @@ async function runPackagingSmokeWithPrivateUmask({
       canaries: commandCanaries,
       signal,
     }));
-    await measure('backend-build', () => runCommand(assertApprovedPackagingChildCommand(
-      "backend-build",
-      ["pnpm", "--filter", "backend", "build"],
-    ), {
-      cwd: context.sourceRoot,
-      env: toolEnvironment,
-      timeoutMs: 300_000,
-      logPath: path.join(diagnostics, "backend-build.log"),
-      canaries: commandCanaries,
-      signal,
-    }));
-    const { DATABASE_URL: _databaseUrl, ...webBuildEnvironment } = toolEnvironment;
-    await measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
-      "web-build",
-      ["pnpm", "--filter", "web", "build"],
-    ), {
-      cwd: context.sourceRoot,
-      env: webBuildEnvironment,
-      timeoutMs: 600_000,
-      logPath: path.join(diagnostics, "web-build.log"),
-      canaries: commandCanaries,
-      signal,
-    }));
+    await buildPackagingOutputs(runtimeRoot, toolEnvironment, signal,
+      (env, childSignal) => measure('backend-build', () => runCommand(assertApprovedPackagingChildCommand(
+        "backend-build", ["pnpm", "--filter", "backend", "build"],
+      ), {
+        cwd: context.sourceRoot, env, timeoutMs: 300_000,
+        logPath: path.join(diagnostics, "backend-build.log"),
+        canaries: commandCanaries, signal: childSignal,
+      })),
+      (env, childSignal) => measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
+        "web-build", ["pnpm", "--filter", "web", "build"],
+      ), {
+        cwd: context.sourceRoot, env, timeoutMs: 600_000,
+        logPath: path.join(diagnostics, "web-build.log"),
+        canaries: commandCanaries, signal: childSignal,
+      })),
+    );
 
     sourceSnapshot = await measure('source-snapshot', () => captureCallerIntegrity(
       [context.sourceRoot, context.corepackHome],
@@ -4226,7 +4271,8 @@ async function runPackagingSmokeWithPrivateUmask({
         }
       } else {
         try {
-          await removePackagingPrivateRootAfterCleanup(privateRootOwnership, journal.state);
+          await measure('private-root-removal', () =>
+            removePackagingPrivateRootAfterCleanup(privateRootOwnership, journal.state));
           for (const id of ["sealed-stage", "synthetic-secrets"]) {
             const resource = journal.state.resources.find((item) => item.id === id);
             if (!resource) continue;
@@ -4299,7 +4345,7 @@ async function runPackagingSmokeWithPrivateUmask({
       canaries,
     });
     progress('finalization-complete');
-    operationTimer.finish();
+    operationTimer.finish(context?.dependencyCounts, stage?.sealed?.manifest?.inventory);
   }
 
   if (
