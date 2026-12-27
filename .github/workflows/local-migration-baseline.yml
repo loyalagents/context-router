@@ -113,9 +113,6 @@ jobs:
       - name: Unit tests
         run: pnpm --filter backend test:unit
         timeout-minutes: 5
-      - name: SQLite persistence and workers
-        run: pnpm --filter backend test:local-database:tests-only
-        timeout-minutes: 10
       - name: Local model boundary
         run: pnpm --filter backend test:local-model
         timeout-minutes: 5
@@ -129,6 +126,43 @@ jobs:
         run: pnpm --filter desktop test
         timeout-minutes: 8
     name: backend-tests
+  sqlite:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).sqlite) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build backend
+        run: pnpm --filter backend build
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+      - name: SQLite persistence and workers
+        run: pnpm --filter backend test:local-database:tests-only
+        timeout-minutes: 10
+    name: sqlite-tests
   postgres:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).postgres) }}
@@ -515,6 +549,7 @@ jobs:
       - validation-selection
       - contracts
       - backend
+      - sqlite
       - postgres
       - web
       - packaging

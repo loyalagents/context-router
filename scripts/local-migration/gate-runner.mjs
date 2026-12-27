@@ -22,6 +22,8 @@ import {
 import { constants as fsConstants, createWriteStream } from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
+import { waitForDigest } from "./digest-worker.mjs";
 import { spawn } from "node:child_process";
 
 const DATABASE_NAME_PATTERN = /^context_router_[a-f0-9]{8,64}_test$/;
@@ -1884,26 +1886,14 @@ async function hashPath(targetPath, signal) {
     };
   }
   if (info.isDirectory()) {
-    const entries = [];
-    async function visit(directory, relative = "") {
-      throwIfAborted(signal, "caller integrity hashing aborted");
-      for (const name of (await readdir(directory)).sort()) {
-        throwIfAborted(signal, "caller integrity hashing aborted");
-        const absolute = path.join(directory, name);
-        const childRelative = path.join(relative, name);
-        const child = await lstat(absolute);
-        if (child.isDirectory()) await visit(absolute, childRelative);
-        else if (child.isFile()) {
-          entries.push([childRelative, await hashFile(absolute, signal)]);
-        }
-        else if (child.isSymbolicLink()) entries.push([childRelative, `link:${await readlink(absolute)}`]);
-      }
-    }
-    await visit(targetPath);
+    throwIfAborted(signal, "caller integrity hashing aborted");
+    const worker = new Worker(new URL("./caller-tree-worker.mjs", import.meta.url), {
+      workerData: targetPath, env: {}, execArgv: [],
+    });
     return {
       exists: true,
       kind: "directory",
-      sha256: createHash("sha256").update(JSON.stringify(entries)).digest("hex"),
+      sha256: await waitForDigest(worker, "caller", signal),
     };
   }
   return { exists: true, kind: "other", mode: info.mode };

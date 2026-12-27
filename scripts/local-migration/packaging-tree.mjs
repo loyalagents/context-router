@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
+import { waitForDigest } from "./digest-worker.mjs";
 
 export function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -142,21 +143,6 @@ export function verifyTreeInWorker(root) {
   }));
 }
 
-// No caller cleanup or next lifecycle phase until the worker has exited.
 export function stageDigestResult(worker) {
-  return new Promise((resolve, reject) => {
-    let digest, failure;
-    worker.on("message", (value) => {
-      if (digest !== undefined || typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) {
-        failure = new Error("invalid stage digest");
-      }
-      digest = value;
-    });
-    worker.once("error", (error) => { failure = error; });
-    worker.once("exit", (code) => {
-      if (failure) reject(failure);
-      else if (code !== 0 || !digest) reject(new Error("worker failed to produce a stage digest"));
-      else resolve(digest);
-    });
-  });
+  return waitForDigest(worker, "stage");
 }

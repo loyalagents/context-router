@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -1744,6 +1745,50 @@ test("caller integrity detects changes on both success and failure paths", async
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("caller integrity preserves the ordered directory digest and re-reads bytes and link targets", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "caller-tree-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hash = value => createHash("sha256").update(value).digest("hex");
+  const nested = path.join(root, "a", "b");
+  const link = path.join(root, "link");
+  await mkdir(path.dirname(nested));
+  await mkdir(path.join(root, "empty"));
+  await writeFile(path.join(root, "a.txt"), "original");
+  await writeFile(nested, "nested");
+  await symlink("../absent", link);
+  const before = await captureCallerIntegrity([root]);
+  const rows = [
+    [path.join("a", "b"), hash("nested")],
+    ["a.txt", hash("original")],
+    ["link", "link:../absent"],
+  ];
+  assert.deepEqual(before.get(root), { exists: true, kind: "directory", sha256: hash(JSON.stringify(rows)) });
+  await assertCallerIntegrity(before);
+  await writeFile(nested, "edited");
+  await assert.rejects(assertCallerIntegrity(before), /caller path changed/);
+  await writeFile(nested, "nested");
+  await rm(link);
+  await symlink("a/b", link);
+  await assert.rejects(assertCallerIntegrity(before), /caller path changed/);
+});
+
+test("aborted caller digest waits for worker exit and rejects even a complete result", async () => {
+  const { waitForDigest } = await import("./digest-worker.mjs");
+  const worker = new EventEmitter();
+  const controller = new AbortController();
+  let terminated = 0;
+  worker.terminate = () => { terminated++; };
+  let settled = false;
+  const result = waitForDigest(worker, "caller", controller.signal).finally(() => { settled = true; });
+  worker.emit("message", "a".repeat(64));
+  controller.abort(new Error("stop caller scan"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(terminated, 1);
+  assert.equal(settled, false);
+  worker.emit("exit", 0);
+  await assert.rejects(result, /stop caller scan/);
 });
 
 test("workspace copying and caller-integrity hashing honor cancellation", async () => {

@@ -244,11 +244,12 @@ mechanism tests. Independent jobs run affected suites once:
 
 | Job | Evidence and selection |
 | --- | --- |
-| Backend | Generate/build once on Linux, then run unit tests, complete SQLite persistence/worker, local model, MCP, browser-boundary and portable desktop suites. SQLite uses the existing `test:local-database:tests-only` entry after the build. No hosted database/admin environment or PostgreSQL service. |
+| Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP, browser-boundary and portable desktop suites. Each Node suite runs up to two files at once. |
+| SQLite | Always selected alongside Backend. A separate Linux runner generates Prisma and builds the backend, then runs the full serial `test:local-database:tests-only` project. Neither job receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
 | Web | Backend/web production builds, complete authenticated browser/helper umbrella, bounded historical demo foundation and one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation; logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
+| Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. The [native runner](../../apps/desktop/test/run-native.mjs) overlaps two serial groups. Only reviewed independent files run alongside the group that shares guardian ports. New files default to the latter. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
 
