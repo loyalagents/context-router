@@ -17,6 +17,9 @@ test('native groups cover every file once and keep port-sharing fixtures serial'
   const [shared, isolated] = nativeGroups([...files, future]);
   assert.deepEqual([...shared, ...isolated].sort(), [...files, future].sort());
   assert.ok(shared.includes(future));
+  for (const file of ['menu-restart-dashboard.test.mjs', 'menu-unlock.test.mjs', 'menu.test.mjs']) {
+    assert.ok(shared.includes(file), file);
+  }
   assert.ok(isolated.includes('admission.test.mjs'));
   assert.throws(() => nativeGroups(files.filter(file => file !== 'admission.test.mjs')));
   const maintenance = ['maintenance-cancel.test.mjs', 'maintenance.test.mjs', 'managed-signals.test.mjs'];

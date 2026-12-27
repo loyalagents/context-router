@@ -123,8 +123,33 @@ describe("HCP C1 owned process loss and recovery", () => {
     const a = start("open"),
       b = start("open");
     const results = await Promise.all([a.message, b.message]);
+    // Report only fixed categories if both contenders fail.
+    expect(
+      results.map((result) =>
+        result.admitted
+          ? "admitted"
+          : result.error === "database is locked"
+            ? "busy"
+            : "refused",
+      ),
+    ).toContain("admitted");
     expect(results.filter((x) => x.admitted)).toHaveLength(1);
     expect(results.filter((x) => x.refused)).toHaveLength(1);
+  });
+
+  it("refuses admission when the schema reader persists", async () => {
+    createSyntheticExperiment(paths()).close();
+    const reader = new DatabaseSync(path.join(paths().root, "lease.sqlite"));
+    try {
+      reader.exec("BEGIN");
+      reader.prepare("SELECT * FROM lease").all();
+      const contender = start("open");
+      expect((await contender.message).refused).toBe(true);
+      await contender.exited;
+      expect(reader.isTransaction).toBe(true);
+    } finally {
+      reader.close();
+    }
   });
 
   it("waits out a short admission reader without weakening the exclusive lease", async () => {

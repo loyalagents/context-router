@@ -6,7 +6,8 @@ import { createPackagingOperationTimer, createPackagingProgressReporter } from '
 
 import assert from "node:assert/strict";
 import {
-  normalizedRelative, pathIsWithin, sha256, sealInWorker, verifyTreeInWorker,
+  copyPayloadInWorker, normalizedRelative, pathIsWithin, prepareRemovalInWorker,
+  sha256, sealInWorker, verifyTreeInWorker,
 } from "./packaging-tree.mjs";
 import { execFile, spawn } from "node:child_process";
 import {
@@ -17,7 +18,6 @@ import { createWriteStream } from "node:fs";
 import {
   access,
   chmod,
-  cp,
   copyFile,
   lstat,
   mkdtemp,
@@ -778,32 +778,26 @@ async function assertGeneratedPathOutsideProtectedRoots(
   }
 }
 
-async function makeTreeWritable(candidate) {
-  const info = await lstat(candidate).catch((error) => {
+export async function removeOwnedTree(directory, identity) {
+  if (!directory) return;
+  const before = identity ?? await lstat(directory).catch((error) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  if (!info || info.isSymbolicLink()) return;
-  if (info.isDirectory()) {
-    await chmod(candidate, 0o700).catch(() => {});
-    for (const name of await readdir(candidate).catch(() => [])) {
-      await makeTreeWritable(path.join(candidate, name));
-    }
+  if (!before) return;
+  await prepareRemovalInWorker(directory, before);
+  const after = await lstat(directory);
+  if (!after.isDirectory() || before.dev !== after.dev || before.ino !== after.ino) {
+    throw new Error("cleanup directory changed identity");
   }
-  // On supported POSIX hosts unlink requires writable parent directories, not
-  // writable files. Never chmod file inodes that may be linked outside this tree.
-}
-
-export async function removeOwnedTree(directory) {
-  if (!directory) return;
-  await makeTreeWritable(directory);
   await rm(directory, { recursive: true, force: true });
 }
 
 export async function removePackagingPrivateRootAfterCleanup(ownership, state) {
   assertLocalUiParentCleanupSafe(state);
+  const identity = await lstat(ownership.directory);
   await assertPackagingPrivateRootOwnership(ownership);
-  await removeOwnedTree(ownership.directory);
+  await removeOwnedTree(ownership.directory, identity);
 }
 
 async function removeFreshDirectoryAllocation(directory, identity) {
@@ -820,7 +814,7 @@ async function removeFreshDirectoryAllocation(directory, identity) {
   ) {
     throw new Error("fresh directory allocation changed identity before rollback");
   }
-  await removeOwnedTree(directory);
+  await removeOwnedTree(directory, identity);
 }
 
 export async function preparePackagingDiagnosticsDirectory(
@@ -1569,10 +1563,7 @@ async function collectNativeEvidence(
 // pnpm injected workspace packages may be source hardlinks even with copy mode.
 // Copy into fresh inodes before any sealing/chmod; retain internal relative links.
 export async function copyLocalUiDeployment(deploymentRoot, stageLocalUi) {
-  await cp(deploymentRoot, stageLocalUi, {
-    recursive: true, dereference: false, verbatimSymlinks: true,
-    errorOnExist: true, force: false,
-  });
+  await copyPayloadInWorker(deploymentRoot, stageLocalUi, "deployment");
 }
 
 async function assembleAndSealStage({
@@ -1626,10 +1617,9 @@ async function assembleAndSealStage({
   assert.deepEqual((await readdir(stageLocalUi)).sort(),
     ['LICENSE', 'local-ui.mjs', 'next.config.mjs', 'node_modules', 'package.json', 'pnpm-lock.yaml']);
   assert.deepEqual(await readFile(path.join(stageLocalUi, 'LICENSE')), projectLicense);
-  await measure('payload-copy', () => cp(path.join(sourceRoot, 'apps/web/.next'), path.join(stageLocalUi, '.next'), {
-    recursive: true, dereference: false, verbatimSymlinks: true,
-    filter: (candidate) => !['cache', 'standalone'].includes(path.relative(path.join(sourceRoot, 'apps/web/.next'), candidate).split(path.sep)[0]),
-  }));
+  await measure('payload-copy', () => copyPayloadInWorker(
+    path.join(sourceRoot, 'apps/web/.next'), path.join(stageLocalUi, '.next'), 'next',
+  ));
   const uiRequire = createRequire(path.join(stageLocalUi, 'local-ui.mjs'));
   for (const name of ['next', 'backend/dist/bootstrap/local-ui.js']) {
     const resolved = await realpath(uiRequire.resolve(name));
@@ -1642,19 +1632,11 @@ async function assembleAndSealStage({
     webRoot: path.join(sourceRoot, "apps/web"),
     stageRoot,
   });
-  await measure('payload-copy', () => cp(layout.standaloneRoot, layout.stagedWebRoot, {
-    recursive: true,
-    dereference: false,
-    verbatimSymlinks: true,
-  }));
+  await measure('payload-copy', () => copyPayloadInWorker(layout.standaloneRoot, layout.stagedWebRoot));
   const sourceStatic = path.join(sourceRoot, "apps/web/.next/static");
   const stagedStatic = path.join(layout.stagedAppRoot, ".next/static");
   await mkdir(path.dirname(stagedStatic), { recursive: true });
-  await measure('payload-copy', () => cp(sourceStatic, stagedStatic, {
-    recursive: true,
-    dereference: false,
-    verbatimSymlinks: true,
-  }));
+  await measure('payload-copy', () => copyPayloadInWorker(sourceStatic, stagedStatic));
   const sourcePublic = path.join(sourceRoot, "apps/web/public");
   const publicInfo = await lstat(sourcePublic).catch((error) => {
     if (error.code === "ENOENT") return null;
@@ -1664,14 +1646,8 @@ async function assembleAndSealStage({
     if (!publicInfo.isDirectory() || publicInfo.isSymbolicLink()) {
       throw new Error("apps/web/public must be a real directory when present");
     }
-    await measure('payload-copy', () => cp(sourcePublic, path.join(stageLocalUi, "public"), {
-      recursive: true, dereference: false, verbatimSymlinks: true,
-    }));
-    await measure('payload-copy', () => cp(sourcePublic, path.join(layout.stagedAppRoot, "public"), {
-      recursive: true,
-      dereference: false,
-      verbatimSymlinks: true,
-    }));
+    await measure('payload-copy', () => copyPayloadInWorker(sourcePublic, path.join(stageLocalUi, "public")));
+    await measure('payload-copy', () => copyPayloadInWorker(sourcePublic, path.join(layout.stagedAppRoot, "public")));
   }
   await assertRegularFile(
     path.join(stageBackend, backendEntrypointRelative),

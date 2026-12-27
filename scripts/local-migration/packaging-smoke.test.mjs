@@ -11,7 +11,9 @@ import fsPromises, {
   mkdtemp,
   readFile,
   readdir,
+  readlink,
   realpath,
+  rename,
   rm,
   stat,
   symlink,
@@ -1834,9 +1836,13 @@ test("local UI deployment copying separates source hardlinks before sealing", as
     await writeFile(original, "source remains writable\n", { mode: 0o600 });
     await link(original, path.join(deployment, "artifact.js"));
     await symlink("artifact.js", path.join(deployment, "internal.js"));
+    await writeFile(path.join(deployment, "launcher"), "launcher", { mode: 0o755 });
     await mkdir(path.join(stage, "backend"), { recursive: true });
     await mkdir(path.join(stage, "web"));
     await copyLocalUiDeployment(deployment, path.join(stage, "local-ui"));
+    const executable = await stat(path.join(stage, "local-ui", "launcher"));
+    assert.equal(executable.mode & 0o777, (await stat(path.join(deployment, "launcher"))).mode & 0o777);
+    assert.equal(await readlink(path.join(stage, "local-ui", "internal.js")), "artifact.js");
     await assertNoSharedRegularFiles(stage, [source, deployment]);
     await sealAndDescribeStage(stage, { schemaVersion: 1 });
     assert.equal((await stat(path.join(stage, "local-ui/artifact.js"))).mode & 0o777, 0o444);
@@ -1844,6 +1850,71 @@ test("local UI deployment copying separates source hardlinks before sealing", as
     assert.equal((await stat(original)).mode & 0o777, 0o600);
     assert.equal(await readFile(original, "utf8"), "source remains writable\n");
     assert.equal(await realpath(path.join(stage, "local-ui/internal.js")), await realpath(path.join(stage, "local-ui/artifact.js")));
+  });
+});
+
+test("deployment copy refuses existing destinations, including directory links", async () => {
+  await temporaryDirectory("packaging-copy-existing-", async root => {
+    const source = path.join(root, "source"), target = path.join(root, "target");
+    await mkdir(source);
+    await mkdir(target);
+    await writeFile(path.join(source, "file"), "new");
+    const alias = path.join(root, "alias");
+    await symlink("target", alias);
+    for (const destination of [target, alias]) {
+      await assert.rejects(copyLocalUiDeployment(source, destination), /already exists/);
+      assert.deepEqual(await readdir(target), []);
+    }
+  });
+});
+
+test("payload copy excludes only top-level Next build caches and standalone output", async () => {
+  const { copyPayloadInWorker } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("packaging-copy-next-", async root => {
+    const source = path.join(root, ".next"), build = path.join(root, "build");
+    for (const name of ["cache", "standalone", "static/cache", "static/standalone"]) {
+      await mkdir(path.join(source, name), { recursive: true });
+      await writeFile(path.join(source, name, "asset"), name);
+    }
+    await copyPayloadInWorker(source, build, "next");
+    assert.deepEqual(await readdir(build), ["static"]);
+    for (const name of ["cache", "standalone"]) {
+      assert.equal(await readFile(path.join(build, "static", name, "asset"), "utf8"), "static/" + name);
+    }
+    await copyPayloadInWorker(source, build);
+    assert.deepEqual((await readdir(build)).sort(), ["cache", "standalone", "static"]);
+    await assert.rejects(copyPayloadInWorker(path.join(root, "absent"), build), { code: "ENOENT" });
+  });
+});
+
+test("cleanup prepares nested sealed directories without following external links", async () => {
+  await temporaryDirectory("packaging-cleanup-directories-", async root => {
+    const owned = path.join(root, "owned"), external = path.join(root, "external");
+    const nested = path.join(owned, "nested");
+    await mkdir(nested, { recursive: true });
+    await mkdir(external);
+    await writeFile(path.join(external, "sentinel"), "retained");
+    await symlink(external, path.join(nested, "link"));
+    await symlink("missing", path.join(nested, "dangling"));
+    for (const dir of [nested, owned, external]) await chmod(dir, 0o555);
+    await removeOwnedTree(owned);
+    await assert.rejects(lstat(owned), { code: "ENOENT" });
+    await removeOwnedTree(owned);
+    assert.equal((await stat(external)).mode & 0o777, 0o555);
+    assert.equal(await readFile(path.join(external, "sentinel"), "utf8"), "retained");
+  });
+});
+
+test("cleanup refuses a replaced root before changing permissions or removing it", async () => {
+  await temporaryDirectory("packaging-cleanup-replaced-", async root => {
+    const target = path.join(root, "owned");
+    await mkdir(target);
+    const identity = await lstat(target);
+    await rename(target, path.join(root, "original"));
+    await mkdir(target, { mode: 0o555 });
+    const mode = (await lstat(target)).mode;
+    await assert.rejects(removeOwnedTree(target, identity), /changed identity/);
+    assert.equal((await lstat(target)).mode, mode);
   });
 });
 

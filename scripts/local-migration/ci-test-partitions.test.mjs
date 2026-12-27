@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { partition, webArguments } from './ci-test-partitions.mjs';
 
 const apps = path.resolve(import.meta.dirname, '../../apps');
-const sqlite = ['governance-http', 'mcp', 'oauth', 'read', 'source', 'write-http']
+const sqlite = ['governance-http', 'mcp', 'oauth', 'read', 'write-http']
   .map(name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts'));
 const browser = ['demo-activity-browser', 'demo-browser', 'hcp-oauth-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
@@ -28,6 +28,7 @@ test('both CI filters cover the complete Jest local-database discovery exactly o
   const hcp = await list('hcp');
   assert.deepEqual(hcp, sqlite);
   assert.ok(workers.length > 0);
+  assert.ok(workers.includes(path.join(apps, 'backend/test/local-database/hcp-experiment/source.spec.ts')));
   assert.deepEqual([...workers, ...hcp].sort(), all);
 });
 

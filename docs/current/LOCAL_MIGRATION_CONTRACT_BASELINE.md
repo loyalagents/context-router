@@ -245,11 +245,11 @@ mechanism tests. Independent jobs run affected suites once:
 | Job | Evidence and selection |
 | --- | --- |
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP, browser-boundary and portable desktop suites. Each Node suite runs up to two files at once. |
-| SQLite | Always selected alongside Backend. Two Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. Six HCP wrappers run together and the other job runs the remainder. Neither receives a hosted database/admin environment or PostgreSQL service. |
+| SQLite | Always selected alongside Backend. Two Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. Five HCP wrappers run together. The HCP source wrapper runs with the remaining SQLite suites. Neither job receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
 | Web | Three Linux jobs each build the backend, then run the production web build and pinned Chromium installation concurrently. Both must succeed before tests. One job runs the demo dashboard, Activity and OAuth suites. Another runs demo launch, refresh and permissions tests followed by the bounded historical demo. The remaining browser and helper files run with one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. The [native runner](../../apps/desktop/test/run-native.mjs) overlaps two serial groups. New files stay with the guardian tests on ports 3210–3213. The other group runs independent files and three maintenance and signal suites with their own ports (3220, 3221 and 3223). Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
+| Desktop | Build the native guardian and shell and run headless fixtures on Apple Silicon macOS. The [native runner](../../apps/desktop/test/run-native.mjs) overlaps two serial groups. Menu state, dashboard restart, unlock and new files run with the guardian tests on ports 3210–3213. The other group runs independent files and three maintenance and signal suites with their own ports (3220, 3221 and 3223). Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
 
@@ -273,6 +273,14 @@ build outputs move between jobs. PostgreSQL URLs are synthetic loopback fixtures
 and scoped to the jobs/steps needing them. Browser/client fixtures retain pinned
 Chromium/private Node; smoke jobs retain private caches, offline Corepack and
 Prisma engine prerequisites. macOS and Linux remain distinct evidence.
+
+The five Product CI jobs that install Chromium can reuse downloaded Ubuntu font
+archives. Each runner checks the package name, version, architecture, size and
+SHA-256 against its APT index before copying the archive into APT's cache.
+Playwright always installs its system dependencies. A missing or invalid archive
+falls back to a normal download. Web jobs install both Chromium executables.
+Packaging and source restart use the pinned full Chromium executable and omit
+the separate headless shell.
 
 The aggregate independently recomputes selection from Git and requires success
 from selection, contracts and every selected job; every unselected job must be
@@ -499,6 +507,11 @@ stage/source/caller integrity, platform-appropriate loopback isolation, bounded
 shutdown, and no live owned descendants. The backend deploy environment forces
 `npm_config_package_import_method=copy`, and the smoke rejects regular-file
 inodes shared between its private pnpm store and staged payload before sealing.
+The disposable workspace copies up to four regular dependency files at once
+across all roots. Failure or cancellation drains outstanding copies before
+cleanup. Workers copy the staged payloads and exit before verification begins.
+During cleanup a worker checks the root identity and prepares only directories
+for removal. The coordinator checks the root again before asynchronous removal.
 A worker validates the full stage before changing permissions, inventories the
 sealed payloads, writes the manifest atomically and computes the reference digest.
 Each recheck reads the entire stage again. Up to three workers share one root

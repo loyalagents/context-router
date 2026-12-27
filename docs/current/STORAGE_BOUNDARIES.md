@@ -106,7 +106,10 @@ disclosures. Unknown JSON is preserved without interpreting it as authority.
 An explicit private synthetic root holds a fixed ownership manifest, a permanent
 SQLite coordination lease (no HCP content or authority), and the entries database.
 The lease retains exclusive ownership across commits and checks prior owners are
-stopped before reuse. Admitted data transactions use DELETE journal, synchronous
+stopped before reuse. If the initial exclusive transaction reports SQLite busy,
+the contender closes its connection before waiting and rechecking the pinned
+files. The retry window is one second and covers only lease acquisition.
+Admitted data transactions use DELETE journal, synchronous
 EXTRA and fullfsync with private files. Fullfsync is enabled before the first
 schema-dependent pragma; native replay initially uses FULL plus fullfsync, followed
 by directory sync before admission. Native hot-journal recovery can change bytes

@@ -53,6 +53,100 @@ describe("HCP C1 owned synthetic store", () => {
     expect(store.inspectEntries().length).toBeGreaterThan(0);
   });
 
+  it.each([
+    "busy",
+    "replaced",
+    "lease replaced",
+    "modified",
+    "other error",
+    "after admission",
+    "close failed",
+  ])(
+    "retries only a busy initial lease on a fresh connection: %s",
+    (scenario) => {
+      createSyntheticExperiment(options()).close();
+      const exec = DatabaseSync.prototype.exec;
+      const fault = Object.assign(new Error("injected lock failure"), {
+        code: "ERR_SQLITE_ERROR",
+        errcode: scenario === "other error" ? 6 : 5,
+      });
+      const attempts: DatabaseSync[] = [];
+      const close = DatabaseSync.prototype.close;
+      const closeSpy = jest
+        .spyOn(DatabaseSync.prototype, "close")
+        .mockImplementation(function (this: DatabaseSync) {
+          close.call(this);
+          if (scenario === "lease replaced" && this === attempts[0]) {
+            const file = path.join(root, "lease.sqlite");
+            fs.renameSync(file, path.join(sandbox, "original"));
+            fs.copyFileSync(path.join(sandbox, "original"), file);
+          }
+          if (scenario === "close failed" && this === attempts[0])
+            throw new Error("lease close failed");
+        });
+      const spy = jest
+        .spyOn(DatabaseSync.prototype, "exec")
+        .mockImplementation(function (this: DatabaseSync, sql: string) {
+          if (sql.includes("BEGIN EXCLUSIVE")) {
+            attempts.push(this);
+            if (attempts.length === (scenario === "after admission" ? 2 : 1)) {
+              if (scenario === "modified") {
+                fs.appendFileSync(
+                  path.join(root, "synthetic-manifest.json"),
+                  " ",
+                );
+              } else if (scenario === "replaced") {
+                const manifest = path.join(root, "synthetic-manifest.json");
+                fs.renameSync(manifest, path.join(sandbox, "original"));
+                fs.copyFileSync(path.join(sandbox, "original"), manifest);
+              }
+              throw fault;
+            }
+            if (scenario === "busy") expect(attempts[0].isOpen).toBe(false);
+          }
+          return exec.call(this, sql);
+        });
+      try {
+        const open = () => (store = openSyntheticExperiment(options()));
+        if (scenario === "busy") {
+          open();
+          expect(attempts[1]).not.toBe(attempts[0]);
+          expect(attempts[1].isOpen).toBe(true);
+        } else {
+          if (["replaced", "modified", "lease replaced"].includes(scenario))
+            expect(open).toThrow(/ownership refused/);
+          else if (scenario === "close failed")
+            expect(open).toThrow(/lease close failed/);
+          else expect(open).toThrow(fault);
+          expect(attempts).toHaveLength(scenario === "after admission" ? 2 : 1);
+          expect(attempts[0].isOpen).toBe(false);
+        }
+      } finally {
+        spy.mockRestore();
+        closeSpy.mockRestore();
+      }
+    },
+  );
+
+  it("does not retry a busy error during lease configuration", () => {
+    createSyntheticExperiment(options()).close();
+    const fault = Object.assign(new Error("configuration failed"), {
+      code: "ERR_SQLITE_ERROR",
+      errcode: 5,
+    });
+    const spy = jest
+      .spyOn(DatabaseSync.prototype, "exec")
+      .mockImplementationOnce(() => {
+        throw fault;
+      });
+    try {
+      expect(() => openSyntheticExperiment(options())).toThrow(fault);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("resets only owned data, makes the old handle terminal, and never restores old identities", () => {
     fs.writeFileSync(path.join(sandbox, "source-document"), "keep");
     store = createSyntheticExperiment(options());

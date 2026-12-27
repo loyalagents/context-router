@@ -53,7 +53,10 @@ for (const fault of ['revoke-once', 'revoke-persistent', 'close-once', 'receipt-
       signal: controller.signal,
       onProgress: p => { completed = p.completed; },
       checkpoint: async point => { if (fault.startsWith('after-receipt') && point === 'after-receipt') { fired++; if (fault.endsWith('-abort')) controller.abort(); else throw new Error('owned failed terminal after receipt'); } },
-    }), /never be replayed/);
+    }), {
+      message: /never be replayed/,
+      demoStage: fault.startsWith('revoke') ? 'revoke' : fault === 'close-once' ? 'close' : 'receipt',
+    });
     await b.waitForNativeOwners(); // No DB/receipt inspection until the exact seed owners have exited.
     assert.equal(completed, 192);
     assert.equal(fired, fault === 'revoke-persistent' ? 2 : 1, 'the intended fault must fire exactly');

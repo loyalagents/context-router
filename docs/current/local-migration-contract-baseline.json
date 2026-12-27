@@ -2526,6 +2526,26 @@
       ]
     },
     {
+      "id": "product-ci-chromium-fonts",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-chromium-fonts.mjs",
+          "fingerprints": [
+            "execFileSync('apt-cache', ['--no-all-versions', 'show', ...packages]",
+            "execFileSync('sudo', ['-n', 'sh', '-ec'",
+            "sha256sum --check --status"
+          ]
+        }
+      ],
+      "destination": "Local APT index and privileged archive cache on disposable Ubuntu Product CI runners",
+      "payload": "Fixed font package names and inherited runner environment for local subprocesses. Archive publication receives only the APT filename, expected digest and verified public font bytes.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
       "id": "product-ci-web-tests",
       "sources": [
         {
@@ -6115,6 +6135,12 @@
       "path": "scripts/local-migration/check-generated-integrity.mjs",
       "sinks": {
         "subprocess-wrapper": 4
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-chromium-fonts.mjs",
+      "sinks": {
+        "exec-file": 2
       }
     },
     {

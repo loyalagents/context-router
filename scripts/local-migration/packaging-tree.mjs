@@ -153,6 +153,16 @@ function startWorker(workerData) {
   });
 }
 
+export function copyPayloadInWorker(root, target, kind = "tree") {
+  const worker = startWorker({ operation: "copy", root, target, kind });
+  return waitForWorkerResult(worker, "payload copy", value => value === "copied");
+}
+
+export function prepareRemovalInWorker(root, { dev, ino }) {
+  const worker = startWorker({ operation: "prepare-removal", root, dev, ino });
+  return waitForWorkerResult(worker, "directory preparation", value => value === "prepared");
+}
+
 export function sealInWorker(root, metadata) {
   const worker = startWorker({ operation: "seal", root, metadata });
   return waitForWorkerResult(worker, "stage seal", value =>

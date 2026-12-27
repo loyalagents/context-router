@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { parse } from "yaml";
 import './ci-test-partitions.test.mjs';
 import './ci-prepare-web.test.mjs';
+import './ci-chromium-fonts.test.mjs';
 import './ci-retry-macos.test.mjs';
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
@@ -546,7 +547,12 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.ok(commands('packaging').includes('pnpm migration:smoke:packaging'));
   assert.ok(commands('restart').includes('pnpm migration:smoke:restart'));
   for (const lane of ['packaging', 'restart']) {
-    assert.ok(commands(lane).includes('pnpm --filter web exec playwright install --with-deps chromium'));
+    const install = 'pnpm --filter web exec playwright install --with-deps --no-shell chromium';
+    assert.ok(commands(lane).includes(install));
+    const step = jobs[lane].steps.find(step => step.run === install);
+    assert.equal(step.env.PLAYWRIGHT_BROWSERS_PATH, '${{ runner.temp }}/playwright');
+    assert.equal(step['timeout-minutes'], 10);
+    assert.equal(step.if, undefined);
   }
   for (const lane of ['backend', 'sqlite', 'hcp', 'web', 'browser', 'demo', 'desktop', 'packaging', 'restart']) {
     assert.ok(commands(lane).includes('bash scripts/local-migration/ci-private-node.sh'));
@@ -562,6 +568,23 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   const integrity = 'node scripts/local-migration/check-generated-integrity.mjs';
   assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(integrity)), ['web']);
   assert.equal(jobs.web.steps.at(-1).run, integrity);
+});
+
+test('all five Chromium jobs use only a font archive cache and always run the installer', async () => {
+  const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
+  const lanes = ['web', 'browser', 'demo', 'packaging', 'restart'];
+  const cache = step => step.uses?.startsWith('actions/cache@');
+  assert.deepEqual(Object.keys(jobs).filter(id => jobs[id].steps.some(cache)).sort(), lanes.sort());
+  for (const lane of lanes) {
+    const steps = jobs[lane].steps;
+    const i = steps.findIndex(cache);
+    assert.equal(steps[i].with.path, '${{ runner.temp }}/playwright-fonts');
+    assert.match(steps[i].with.key, /runner.arch.*steps.fonts.outputs.image.*hashFiles.*pnpm-lock.yaml/);
+    assert.equal(steps[i + 1].run, 'node scripts/local-migration/ci-chromium-fonts.mjs restore');
+    assert.match(steps[i + 2].run, /ci-prepare-web\.sh|playwright install --with-deps --no-shell chromium/);
+    assert.equal(steps[i + 3].run, 'node scripts/local-migration/ci-chromium-fonts.mjs save');
+    for (const step of steps.slice(i, i + 4)) assert.equal(step.if, undefined);
+  }
 });
 
 test('contracts always execute actual documentation consumers and gate behavior tests', async () => {
