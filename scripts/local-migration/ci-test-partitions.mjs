@@ -7,23 +7,29 @@ const apps = path.resolve(import.meta.dirname, '../../apps');
 const webRoot = path.join(apps, 'web/test');
 const hcp = ['governance-http', 'mcp', 'oauth', 'read', 'source', 'write-http']
   .map(name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts'));
-const browser = ['demo-activity-browser', 'demo-browser', 'hcp-oauth-browser', 'permissions-browser']
+const browser = ['demo-activity-browser', 'demo-browser', 'hcp-oauth-browser']
   .map(name => path.join(webRoot, name + '.test.mjs'));
+const demo = ['demo-launch-browser', 'permissions-browser']
+  .map(name => path.join(webRoot, name + '.test.mjs'));
+const webGroups = { browser, demo };
 
 // Pin only the time-consuming files. New suites run in the remainder by
 // default. A moved or removed pinned file must be reclassified explicitly.
 export function partition(files, lane) {
-  assert.ok(['sqlite', 'hcp', 'web', 'browser'].includes(lane), 'Unknown test partition');
-  const heavy = lane === 'sqlite' || lane === 'hcp' ? hcp : browser;
+  const database = lane === 'sqlite' || lane === 'hcp';
+  const groups = database ? { hcp } : webGroups;
+  const remainder = database ? 'sqlite' : 'web';
+  assert.ok(lane === remainder || Object.hasOwn(groups, lane), 'Unknown test partition');
+  const heavy = Object.values(groups).flat();
   const rest = files.filter(file => !heavy.includes(file));
-  assert.ok(rest.length && heavy.length, 'Empty test partition');
+  assert.ok(rest.length && Object.values(groups).every(group => group.length), 'Empty test partition');
   assert.equal(new Set(files).size, files.length, 'Duplicate test file');
   assert.deepEqual([...rest, ...heavy].sort(), [...files].sort(), 'Incomplete test partition');
-  return lane === 'sqlite' || lane === 'web' ? rest : heavy;
+  return lane === remainder ? rest : groups[lane];
 }
 
 export function webArguments(lane) {
-  assert.ok(lane === 'web' || lane === 'browser');
+  assert.ok(lane === 'web' || Object.hasOwn(webGroups, lane));
   const files = readdirSync(webRoot).filter(name => name.endsWith('.test.mjs')).sort()
     .map(name => path.join(webRoot, name));
   return ['--unhandled-rejections=strict', '--test', '--test-concurrency=2', ...partition(files, lane)];

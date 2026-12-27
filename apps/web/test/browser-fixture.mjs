@@ -9,8 +9,9 @@ import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
-export async function browserFixture(t, { model = false, demo = false, healthDemo = false } = {}) {
+export async function browserFixture(t, { model = false, demo = false, healthDemo = false, compactDemo = false } = {}) {
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
+  if (compactDemo && (!demo || model || healthDemo)) throw new Error('Compact seed is only for basic demo UI fixtures');
   const timing = createFixtureTiming({
     enabled: process.env.LOCAL_UI_TEST_TIMING === '1', model, demo,
     report: row => t.diagnostic(JSON.stringify(row)),
@@ -103,10 +104,16 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   cli('local-mcp.js', 'upgrade');
   if (demo) {
     const { seedDemo } = await import('../../backend/scripts/demo/domain.mjs');
-    const { loadBundledSeed } = await import('../../backend/scripts/demo/seed.mjs');
+    const { loadBrowserDemoSeed } = await import('./demo-seed.mjs');
     const { configuration } = await import('../../../examples/demo-10-2026/runtime.mjs');
     const directory=path.join(root,'demo');fs.mkdirSync(directory,{mode:0o700});fs.mkdirSync(path.join(directory,'exports'),{mode:0o700});
-    await seedDemo({configuration:configuration(root),directory,seed:await loadBundledSeed(path.resolve(webRoot,'../../examples/demo-10-2026/001_user_001')),storeId:'b'.repeat(32),installationId:'a'.repeat(32)});
+    await seedDemo({
+      configuration: configuration(root),
+      directory,
+      seed: await loadBrowserDemoSeed({ compactDemo }),
+      storeId: 'b'.repeat(32),
+      installationId: 'a'.repeat(32),
+    });
   }
   cli(
     'local-mcp.js',
