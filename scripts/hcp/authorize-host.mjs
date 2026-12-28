@@ -131,7 +131,7 @@ export async function openAuthorization(source, options = {}) {
   let accept,
     reject,
     consumed = false,
-    closed = false;
+    closing;
   const wait = new Promise((r, j) => {
     accept = r;
     reject = j;
@@ -245,6 +245,13 @@ export async function openAuthorization(source, options = {}) {
       }
     },
   );
+  // HTTPS closeAllConnections only sees HTTP connections. Chromium can also
+  // leave a preconnect in the TLS handshake while we are closing the helper.
+  const sockets = new Set();
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
   try {
     await new Promise((r, j) => {
       server.once("error", j);
@@ -258,14 +265,17 @@ export async function openAuthorization(source, options = {}) {
   return {
     url,
     wait,
-    async close() {
-      if (closed) return;
-      closed = true;
+    close() {
+      if (closing) return closing;
+      closing = new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+      });
       abort.abort();
       clearTimeout(deadline);
       fail();
       server.closeAllConnections();
-      await new Promise((r) => server.close(r));
+      for (const socket of sockets) socket.destroy();
+      return closing;
     },
   };
 }

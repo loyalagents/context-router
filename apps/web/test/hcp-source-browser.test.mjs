@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright";
 import { localUiBrowserPrerequisite } from "../../../scripts/local-migration/local-ui-browser.mjs";
+import { closeAuthorization, declineCheck } from "./hcp-decline.mjs";
 import { openSourceBrowser } from "../hcp-source-browser.mjs";
 const require = createRequire(import.meta.url);
 const {
@@ -992,7 +993,6 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
       const flow = await openAuthorization(source, { installed: true });
       let pending = true,
         browser,
-        refusalTimer,
         callbacks = 0,
         arrivals = 0;
       const requests = channel("http.server.request.start");
@@ -1006,6 +1006,9 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
         )
           arrivals++;
       };
+      const decline = decision === "deliver decline"
+        ? declineCheck({ signal: t.signal, installed: true, callbackCount: () => callbacks })
+        : undefined;
       requests.subscribe(observe);
       try {
         browser = await openSourceBrowser(sandbox, {
@@ -1014,6 +1017,10 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
           callbackAllowed: () => pending,
         });
         const { page } = browser;
+        if (decline) {
+          decline.signingIn();
+          page.setDefaultTimeout(10_000);
+        }
         // Playwright call logs can include the authorization URL or fill value.
         await page
           .goto(flow.url)
@@ -1029,20 +1036,8 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
           await page
             .getByRole("button", { name: "Review exact grant" })
             .click();
-        if (decision === "deliver decline") {
-          await page
-            .getByRole("button", { name: "Decline", exact: true })
-            .click();
-          const timeout = new Promise((_, reject) => {
-            refusalTimer = setTimeout(
-              () => reject(new Error("Missing decline")),
-              5000,
-            );
-          });
-          await assert.rejects(
-            Promise.race([flow.wait, timeout]),
-            /authorization refused \(access_denied\)/,
-          );
+        if (decline) {
+          await decline.deliver(page, flow.wait);
           assert.equal(callbacks, 1);
           return;
         }
@@ -1165,11 +1160,13 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
         );
         assert.equal(callbacks, 0);
         assert.equal(arrivals, before);
+      } catch (error) {
+        if (decline) throw decline.failure();
+        throw error;
       } finally {
-        clearTimeout(refusalTimer);
         requests.unsubscribe(observe);
-        await flow.close();
-        await browser?.close();
+        if (decline) await decline.close(flow, browser);
+        else await closeAuthorization(flow, browser);
       }
     },
   );
@@ -1217,12 +1214,17 @@ test(
       if (route === "/token") exchanges++;
     };
     const flow = await openAuthorization(source);
-    let browser, refusalTimer;
+    let browser;
+    const callbacks = [];
+    const decline = declineCheck({
+      signal: t.signal, installed: false, callbackCount: () => callbacks.length,
+    });
     requests.subscribe(observe);
     try {
       browser = await openSourceBrowser(sandbox, { headless: true });
       const { page } = browser;
-      const callbacks = [];
+      decline.signingIn();
+      page.setDefaultTimeout(10_000);
       page.on("request", (req) => {
         if (req.url() === redirect) callbacks.push(req);
       });
@@ -1231,18 +1233,7 @@ test(
         .getByLabel("Human management credential")
         .fill(source.humanCredential);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      await page.getByRole("button", { name: "Decline", exact: true }).click();
-      await page.waitForURL(redirect, { timeout: 5000 });
-      const timeout = new Promise((_, reject) => {
-        refusalTimer = setTimeout(
-          () => reject(new Error("Helper did not settle after decline")),
-          5000,
-        );
-      });
-      await assert.rejects(
-        Promise.race([flow.wait, timeout]),
-        /authorization refused \(access_denied\)/,
-      );
+      await decline.deliver(page, flow.wait, redirect);
       assert.equal(callbacks.length, 1);
       assert.equal(callbacks[0].method(), "POST");
       const form = new URLSearchParams(callbacks[0].postData());
@@ -1255,11 +1246,11 @@ test(
       assert.deepEqual(await history(), before);
       assert.equal(authorizations, 1);
       assert.equal(exchanges, 0);
+    } catch {
+      throw decline.failure();
     } finally {
-      clearTimeout(refusalTimer);
       requests.unsubscribe(observe);
-      await flow.close();
-      await browser?.close();
+      await decline.close(flow, browser);
     }
   },
 );

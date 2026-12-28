@@ -3,10 +3,9 @@ import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { after } from 'node:test';
-import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
+import { fixtureCacheEnv, prepareUi, startBrowser } from './browser-processes.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin.mjs';
@@ -73,7 +72,8 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   t.after(async () => {
     timing.cleanupStarted();
     try {
-      await session?.close();
+      if (session) await session.close();
+      else if (child) await stopServer();
       assert.equal(
         stderr.includes('LOCAL_UI_TEST_FORBIDDEN_EGRESS'),
         false,
@@ -95,27 +95,30 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
       }
     }
   });
-  const adminDone = timing.start('adminMs');
-  let initialClient = batch(demo ? 'before-seed' : 'manual');
-  adminDone();
-  if (demo) {
-    const seedDone = timing.start('seedMs');
-    const { seedDemo } = await import('../../backend/scripts/demo/domain.mjs');
-    const { loadBrowserDemoSeed } = await import('./demo-seed.mjs');
-    const { configuration } = await import('../../../examples/demo-10-2026/runtime.mjs');
-    const directory=path.join(root,'demo');fs.mkdirSync(directory,{mode:0o700});fs.mkdirSync(path.join(directory,'exports'),{mode:0o700});
-    await seedDemo({
-      configuration: configuration(root),
-      directory,
-      seed: await loadBrowserDemoSeed({ sample: demoSample }),
-      storeId: 'b'.repeat(32),
-      installationId: 'a'.repeat(32),
-    });
-    seedDone();
-    // Seed importer and demo agents must still precede the synthetic peer.
-    const provisionDone = timing.start('provisionMs');
-    initialClient = provision(peerLabel, path.join(root, 'mcp.token'));
-    provisionDone();
+  let initialClient;
+  async function prepareStore() {
+    const adminDone = timing.start('adminMs');
+    initialClient = batch(demo ? 'before-seed' : 'manual');
+    adminDone();
+    if (demo) {
+      const seedDone = timing.start('seedMs');
+      const { seedDemo } = await import('../../backend/scripts/demo/domain.mjs');
+      const { loadBrowserDemoSeed } = await import('./demo-seed.mjs');
+      const { configuration } = await import('../../../examples/demo-10-2026/runtime.mjs');
+      const directory=path.join(root,'demo');fs.mkdirSync(directory,{mode:0o700});fs.mkdirSync(path.join(directory,'exports'),{mode:0o700});
+      await seedDemo({
+        configuration: configuration(root),
+        directory,
+        seed: await loadBrowserDemoSeed({ sample: demoSample }),
+        storeId: 'b'.repeat(32),
+        installationId: 'a'.repeat(32),
+      });
+      seedDone();
+      // Seed importer and demo agents must still precede the synthetic peer.
+      const provisionDone = timing.start('provisionMs');
+      initialClient = provision(peerLabel, path.join(root, 'mcp.token'));
+      provisionDone();
+    }
   }
   function setupDemoRoles() {
     const rolesDone = timing.start('rolesMs');
@@ -126,6 +129,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     rolesDone();
     return { a, b, readerToken: path.join(root, 'second.token') };
   }
+  const uiEnv = { ...env };
   if (model) {
     const modelDone = timing.start('modelMs');
     const { fixture } = await import(
@@ -136,17 +140,17 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
         peerCleanup = cleanup;
       },
     });
-    env.LOCAL_MODEL_SESSION_ROOT = peer.config.root;
-    env.LOCAL_MODEL_PORT = String(peer.config.port);
+    uiEnv.LOCAL_MODEL_SESSION_ROOT = peer.config.root;
+    uiEnv.LOCAL_MODEL_PORT = String(peer.config.port);
     modelDone();
   }
-  if (healthDemo) env.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
+  if (healthDemo) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
   const uiReadyDone = timing.start('uiReadyMs');
   child = spawn(
     process.execPath,
     [
       '--no-global-search-paths',
-      path.join(webRoot, 'local-ui.mjs'),
+      path.join(import.meta.dirname, 'fixture-ui.mjs'),
       model ? 'serve-model' : 'serve',
       '--unlock-dir',
       exportRoot,
@@ -155,9 +159,9 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
       '--mcp-port',
       '0',
     ],
-    { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] },
+    { cwd: root, env: uiEnv, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] },
   );
-  closed = once(child, 'close');
+  closed = new Promise(resolve => child.once('close', resolve));
   child.stdout.on('data', (chunk) => {
     stdout += chunk;
   });
@@ -165,51 +169,25 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     stderr += chunk;
   });
   async function stopServer() {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGTERM');
-      let timer;
-      try {
-        await Promise.race([
-          closed,
-          new Promise((_, reject) => {
-            timer = setTimeout(
-              () => reject(new Error('Local UI shutdown deadline')),
-              12000,
-            );
-          }),
-        ]);
-      } catch (error) {
-        child.kill('SIGKILL');
-        await closed;
-        throw error;
-      } finally {
-        clearTimeout(timer);
-      }
+    child.stdio[3].destroy();
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    let timer;
+    try {
+      await Promise.race([
+        closed,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Local UI shutdown deadline')), 12000);
+        }),
+      ]);
+    } catch (error) {
+      child.kill('SIGKILL');
+      await closed;
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
   }
-  let timer, tick;
-  const uiReady = Promise.race([
-    new Promise((resolve, reject) => {
-      tick = setInterval(() => {
-        const line = stdout
-          .split('\n')
-          .find((line) =>
-            line.startsWith('{"type":"context-router.local-ui.ready"'),
-          );
-        if (line) resolve(JSON.parse(line));
-      }, 25);
-      timer = setTimeout(
-        () => reject(new Error('Local UI readiness timed out: ' + stderr)),
-        20000,
-      );
-    }),
-    closed.then(([code]) => {
-      throw new Error('Local UI exited before ready: ' + code + ' ' + stderr);
-    }),
-  ]).finally(() => {
-    clearTimeout(timer);
-    clearInterval(tick);
-  });
+  const { ready: uiReady } = await prepareUi(child, prepareStore, () => stderr);
   session = startBrowser(uiReady.then(ready => {
     uiReadyDone();
     return ready;

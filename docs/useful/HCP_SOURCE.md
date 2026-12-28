@@ -206,6 +206,14 @@ C8d approval, an isolated source and a reviewed credential path.
 The ordinary `serve`/`open` commands do not start a host or model. Offline probes
 are preparation evidence; they do not authorize or attest live subscription use.
 
+The offline source and installed-browser decline tests give the click, expected
+callback navigation where applicable and helper refusal one five-second deadline.
+On failure, the `context-router.hcp-decline-failure` record identifies the phase,
+elapsed time, callback count and completed steps. It omits raw errors, URLs,
+credentials and request content. The tests close the helper and owned browser
+independently. Helper shutdown stops accepting connections and releases unfinished
+TLS connections as well as HTTP sessions. Live consent deadlines are unchanged.
+
 ## UI Contributor Handoff
 
 Start with the initialization/serve/open commands above; **do not use `pnpm dev`**.
