@@ -7,13 +7,15 @@ import { retryMac, githubClient } from './ci-retry-macos.mjs';
 const repository = 'owner/repo';
 const head = 'a'.repeat(40);
 const base = 'b'.repeat(40);
+const merge = 'd'.repeat(40);
 const path = '.github/workflows/local-migration-baseline.yml';
 const product = parse(await readFile(new URL('../../' + path, import.meta.url), 'utf8'));
 const retry = 'actions/jobs/10/rerun';
 
 function fixture(event = 'pull_request') {
   const repo = { full_name: repository };
-  const pr = { number: 23, state: 'open', base: { repo, sha: base, ref: 'main' }, head: { repo, sha: head } };
+  const pr = { number: 23, state: 'open', merge_commit_sha: merge,
+    base: { repo, sha: base, ref: 'main' }, head: { repo, sha: head } };
   const run = {
     id: 42, workflow_id: 7, check_suite_id: 3, status: 'completed', conclusion: 'failure',
     run_attempt: 1, name: 'Product CI', path, repository: repo, head_repository: repo,
@@ -25,6 +27,9 @@ function fixture(event = 'pull_request') {
     status: 'completed', conclusion: key === 'local-migration-baseline' ? 'failure' : 'success',
   }));
   const mac = jobs.find(job => job.name === 'desktop-native');
+  const selection = jobs.find(job => job.name === 'validation-selection');
+  const checkout = { name: `Check out ${merge} for refs/pull/23/merge`, status: 'completed', conclusion: 'success' };
+  selection.steps = [checkout];
   Object.assign(mac, { id: 10, labels: ['macos-15'], conclusion: 'cancelled', steps: [],
     runner_id: 0, runner_name: '', check_run_url: 'https://api.github.com/repos/owner/repo/check-runs/91' });
   const check = { id: 91, name: mac.name, app: { slug: 'github-actions' }, head_sha: head, check_suite: { id: 3 },
@@ -38,10 +43,13 @@ function fixture(event = 'pull_request') {
   const runs = { total_count: 1, workflow_runs: [latest] };
   const tip = { sha: head };
   const workflow = { sha: 'c'.repeat(40) };
+  const headWorkflow = { ...workflow };
+  const commit = { sha: merge, parents: [{ sha: base }, { sha: head }] };
   const data = {
     'actions/runs/42/attempts/1/jobs?per_page=100': list,
     'check-runs/91': check, 'check-runs/91/annotations?per_page=100': notes,
-    [`contents/${path}?ref=${head}`]: workflow, [`contents/${path}?ref=${base}`]: { ...workflow },
+    [`contents/${path}?ref=${head}`]: headWorkflow, [`contents/${path}?ref=${base}`]: { ...workflow },
+    [`git/commits/${merge}`]: commit, [`contents/${path}?ref=${merge}`]: workflow,
     [`actions/workflows/local-migration-baseline.yml/runs?event=${event}&head_sha=${head}&per_page=2`]: runs,
     'actions/runs/42': latest, 'pulls/23': pr, 'commits/main': tip,
   };
@@ -51,7 +59,10 @@ function fixture(event = 'pull_request') {
     assert.ok(Object.hasOwn(data, endpoint), 'unexpected endpoint ' + endpoint);
     return data[endpoint];
   };
-  return { args: { run, github, repository, trustedSha: base }, run, list, mac, jobs, check, notes, pr, tip, latest, runs, workflow, writes };
+  const reasons = [];
+  return { args: { run, github, repository, trustedSha: base, onReject: reason => reasons.push(reason) },
+    run, list, mac, jobs, check, notes, pr, tip, latest, runs, workflow, writes,
+    headWorkflow, selection, checkout, commit, reasons };
 }
 
 test('retry runs only trusted pinned code and only the final verdict depends on native', async () => {
@@ -68,8 +79,63 @@ test('retry runs only trusted pinned code and only the final verdict depends on 
   assert.match(steps[1].uses, /^actions\/setup-node@[a-f0-9]{40}$/);
   assert.deepEqual(steps[1].with, { 'node-version': '24.21.0' });
   assert.equal(steps[2].run, 'node scripts/local-migration/ci-retry-macos.mjs');
+  const selection = product.jobs['validation-selection'].steps[0];
+  assert.equal(selection.name, 'Check out ${{ github.sha }} for ${{ github.ref }}');
+  assert.equal(selection.uses, 'actions/checkout@v4');
+  assert.equal(selection.with.ref, '${{ github.sha }}');
   assert.deepEqual(steps[2].env, { GH_TOKEN: '${{ github.token }}' });
   assert.deepEqual(Object.keys(product.jobs).filter(key => [product.jobs[key].needs].flat().includes('desktop')), ['local-migration-baseline']);
+});
+
+test('Mac retry compares the actual test merge even when the branch has an older workflow', async () => {
+  const f = fixture();
+  f.headWorkflow.sha = head;
+  assert.equal(await retryMac(f.args), true);
+  assert.deepEqual(f.writes, [['POST', retry]]);
+  assert.deepEqual(f.reasons, []);
+  const push = fixture('push');
+  push.headWorkflow.sha = head;
+  assert.equal(await retryMac(push.args), false);
+  assert.deepEqual(push.writes, []);
+  assert.deepEqual(push.reasons, ['workflow-changed']);
+});
+
+test('Mac retry rejects ambiguous, forged or superseded merge evidence with fixed diagnostics', async () => {
+  for (const [reason, mutate] of [
+    ['pr-identity', f => f.run.pull_requests = []],
+    ['pr-identity', f => f.run.pull_requests[0].head.sha = merge],
+    ['pr-identity', f => delete f.run.pull_requests[0].base.sha],
+    ['job-inventory', f => f.list.total_count++],
+    ['job-outcomes', f => f.mac.conclusion = 'failure'],
+    ['other-failure', f => f.jobs.find(job => job.name === 'backend-tests').conclusion = 'failure'],
+    ['check-metadata', f => f.check.output.annotations_count++],
+    ['ambiguous-run', f => f.runs.total_count++],
+    ['checkout', f => delete f.selection.steps],
+    ['checkout', f => f.selection.steps.push(f.checkout)],
+    ['checkout', f => f.checkout.name += ' private-untrusted-input'],
+    ['checkout', f => f.checkout.name = f.checkout.name.replace('/23/', '/24/')],
+    ['checkout', f => f.checkout.conclusion = 'skipped'],
+    ['checkout', f => f.checkout.status = 'in_progress'],
+    ['merge-parents', f => f.commit.sha = head],
+    ['merge-parents', f => f.commit.parents.reverse()],
+    ['merge-parents', f => f.commit.parents[0].sha = merge],
+    ['merge-parents', f => f.commit.parents[1].sha = base],
+    ['merge-parents', f => f.commit.parents.push({ sha: merge })],
+    ['workflow-changed', f => f.workflow.sha = head],
+    ['superseded', f => f.latest.pull_requests[0].number++],
+    ['superseded', f => f.latest.pull_requests[0].head.sha = merge],
+    ['superseded', f => f.latest.pull_requests[0].base.sha = merge],
+    ['target-changed', f => f.pr.merge_commit_sha = head],
+    ['target-changed', f => f.pr.merge_commit_sha = null],
+    ['capacity-annotations', f => f.notes[0].message = 'private-untrusted-input'],
+    ['runner-assigned', f => f.mac.runner_id = 22],
+  ]) {
+    const f = fixture();
+    mutate(f);
+    assert.equal(await retryMac(f.args), false, String(mutate));
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.reasons, [reason], String(mutate));
+  }
 });
 
 test('only the unassigned capacity cancellation requests one job rerun on a current PR or main', async () => {
@@ -105,6 +171,8 @@ test('manual cancellations, actual failures, forks, incomplete evidence and supe
     change(f);
     await retryMac(f.args);
     assert.deepEqual(f.writes, [], String(change));
+    assert.equal(f.reasons.length, 1, String(change));
+    assert.match(f.reasons[0], /^[a-z-]+$/);
   }
   for (const change of [f => f.tip.sha = base, f => f.run.head_branch = 'other']) {
     const f = fixture('push');

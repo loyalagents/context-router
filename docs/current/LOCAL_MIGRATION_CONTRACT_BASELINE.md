@@ -249,7 +249,7 @@ mechanism tests. Independent jobs run affected suites once:
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
 | Web | After Prisma generation, four Linux jobs each run both production builds and the pinned Chromium installation concurrently. All three commands must succeed before tests. One job runs Activity, OAuth and permissions. Another runs the demo dashboard, launch and session suites. A third runs MCP grants and HCP source browsers, then all historical demo files except home and recovery. The fourth runs the remaining web files, the historical demo home and recovery tests, then one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Seven suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
+| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
 
@@ -279,9 +279,13 @@ Browser/client fixtures retain pinned
 Chromium/private Node; smoke jobs retain private caches, offline Corepack and
 Prisma engine prerequisites. macOS and Linux remain distinct evidence.
 
-Only the four web jobs fetch the tested commit at depth one. They read the
-current tree, including the tracked SDL at HEAD. Selection, the independent
-aggregate, contract comparisons and all other jobs retain full Git history.
+The four web jobs, Desktop and Packaging fetch the tested commit at depth one.
+They read the current tree, including the tracked SDL at HEAD. Selection, the
+independent aggregate, contract comparisons and all other jobs retain full Git history.
+
+Native suites with identical driver inputs can [compile once per suite](../../apps/desktop/test/fixtures/suite-driver.mjs).
+Each case runs a separate executable copy in its private fixture. Different
+compiler inputs still require separate builds.
 
 The six Product CI jobs that install Chromium can reuse downloaded Ubuntu font
 archives. Verification runs alongside the frozen workspace install. Each runner
@@ -313,9 +317,14 @@ failed-job rerun.
 The [Mac retry workflow](../../.github/workflows/retry-macos.yml) runs from the
 default branch. It can request one rerun of `desktop-native` and its dependent
 aggregate when the first attempt never acquired a runner and GitHub recorded
-both hosted acquisition failure and macOS capacity constraints. It checks the
-current same-repository PR head and base or main tip, unchanged workflow and
-other job outcomes. It never executes PR code. A started job, another failed
+both hosted acquisition failure and macOS capacity constraints. For PRs the
+successful selection checkout identifies the tested merge even when no Mac
+started. Its ordered parents must match the original base and head, and the
+current same-repository PR must still have that base, head and merge. Pushes
+must still be the main tip. The workflow at the tested commit must match the
+trusted default-branch workflow. The retry checks other job outcomes and never
+executes PR code. A rejection logs a fixed reason code without including
+triggering payloads, step names or annotation text. A started job, another failed
 suite or ambiguous evidence requires manual investigation. The aggregate
 still requires a successful Mac result when selected.
 
