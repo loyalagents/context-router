@@ -1014,10 +1014,14 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
           callbackAllowed: () => pending,
         });
         const { page } = browser;
-        await page.goto(flow.url);
+        // Playwright call logs can include the authorization URL or fill value.
+        await page
+          .goto(flow.url)
+          .catch(() => assert.fail("Could not open the authorization page"));
         await page
           .getByLabel("Human management credential")
-          .fill(source.humanCredential);
+          .fill(source.humanCredential)
+          .catch(() => assert.fail("Could not fill the synthetic credential"));
         await page
           .getByRole("button", { name: "Sign in", exact: true })
           .click();
@@ -1159,6 +1163,7 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
           browser.page.goto(issuer + "/auth/stale"),
           /net::ERR_FAILED/,
         );
+        assert.equal(callbacks, 0);
         assert.equal(arrivals, before);
       } finally {
         clearTimeout(refusalTimer);
