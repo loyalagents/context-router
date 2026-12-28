@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DATA_SCHEMA } from "./schema";
 import { denied } from "./policy";
+import { COMPLETION_ONLY } from "./writes";
 
 // Test-only layout. Ordinary v5 admission rejects it. A persisted tombstone
 // never authorizes changes to history or receipts. Each exception matches
@@ -65,6 +66,55 @@ export function removalTarget(db: DatabaseSync, id: string) {
     !db.prepare("SELECT 1 FROM fixture_bootstrap WHERE state='closed'").get()
   )
     denied();
+  // The original public token projection requires every narrowed ref.
+  // Refuse the operation before orphaning another live grant member.
+  for (const grant of db
+    .prepare(
+      `SELECT document FROM grants WHERE status='active'
+        AND client_id<>'urn:context-router:synthetic-management'`,
+    )
+    .all()) {
+    const { access } = JSON.parse(String(grant.document));
+    if (access.some((d) => d.narrowedTo?.entryIds.includes(id))) denied();
+  }
+  for (const receipt of db.prepare("SELECT * FROM mutation_receipts").all()) {
+    const b = JSON.parse(String(receipt.binding));
+    if (
+      typeof b?.entryId !== "string" ||
+      !["create", "revise", "withdraw"].includes(b.operation)
+    )
+      denied();
+    if (removed(db, b.entryId)) {
+      if (!receipt.invalidated || receipt.response !== null || !b.committed)
+        denied();
+      continue;
+    }
+    const ref = db
+      .prepare("SELECT ref FROM grant_refs WHERE grant_id=? AND entry_id=?")
+      .get(receipt.grant_id, b.entryId)?.ref;
+    if (
+      !ref ||
+      b.receiptKey !== receipt.key_hash ||
+      !["context", "management"].includes(b.capacity)
+    )
+      denied();
+    const target = b.capacity === "context" ? ref : b.entryId;
+    if (b.target !== (b.operation === "create" ? "collection" : target))
+      denied();
+    if (!receipt.invalidated) {
+      const bytes = JSON.parse(String(receipt.response))?.bytes;
+      if (bytes === COMPLETION_ONLY) continue;
+      if (typeof bytes !== "string") denied();
+      const result = JSON.parse(bytes);
+      const key =
+        b.capacity === "context"
+          ? result?.ref
+          : b.operation === "withdraw"
+            ? result?.entryId
+            : result?.id;
+      if (key !== target) denied();
+    }
+  }
   for (const version of db
     .prepare("SELECT entry_id,document FROM entry_versions")
     .all()) {
@@ -116,8 +166,8 @@ function redact(db: DatabaseSync, id: string) {
       data = e.data;
     if (!data) continue;
     if (e.entryId === id) {
-      // Keep lifecycle and participant facts. Drop optional detail even
-      // when its current encoding is just a digest or use policy.
+      // Preserve the required policy and category transitions, identifiers
+      // and lifecycle facts. Free text and optional entry details must go.
       if (data.stagedProposal)
         db.prepare("DELETE FROM staged_proposals WHERE id=?").run(
           data.stagedProposal,
@@ -126,6 +176,12 @@ function redact(db: DatabaseSync, id: string) {
         Object.entries(data).filter(([k]) =>
           [
             "version",
+            "usePolicy",
+            "supersedes",
+            "rule",
+            "from",
+            "to",
+            "stagedProposal",
             "previousStatus",
             "status",
             "release",
@@ -183,7 +239,14 @@ export function removeEntry(db: DatabaseSync, id: string) {
   }
   // Reviews may contain a complete bundle or a projection of several entries.
   // Retire transient work. Preserve independent entries, grants and receipts.
-  db.exec(`DELETE FROM management_reviews; DELETE FROM person_write_capabilities;
+  // A consumed human capability is also the recovery path for its own
+  // independent keyed write. Preserve only those still paired with a result.
+  db.exec(`DELETE FROM management_reviews WHERE consumed=0 OR NOT EXISTS (
+      SELECT 1 FROM person_write_capabilities c JOIN mutation_receipts r ON r.grant_id=c.grant_id
+      WHERE c.id_hash=management_reviews.approved_capability AND c.consumed=1
+        AND r.invalidated=0 AND r.response IS NOT NULL);
+    DELETE FROM person_write_capabilities WHERE NOT EXISTS (
+      SELECT 1 FROM management_reviews m WHERE m.approved_capability=person_write_capabilities.id_hash);
     DELETE FROM consent_reviews WHERE consumed=0; DELETE FROM audit_cursors`);
   for (const table of ["retained_deprecations", "version_policies"])
     db.prepare(`DELETE FROM ${table} WHERE entry_id=?`).run(id);

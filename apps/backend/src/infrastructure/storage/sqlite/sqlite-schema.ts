@@ -152,7 +152,7 @@ export const SQLITE_MCP_EXPECTED_SCHEMA = [
 export const SYNTHETIC_REMOVAL_SCHEMA = [
   `CREATE TABLE synthetic_removals(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), principal TEXT NOT NULL,
-    definition TEXT NOT NULL, preference TEXT NOT NULL
+    definition TEXT NOT NULL, preference TEXT NOT NULL, audit_id TEXT NOT NULL
   ) STRICT`,
   ...["UPDATE","DELETE"].map(action =>
     `CREATE TRIGGER retain_removal_${action} BEFORE ${action} ON synthetic_removals

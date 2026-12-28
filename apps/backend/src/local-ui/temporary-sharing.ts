@@ -108,7 +108,6 @@ export class TemporarySharing {
         if (body.action === 'confirmRemoval') {
           this.retire(p?.stage === 'active' ? 'revoked' : 'declined');
           this.store.remove(this.store.removalCandidate());
-          this.store.record(randomUUID(), 'removed');
           const age = this.now() - r.started;
           if (!session.current() || !r.session.current() || !Number.isFinite(age) || age < 0 || age >= 60_000 ||
               performance.now() - r.tick >= 60_000) throw new Error('Review expired');

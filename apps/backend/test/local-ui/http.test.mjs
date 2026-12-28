@@ -1711,9 +1711,11 @@ test('ordinary local mode never exposes demo call bodies', async t => {
 
 test('temporary sharing is absent by default and isolated from normal credentials', async t => {
   const route = '/api/local/mcp/temporary';
+  const removal = '/api/local/preferences/removal';
   const ordinary = await fixture(t);
   const unlocked = await ordinary.unlock();
   assert.equal((await ordinary.request(route, { token: unlocked.token })).status, 404);
+  assert.equal((await ordinary.request(removal, {token: unlocked.token})).status, 404);
   let peer;
   const f = await fixture(t, { syntheticSharing: connect => { peer = connect(); } });
   const { token } = await f.unlock();
@@ -1724,6 +1726,11 @@ test('temporary sharing is absent by default and isolated from normal credential
   assert.equal((await f.request(route, { token, method: 'GET' })).status, 405);
   assert.equal((await f.request(route, { token, body: { ...body, target: '*' } })).status, 400);
   assert.equal((await f.request(route, { token, body })).json().stage, 'idle');
+  for (const wrong of [undefined, f.identity.credential, f.mcpToken])
+    assert.equal((await f.request(removal, { token:wrong, body:{action:'reviewRemoval'} })).status, 401);
+  assert.equal((await f.request(removal, {token,body})).status,400);
+  assert.equal((await f.request(removal, {token,body:{action:'reviewRemoval'},headers:{origin:'https://invalid.example'}})).status,403);
+  assert.equal((await f.request(route, {token,body:{action:'reviewRemoval'}})).status,400);
   assert.equal(peer.request(), null);
   assert.equal(f.runtime.credentials.list().length, 1);
 });

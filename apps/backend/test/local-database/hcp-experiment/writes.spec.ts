@@ -2650,10 +2650,21 @@ describe("C4 durable person writes and original completion", () => {
         sibling,
       ];
       restore.versions = restore.versions.filter((v: any) => v.id === id);
+      restore.entries[0].subject.id = "urn:example:erased-current";
+      restore.versions[0].subject.id = "urn:example:erased-history";
       const mixed = authority.reviewImport(
         human,
         { export: JSON.stringify(restore) },
         "browser",
+      );
+      expect(mixed.subjects).toEqual(
+        expect.arrayContaining([
+          "urn:example:erased-current",
+          "urn:example:erased-history",
+        ]),
+      );
+      expect(() => apply({ ...mixed, subjects: [restore.subject.id] })).toThrow(
+        AuthorityError,
       );
       expect(mixed.outcomes).toContainEqual(
         expect.objectContaining({ id, outcome: "rejected" }),
@@ -2682,6 +2693,88 @@ describe("C4 durable person writes and original completion", () => {
       } finally {
         db.close();
       }
+    });
+    it("preserves policy and category history plus independent reviewed retries", () => {
+      const { id } = seed();
+      const person = authority.reviewPersonWrite(
+        human,
+        "create",
+        input({ subject: { id: authority.accountId() } }),
+        undefined,
+        "browser",
+      );
+      const attempt = () =>
+        release(
+          authority.commitReviewedPersonWrite(
+            human,
+            person.reviewId,
+            person.csrf,
+            "browser",
+            "separate",
+          ),
+        );
+      const expected = attempt();
+      setPrincipal(id, []);
+      authority.editClassification(human, id, "categories", {
+        expectedVersion: 1,
+        categories: ["work_context"],
+      });
+      const facts = () =>
+        store
+          .inspectAudit()
+          .filter(
+            (e) =>
+              e.entryId === id &&
+              [
+                "context.created",
+                "context.restricted",
+                "context.recategorized",
+              ].includes(e.eventType),
+          )
+          .map((e) => ({
+            id: e.eventId,
+            version: e.data.version,
+            from: e.data.from,
+            to: e.data.to,
+            rule: e.data.rule,
+            usePolicy: e.data.usePolicy,
+          }));
+      const before = facts();
+      expect(before).toHaveLength(3);
+      authority.confirmLogicalRemoval(
+        human,
+        authority.reviewLogicalRemoval(human, id),
+      );
+      openAgain();
+      expect(facts()).toEqual(before);
+      expect(attempt()).toEqual(expected);
+    });
+    it("refuses a live narrowed grant without breaking its other reference", () => {
+      const { id } = seed();
+      const other = store
+        .inspectEntries()
+        .find(
+          (e) =>
+            e.id !== id &&
+            e.record.status === "active" &&
+            e.classification.categories.includes("general_preferences"),
+        )!;
+      const n = issue("b", [
+        detail(["read"], { narrowedTo: { entryIds: [id, other.id] } }),
+      ]);
+      const projection = () => authority.ownGrant(n.grant.grantId, "b");
+      const before = projection();
+      expect(() => authority.reviewLogicalRemoval(human, id)).toThrow(
+        AuthorityError,
+      );
+      openAgain();
+      expect(projection()).toEqual(before);
+      authority.revoke(human, n.grant.grantId);
+      authority.confirmLogicalRemoval(
+        human,
+        authority.reviewLogicalRemoval(human, id),
+      );
+      expect(store.inspectEntry(other.id)).toEqual(other);
     });
     it("witnesses edits, invalidates across repositories, and preserves unrelated receipts", () => {
       const { token, body, id, ref } = seed();
@@ -2757,6 +2850,30 @@ describe("C4 durable person writes and original completion", () => {
       } finally {
         db.close();
       }
+    });
+    it("refuses to remove an entry with an unclassifiable receipt", () => {
+      const { id } = seed();
+      store.close();
+      const db = new DatabaseSync(path.join(target().root, "entries.sqlite"));
+      try {
+        const trigger = db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE name='receipt_binding_immutable'",
+          )
+          .get()!;
+        db.exec(
+          "BEGIN; DROP TRIGGER receipt_binding_immutable; UPDATE mutation_receipts SET binding=json_remove(binding,'$.entryId')",
+        );
+        db.exec(String(trigger.sql));
+        db.exec("COMMIT");
+      } finally {
+        db.close();
+      }
+      openAgain();
+      expect(() => authority.reviewLogicalRemoval(human, id)).toThrow(
+        AuthorityError,
+      );
+      expect(store.inspectEntry(id)!.content.value).toBe(secret);
     });
     it("requires fresh human confirmation and rolls back a failure before audit", () => {
       const { token, id } = seed();

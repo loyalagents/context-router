@@ -313,16 +313,17 @@ export function interpretImport(
     // Source audit may contain free-text revision reasons. Do not save
     // unsupported attachments even as part of a rejected import review.
     if (forReview && blockers.length) invalid();
+    // Every original subject remains part of the attestation, including
+    // historical versions. Retain only IDs for removed items.
+    const stub = (e: any) => {
+      if (!erased.has(e?.id)) return e;
+      if (!uri(e.subject?.id)) invalid();
+      return { id: e.id, subject: { id: e.subject.id } };
+    };
     bundle = {
       ...bundle,
-      entries: bundle.entries.map((e) =>
-        erased.has(e?.id)
-          ? { id: e.id, subject: { id: bundle.subject.id } }
-          : e,
-      ),
-      ...(bundle.versions
-        ? { versions: bundle.versions.filter((v) => !erased.has(v?.id)) }
-        : {}),
+      entries: bundle.entries.map(stub),
+      ...(bundle.versions ? { versions: bundle.versions.map(stub) } : {}),
     };
     request = { ...request, export: bundle };
     forReview?.(request);

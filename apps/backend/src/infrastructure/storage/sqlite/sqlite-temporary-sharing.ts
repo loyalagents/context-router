@@ -3,7 +3,7 @@ import { SYNTHETIC_REMOVAL_SCHEMA } from './sqlite-schema';
 import { SqliteConnection, SqliteDatabase } from './sqlite-database';
 
 export type SharingEvent =
-  | 'removed' | 'approved' | 'admitted' | 'denied' | 'revoked' | 'expired'
+  | 'approved' | 'admitted' | 'denied' | 'revoked' | 'expired'
   | 'changed' | 'disconnected' | 'declined' | 'withheld';
 
 const client = 'synthetic:temporary';
@@ -75,12 +75,18 @@ export class SqliteTemporarySharing {
   remove(row: ReturnType<SqliteTemporarySharing['candidate']>) {
     if (!this.removalEnabled || !this.c.inTransaction) throw new Error('Removal unavailable');
     for (const sql of SYNTHETIC_REMOVAL_SCHEMA) this.c.exec(sql);
-    this.c.run('INSERT INTO synthetic_removals VALUES(1,?,?,?)', [this.principal, row.definition, row.row]);
+    const audit = randomUUID();
+    this.c.run('INSERT INTO synthetic_removals VALUES(1,?,?,?,?)', [this.principal, row.definition, row.row, audit]);
     this.c.run(`UPDATE preference_audit_events SET before_state=NULL,after_state=NULL,metadata=NULL
       WHERE user_id=? AND target_type='PREFERENCE' AND target_id=?`, [this.principal, row.row]);
     if (this.c.run(`DELETE FROM user_preferences WHERE id=? AND definition_id=? AND user_id=?
         AND context_key='GLOBAL'`, [row.row, row.definition, this.principal]).changes !== 1)
       throw new Error('Removal unavailable');
+    // This is a person using the review workflow. No MCP call occurred.
+    this.c.run(`INSERT INTO preference_audit_events
+      (id,user_id,subject_slug,occurred_at,target_type,target_id,event_type,actor_type,origin,correlation_id)
+      VALUES (?,?,?,?,'PREFERENCE',?,'PREFERENCE_DELETED','USER','WORKFLOW',?)`,
+      [audit, this.principal, field, Date.now(), row.row, randomUUID()]);
   }
 
   record(id: string, event: SharingEvent) {
@@ -93,9 +99,18 @@ export class SqliteTemporarySharing {
   }
 
   activity() {
-    return this.c.all(`SELECT occurred_at AS at, correlation_id AS id,
+    const events = this.c.all(`SELECT occurred_at AS at, correlation_id AS id,
       substr(operation_name,11) AS event FROM mcp_access_events
       WHERE user_id=? AND client_key=? ORDER BY rowid DESC LIMIT 30`,
       [this.principal, client]);
+    if (this.wasRemoved()) {
+      const audit = this.c.get(`SELECT a.occurred_at AS at, a.correlation_id AS id, 'removed' AS event
+        FROM preference_audit_events a JOIN synthetic_removals r ON r.audit_id=a.id
+        WHERE a.user_id=? AND a.target_id=r.preference AND a.event_type='PREFERENCE_DELETED'`,
+        [this.principal]);
+      if (audit) events.unshift(audit);
+      events.sort((a,b) => b.at - a.at);
+    }
+    return events.slice(0,30);
   }
 }

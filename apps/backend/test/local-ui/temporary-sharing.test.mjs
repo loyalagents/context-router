@@ -83,12 +83,32 @@ test('logical removal withholds queued reads, redacts exact snapshots and blocks
   assert.equal(writer.get("SELECT count(*) AS n FROM user_preferences WHERE id='mine'").n, 0);
   assert.equal(writer.get("SELECT value FROM user_preferences WHERE id='other'").value, '"Blocked neighbor"');
   const audit = writer.all('SELECT * FROM preference_audit_events');
-  assert.equal(audit.length, 2);
+  assert.equal(audit.length, 3);
+  const deletion = audit.find(e => e.event_type === 'PREFERENCE_DELETED');
+  assert.equal(deletion.user_id, user);
+  assert.equal(deletion.target_id, 'mine');
+  assert.equal(deletion.actor_type, 'USER');
+  assert.equal(deletion.before_state, null);
+  assert.equal(deletion.after_state, null);
+  assert.equal(writer.get("SELECT count(*) AS n FROM mcp_access_events WHERE operation_name='temporary.removed'").n, 0);
   assert.doesNotMatch(JSON.stringify(audit), /Beacon/);
   assert.match(JSON.stringify(audit), /Blocked neighbor/);
+  app.close();
+  writer.close();
   assert.throws(() => SqliteDatabase.open({...db.paths, syntheticRemoval: false}));
-  const c = SqliteDatabase.open(db.paths).connect();
+  const reopened = SqliteDatabase.open(db.paths);
+  const fresh = new TemporarySharing(reopened, user);
+  t.after(() => fresh.close());
+  const next = fresh.connect();
+  const view = status(fresh);
+  assert.equal(view.stage, 'idle');
+  assert.equal(view.removed, true);
+  assert.ok(view.activity.some(e => e.event === 'removed' && e.id === deletion.correlation_id));
+  assert.equal(next.request(), null);
+  assert.equal(read(next), undefined);
+  const c = reopened.connect();
   try {
+    assert.deepEqual(c.all('SELECT * FROM preference_audit_events'), audit);
     const save = id => c.run(`INSERT INTO user_preferences
       (id,user_id,context_key,definition_id,value,last_actor_type,last_origin,created_at,updated_at)
       VALUES ('fresh',?,'GLOBAL',?,'"Beacon 27"','USER','GRAPHQL',1,1)`, [user,id]);
@@ -100,6 +120,18 @@ test('logical removal withholds queued reads, redacts exact snapshots and blocks
       VALUES ('new',?,'response.format','Fixture','STRING','GLOBAL',?,1,1)`, ['USER:' + user,user]);
     assert.throws(() => save('new'), {name:'StorageUnavailableError'});
   } finally { c.close(); }
+});
+
+test('idle removal attributes a person without fabricating a tool call', t => {
+  const { app, user, writer } = fixture(t, true);
+  const {removal} = app.manage({action:'reviewRemoval'}, human);
+  const view = app.manage({action:'confirmRemoval',id:removal.id}, human);
+  assert.deepEqual(writer.all('SELECT * FROM mcp_access_events'), []);
+  assert.equal(view.activity[0].event, 'removed');
+  const audit = writer.get("SELECT * FROM preference_audit_events WHERE event_type='PREFERENCE_DELETED'");
+  assert.equal(audit.correlation_id, view.activity[0].id);
+  assert.equal(audit.user_id, user);
+  assert.equal(audit.target_id, 'mine');
 });
 
 test('logical removal rejects stale, cross-session, expired and failed confirmations', t => {
@@ -118,7 +150,7 @@ test('logical removal rejects stale, cross-session, expired and failed confirmat
   const expired = review();
   advance(60_000);
   assert.throws(() => app.manage(expired, human));
-  writer.exec("CREATE TRIGGER failed BEFORE DELETE ON user_preferences BEGIN SELECT RAISE(ABORT,'fixture'); END");
+  writer.exec("CREATE TRIGGER failed BEFORE INSERT ON preference_audit_events WHEN NEW.event_type='PREFERENCE_DELETED' BEGIN SELECT RAISE(ABORT,'fixture'); END");
   approve(app, peer);
   const fresh = review();
   assert.throws(() => app.manage(fresh, human));

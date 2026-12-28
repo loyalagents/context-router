@@ -56,7 +56,8 @@ export async function createLocalUiApplication(
     throw new Error('Local UI startup failed');
   if (options.syntheticSharing && (managedApplication() || options.model ||
       options.port !== 0 || options.mcpPort !== 0)) throw new Error('Local UI startup failed');
-  configuration = { ...configuration, syntheticRemoval: options.syntheticSharing ? true : undefined };
+  if (options.syntheticSharing) configuration = { ...configuration, syntheticRemoval: true };
+  else if (configuration.syntheticRemoval) throw new Error('Local UI startup failed');
   const identity = createSqliteIdentityRuntime(configuration);
   const ready = await identity.service.verifyReadyState();
   const credentials = new SqliteMcpCredentials(

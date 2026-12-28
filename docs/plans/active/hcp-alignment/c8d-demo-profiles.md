@@ -341,11 +341,14 @@ including after clean reopen. Activity retains attribution and outcome.
 If a reply is lost, inspect the current state before deciding what to do.
 
 **4B.2 · Dashboard.** In the [offline exercise](#checkpoint-2b-offline-dashboard),
-choose **Review removal** in Temporary sharing. Check the exact fictional
+choose **Review removal** in Temporary sharing. The browser session uses
+`/api/local/preferences/removal` separately from MCP sharing. Check the exact fictional
 value and choose **Remove from this fixture** or **Cancel**. Confirmation
 ends pending or active sharing and blocks queued replies. It clears the
 selected row and its before, after and metadata snapshots in one transaction.
-Other preferences and the definition remain. A failed transaction rolls back
+The same transaction records a user deletion in preference history. Activity
+displays that domain event without inventing a tool call. Other preferences
+and the definition remain. A failed transaction rolls back
 the database changes and ends in-memory access. Complex suggestion histories
 are outside this manual preference path.
 
@@ -357,8 +360,11 @@ hard-delete success is available. The transaction removes the selected
 versions, policy rows, confirmations, references and linked proposal. It
 retires temporary management work, pending consent reviews and audit cursors
 across the fixture. Expect to review unrelated pending work again. It clears
-the original bootstrap bundle when a seeded entry is removed. Related entries
-and quarantine cases require separate review and are refused.
+the original bootstrap bundle when a seeded entry is removed. Eligible
+consumed reviews for independent keyed writes retain their recovery path.
+The operation refuses linked or quarantined entries, uncertain receipt
+ownership and active client grants narrowed to the selected ID. Resolve
+those grants separately before reviewing again.
 
 For [Draft 4](../../../useful/HCP_INTEGRATION.md#reference-baseline) §§5.4.2,
 8.2 and 9.6, the exercise preserves event identifiers, timing, participants,
@@ -374,8 +380,9 @@ in that fixture, even through an old definition or replacement slug. Ordinary
 launchers reject that extended layout. The HCP fixture retains the erased ID
 and a consumed operation key with identifiers and outcome only. Exact and
 changed retries cannot obtain a prior result. Old reviews lose authority.
-A new mixed import discards the removed ID's content and versions before
-saving the review, and can still admit an unrelated entry. A copy supplied
+A new mixed import discards the removed ID's content before saving the
+review. It preserves all subject IDs for attestation, including historical
+versions, and can still admit an unrelated entry. A copy supplied
 under a different identity is outside this ID-based check.
 
 Use the [dashboard checks](#boundaries-and-verification) above and

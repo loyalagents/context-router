@@ -47,7 +47,8 @@ export default function TemporarySharingPanel() {
       setError('');
     }
     try {
-      const next = await localJson<View>('/api/local/mcp/temporary', { action, ...details },
+      const route = action.endsWith('Removal') ? '/api/local/preferences/removal' : '/api/local/mcp/temporary';
+      const next = await localJson<View>(route, { action, ...details },
         AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]));
       if (operation.current !== controller) return;
       setView(next);
