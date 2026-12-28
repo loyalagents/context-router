@@ -6,7 +6,7 @@ them into backend product behavior.
 The normal pipeline is:
 
 ```text
-profile.yaml -> pnpm eval:derive-seeds -> pnpm eval:scaffold -> pnpm eval:validate -> pnpm eval:run -> expected snapshots
+profile.yaml -> pnpm eval:derive-seeds -> pnpm eval:scaffold -> pnpm eval:validate -> isolated scenario run -> expected snapshots
 ```
 
 Use `pnpm eval:verify` as the local non-DB gate before opening a PR. It runs
@@ -33,8 +33,8 @@ rather than only backend/model quality changes.
 - `field-map.json` is hand-authored and form-scoped. Keep user-specific absence
   in profile nulls and corpus `intentionallyMissing[]` entries when possible.
 - Scaffold owns generated corpora and first-time scenario skeletons.
-- Once a scenario exists, runner-owned snapshots under `expected/` change only
-  through `pnpm eval:run --scenario <scenarioId> --update-snapshots`.
+- Once a scenario exists, update its snapshots under `expected/` only through
+  the [isolated scenario runner](#adding-a-scenario).
 
 ## Packet Benchmark Families
 
@@ -288,17 +288,22 @@ scenarios/<scenarioId>/expected/filled-form.json
 Scaffold can create the first skeleton. After that, edit the scenario by hand
 and let the runner own expected snapshots.
 
-For a runner-owned scenario with `expectedSnapshots: ["filled-form"]`, create or
-refresh the snapshot only through:
+**Both commands truncate database tables.** Complete the
+[smoke check setup](README.md#automated-smoke-check) and verify `TEST_DB`
+names the disposable `context_router_test` service on port 5433. Return to
+the repository root in that shell. Set `SCENARIO_ID` to the intended scenario
+directory name and confirm its `expectedSnapshots` includes `filled-form`.
+
+To create or replace the snapshot, run
 
 ```bash
-pnpm eval:run --scenario <scenarioId> --update-snapshots
+NODE_ENV=test DATABASE_URL="${TEST_DB:?}" pnpm eval:run --scenario "${SCENARIO_ID:?}" --update-snapshots
 ```
 
-Then immediately compare in normal mode:
+Then immediately compare in normal mode.
 
 ```bash
-pnpm eval:run --scenario <scenarioId>
+NODE_ENV=test DATABASE_URL="${TEST_DB:?}" pnpm eval:run --scenario "${SCENARIO_ID:?}"
 ```
 
 ## Snapshot Review
