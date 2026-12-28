@@ -4,6 +4,8 @@ import { availableParallelism, cpus } from 'node:os';
 import path from 'node:path';
 
 export const cpuFields = ['availableCpus', 'buildBusyPermille', 'verifyBusyPermille', 'verifyCpuMs'];
+export const throttleFields = ['buildPeriods', 'buildThrottled', 'buildThrottledUs',
+  'verifyPeriods', 'verifyThrottled', 'verifyThrottledUs'];
 export const nextFields = ['nextMs', 'serverMs', 'edgeMs', 'clientMs', 'lintMs', 'typesMs',
   'staticMs', 'postStaticMs', 'standaloneMs'];
 
@@ -61,9 +63,35 @@ export async function measureWrites(phase, operation, sample = sampleWrites, wri
   }
 }
 
-export function createCpuMonitor(sample = sampleCpu) {
+// Read the process's own unified cgroup, not the runner root. Never publish
+// its path. Missing controllers, legacy hierarchies and resets are not zeros.
+export function readCpuThrottle(read = readFileSync) {
+  try {
+    const groups = read('/proc/self/cgroup', 'utf8').split('\n').filter(line => line.startsWith('0::'));
+    if (groups.length !== 1) return;
+    const group = groups[0].slice(3);
+    if (!group.startsWith('/') || group.split('/').includes('..')) return;
+    const stat = read(path.join('/sys/fs/cgroup', group, 'cpu.stat'), 'utf8');
+    const counters = [];
+    for (const key of ['nr_periods', 'nr_throttled', 'throttled_usec']) {
+      const matches = stat.split('\n').filter(line => line.startsWith(key + ' '));
+      const value = matches[0]?.slice(key.length + 1);
+      if (matches.length !== 1 || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) return;
+      counters.push(Number(value));
+    }
+    return { group, counters };
+  } catch { /* Optional kernel counters. */ }
+}
+
+function samplePackagingCpu() {
+  return { ...sampleCpu(), throttle: process.platform === 'linux' ? readCpuThrottle() : undefined };
+}
+
+export function createCpuMonitor(sample = samplePackagingCpu) {
   const build = { total: 0, idle: 0, cpu: 0 };
   const verify = { ...build };
+  const throttling = { build: [0, 0, 0], verify: [0, 0, 0] };
+  let group, unavailable = false;
   let failed = false;
   function read() {
     try { return sample(); } catch { failed = true; }
@@ -81,6 +109,16 @@ export function createCpuMonitor(sample = sampleCpu) {
           if (delta < 0) failed = true;
           slot[key] += delta;
         }
+        group ??= start.throttle?.group;
+        if (!group || start.throttle?.group !== group || end.throttle?.group !== group) {
+          unavailable = true;
+          return;
+        }
+        for (const [i, value] of end.throttle.counters.entries()) {
+          const delta = value - start.throttle.counters[i];
+          if (delta < 0) unavailable = true;
+          throttling[phase][i] += delta;
+        }
       };
     },
     report(write = output) {
@@ -88,6 +126,8 @@ export function createCpuMonitor(sample = sampleCpu) {
       try {
         report(write, 'packaging-smoke: cpu', cpuFields,
           [availableParallelism(), busy(build), busy(verify), Math.round(verify.cpu / 1000)]);
+        if (group && !unavailable) report(write, 'packaging-smoke: throttle', throttleFields,
+          [...throttling.build, ...throttling.verify]);
       } catch { /* CPU counters and the log sink are optional. */ }
     },
   };

@@ -484,8 +484,10 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
     assert.equal(job.if, "${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes)." + lane + ") }}");
     assert.ok(job['timeout-minutes'] > 0);
   }
-  for (const job of Object.values(workflow.jobs)) {
-    assert.equal(job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref, '${{ github.sha }}');
+  for (const [lane, job] of Object.entries(workflow.jobs)) {
+    const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with;
+    assert.equal(checkout.ref, '${{ github.sha }}');
+    assert.equal(checkout['fetch-depth'], ['web', 'browser', 'dashboard', 'demo'].includes(lane) ? 1 : 0, lane);
     assert.ok(job.steps.every(step => !step['continue-on-error']));
   }
   const aggregate = workflow.jobs['local-migration-baseline'];

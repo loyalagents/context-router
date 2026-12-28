@@ -39,7 +39,7 @@ case "${1:-web}" in
     timeout --kill-after=10s 5m pnpm --filter backend exec prisma --version &
     engine_pid=$!
     PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright" \
-      timeout --kill-after=10s 10m pnpm --filter web exec playwright install --with-deps --no-shell chromium &
+      timeout --kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs smoke &
     wait_pair "$engine_pid" "$!" "Prisma engine" "Chromium install"
     exit 0 ;;
   web) ;;
@@ -48,7 +48,7 @@ esac
 
 # Prisma is ready and web codegen reads the tracked SDL.
 PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright" \
-  timeout --kill-after=10s 10m pnpm --filter web exec playwright install --with-deps chromium &
+  timeout --kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs web &
 install_pid=$!
 NODE_ENV=production timeout --kill-after=10s 5m pnpm --filter backend build &
 backend_pid=$!

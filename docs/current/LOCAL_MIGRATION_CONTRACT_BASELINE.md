@@ -279,17 +279,28 @@ Browser/client fixtures retain pinned
 Chromium/private Node; smoke jobs retain private caches, offline Corepack and
 Prisma engine prerequisites. macOS and Linux remain distinct evidence.
 
+Only the four web jobs fetch the tested commit at depth one. They read the
+current tree, including the tracked SDL at HEAD. Selection, the independent
+aggregate, contract comparisons and all other jobs retain full Git history.
+
 The six Product CI jobs that install Chromium can reuse downloaded Ubuntu font
 archives. Verification runs alongside the frozen workspace install. Each runner
 checks the package name, version, architecture, size and
 SHA-256 against its APT index before copying the archive into APT's cache.
 The optional APT index lookup has a two-second deadline. A timeout, missing file
-or invalid archive falls back to normal installation. Playwright always installs
-its system dependencies after both setup commands finish. Web jobs install both
-Chromium executables. After Corepack preparation, packaging and source restart
-seed the Prisma engine concurrently with installing pinned full Chromium without
-the separate headless shell. Both commands must succeed before either smoke
-takes a snapshot of its inputs.
+or invalid archive falls back to normal installation. After both commands
+finish, the pinned Playwright CLI installs system dependencies and downloads
+browser binaries concurrently. Only the download defers host validation.
+Both must succeed before the final install with host validation enabled.
+Each job requires fresh validation markers for the pinned Chromium revision
+in a new private directory. Web jobs also require the headless shell. The
+real browser tests still run. After Corepack preparation, packaging and source
+restart seed the Prisma engine alongside full Chromium setup. Both must succeed
+before either smoke takes a snapshot of its inputs.
+
+The optional `chromium-install` line reports dependency, download, validation
+and total milliseconds. The first two overlap. Compare total elapsed time
+across runners rather than adding the phases.
 
 The aggregate independently recomputes selection from Git and requires success
 from selection, contracts and every selected job; every unselected job must be
@@ -550,8 +561,9 @@ hashing. Small stores and non-directory layouts use the single-worker walk.
 
 After Prisma generation, Nest and Next build concurrently with separate
 output directories, homes, caches, temporary files and logs. Web codegen
-reads the tracked SDL. Next runs server file tracing alongside the rest of
-the build. The [web build entry point](../../scripts/local-migration/build-next.mjs)
+reads the tracked SDL. Next compiles server and edge code concurrently and
+runs server file tracing alongside the rest of the build.
+The [web build entry point](../../scripts/local-migration/build-next.mjs)
 runs the Next CLI with a process-local fix for 15.5.7. It waits for the
 parallel tracing worker to exit on success and failure. The fix matches
 only the pinned compiler file, leaves installed packages and deployment
@@ -567,8 +579,10 @@ before any payload copying or verification. Workers copy the staged payloads
 and exit before verification begins.
 During cleanup a worker checks the root identity and prepares only directories
 for removal. The coordinator checks the root again before asynchronous removal.
-A worker validates the full stage before changing permissions, inventories the
-sealed payloads, writes the manifest atomically and computes the reference digest.
+A worker uses separate synchronous scans to validate the full stage before
+changing permissions and inventory it afterward. Each pass lists the tree
+afresh and sorts by path. After writing the manifest atomically the worker
+uses the independent reference traversal to compute the final digest.
 Each recheck reads the entire stage again while independently parsing, hashing
 and comparing the manifest. Up to three workers share one root listing, read
 regular files synchronously and validate links against the whole stage. On
@@ -600,6 +614,13 @@ host CPU utilization in thousandths during the paired builds and repeated
 stage checks, and process CPU milliseconds during those checks. Process time
 includes the scan threads and can exceed elapsed time. Host load includes
 other work on the runner.
+
+On Linux the optional `packaging-smoke: throttle` record reports elapsed
+quota periods, throttled periods and throttled microseconds for the process's
+cgroup v2 during the same build and verification intervals. Counters include
+other work in that group. Missing counters, changes in group membership and
+counter resets during a sample omit the record. Zero recorded throttling does
+not rule out contention elsewhere on a runner.
 
 On Linux the optional `writes-clone`, `writes-deploy` and `writes-remove`
 records measure elapsed time, host CPU utilization in thousandths, process
