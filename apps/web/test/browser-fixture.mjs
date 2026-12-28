@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { after } from 'node:test';
 import { fixtureCacheEnv, prepareUi, startBrowser } from './browser-processes.mjs';
@@ -146,7 +147,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   }
   if (healthDemo) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
   const uiReadyDone = timing.start('uiReadyMs');
-  child = spawn(
+  const launched = spawn(
     process.execPath,
     [
       '--no-global-search-paths',
@@ -161,6 +162,12 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     ],
     { cwd: root, env: uiEnv, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] },
   );
+  // Resource exhaustion can fail before Node creates any stdio pipes.
+  if (!launched.pid) {
+    const [error] = await once(launched, 'error');
+    throw new Error('Local UI spawn failed: ' + error.code);
+  }
+  child = launched;
   closed = new Promise(resolve => child.once('close', resolve));
   child.stdout.on('data', (chunk) => {
     stdout += chunk;
