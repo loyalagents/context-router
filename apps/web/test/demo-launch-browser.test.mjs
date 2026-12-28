@@ -207,7 +207,7 @@ test('Review access opens the selected assistant exact permissions and preserves
 });
 
 test('passive context refresh keeps automatic selection and layout stable through reorder and removal', {timeout:60000},async t=>{
- const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{demo:true,demoSample:'refresh'});f.page.setDefaultTimeout(10000);await openDemo(f);
  const list=f.page.getByRole('region',{name:'Saved context'}),selected=()=>list.locator('[aria-pressed="true"]');
  const firstId=await f.page.locator('.demo-inspector details code').nth(1).textContent();
  const first=await selected().innerText(),before=(await list.boundingBox()).y;
@@ -243,14 +243,19 @@ test('passive context refresh keeps automatic selection and layout stable throug
    assert.equal((await list.boundingBox()).y,before);
  });
  assert.equal(await selected().innerText(),first);
+ const rows = list.locator('.demo-context-row');
+ assert.equal(await rows.nth(1).getAttribute('aria-pressed'), 'true');
  // A removed selected item gets a new pinned fallback; later reorder cannot move it.
  remove=true;await refresh();
  const fallback=await selected().innerText();assert.notEqual(fallback,first);assert.equal(await list.locator('[tabindex="0"]').count(),1);
  remove=false;reverse=false;await refresh();assert.equal(await selected().innerText(),fallback);
  await f.page.getByLabel('Search your context').fill('work.demo001.');
  await list.getByText(/memories found$/).waitFor();
+ assert.equal(await rows.count(), 2);
+ assert.equal(await rows.first().getAttribute('aria-pressed'), 'true');
  const filtered=await selected().innerText();
  reverse=true;await refresh();assert.equal(await selected().innerText(),filtered);
+ assert.equal(await rows.nth(1).getAttribute('aria-pressed'), 'true');
 });
 
 test('passive context refresh updates sensitivity and preserves manual field interpretation until Clear', {timeout:60000},async t=>{

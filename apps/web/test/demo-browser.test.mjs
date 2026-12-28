@@ -285,7 +285,7 @@ test('demo connection details, inspect focus and current labels stay attached to
 });
 
 test('demo preserves permission drafts during passive refresh and keeps a tab stop after a filtered memory edit', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{demo:true,demoSample:'refresh'});f.page.setDefaultTimeout(10000);await openDemo(f);
  const nav=f.page.getByRole('navigation',{name:'Main navigation'});
  await nav.getByRole('link',{name:'Connections',exact:true}).click();
  const card=f.page.locator('.demo-client-card').first();await card.getByRole('button',{name:/Edit permissions /}).click();
@@ -297,8 +297,14 @@ test('demo preserves permission drafts during passive refresh and keeps a tab st
  f.page.once('dialog',dialog=>dialog.accept());await panel.getByRole('button',{name:'Cancel',exact:true}).click();
  await nav.getByRole('link',{name:'Context',exact:true}).click();await f.page.getByLabel('Search your context').fill('project');
  const list=f.page.getByRole('region',{name:'Saved context'});assert.ok(await list.getByRole('button').count()>1);
+ const rows = list.locator('.demo-context-row');
+ await list.getByText('3 memories found', { exact: true }).waitFor();
+ const survivor = await rows.nth(1).innerText();
  await list.getByRole('button').first().click();await f.page.getByRole('button',{name:'Edit context',exact:true}).click();await f.page.locator('.demo-inspector textarea').fill('Synthetic updated memory without the search term');
  await f.page.getByRole('button',{name:'Save changes',exact:true}).click();await f.page.getByRole('button',{name:'Edit context',exact:true}).waitFor();
+ await list.getByText('2 memories found', { exact: true }).waitFor();
+ assert.equal(await rows.count(), 2);
+ assert.equal(await list.locator('button[aria-pressed="true"]').innerText(), survivor);
  assert.equal(await list.locator('button[tabindex="0"]').count(),1);assert.equal(await list.locator('button[aria-pressed="true"]').count(),1);
 });
 

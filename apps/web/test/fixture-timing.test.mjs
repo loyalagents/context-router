@@ -29,3 +29,41 @@ test('disabled timing and failed reporting cannot change fixture outcomes', () =
   timer.setupComplete(); timer.cleanupStarted();
   assert.doesNotThrow(() => timer.finish());
 });
+
+test('startup diagnostics measure overlapping launches independently and include only fixed phases', () => {
+  const rows = [];
+  let clock = 0;
+  const timer = createFixtureTiming({ enabled: true, now: () => clock, report: row => rows.push(row) });
+  const admin = timer.start('adminMs');
+  clock = 10; admin();
+  const server = timer.start('uiReadyMs');
+  clock = 11;
+  const browser = timer.start('chromiumMs');
+  clock = 21; browser();
+  clock = 50; server();
+  timer.start('private data')();
+  timer.setupComplete();
+  const roles = timer.start('rolesMs');
+  clock = 55; roles();
+  clock = 60; timer.cleanupStarted();
+  clock = 65; timer.finish(); timer.finish();
+  assert.deepEqual(rows, [
+    { type: 'context-router.browser-fixture-timing', version: 1, mode: 'manual', setupMs: 50, bodyMs: 10, cleanupMs: 5 },
+    { type: 'context-router.browser-fixture-startup', version: 1, mode: 'manual',
+      adminMs: 10, seedMs: null, provisionMs: null, modelMs: null, uiReadyMs: 40, chromiumMs: 10,
+      pageMs: null, finalizeMs: null, rolesMs: 5 },
+  ]);
+});
+
+test('uncompleted phases remain unknown and timing failures cannot fail startup', () => {
+  const rows = [];
+  const timer = createFixtureTiming({ enabled: true, now: () => 10, report: row => rows.push(row) });
+  timer.start('seedMs');
+  timer.cleanupStarted(); timer.finish();
+  assert.equal(rows[0].bodyMs, null);
+  assert.equal(rows[1].seedMs, null);
+  for (const enabled of [true, false]) {
+    const broken = createFixtureTiming({ enabled, now() { throw Error('clock'); }, report() { throw Error('report'); } });
+    broken.start('chromiumMs')(); broken.setupComplete(); broken.cleanupStarted(); broken.finish();
+  }
+});

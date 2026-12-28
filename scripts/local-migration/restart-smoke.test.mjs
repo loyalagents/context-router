@@ -20,6 +20,7 @@ import {
   assertCatalogState,
   assertGenerationStatesEqual,
   assertNonLoopbackUnreachable,
+  buildRestartOutputs,
   buildRetryGenerationArguments,
   buildSmokeBackendEnvironment,
   buildSmokeBuildEnvironment,
@@ -170,6 +171,65 @@ test("restart persistence is verified by opaque principal rather than legacy ema
   );
   assert.doesNotMatch(source, /@clients@m2m\.local/u);
 });
+
+test("restart builds overlap with isolated output environments and the original limits", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-builds-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const toolEnvironment = { DATABASE_URL: "backend-only", HOME: "/original", COREPACK_HOME: "/prepared" };
+  const both = Promise.withResolvers();
+  const builds = new Map();
+  const smokeCanaries = ["synthetic"];
+  await buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment, smokeCanaries },
+    async (argv, options) => {
+      const app = argv[2];
+      assert.deepEqual(argv, ["pnpm", "--filter", app, "build"]);
+      builds.set(app, options.env);
+      if (builds.size === 2) both.resolve();
+      await both.promise;
+      assert.equal(options.cwd, "/repo");
+      assert.equal(options.timeoutMs, app === "backend" ? 300_000 : 600_000);
+      assert.equal(options.logPath, path.join(diagnostics, app + "-build.log"));
+      assert.equal(options.canaries, smokeCanaries);
+      assert.equal(options.env.NODE_ENV, "production");
+      assert.equal(options.env.COREPACK_HOME, "/prepared");
+      assert.equal(options.signal.aborted, false);
+      await writeFile(path.join(options.env.TMPDIR, "same-name"), "private", { flag: "wx" });
+    });
+  assert.equal(builds.get("backend").DATABASE_URL, "backend-only");
+  assert.ok(!("DATABASE_URL" in builds.get("web")));
+  for (const key of ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
+    assert.notEqual(builds.get("backend")[key], builds.get("web")[key]);
+    for (const child of builds.values()) assert.ok(child[key].startsWith(diagnostics + path.sep));
+  }
+  assert.equal(toolEnvironment.HOME, "/original");
+});
+
+for (const failure of ["backend", "web", "abort"]) {
+  test("restart builds stop and drain the peer on " + failure, { timeout: 5000 }, async t => {
+    const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-stop-"));
+    t.after(() => rm(diagnostics, { recursive: true, force: true }));
+    const controller = new AbortController();
+    const primary = new Error(failure);
+    const ready = Promise.withResolvers();
+    let drained = false;
+    const run = buildRestartOutputs({ diagnostics, toolEnvironment: {}, signal: controller.signal },
+      async (argv, { signal }) => {
+        if (argv[2] === (failure === "abort" ? "backend" : failure)) {
+          await ready.promise;
+          if (failure === "abort") controller.abort(primary);
+          else throw primary;
+        } else {
+          const stop = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+          ready.resolve();
+          await stop;
+          await new Promise(resolve => setImmediate(resolve));
+          drained = true;
+        }
+      });
+    await assert.rejects(run, error => error === primary);
+    assert.ok(drained);
+  });
+}
 
 test("restart and packaging phases both execute the shared local identity smoke", async () => {
   const [restartSource, packagingSource] = await Promise.all([

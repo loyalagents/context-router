@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runSmokePair } from "./smoke-pair.mjs";
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
@@ -544,6 +545,27 @@ export function buildSmokeToolEnvironment(
 
 export function buildSmokeBuildEnvironment(sourceEnvironment) {
   return { ...sourceEnvironment, NODE_ENV: "production" };
+}
+
+// After the catalog snapshot, Next codegen reads the tracked SDL, independent
+// of the backend dist output. Both builds must settle before any runtime probe.
+export function buildRestartOutputs(
+  { diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal },
+  commandRunner = runCommand,
+) {
+  return runSmokePair(
+    diagnostics, buildSmokeBuildEnvironment(toolEnvironment), signal, "build",
+    (env, childSignal) => commandRunner(["pnpm", "--filter", "backend", "build"], {
+      cwd: repositoryRoot, env, timeoutMs: 300_000,
+      logPath: path.join(diagnostics, "backend-build.log"),
+      canaries: smokeCanaries, signal: childSignal,
+    }),
+    (env, childSignal) => commandRunner(["pnpm", "--filter", "web", "build"], {
+      cwd: repositoryRoot, env, timeoutMs: 600_000,
+      logPath: path.join(diagnostics, "web-build.log"),
+      canaries: smokeCanaries, signal: childSignal,
+    }),
+  );
 }
 
 export function buildSmokeBackendEnvironment({
@@ -1438,25 +1460,8 @@ export async function runRestartSmoke({
         signal,
       );
 
-      await runCommand(["pnpm", "--filter", "backend", "build"], {
-        cwd: repositoryRoot,
-        env: buildSmokeBuildEnvironment(toolEnvironment),
-        timeoutMs: 300_000,
-        logPath: path.join(diagnostics, "backend-build.log"),
-        canaries: smokeCanaries,
-        signal,
-      });
-
-      const { DATABASE_URL: _databaseUrl, ...webToolEnvironment } =
-        toolEnvironment;
-      await runCommand(["pnpm", "--filter", "web", "build"], {
-        cwd: repositoryRoot,
-        env: buildSmokeBuildEnvironment(webToolEnvironment),
-        timeoutMs: 600_000,
-        logPath: path.join(diagnostics, "web-build.log"),
-        canaries: smokeCanaries,
-        signal,
-      });
+      await buildRestartOutputs({ diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal });
+      const { DATABASE_URL: _databaseUrl, ...webToolEnvironment } = toolEnvironment;
 
       const secretDirectory = await mkdtemp(path.join(os.tmpdir(), "context-router-smoke-secrets-"));
       await registerTrackedResource(
