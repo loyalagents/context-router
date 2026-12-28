@@ -40,7 +40,7 @@ const hash = (file) =>
   createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 // Private opt-in trial only. Never uses an existing installation or package
-// staging tree. Copy the parser alone, without loading an HCP provider.
+// staging tree. Copy only dependency-free backend leaves. No provider or credential service.
 export function stage() {
   assert.equal(process.arch, "arm64");
   assert.equal(process.platform, "darwin");
@@ -75,12 +75,33 @@ export function stage() {
     "profile.html",
     "access.mjs",
     "history.mjs",
+    "memory.mjs",
     "samples.mjs",
     "protocol.mjs",
   ])
     copy(path.join(here, name), name);
   const backend = createRequire(path.join(repo, "apps/backend/package.json"));
   const ts = backend("typescript");
+  // The source and staged builds use the same schema and permission rules.
+  // Resolve their imports here so a staged run never searches the workspace.
+  const bridge = path.join(here, "backend.mjs");
+  let exports = fs.readFileSync(bridge, "utf8");
+  for (const input of [
+    "infrastructure/storage/sqlite/sqlite-schema.ts",
+    "modules/permission-grant/grant-decision.ts",
+  ]) {
+    const name = path.basename(input);
+    copy(path.join(repo, "apps/backend/src", input), name);
+    const relative = "../../../backend/src/" + input;
+    assert.ok(exports.includes(relative));
+    exports = exports.replace(relative, "./" + name);
+  }
+  assert.ok(!exports.includes("../"));
+  fs.writeFileSync(path.join(root, "backend.mjs"), exports, {
+    mode: 0o400,
+    flag: "wx",
+  });
+  files["backend.mjs"] = hash(path.join(root, "backend.mjs"));
   const parser = path.join(
     repo,
     "apps/backend/src/infrastructure/hcp-experiment/request-json.ts",
@@ -125,6 +146,7 @@ export function stage() {
       builder: hash(import.meta.filename),
       peer: c,
       parser: hash(parser),
+      bridge: hash(bridge),
     },
   };
   const file = path.join(root, "receipt.json");

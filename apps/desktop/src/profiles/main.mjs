@@ -130,7 +130,13 @@ export async function start(mode, digest, { headless = false } = {}) {
     check(Number.isSafeInteger(elapsed) && elapsed > 0);
     return { wall: Date.now(), elapsed };
   };
-  const access = new ProfileAccess(store, clock);
+  let access;
+  try {
+    access = new ProfileAccess(store, clock);
+  } catch (error) {
+    store.abandon();
+    throw error;
+  }
   const closed = Promise.withResolvers();
   let browser,
     page,
@@ -153,15 +159,25 @@ export async function start(mode, digest, { headless = false } = {}) {
     clearTimeout(timer);
     clearTimeout(heartbeat);
     try {
-      access.close();
+      access.retire();
     } catch {
       failed = true;
     }
     Promise.allSettled([channel?.close(), browser?.close()]).then((results) => {
+      for (const sig of signals) process.off(sig, onSignal);
+      try {
+        access.close();
+      } catch {
+        failed = true;
+      }
       closed.resolve(!failed && results.every((r) => r.status === "fulfilled"));
     });
     return closed.promise;
   }
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const onSignal = () => stop();
+  // No event loop turn between acquiring ownership and installing handlers.
+  for (const sig of signals) process.on(sig, onSignal);
   try {
     const home = fs.mkdtempSync(here("browser-"));
     browser = await chromium.launch({
@@ -178,6 +194,10 @@ export async function start(mode, digest, { headless = false } = {}) {
       ],
       env: { HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin", LANG: "C" },
     });
+    if (stopped) {
+      await browser.close();
+      throw Error("Stopped during startup");
+    }
     check(browser.version() === pack.browser.version);
     const context = await browser.newContext({
       offline: true,
@@ -222,12 +242,14 @@ export async function start(mode, digest, { headless = false } = {}) {
       key: nonce,
       view: access.view(),
     });
+    check(!stopped);
     channel = endpoint(access, alive, serve, parseRequestJson, pack.files, () =>
       stop(true),
     );
     channel.server.listen(channel.address);
     await once(channel.server, "listening");
     channel.server.on("error", () => stop(true));
+    store.bindEndpoint();
     check(!stopped);
     lastAck = performance.now();
     running = true;
@@ -236,7 +258,8 @@ export async function start(mode, digest, { headless = false } = {}) {
       if (!alive()) return stop(true);
       try {
         const view = access.view();
-        const signature = view.revision + "/" + view.history.length;
+        const signature =
+          view.revision + "/" + view.history.length + "/" + view.lastClose;
         // Require a responsive management document even between changes.
         // A live Chromium process alone doesn't mean Revoke is usable.
         heartbeat = setTimeout(() => stop(true), 2500);
@@ -268,8 +291,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     check(process.argv.length === 4);
     const session = await start(process.argv[2], process.argv[3]);
-    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"])
-      process.once(sig, () => session.stop());
     if (!(await session.closed)) throw Error();
   } catch {
     console.error(

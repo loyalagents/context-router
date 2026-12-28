@@ -10,7 +10,7 @@ import { openProfiles } from "../src/profiles/history.mjs";
 import { ProfileAccess } from "../src/profiles/access.mjs";
 import { samples } from "../src/profiles/samples.mjs";
 
-function fixture(controller, fatal) {
+function fixture(controller, fatal, protocolVersion = "2025-11-25") {
   const socket = new EventEmitter(),
     replies = [],
     calls = [];
@@ -34,7 +34,8 @@ function fixture(controller, fatal) {
           ? { text: "A1A1A1A1" }
           : { error: "locked" };
       },
-      detach() {
+      detach(reason) {
+        socket.reason = reason;
         calls.push("detach");
       },
     }),
@@ -44,7 +45,7 @@ function fixture(controller, fatal) {
   const send = (id, method, params = {}) =>
     raw(JSON.stringify({ id, jsonrpc: "2.0", method, params }) + "\n");
   send(0, "initialize", {
-    protocolVersion: "2025-11-25",
+    protocolVersion,
     capabilities: {},
     clientInfo: { name: "untrusted label", version: "1" },
   });
@@ -96,7 +97,7 @@ test("no replay or buffered reads across a consent transition", () => {
       raw(line.slice(10) + "\n");
     } else if (kind === "replay") send(1, "tools/call", args);
     else if (kind === "cancel")
-      send(undefined, "notifications/cancelled", { requestId: 1 });
+      send(undefined, "notifications/cancelled", { requestId: null });
     else if (kind === "bad-encoding") raw(Buffer.from([0xff, 10]));
     else if (kind === "overflow") raw("x".repeat(16385));
     else if (kind === "unknown") send(2, "tools/call", { name: "grant" });
@@ -108,6 +109,69 @@ test("no replay or buffered reads across a consent transition", () => {
     assert.equal(socket.destroyed, true, kind);
     assert.deepEqual(calls, ["detach"], kind);
   }
+});
+
+test("an edited connection cannot pair again or interfere with another approval", (t) => {
+  const dir = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "cr-repair-")),
+  );
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const app = new ProfileAccess(
+    openProfiles(path.join(dir, "profiles"), "create", samples),
+    () => ({ wall: 20, elapsed: 1 }),
+  );
+  const old = fixture(app),
+    fresh = fixture(app);
+  const pair = (client, id) => {
+    const before = client.replies.length;
+    client.send(id, "tools/call", { name: "request_demo_access" });
+    assert.equal(client.replies.length, before + 1);
+    assert.equal(client.replies.at(-1).id, id);
+    return client.replies.at(-1).result;
+  };
+  const approve = (result) => {
+    assert.equal(result.isError, false);
+    assert.ok(
+      app.manage({
+        action: "allow",
+        code: result.content[0].text,
+        revision: app.revision,
+      }),
+    );
+  };
+  approve(pair(old, 2));
+  const preference = "Use the fictional example.";
+  assert.ok(
+    app.manage({
+      action: "save",
+      preference,
+      policy: "shareable",
+      revision: app.revision,
+    }),
+  );
+  const deniedAgain = (id) => {
+    const before = app.view();
+    assert.deepEqual(pair(old, id), {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "The preference or its policy changed. This connection cannot request access again. Stop here. Sharing requires a new connection and fresh approval in Context Router.",
+        },
+      ],
+    });
+    assert.deepEqual(app.view(), before);
+  };
+  deniedAgain(3);
+  assert.equal(app.view().state, "locked");
+  const request = pair(fresh, 2);
+  deniedAgain(4);
+  approve(request);
+  deniedAgain(5);
+  fresh.send(3, "tools/call", { name: "read_demo_preference" });
+  assert.equal(fresh.replies.at(-1).result.content[0].text, preference);
+  assert.equal(old.socket.destroyed, undefined);
+  app.close();
 });
 
 test("failed disconnect audit signals a fatal owner error exactly once", () => {
@@ -203,3 +267,76 @@ for (const order of ["before", "after", "failed-audit", "lost-owner"]) {
       assert.ok(!JSON.stringify(replies).includes(samples[0].preference));
   });
 }
+
+test("negotiate newer versions, tolerate unsupported requests and completed cancellations without echoing parameters", () => {
+  const { socket, replies, calls, send } = fixture(
+    undefined,
+    undefined,
+    "2099-03-26",
+  );
+  assert.equal(replies[0].result.protocolVersion, "2025-11-25");
+  for (const [id, method] of [
+    [2, "resources/list"],
+    [3, "prompts/list"],
+  ]) {
+    send(id, method, { secret: "never echo" });
+    assert.deepEqual(replies.at(-1), {
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: "Method not found" },
+    });
+  }
+  send(undefined, "notifications/roots/list_changed");
+  send(undefined, "notifications/cancelled", {
+    requestId: 1,
+    reason: "never echo",
+  });
+  assert.equal(replies.length, 4);
+  send(4, "tools/call", { name: "read_demo_preference" });
+  assert.deepEqual(calls, ["preference"]);
+  assert.equal(socket.destroyed, undefined);
+  send(4, "ping");
+  assert.equal(socket.reason, "duplicate");
+  assert.ok(!JSON.stringify(replies).includes("never echo"));
+});
+test("IDs and one-way notifications have independent budgets and fixed close reasons", () => {
+  for (const notification of [true, false]) {
+    const { socket, send } = fixture();
+    for (let i = notification ? 1 : 2; i < 128; i++)
+      send(
+        notification ? undefined : i,
+        notification ? "notifications/example" : "ping",
+      );
+    assert.equal(socket.destroyed, undefined);
+    send(
+      notification ? undefined : 128,
+      notification ? "notifications/example" : "ping",
+    );
+    assert.equal(socket.reason, "limit");
+  }
+});
+test("an unsupported request preserves consent, malformed input drops it without recording payloads", (t) => {
+  const dir = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "cr-messages-")),
+  );
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openProfiles(path.join(dir, "profiles"), "create", samples);
+  const app = new ProfileAccess(store, () => ({ wall: 20, elapsed: 20 }));
+  const { send, replies, raw } = fixture(app);
+  send(2, "tools/call", { name: "request_demo_access" });
+  app.manage({
+    action: "allow",
+    revision: app.revision,
+    code: replies.at(-1).result.content[0].text,
+  });
+  send(3, "resources/list");
+  send(undefined, "notifications/cancelled", { requestId: 2 });
+  send(4, "tools/call", { name: "read_demo_preference" });
+  assert.equal(replies.at(-1).result.content[0].text, samples[0].preference);
+  raw("bad-payload\n");
+  const view = app.view();
+  assert.equal(view.state, "locked");
+  assert.equal(view.history.at(-1).reason, "frame");
+  assert.ok(!JSON.stringify(view).includes("bad-payload"));
+  app.close();
+});
