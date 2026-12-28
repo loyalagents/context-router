@@ -24,6 +24,9 @@ jobs:
         runner: [macos-15, "${{ inputs.comparison }}"]
     name: trial-${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
+    # Match the app's LSMinimumSystemVersion for both builds and fixture compiles.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '15.1.1'
     timeout-minutes: 25
     steps:
       - name: Check out ${{ github.sha }} for ${{ github.ref }}

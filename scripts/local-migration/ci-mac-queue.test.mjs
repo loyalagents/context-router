@@ -62,6 +62,8 @@ test('Mac trial runs identical native steps and restricts explicit paid opt-in t
   assert.deepEqual(compare.strategy, { 'fail-fast': false, matrix: { runner } });
   assert.equal(compare['runs-on'], '${{ matrix.runner }}');
   assert.equal(compare.name, 'trial-${{ matrix.runner }}');
+  // Both the app build and native fixtures invoke clang, on both runners.
+  assert.deepEqual(compare.env, { MACOSX_DEPLOYMENT_TARGET: '15.1.1' });
   assert.equal(product.jobs.desktop['runs-on'], runner[0]);
   assert.equal(compare['timeout-minutes'], product.jobs.desktop['timeout-minutes']);
   assert.deepEqual(compare.steps, product.jobs.desktop.steps);

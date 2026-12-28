@@ -348,7 +348,12 @@ does not decide any check or retry.
 The optional [Mac runner trial](../../.github/workflows/mac-runner-trial.yml)
 requires a confirmed manual branch dispatch. By default it compares
 `macos-15` with `macos-26` on the same commit using the same Apple Silicon
-checks and separate queue timings. Selecting the
+checks and separate queue timings. Both trial jobs compile the app and native
+fixtures for the [declared minimum](../../apps/desktop/src/package.mjs) of
+macOS 15.1.1 with each runner's own SDK, compiler and runtime. Targeting 26
+by default makes the deprecation of `posix_spawn_file_actions_addchdir_np`
+a build error under `-Werror`. The trial keeps that flag and does not
+qualify a build targeting macOS 26 as its minimum. Selecting the
 [billed larger runner](https://docs.github.com/en/actions/concepts/runners/larger-runners)
 `macos-15-xlarge` is limited to `main`. Trial results cannot replace the
 selected `macos-15` job in Product CI.
