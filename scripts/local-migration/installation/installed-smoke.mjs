@@ -26,7 +26,6 @@ async function installCopy(){
   await deadlines.run(()=>cp(sourceBundle,bundle,{recursive:true,verbatimSymlinks:true}));
   await deadlines.run(()=>verifyCapturedArtifact(bundle,sourceIdentity));
 }
-const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function bounded(promise,ms,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label)),ms);})]);}finally{clearTimeout(timer);}}
 const argv=args=>['-f',profile,exe,...args];const owners=[];const secrets=[];
 let browserHandle,browser,context;
@@ -38,9 +37,12 @@ async function startBrowser(){
   browserHandle=createGatedNodeChild({entrypoint:path.join(repository,'scripts/local-migration/fixtures/local-ui-smoke/browser.cjs'),operation:'browser',cwd:root,
     env:{PATH:'/usr/bin:/bin',HOME:home,TMPDIR:root,LOCAL_UI_BROWSER_PROFILE:profileRoot,LOCAL_UI_BROWSER_EXECUTABLE:prerequisite.executable},signal:AbortSignal.any([deadlines.signal,AbortSignal.timeout(20000)])});
   await activateJournaledNodeChild({handle:browserHandle,resourceId:'browser',identity:{profileRoot},journal:{acquired:async(id,record)=>{receipt.browserOwner={id,...record,profileRoot};await writeFile(path.join(root,'browser-owner.json'),JSON.stringify(receipt.browserOwner),{mode:0o600});}}});
-  const deadline=performance.now()+10000;while(!browserHandle.output().stdout.endsWith('\n')){deadlines.check();assert.ok(performance.now()<deadline&&!browserHandle.output().stderr&&!browserHandle.output().overflow);await wait(20);}
-  deadlines.check();
-  const ready=JSON.parse(browserHandle.output().stdout);assert.equal(ready.type,'local-ui-browser-ready');const {chromium}=createRequire(path.join(repository,'apps/web/package.json'))('playwright');browser=await chromium.connectOverCDP(ready.endpoint,{timeout:5000});context=await browser.newContext({serviceWorkers:'block'});
+  const ready=await deadlines.waitFor(10000,'Installed browser readiness',()=>{
+    const {stdout,stderr,overflow}=browserHandle.output();
+    assert.ok(!stderr&&!overflow);
+    if(stdout.endsWith('\n'))return JSON.parse(stdout);
+  });
+  assert.equal(ready.type,'local-ui-browser-ready');const {chromium}=createRequire(path.join(repository,'apps/web/package.json'))('playwright');browser=await chromium.connectOverCDP(ready.endpoint,{timeout:5000});context=await browser.newContext({serviceWorkers:'block'});
 }
 async function browserProof(owner,ready,namedClient,clientToken){
   await startBrowser();const outbound=[];
@@ -102,16 +104,11 @@ function launch(){
   const owner={child,ended:once(child,'close'),events:[],pending:'',diagnostic:'',overflow:false};owners.push(owner);child.stdin.on('error',()=>{});
   child.stdout.on('data',data=>{owner.pending+=data;if(owner.pending.length>65536){owner.overflow=true;child.stdin.end();return;}let end;while((end=owner.pending.indexOf('\n'))>=0){try{owner.events.push(JSON.parse(owner.pending.slice(0,end)));}catch{owner.overflow=true;child.stdin.end();}owner.pending=owner.pending.slice(end+1);}});
   child.stderr.on('data',data=>{owner.diagnostic+=data;if(owner.diagnostic.length>65536){owner.overflow=true;child.stdin.end();}});
-  owner.event=(type,after=0)=>deadlines.run(async()=>{
-    const deadline=performance.now()+125000;
-    while(!owner.events.slice(after).some(e=>e.type===type)){
-      deadlines.check();
-      assert.equal(owner.overflow,false);
-      assert.equal(child.exitCode,null,`Installed guardian exited: ${JSON.stringify(owner.events)} ${owner.diagnostic}`);
-      assert.ok(performance.now()<deadline,'Installed guardian readiness deadline');
-      await wait(20);
-    }
-    return owner.events.slice(after).find(e=>e.type===type);
+  owner.event=(type,after=0)=>deadlines.waitFor(125000,'Installed guardian readiness',()=>{
+    const event=owner.events.slice(after).find(e=>e.type===type);
+    if(event)return event;
+    assert.equal(owner.overflow,false);
+    assert.equal(child.exitCode,null,`Installed guardian exited: ${JSON.stringify(owner.events)} ${owner.diagnostic}`);
   });
   owner.send=(name,generation)=>{deadlines.check();return child.stdin.write(JSON.stringify({version:1,generation,command:name})+'\n');};return owner;
 }

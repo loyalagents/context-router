@@ -55,6 +55,18 @@ export function installedSmokeDeadlines(now = () => performance.now()) {
       remaining();
       return result;
     },
+    async waitFor(limitMs, label, read) {
+      const until = now() + limitMs;
+      for (;;) {
+        // Check both limits on every wake, even when a response is buffered.
+        const at = now();
+        const left = remaining(until - at, at);
+        if (left <= 0) throw Error(`${label} deadline`);
+        const value = read();
+        if (value !== undefined) return value;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(20, left)));
+      }
+    },
     complete() {
       remaining();
       assert.equal(records.length, stages.length, 'Incomplete installed smoke');

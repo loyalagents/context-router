@@ -116,6 +116,39 @@ test('a buffered event or late shutdown cannot make a timed-out reinstall pass',
   assert.throws(() => deadlines.complete(), /reinstall deadline/);
 });
 
+for (const [name, limit] of [
+  ['browser', 10_000],
+  ['guardian', 125_000],
+]) {
+  test(`${name} readiness respects its own limit even on a delayed wake`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const late of [false, true]) {
+      const { deadlines, tick } = fixture();
+      deadlines.begin('functional');
+      let ready;
+      const result = deadlines.waitFor(limit, name, () => ready);
+      tick(late ? limit : limit - 1);
+      ready = 'ready';
+      t.mock.timers.tick(20);
+      if (late) await assert.rejects(result, new RegExp(name + ' deadline'));
+      else assert.equal(await result, 'ready');
+    }
+  });
+}
+
+test('the stage can expire before a readiness limit', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { deadlines, tick } = fixture();
+  deadlines.begin('functional');
+  tick(359_990);
+  let ready;
+  const result = deadlines.waitFor(10_000, 'browser', () => ready);
+  tick(10);
+  ready = 'ready';
+  t.mock.timers.tick(20);
+  await assert.rejects(result, /functional deadline/);
+});
+
 test('a failing operation preserves its own error and stage timing', async () => {
   const { deadlines, tick } = fixture();
   const failure = Error('artifact mismatch');
