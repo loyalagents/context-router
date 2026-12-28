@@ -4,14 +4,14 @@
 - Read when: adding or changing docs
 - Current entry points: [application](current/LOCAL_APPLICATION.md), [work portfolio](plans/README.md)
 
-This file is for doc writers. For agent startup, follow `AGENTS.md`.
+Use [AGENTS.md](../AGENTS.md#read-what-the-task-needs) to find task-specific references.
 
 ## Folder Layout
 
 | Path | Purpose |
 | --- | --- |
-| `docs/IMPORTANT/` | Tiny startup pack. Every agent should read these files every time. Keep them short and stable. |
-| `docs/useful/` | Sanitized runbooks and operational references that are useful on demand but not worth loading at every startup. |
+| `docs/IMPORTANT/` | [Current state](IMPORTANT/CURRENT_STATE.md) of the local app and pilot, including acceptance limits and safety rules. |
+| `docs/useful/` | Runbooks and operational references to consult as needed for the task. |
 | `docs/current/` | Canonical docs for implemented systems where prose still adds value beyond reading the code directly. |
 | `docs/plans/README.md` | Canonical priorities and task routing; priority is separate from parallel-work eligibility. |
 | `docs/plans/active/` | Currently coordinated outcome briefs and reviewed implementation plans. A brief is not blanket execution approval. |
@@ -32,6 +32,9 @@ This file is for doc writers. For agent startup, follow `AGENTS.md`.
   distribution acceptance. Keep failures, untested cases and scoped exceptions visible.
 - Historical protected registry ownership is not current task activation. Use the
   [closeout mapping](current/LOCAL_MIGRATION_CLOSEOUT.md#remaining-decision-ownership).
+- For edits and moves, run `node scripts/check-markdown-links.mjs`, check
+  whitespace and follow [AGENTS.md](../AGENTS.md#changes-and-verification)
+  to find and run the tests and checkers that read those files.
 
 ## Useful Runbooks
 
@@ -55,8 +58,8 @@ This file is for doc writers. For agent startup, follow `AGENTS.md`.
 - [Storage boundaries](current/STORAGE_BOUNDARIES.md) — application-owned persistence,
   transaction lifetimes, SQLite local and PostgreSQL reference adapters, and local identity coordination.
 
-- [Agent workflow and model selection](useful/AGENT_WORKFLOW.md) — risk-based
-  agent roles, effort settings, parallelism, review, and speed/assurance tradeoffs.
+- [Agent workflow](useful/AGENT_WORKFLOW.md) covers model selection by risk,
+  delegation, independent review and the [validation matrix](useful/AGENT_WORKFLOW.md#default-and-exceptions).
 - [Local identity administration](useful/LOCAL_IDENTITY_ADMIN.md) — initialize,
   rotate, perform terminate-and-reap recovery, understand matching-pair backup, and run the non-listening SQLite preview or explicit PostgreSQL reference.
 

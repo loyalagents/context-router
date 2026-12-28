@@ -2,7 +2,7 @@
 
 - Status: workflow clarifications implemented; CI execution consolidated in the current Product CI policy
 - Owner: the product owner selects the next implementation slice
-- Updated: 2026-11-25
+- Updated: 2026-12-27
 - Policy: [agent workflow](../../../useful/AGENT_WORKFLOW.md)
 
 Reduce repeated orientation and invalidated qualification while preserving
@@ -14,8 +14,15 @@ The [structure script](../../../../print-repo-structure.sh) uses one Bash render
 with a default depth of four and an explicit `--depth N` option (1–64).
 It skips excluded entries before descent, preserves directory hierarchy, does
 not follow symlinks, and reports traversal failures. Output does not depend on
-`tree` availability. [AGENTS.md](../../../../AGENTS.md) and the workflow clarify
-task-relevant reading, verifiable handoffs and known-blocker handling.
+`tree` availability. For optional orientation, `./print-repo-structure.sh --depth 2`
+shows the top levels of the checkout.
+
+[AGENTS.md](../../../../AGENTS.md#read-what-the-task-needs) routes reading by task.
+Claude Code imports it through [CLAUDE.md](../../../../CLAUDE.md). The
+[routine checks](../../../../AGENTS.md#changes-and-verification) also identify
+when to consult the detailed validation policy. The policy governs every change.
+Use the current status and relevant sections of a brief, preserving all required
+reading and outstanding gates.
 
 ## Evidence and limits
 
@@ -81,7 +88,7 @@ selects focused local evidence and all applicable exact-candidate CI.
 
 | Option | Hypothesized benefit | Boundary or cost |
 | --- | --- | --- |
-| Route additional reading by task; use a short current-state entry point in the existing plan | Less repeated orientation | Defer substantial plan compaction until closure or an approved owner-led change; preserve mandatory reading, live obligations, links and evidence |
+| Use a short current-state entry point in an existing plan | Less repeated orientation on long-running tasks | Defer substantial plan compaction until closure or an approved owner-led change. Preserve required reading, live obligations, links and evidence. |
 | Use one planning/implementation owner and risk-specific independent reviews | Fewer handoffs and repeated investigations | Existing plan/final-review obligations remain; no blanket reviewer cap or automatic setting downgrade |
 
 ## Lightweight follow-up

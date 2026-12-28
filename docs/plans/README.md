@@ -117,11 +117,15 @@ is retained separately where tests or audit bindings still need it.
 
 ## Starting A Task
 
-Use the [workflow task brief](../useful/AGENT_WORKFLOW.md#reusable-task-brief).
-Record outcome/non-goals, priority, risk, owner, paths/contracts, dependencies,
-parallel eligibility, internal checkpoints, acceptance evidence and finalization
-milestone. Prefer one cohesive PR; split only for independently useful outcomes,
-not separate planning/review/closeout PRs. Human review and merging remain required.
+Read the applicable brief's current status, relevant sections and required
+references. Follow outstanding gates. Consult history only when relevant or
+required. For routine tasks, state the outcome and how to check it.
+
+For larger tasks, use the [workflow task brief](../useful/AGENT_WORKFLOW.md#reusable-task-brief).
+Record priority, risk, ownership, scope, dependencies, checkpoints and acceptance
+evidence. Agree on a finalization milestone for active acceptance rounds or when
+the plan requires one. Prefer one cohesive PR. Split only for independently
+useful outcomes. Human review and merging remain required.
 
 The [validation matrix and scope rules](../useful/AGENT_WORKFLOW.md#default-and-exceptions)
 govern new work. Completed or merged implementation requirements do not carry into
