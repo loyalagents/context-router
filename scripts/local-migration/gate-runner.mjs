@@ -1866,7 +1866,48 @@ async function hashFile(filePath, signal) {
   return createHash("sha256").update(content).digest("hex");
 }
 
-async function hashPath(targetPath, signal) {
+// Only packaging source snapshots opt in. Keep directory order, including
+// entries before and after the store, exactly as in the single-worker walk.
+export async function splitSourceDigest(root, signal, start = workerData =>
+  new Worker(new URL("./caller-tree-worker.mjs", import.meta.url), { workerData, env: {}, execArgv: [] })) {
+  const modules = path.join(root, "node_modules");
+  const store = path.join(modules, ".pnpm");
+  const ancestors = [];
+  for (const directory of [root, modules, store]) {
+    signal?.throwIfAborted();
+    const info = await lstat(directory).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!info?.isDirectory()) return;
+    ancestors.push({ dev: info.dev, ino: info.ino });
+  }
+  const entries = (await readdir(store)).sort();
+  if (entries.length < 7) return;
+  const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const stop = new AbortController();
+  const cancellation = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  const results = await Promise.all([0, 1, 2].map(async slot => {
+    try {
+      cancellation.throwIfAborted();
+      const worker = start({ root, ancestors, entries, cursor, slot });
+      return await waitForWorkerResult(worker, "source inventory", value =>
+        Array.isArray(value?.groups) && (slot !== 0 || (Array.isArray(value.rows) &&
+          Number.isSafeInteger(value.offset) && value.offset >= 0 && value.offset <= value.rows.length)),
+      cancellation);
+    } catch (error) {
+      stop.abort(error);
+    }
+  }));
+  cancellation.throwIfAborted();
+  const { rows, offset } = results[0];
+  const groups = new Map(results.flatMap(result => result.groups));
+  if (groups.size !== entries.length || results.reduce((n, result) => n + result.groups.length, 0) !== entries.length ||
+      !entries.every(name => Array.isArray(groups.get(name)))) throw new Error("incomplete source store scan");
+  const ordered = rows.slice(0, offset).concat(entries.flatMap(name => groups.get(name)), rows.slice(offset));
+  return createHash("sha256").update(JSON.stringify(ordered)).digest("hex");
+}
+
+async function hashPath(targetPath, signal, sourceRoot) {
   throwIfAborted(signal, "caller integrity hashing aborted");
   let info;
   try {
@@ -1887,6 +1928,10 @@ async function hashPath(targetPath, signal) {
   }
   if (info.isDirectory()) {
     throwIfAborted(signal, "caller integrity hashing aborted");
+    if (targetPath === sourceRoot) {
+      const digest = await splitSourceDigest(targetPath, signal);
+      if (digest) return { exists: true, kind: "directory", sha256: digest };
+    }
     const worker = new Worker(new URL("./caller-tree-worker.mjs", import.meta.url), {
       workerData: targetPath, env: {}, execArgv: [],
     });
@@ -1901,7 +1946,7 @@ async function hashPath(targetPath, signal) {
 
 // Packaging can read independent roots in two slots. Preserve the caller's
 // order regardless of completion order and drain cancelled workers on error.
-export async function readCallerPaths(paths, { signal, parallel, recordWorker }, read = hashPath) {
+export async function readCallerPaths(paths, { signal, parallel, recordWorker, sourceRoot }, read = hashPath) {
   const results = new Array(paths.length);
   const failure = new AbortController();
   const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
@@ -1911,7 +1956,7 @@ export async function readCallerPaths(paths, { signal, parallel, recordWorker },
     try {
       while (!stop.aborted && next < paths.length) {
         const index = next++;
-        results[index] = await read(paths[index], stop);
+        results[index] = await read(paths[index], stop, sourceRoot);
       }
     } catch (error) {
       failure.abort(error);

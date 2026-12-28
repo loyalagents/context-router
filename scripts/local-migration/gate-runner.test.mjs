@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
@@ -1982,6 +1982,72 @@ test("caller integrity preserves the ordered directory digest and re-reads bytes
   await rm(link);
   await symlink("a/b", link);
   await assert.rejects(assertCallerIntegrity(before), /caller path changed/);
+});
+
+test("split source hashes preserve DFS boundaries, bytes and literal symlinks across every recheck", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "source-split-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const modules = path.join(root, "node_modules");
+  const store = path.join(modules, ".pnpm");
+  await mkdir(store, { recursive: true });
+  for (const [i, name] of ["a", "a.txt", "b", "Z", "e", "a-1", "z1", "Ω"].entries()) {
+    await mkdir(path.join(store, name));
+    await writeFile(path.join(store, name, "entry"), String(i));
+  }
+  await symlink("../missing", path.join(store, "link"));
+  for (const dir of [root, modules]) {
+    for (const name of [".before", "tail"]) await writeFile(path.join(dir, name), name);
+  }
+  const paths = [root, path.join(root, "tail")];
+  const options = { sourceRoot: root };
+  const { splitSourceDigest } = await import("./gate-runner.mjs");
+  const serial = await captureCallerIntegrity(paths);
+  const split = await captureCallerIntegrity(paths, options);
+  assert.deepEqual(split, serial);
+  assert.equal(await splitSourceDigest(root), serial.get(root).sha256);
+  await assertCallerIntegrity(serial, options);
+  for (const file of ["node_modules/.pnpm/a/entry", "node_modules/tail", ".before"]) {
+    const target = path.join(root, file);
+    const original = await readFile(target);
+    await writeFile(target, "changed");
+    await assert.rejects(assertCallerIntegrity(split, options), /caller path changed/);
+    await writeFile(target, original);
+  }
+  await rm(path.join(store, "link"));
+  await symlink("../different", path.join(store, "link"));
+  await assert.rejects(assertCallerIntegrity(split, options), /caller path changed/);
+  await rename(store, store + "-elsewhere");
+  await symlink(".pnpm-elsewhere", store);
+  assert.equal(await splitSourceDigest(root), undefined);
+  assert.deepEqual(await captureCallerIntegrity(paths, options), await captureCallerIntegrity(paths));
+});
+
+test("source inventory stops and drains existing workers on spawn failure and cancellation", async t => {
+  const { splitSourceDigest } = await import("./gate-runner.mjs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "split-fail-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = path.join(root, "node_modules", ".pnpm");
+  await mkdir(store, { recursive: true });
+  for (let i = 0; i < 10; i++) await writeFile(path.join(store, String(i)), "");
+  for (const reason of ["spawn", "abort"]) {
+    const control = new AbortController();
+    const failure = new Error(reason);
+    const stopped = Promise.withResolvers();
+    const worker = new EventEmitter();
+    worker.terminate = () => stopped.resolve();
+    let settled = false;
+    const run = splitSourceDigest(root, control.signal, ({ slot }) => {
+      if (!slot) return worker;
+      if (reason === "abort") control.abort(failure);
+      throw failure;
+    }).finally(() => { settled = true; });
+    const rejected = assert.rejects(run, error => error === failure);
+    await stopped.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    worker.emit("exit", 1);
+    await rejected;
+  }
 });
 
 test("aborted caller digest waits for worker exit and rejects even a complete result", async () => {

@@ -2,7 +2,7 @@
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
-import { createCpuMonitor, reportNextBuild } from './build-diagnostics.mjs';
+import { createCpuMonitor, measureWrites, reportNextBuild } from './build-diagnostics.mjs';
 import { createPackagingOperationTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
 
 import assert from "node:assert/strict";
@@ -1143,12 +1143,43 @@ export async function createPackagingExecutionRoot({ diagnostics, onPrivateRoot,
   );
 }
 
+// The optional CI filesystem holds only the disposable build and stage.
+// The runtime, secrets, diagnostics and their recovery records stay on disk.
+export async function allocatePackagingScratch(parent, journal, protectedRoots) {
+  await journal.acquiring({
+    id: "build-root", type: "packaging-build-root", owned: true, identity: {},
+    recovery: "Check the recorded marker and nonce before removing the packaging build root.",
+  });
+  try {
+    return await createPackagingPrivateRoot(path.join(parent, "build-"), async ownership => {
+      await journal.acquired("build-root", { identity: {
+        path: ownership.directory, markerPath: ownership.markerPath, nonce: ownership.nonce,
+      } });
+    }, { protectedRoots });
+  } catch (error) {
+    const status = error.allocationRolledBack ? "removed" : "failed";
+    try { await journal.cleanupFinished("build-root", { status, error }); }
+    catch (journalError) { throw combineFailures(error, [journalError], "build root rollback"); }
+    throw error;
+  }
+}
+
+export async function removePackagingRoots(primary, scratch, journal) {
+  if (scratch) {
+    await assertPackagingPrivateRootOwnership(primary);
+    await removePackagingPrivateRootAfterCleanup(scratch, journal.state);
+    await journal.cleanupFinished("build-root");
+  }
+  await removePackagingPrivateRootAfterCleanup(primary, journal.state);
+}
+
 async function prepareExecutionContext({
   repositoryRoot,
   environment,
   diagnostics,
   signal,
   onPrivateRoot = () => {},
+  allocateScratch,
   protectedRoots = [],
   measure,
   recordWorker,
@@ -1212,7 +1243,8 @@ async function prepareExecutionContext({
     }),
     { signal, parallel: true, recordWorker },
   ));
-  const sourceRoot = path.join(privateRoot, "source");
+  const buildRoot = allocateScratch ? await allocateScratch(privateRoot) : privateRoot;
+  const sourceRoot = path.join(buildRoot, "source");
   await runCommand(
     assertApprovedPackagingChildCommand(
       "source-clone",
@@ -1246,19 +1278,20 @@ async function prepareExecutionContext({
     presentFiles,
     { signal },
   ));
-  const dependencyCounts = await measure('dependency-clone', () => cloneDependencyTrees(
+  const dependencyCounts = await measure('dependency-clone', () => measureWrites('clone', () => cloneDependencyTrees(
     repositoryRoot,
     sourceRoot,
     ["", "apps/backend", "apps/web", "apps/local-orchestrator"],
     { signal, parallelStore: true, recordWorker },
-  ));
-  const corepackHome = path.join(privateRoot, "corepack");
+  )));
+  const corepackHome = path.join(buildRoot, "corepack");
   await measure('corepack-clone', () => cloneCorepackCache(sourceCorepack, corepackHome, {
     signal,
     requiredPnpmVersion: EXPECTED_PNPM_VERSION,
   }));
   return {
     mode: "direct",
+    buildRoot,
     dependencyCounts,
     sourceRoot,
     privateRoot,
@@ -1297,20 +1330,28 @@ export function strictToolEnvironment(
 // Prisma is ready before the fork. Nest writes backend/dist, while Next and
 // codegen use the tracked SDL and write only to the web workspace.
 export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, web) {
+  return runPackagingPair(runtimeRoot, env, signal, "build", backend, web);
+}
+
+export async function deployPackagingOutputs(root, env, signal, backend, web) {
+  return runPackagingPair(root, env, signal, "deploy", backend, web);
+}
+
+async function runPackagingPair(root, env, signal, phase, backend, web) {
   const failure = new AbortController();
   const additional = [];
   const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
-  async function build(name, run) {
+  async function launch(name, run) {
     try {
       stop.throwIfAborted();
-      const home = path.join(runtimeRoot, name + "-build");
+      const home = path.join(root, name + "-" + phase);
       const tmp = path.join(home, "tmp");
       await mkdir(tmp, { recursive: true, mode: 0o700 });
       const child = {
         ...env, HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"),
         XDG_CACHE_HOME: path.join(home, ".cache"), TMPDIR: tmp, TMP: tmp, TEMP: tmp,
       };
-      if (name === "web") delete child.DATABASE_URL;
+      if (phase === "deploy" || name === "web") delete child.DATABASE_URL;
       stop.throwIfAborted();
       await run(child, stop);
     } catch (error) {
@@ -1331,8 +1372,8 @@ export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, w
   }
   // runCommand owns its process group. Do not snapshot or remove its inputs
   // until both commands have settled, even after cancellation or a failed spawn.
-  await Promise.all([build("backend", backend), build("web", web)]);
-  if (additional.length) throw combineFailures(stop.reason, additional, "packaging builds");
+  await Promise.all([launch("backend", backend), launch("web", web)]);
+  if (additional.length) throw combineFailures(stop.reason, additional, "packaging " + phase + "s");
   stop.throwIfAborted();
 }
 
@@ -1600,17 +1641,17 @@ async function assembleAndSealStage({
   const stageBackend = path.join(stageRoot, "backend");
   await mkdir(stageRoot, { recursive: true, mode: 0o700 });
   await chmod(stageRoot, 0o700);
-  await measure('backend-deploy', () => runCommand(assertApprovedPackagingChildCommand(
-    "backend-deploy",
-    buildBackendDeployArgv(stageBackend),
-    { stageBackend },
-  ), {
-    cwd: sourceRoot,
-    env: toolEnvironment,
-    timeoutMs: 180_000,
-    logPath: path.join(diagnostics, "backend-deploy.log"),
-    signal,
-  }));
+  const deploymentRoot = path.join(privateRoot, 'local-ui-deploy');
+  await measureWrites('deploy', () => deployPackagingOutputs(privateRoot, toolEnvironment, signal,
+    (env, childSignal) => measure('backend-deploy', () => runCommand(assertApprovedPackagingChildCommand(
+      "backend-deploy", buildBackendDeployArgv(stageBackend), { stageBackend },
+    ), { cwd: sourceRoot, env, timeoutMs: 180_000,
+      logPath: path.join(diagnostics, 'backend-deploy.log'), signal: childSignal })),
+    (env, childSignal) => measure('local-ui-deploy', () => runCommand(assertApprovedPackagingChildCommand(
+      "local-ui-deploy", buildLocalUiDeployArgv(deploymentRoot), { stageLocalUi: deploymentRoot },
+    ), { cwd: sourceRoot, env, timeoutMs: 180_000,
+      logPath: path.join(diagnostics, 'local-ui-deploy.log'), signal: childSignal })),
+  ));
   assert.deepEqual((await readdir(stageBackend)).sort(), [
     "LICENSE",
     "dist",
@@ -1627,11 +1668,6 @@ async function assembleAndSealStage({
   // Custom Next servers are outside standalone tracing. Materialize a separate
   // production web workspace closure, then copy only the immutable build output.
   const stageLocalUi = path.join(stageRoot, 'local-ui');
-  const deploymentRoot = path.join(privateRoot, 'local-ui-deploy');
-  await measure('local-ui-deploy', () => runCommand(assertApprovedPackagingChildCommand(
-    "local-ui-deploy", buildLocalUiDeployArgv(deploymentRoot), { stageLocalUi: deploymentRoot },
-  ), { cwd: sourceRoot, env: toolEnvironment, timeoutMs: 180_000,
-    logPath: path.join(diagnostics, 'local-ui-deploy.log'), signal }));
   await measure('payload-copy', () => copyLocalUiDeployment(deploymentRoot, stageLocalUi));
   assert.deepEqual((await readdir(stageLocalUi)).sort(),
     ['LICENSE', 'local-ui.mjs', 'next.config.mjs', 'node_modules', 'package.json', 'pnpm-lock.yaml']);
@@ -3627,6 +3663,7 @@ async function runPackagingSmokeWithPrivateUmask({
   });
   let context;
   let ownedPrivateRootOwnership;
+  let scratchOwnership;
   let privateRootRolledBack = false;
   let sourceSnapshot;
   let proxy;
@@ -3659,7 +3696,13 @@ async function runPackagingSmokeWithPrivateUmask({
       identity: {},
       recovery: `Verify the recorded path, nonce, and marker, then remove only that packaging root.`,
     });
+    const scratch = process.platform === "linux" && environment.GITHUB_ACTIONS === "true" &&
+      environment.PACKAGING_RUNNER === "github-hosted" && environment.CI_PACKAGING_SCRATCH;
     context = await prepareExecutionContext({
+      allocateScratch: scratch ? async privateRoot => {
+        scratchOwnership = await allocatePackagingScratch(scratch, journal, [...protectedRoots, diagnostics, privateRoot]);
+        return scratchOwnership.directory;
+      } : undefined,
       repositoryRoot,
       environment,
       diagnostics,
@@ -3763,7 +3806,7 @@ async function runPackagingSmokeWithPrivateUmask({
     await reportNextBuild(path.join(context.sourceRoot, "apps/web/.next"));
     sourceSnapshot = await measure('source-snapshot', () => captureCallerIntegrity(
       [context.sourceRoot, context.corepackHome],
-      { signal },
+      { signal, sourceRoot: context.sourceRoot },
     ));
     progress('build-complete');
 
@@ -3776,7 +3819,7 @@ async function runPackagingSmokeWithPrivateUmask({
     });
     stage = await assembleAndSealStage({
       sourceRoot: context.sourceRoot,
-      privateRoot: context.privateRoot,
+      privateRoot: context.buildRoot ?? context.privateRoot,
       diagnostics,
       environment,
       toolEnvironment,
@@ -4091,7 +4134,7 @@ async function runPackagingSmokeWithPrivateUmask({
       stage.native.sqlite.compileOptionsDigest,
     );
     await verifyArtifact();
-    await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { signal }));
+    await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { sourceRoot: context.sourceRoot, signal }));
     assert.equal(
       await readFile(path.join(hostileCwd, "src/schema.gql"), "utf8"),
       `type ${filenameSecret} { poisoned: String }\n`,
@@ -4229,7 +4272,7 @@ async function runPackagingSmokeWithPrivateUmask({
     }
     if (sourceSnapshot) {
       try {
-        await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { signal: cleanupSignal }));
+        await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { sourceRoot: context.sourceRoot, signal: cleanupSignal }));
       } catch (error) {
         cleanupErrors.push(error);
       }
@@ -4254,8 +4297,8 @@ async function runPackagingSmokeWithPrivateUmask({
         }
       } else {
         try {
-          await measure('private-root-removal', () =>
-            removePackagingPrivateRootAfterCleanup(privateRootOwnership, journal.state));
+          await measure('private-root-removal', () => measureWrites('remove', () =>
+            removePackagingRoots(privateRootOwnership, scratchOwnership, journal)));
           for (const id of ["sealed-stage", "synthetic-secrets"]) {
             const resource = journal.state.resources.find((item) => item.id === id);
             if (!resource) continue;
@@ -4273,7 +4316,10 @@ async function runPackagingSmokeWithPrivateUmask({
           await journal.cleanupFinished("private-root", { status: "removed" });
         } catch (error) {
           cleanupErrors.push(error);
+          const scratchRemoved = journal.state.resources.some(item =>
+            item.id === "build-root" && item.cleanup?.status === "removed");
           for (const id of [
+            scratchOwnership && !scratchRemoved ? "build-root" : null,
             journal.state.resources.some((item) => item.id === "sealed-stage")
               ? "sealed-stage"
               : null,
@@ -4283,7 +4329,11 @@ async function runPackagingSmokeWithPrivateUmask({
             "private-root",
           ].filter(Boolean)) {
             try {
-              await journal.cleanupFinished(id, { status: "failed", error });
+              if (id === "sealed-stage" && scratchRemoved) {
+                await journal.cleanupFinished(id, { status: "removed" });
+              } else {
+                await journal.cleanupFinished(id, { status: "failed", error });
+              }
             } catch (journalError) {
               cleanupErrors.push(journalError);
             }
@@ -4293,7 +4343,7 @@ async function runPackagingSmokeWithPrivateUmask({
       if (context) {
         try {
           if (sourceSnapshot && context.mode === "aggregate-gate") {
-            await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { signal: cleanupSignal }));
+            await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { sourceRoot: context.sourceRoot, signal: cleanupSignal }));
           }
           await measure('caller-verify', () => assertCallerIntegrity(context.callerIntegrity, {
             signal: cleanupSignal, parallel: true, recordWorker,

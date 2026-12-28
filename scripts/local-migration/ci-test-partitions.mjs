@@ -10,6 +10,9 @@ const databaseGroups = {
   hcp: ['mcp', 'oauth', 'read', 'write-http'].map(wrapper),
   governance: ['governance-http', 'source'].map(wrapper),
 };
+const postgresGroups = {
+  identity: [path.join(apps, 'backend/test/integration/local-identity.repository.spec.ts')],
+};
 const webFiles = (...names) => names.map(name => path.join(webRoot, name + '.test.mjs'));
 const webGroups = {
   browser: webFiles('demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser'),
@@ -20,10 +23,10 @@ const webGroups = {
 // Pin only the time-consuming files. New suites run in the remainder by
 // default. A moved or removed pinned file must be reclassified explicitly.
 export function partition(files, lane) {
-  const database = lane === 'sqlite' || Object.hasOwn(databaseGroups, lane);
-  const groups = database ? databaseGroups : webGroups;
-  const remainder = database ? 'sqlite' : 'web';
-  assert.ok(lane === remainder || Object.hasOwn(groups, lane), 'Unknown test partition');
+  const project = [['sqlite', databaseGroups], ['postgres', postgresGroups], ['web', webGroups]]
+    .find(([rest, groups]) => lane === rest || Object.hasOwn(groups, lane));
+  assert.ok(project, 'Unknown test partition');
+  const [remainder, groups] = project;
   const heavy = Object.values(groups).flat();
   const rest = files.filter(file => !heavy.includes(file));
   assert.ok(rest.length && Object.values(groups).every(group => group.length), 'Empty test partition');

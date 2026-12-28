@@ -46,7 +46,7 @@ import {
   assertPackagingDiagnosticsOwnership,
   assertPackagingPrivateRootOwnership,
   buildBackendDeployArgv,
-  buildPackagingOutputs,
+  buildPackagingOutputs, deployPackagingOutputs,
   buildLocalUiDeployArgv,
   copyLocalUiDeployment,
   removeOwnedTree,
@@ -55,7 +55,7 @@ import {
   classifyNegativeProbe,
   collectDarwinListenerEvidence,
   collectListenerIsolationEvidence,
-  createPackagingPrivateRoot,
+  createPackagingPrivateRoot, allocatePackagingScratch, removePackagingRoots,
   createPackagingExecutionRoot,
   createSanitizedPackagingError,
   createStableLoopbackProxy,
@@ -87,6 +87,28 @@ const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const timingNames = packagingProgress.PACKAGING_MILESTONES.filter((name) => name !== "failed");
 const timingLine = (name, elapsedMs) => `packaging-smoke: milestone=${name} elapsedMs=${elapsedMs}\n`;
 const completeTimingLog = () => timingNames.map((name, index) => timingLine(name, index)).join("");
+
+test("Linux write diagnostics keep numeric deltas only and preserve failures and return values", async () => {
+  const { measureWrites } = await import("./build-diagnostics.mjs");
+  const lines = [];
+  const samples = [
+    { total: 40, idle: 10, cpu: 5000, logical: 1, storage: 4096, now: 100, private: "secret" },
+    { total: 140, idle: 30, cpu: 95000, logical: 501, storage: 12288, now: 160 },
+  ];
+  const measured = await measureWrites("deploy", async () => 42, () => samples.shift(), line => lines.push(line));
+  assert.equal(measured, 42);
+  const parse = text => packagingProgress.parsePackagingTimings(Buffer.from(text)).writes;
+  assert.equal(lines.length, 1);
+  assert.deepEqual(parse(lines[0]), { deploy: { wallMs: 60, busyPermille: 800, processCpuMs: 90,
+    logicalBytes: 500, storageBytes: 8192 } });
+  assert.doesNotMatch(lines[0], /secret/);
+  for (const malformed of [lines[0].repeat(2), lines[0].trimEnd(), lines[0].replace("800", "1001"),
+    lines[0].replace("deploy", "secret"), lines[0].replace("500", "-1")]) assert.equal(parse(malformed), undefined);
+  const fail = () => { throw new Error("diagnostic failure"); };
+  const original = new Error("clone failed");
+  await assert.rejects(measureWrites("clone", async () => { throw original; }, fail), e => e === original);
+  assert.equal(await measureWrites("remove", async () => 42, fail, fail), 42);
+});
 
 test("CPU diagnostics aggregate stage samples and never expose host details or affect outcomes", async () => {
   const { createCpuMonitor } = await import("./build-diagnostics.mjs");
@@ -515,84 +537,88 @@ async function close(server) {
   );
 }
 
-test("packaging builds overlap with separate writable homes, caches and temporary files", async () => {
-  await temporaryDirectory("packaging-builds-", async runtimeRoot => {
-    const env = { DATABASE_URL: "backend-only", TMPDIR: "/caller", COREPACK_HOME: "/prepared",
-      npm_config_offline: "true", NEXT_PUBLIC_BACKEND_URL: "http://127.0.0.1:3000" };
-    const started = Promise.withResolvers();
-    const environments = [];
-    const build = async (child, signal) => {
-      assert.equal(signal.aborted, false);
-      environments.push(child);
-      if (environments.length === 2) started.resolve();
-      await waitWithTimeout(started.promise, 2000, "builds did not overlap");
-      assert.equal(child.COREPACK_HOME, env.COREPACK_HOME);
-      assert.equal(child.npm_config_offline, "true");
-      assert.equal(child.NEXT_PUBLIC_BACKEND_URL, env.NEXT_PUBLIC_BACKEND_URL);
-      assert.equal(child.TMPDIR, child.TEMP);
-      assert.equal(child.TMP, child.TEMP);
-      await writeFile(path.join(child.TMPDIR, "same-name"), "private", { flag: "wx" });
-    };
-    await buildPackagingOutputs(runtimeRoot, env, undefined,
-      (child, signal) => { assert.equal(child.DATABASE_URL, env.DATABASE_URL); return build(child, signal); },
-      (child, signal) => { assert.ok(!("DATABASE_URL" in child)); return build(child, signal); });
-    for (const key of ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
-      assert.notEqual(environments[0][key], environments[1][key]);
-      for (const child of environments) assert.ok(child[key].startsWith(runtimeRoot + path.sep));
-    }
-    assert.equal(env.TMPDIR, "/caller");
-  });
-});
-
-for (const reason of ["failure", "abort"]) {
-  test(`parallel packaging builds stop and drain the other command on ${reason}`, async () => {
-    await temporaryDirectory("packaging-build-stop-", async root => {
-      const controller = new AbortController();
-      const error = new Error(reason);
-      const ready = Promise.withResolvers();
-      let drained = false;
-      const result = buildPackagingOutputs(root, {}, controller.signal, async () => {
-        await ready.promise;
-        if (reason === "abort") controller.abort(error);
-        else throw error;
-      }, async (_, signal) => {
-        const cancelled = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
-        ready.resolve();
-        await waitWithTimeout(cancelled, 2000, "sibling did not stop");
-        await new Promise(resolve => setImmediate(resolve));
-        drained = true;
-      });
-      await assert.rejects(result, e => e === error);
-      assert.equal(drained, true);
+for (const [phase, runPair] of [["builds", buildPackagingOutputs], ["deployments", deployPackagingOutputs]]) {
+  test(`packaging ${phase} overlap with separate writable homes, caches and temporary files`, async () => {
+    await temporaryDirectory("packaging-builds-", async runtimeRoot => {
+      const env = { DATABASE_URL: "backend-only", npm_config_package_import_method: "copy", npm_config_store_dir: "/store", TMPDIR: "/caller", COREPACK_HOME: "/prepared",
+        npm_config_offline: "true", NEXT_PUBLIC_BACKEND_URL: "http://127.0.0.1:3000" };
+      const started = Promise.withResolvers();
+      const environments = [];
+      const build = async (child, signal) => {
+        assert.equal(signal.aborted, false);
+        environments.push(child);
+        if (environments.length === 2) started.resolve();
+        await waitWithTimeout(started.promise, 2000, "builds did not overlap");
+        assert.equal(child.COREPACK_HOME, env.COREPACK_HOME);
+        assert.equal(child.npm_config_offline, "true");
+        assert.equal(child.npm_config_package_import_method, "copy");
+        assert.equal(child.npm_config_store_dir, "/store");
+        assert.equal(child.NEXT_PUBLIC_BACKEND_URL, env.NEXT_PUBLIC_BACKEND_URL);
+        assert.equal(child.TMPDIR, child.TEMP);
+        assert.equal(child.TMP, child.TEMP);
+        await writeFile(path.join(child.TMPDIR, "same-name"), "private", { flag: "wx" });
+      };
+      await runPair(runtimeRoot, env, undefined,
+        (child, signal) => { assert.equal(child.DATABASE_URL, phase === "builds" ? env.DATABASE_URL : undefined); return build(child, signal); },
+        (child, signal) => { assert.ok(!("DATABASE_URL" in child)); return build(child, signal); });
+      for (const key of ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
+        assert.notEqual(environments[0][key], environments[1][key]);
+        for (const child of environments) assert.ok(child[key].startsWith(runtimeRoot + path.sep));
+      }
+      assert.equal(env.TMPDIR, "/caller");
     });
   });
-}
 
-for (const reason of ["failure", "abort"]) {
-  test(`parallel packaging builds retain command cleanup errors after ${reason}`, async () => {
-    await temporaryDirectory("packaging-build-log-", async root => {
-      const controller = new AbortController();
-      const primary = Object.assign(new Error(reason), { exitCode: 124 });
-      const cleanup = new Error("command log did not close");
-      const ready = Promise.withResolvers();
-      const result = buildPackagingOutputs(root, {}, controller.signal, async () => {
-        await ready.promise;
-        if (reason === "abort") controller.abort(primary);
-        else throw primary;
-      }, async (_, signal) => {
-        const stopped = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
-        ready.resolve();
-        await waitWithTimeout(stopped, 2000, "sibling did not stop");
-        throw combineFailures(new Error("command aborted", { cause: signal.reason }), [cleanup], "command");
-      });
-      await assert.rejects(result, error => {
-        assert.equal(error.primaryError, primary);
-        assert.equal(error.exitCode, primary.exitCode);
-        assert.deepEqual(error.secondaryErrors, [cleanup]);
-        return true;
+  for (const reason of ["failure", "abort"]) {
+    test(`parallel packaging ${phase} stop and drain the other command on ${reason}`, async () => {
+      await temporaryDirectory("packaging-build-stop-", async root => {
+        const controller = new AbortController();
+        const error = new Error(reason);
+        const ready = Promise.withResolvers();
+        let drained = false;
+        const result = runPair(root, {}, controller.signal, async () => {
+          await ready.promise;
+          if (reason === "abort") controller.abort(error);
+          else throw error;
+        }, async (_, signal) => {
+          const cancelled = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+          ready.resolve();
+          await waitWithTimeout(cancelled, 2000, "sibling did not stop");
+          await new Promise(resolve => setImmediate(resolve));
+          drained = true;
+        });
+        await assert.rejects(result, e => e === error);
+        assert.equal(drained, true);
       });
     });
-  });
+  }
+
+  for (const reason of ["failure", "abort"]) {
+    test(`parallel packaging ${phase} retain command cleanup errors after ${reason}`, async () => {
+      await temporaryDirectory("packaging-build-log-", async root => {
+        const controller = new AbortController();
+        const primary = Object.assign(new Error(reason), { exitCode: 124 });
+        const cleanup = new Error("command log did not close");
+        const ready = Promise.withResolvers();
+        const result = runPair(root, {}, controller.signal, async () => {
+          await ready.promise;
+          if (reason === "abort") controller.abort(primary);
+          else throw primary;
+        }, async (_, signal) => {
+          const stopped = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+          ready.resolve();
+          await waitWithTimeout(stopped, 2000, "sibling did not stop");
+          throw combineFailures(new Error("command aborted", { cause: signal.reason }), [cleanup], "command");
+        });
+        await assert.rejects(result, error => {
+          assert.equal(error.primaryError, primary);
+          assert.equal(error.exitCode, primary.exitCode);
+          assert.deepEqual(error.secondaryErrors, [cleanup]);
+          return true;
+        });
+      });
+    });
+  }
 }
 
 test("both traced payloads require the generated regular CommonJS package marker", async () => {
@@ -2361,6 +2387,47 @@ test("owned-tree cleanup unlinks hardlinks without changing external source mode
     assert.equal(await lstat(owned).catch((error) => error.code), "ENOENT");
     assert.equal((await stat(source)).mode & 0o777, 0o644);
     assert.equal(await readFile(source, "utf8"), "unchanged source\n");
+  });
+});
+
+test("separate packaging scratch is journaled and retained until both roots and UI cleanup verify", async () => {
+  await temporaryDirectory("packaging-scratch-", async root => {
+    const journal = await createResourceLifecycleJournal(root);
+    const primary = await createPackagingPrivateRoot(path.join(root, "private-"), async () => {});
+    const mount = path.join(root, "mount");
+    await mkdir(mount);
+    const scratch = await allocatePackagingScratch(mount, journal, [primary.directory]);
+    const record = journal.state.resources.find(item => item.id === "build-root");
+    assert.equal(record.identity.path, scratch.directory);
+    assert.equal(record.identity.nonce, scratch.nonce);
+    const cleanup = () => removePackagingRoots(primary, scratch, journal);
+    for (const ownership of [primary, scratch]) {
+      const marker = await readFile(ownership.markerPath);
+      await writeFile(ownership.markerPath, "{}");
+      await assert.rejects(cleanup(), /marker did not verify/);
+      await writeFile(ownership.markerPath, marker);
+    }
+    await journal.acquired({ id: "local-ui-browser", type: "local-ui-process", owned: true, identity: {} });
+    await assert.rejects(cleanup(), /cleanup is unconfirmed/);
+    await assertPackagingPrivateRootOwnership(primary);
+    await assertPackagingPrivateRootOwnership(scratch);
+    await journal.cleanupFinished("local-ui-browser", { status: "exited" });
+    await cleanup();
+    assert.equal(record.cleanup.status, "removed");
+    assert.deepEqual(await readdir(mount), []);
+    await assert.rejects(lstat(primary.directory), { code: "ENOENT" });
+  });
+});
+
+test("scratch allocation rolls back an unrecorded root on journal failure", async () => {
+  await temporaryDirectory("packaging-scratch-", async root => {
+    const journal = await createResourceLifecycleJournal(root);
+    const mount = path.join(root, "mount");
+    await mkdir(mount);
+    journal.acquired = async () => { throw new Error("journal failed"); };
+    await assert.rejects(allocatePackagingScratch(mount, journal, []), /journal failed/);
+    assert.deepEqual(await readdir(mount), []);
+    assert.equal(journal.state.resources[0].cleanup.status, "removed");
   });
 });
 

@@ -1,4 +1,4 @@
-import { constants, writeSync } from 'node:fs';
+import { constants, readFileSync, writeSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { availableParallelism, cpus } from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,41 @@ function sampleCpu() {
     total += times.idle + times.user + times.nice + times.sys + times.irq;
   }
   return { total, idle, cpu: user + system };
+}
+
+// Linux accounts writes by this process (including threads and waited-for
+// children). write_bytes is storage charged by the kernel, not fsync evidence.
+// Process CPU excludes child commands. Host busy time includes them.
+export const writePhases = ["clone", "deploy", "remove"];
+export const writeFields = ["wallMs", "busyPermille", "processCpuMs", "logicalBytes", "storageBytes"];
+
+function sampleWrites() {
+  if (process.platform !== "linux") return;
+  const io = readFileSync("/proc/self/io", "utf8");
+  return { ...sampleCpu(), now: performance.now(),
+    logical: Number(/^wchar: (\d+)$/m.exec(io)?.[1]),
+    storage: Number(/^write_bytes: (\d+)$/m.exec(io)?.[1]) };
+}
+
+export async function measureWrites(phase, operation, sample = sampleWrites, write = output) {
+  let before;
+  try { before = sample(); } catch { /* Optional counters. */ }
+  try {
+    return await operation();
+  } finally {
+    if (before && writePhases.includes(phase)) {
+      try {
+        const after = sample();
+        const delta = key => after[key] - before[key];
+        const total = delta("total"), idle = delta("idle");
+        if (total > 0 && idle >= 0 && idle <= total) {
+          report(write, "packaging-smoke: writes-" + phase, writeFields,
+            [Math.round(delta("now")), Math.round(1000 * (total - idle) / total),
+              Math.round(delta("cpu") / 1000), delta("logical"), delta("storage")]);
+        }
+      } catch { /* A failed sample or sink never masks an operation or cleanup failure. */ }
+    }
+  }
 }
 
 export function createCpuMonitor(sample = sampleCpu) {
