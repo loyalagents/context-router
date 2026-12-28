@@ -7,7 +7,11 @@ const cwd = path.resolve(import.meta.dirname, '../..');
 
 export async function runFrontendOverlap(lane, signal, run = runCommand, now = () => performance.now()) {
   if (lane !== 'browser' && lane !== 'demo') throw new Error('Unknown frontend overlap');
-  return withFrontendSuites(signal, run, now, async execute => {
+  // nice execs the same command in its existing process group. When source
+  // yields to Next, give the later demo peers equal priority without sudo.
+  let yieldToBuild = false;
+  const testRun = (argv, options) => run(yieldToBuild ? ['/usr/bin/nice', '-n', '10', ...argv] : argv, options);
+  return withFrontendSuites(signal, testRun, now, async execute => {
     const errors = [];
     // Observe rejections immediately, even while waiting on another prerequisite.
     async function required(task) {
@@ -22,6 +26,7 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     }
     const env = { ...process.env };
     delete env.LOCAL_UI_TEST_TIMING;
+    delete env.LOCAL_UI_TEST_PRESTART;
     delete env.PLAYWRIGHT_BROWSERS_PATH;
     const options = { cwd, signal, echo: true, env };
     function prepare(name, argv, extra, timeoutMs) {
@@ -37,13 +42,15 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       });
     }
     const build = app => prepare(app, ['pnpm', '--filter', app, 'build'], { NODE_ENV: 'production' }, 300_000);
-    const next = build('web');
+    let nextFinished = false;
+    const next = build('web').finally(() => { nextFinished = true; });
     const backend = build('backend');
     const chrome = prepare('chromium', ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'],
       { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, 600_000);
 
     // Only HCP talks directly to the backend without consuming .next.
     await Promise.all([backend, chrome]);
+    yieldToBuild = lane === 'demo' && !nextFinished;
     const deadline = now() + 600_000;
     const suite = (name, dir) => required(() => execute(name, dir, Math.floor(deadline - now())));
     const early = errors.length ? undefined : suite(lane === 'browser' ? 'oauth' : 'source', 'e');
@@ -55,7 +62,7 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
         await Promise.race([early, activity]);
         await Promise.all([early, activity, suite('permissions', 'p')]);
       } else {
-        await Promise.all([early, required(() => runFrontendPair('demo', signal, run, now, deadline))]);
+        await Promise.all([early, required(() => runFrontendPair('demo', signal, testRun, now, deadline))]);
       }
       await diagnostics;
     } else {

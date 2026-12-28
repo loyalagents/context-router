@@ -6,7 +6,7 @@ export function createFixtureTiming({ enabled, model = false, demo = false, now 
   const mode = demo ? model ? 'demo-model' : 'demo' : model ? 'model' : 'manual';
   const phases = {
     adminMs: null, seedMs: null, provisionMs: null, modelMs: null,
-    nextPrepareMs: null, backendLoadMs: null, storeWaitMs: null, backendInitMs: null,
+    prestartMs: null, nextPrepareMs: null, backendLoadMs: null, storeWaitMs: null, backendInitMs: null,
     uiReadyMs: null, chromiumMs: null, pageMs: null, finalizeMs: null, rolesMs: null,
   };
   function time() {
@@ -26,10 +26,11 @@ export function createFixtureTiming({ enabled, model = false, demo = false, now 
         for (const key of keys) phases[key] = row[key];
       } catch { /* A missing or truncated diagnostic leaves unknown durations. */ }
     },
-    start(phase) {
+    start(phase, launched) {
       if (!Object.hasOwn(phases, phase)) return noop;
       measured = true;
-      const from = time();
+      const from = launched ?? time();
+      if (phase === 'uiReadyMs' && launched !== undefined) phases.prestartMs = elapsed(from, started);
       return () => { phases[phase] = elapsed(from, time()); };
     },
     setupComplete() { setupEnded = time(); },

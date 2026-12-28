@@ -11,6 +11,7 @@ import './ci-test-partitions.test.mjs';
 import './ci-frontend-pair.test.mjs';
 import './ci-frontend-overlap.test.mjs';
 import './ci-prepare-web.test.mjs';
+import './ci-web-store.test.mjs';
 import './ci-packaging-scratch.test.mjs';
 import './ci-chromium-fonts.test.mjs';
 import './ci-retry-macos.test.mjs';
@@ -809,7 +810,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   const installBrowserDeps = prepareWeb + ' dependencies';
   for (const lane of ['web', 'browser', 'dashboard', 'demo']) {
     const steps = jobs[lane].steps;
-    assert.ok(steps.every(step => !step.if));
+    assert.ok(steps.every(step => !step.if || step.uses === 'actions/cache/save@v5'));
     const builds = [installBrowserDeps, 'pnpm --filter backend prisma:generate',
       ...(overlap(lane) ? [] : [prepareWeb]), web(lane)];
     assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
@@ -824,11 +825,11 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(web(lane))), [lane]);
     assert.deepEqual(steps.find(step => step.run === web(lane)).env, {
-      PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1',
+      PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1',
     });
   }
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.web.steps.filter(step =>
-    step.name !== 'Bind tracked schema before generation').slice(0, -2));
+    step.name !== 'Bind tracked schema before generation' && step.uses !== 'actions/cache/save@v5').slice(0, -2));
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   for (const lane of ['browser', 'demo']) {
     assert.deepEqual(jobs[lane].steps.slice(0, -2), jobs.dashboard.steps.slice(0, -3));
@@ -895,7 +896,40 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.web.steps.at(-1).run, integrity);
 });
 
-test('all six Chromium jobs use only a font archive cache and always run the installer', async () => {
+test('only the four web jobs read the precise pnpm cache and only main can populate it', async () => {
+  const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
+  const cached = Object.entries(jobs).flatMap(([id, job]) => job.steps
+    .filter(step => step.uses?.startsWith('actions/cache/')).map(step => [id, step]));
+  assert.deepEqual(cached.map(([id, step]) => [id, step.uses]), [
+    ['web', 'actions/cache/restore@v5'], ['web', 'actions/cache/save@v5'],
+    ...['browser', 'dashboard', 'demo'].map(id => [id, 'actions/cache/restore@v5']),
+  ]);
+  const downloads = cached[0][1];
+  assert.equal(downloads.id, 'downloads');
+  assert.deepEqual(Object.keys(downloads.with).sort(), ['key', 'path']);
+  assert.equal(downloads.with.path, '${{ runner.temp }}/web-pnpm');
+  assert.match(downloads.with.key, /runner.os.*runner.arch.*24.21.0.*10.25.0.*hashFiles.*pnpm-lock.yaml.*pnpm-workspace.yaml.*\.npmrc/);
+  for (const [lane, step] of cached) {
+    const steps = jobs[lane].steps;
+    const install = steps.findIndex(s => s.run === 'bash scripts/local-migration/ci-prepare-web.sh dependencies');
+    assert.deepEqual(steps[install].env, { WEB_PNPM_CACHE: "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}" });
+    assert.equal(steps[install].if, undefined);
+    assert.equal(steps[install]['continue-on-error'], undefined);
+    if (step.uses === 'actions/cache/restore@v5') {
+      assert.ok(steps.indexOf(step) < install);
+      assert.deepEqual(step, downloads);
+    } else {
+      assert.equal(steps.indexOf(step), install + 1);
+      assert.equal(step.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'");
+      assert.deepEqual(step.with, downloads.with);
+    }
+  }
+  for (const lane of ['packaging', 'restart']) {
+    assert.ok(!JSON.stringify(jobs[lane].steps).includes('WEB_PNPM_CACHE'));
+  }
+});
+
+test('all six Chromium jobs keep their separate font cache and always run the installer', async () => {
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const lanes = ['web', 'browser', 'dashboard', 'demo', 'packaging', 'restart'];
   const cache = step => step.uses?.startsWith('actions/cache@');
@@ -919,7 +953,9 @@ test('all six Chromium jobs use only a font archive cache and always run the ins
     assert.equal(steps[i + 1]['timeout-minutes'], 11);
     const j = steps.findIndex(step => step.run?.split('\n').includes(install));
     assert.equal(steps[j + 1].run, save);
-    for (const step of steps.slice(i, j + 2)) assert.equal(step.if, undefined);
+    for (const step of steps.slice(i, j + 2)) {
+      if (step.uses !== 'actions/cache/save@v5') assert.equal(step.if, undefined);
+    }
   }
 });
 

@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { declineCheck } from './hcp-decline.mjs';
 import { fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
+import { ownUiServer, prestartSlot } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
 
 test('browser starts during UI startup and the page waits for both', async () => {
@@ -154,6 +155,70 @@ function uiChild() {
   child.stdio = [null, child.stdout, null, new PassThrough()];
   return child;
 }
+
+test('the spare UI belongs to only one test and file cleanup drains an unused spare', async () => {
+  const events = [];
+  const slot = prestartSlot(() => {
+    const id = events.length;
+    events.push('start ' + id);
+    return { id, async dispose() { await Promise.resolve(); events.push('stop ' + id); } };
+  });
+  assert.equal(slot.take(), undefined);
+  slot.fill(); slot.fill();
+  const first = slot.take();
+  assert.equal(slot.take(), undefined);
+  slot.fill();
+  assert.equal(first.id, 0);
+  await slot.close();
+  assert.deepEqual(events, ['start 0', 'start 1', 'stop 1']);
+});
+
+function monitoredChild() {
+  const child = uiChild();
+  child.pid = 42;
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kill = signal => {
+    child.signalCode = signal;
+    setImmediate(() => child.emit('close', null, signal));
+  };
+  return child;
+}
+
+test('a prestarted UI cannot open its store before the owning test finishes setup', async () => {
+  const child = monitoredChild();
+  const server = ownUiServer(child, false);
+  const gate = child.stdio[3];
+  const pending = Promise.withResolvers();
+  assert.equal(gate.writableEnded, false);
+  const claiming = server.claim(() => pending.promise);
+  assert.equal(gate.writableEnded, false);
+  pending.resolve();
+  const { ready } = await claiming;
+  await waitForStore(gate);
+  child.stdout.write('{"type":"context-router.local-ui.ready","version":1}\n');
+  await ready;
+  assert.throws(() => server.claim(() => assert.fail()), /already claimed/);
+  await server.stop();
+  assert.equal(child.signalCode, 'SIGTERM');
+});
+
+test('unused or failed prestarts never release the gate or hide child and egress failures', async () => {
+  for (const failure of ['unused', 'spawn', 'pipe', 'exit', 'egress', 'ready']) {
+    const child = monitoredChild();
+    if (failure === 'spawn') { child.pid = undefined; child.stdio = []; }
+    const server = ownUiServer(child, false);
+    if (failure === 'spawn') { child.emit('error', new Error('spawn')); child.emit('close', 1); }
+    if (failure === 'pipe') child.stdio[3].emit('error', new Error('broken'));
+    if (failure === 'exit') { child.exitCode = 1; child.emit('close', 1); }
+    if (failure === 'egress') child.stderr.write('LOCAL_UI_TEST_FORBIDDEN_EGRESS');
+    if (failure === 'ready') child.stdout.write('{"type":"context-router.local-ui.ready"}\n');
+    if (failure === 'unused') await server.stop();
+    else await assert.rejects(server.stop(), /before|egress|spawn|pipe/);
+    assert.equal(child.stdio[3]?.readableLength ?? 0, 0);
+  }
+});
 
 test('UI waits for successful store setup and a complete ready line while preserving stdout', async () => {
   const child = uiChild();

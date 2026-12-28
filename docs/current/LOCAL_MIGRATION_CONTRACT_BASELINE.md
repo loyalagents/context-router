@@ -308,6 +308,17 @@ The governance job reports elapsed milliseconds per command and per paired
 HCP child suite. Each pair still settles before the next starts, including
 failures. Timing records contain only fixed suite names and durations.
 
+The four web jobs restore a dedicated pnpm download store keyed by platform,
+toolchain, lockfile, workspace and cache configuration. Only the web build
+on a push to main can publish it, after a successful frozen install. The
+[restore helper](../../scripts/local-migration/ci-web-store.mjs) discards
+partial matches and unusable stores and clears pnpm's cached file timestamps
+so pnpm rechecks content integrity on installation. Strict package checks
+stay enabled and cached build side effects are disabled. The cache excludes
+installed modules and build outputs. Packaging and restart use separate stores. Every web job still performs the frozen install and builds
+both applications. See [browser setup](../useful/LOCAL_UI.md#automated-and-human-validation)
+for process prestart, scheduling and timing details.
+
 The six Product CI jobs that install Chromium can reuse downloaded Ubuntu font
 archives, including X font encodings, Cyrillic and scalable fonts. The
 hosted Ubuntu runners skip APT translation catalogs and still refresh signed

@@ -358,6 +358,14 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - &web-downloads
+        name: Restore pnpm downloads
+        uses: actions/cache/restore@v5
+        id: downloads
+        with: &web-downloads-key
+          path: ${{ runner.temp }}/web-pnpm
+          key: web-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-pnpm10.25.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'package.json', 'scripts/local-migration/ci-web-store.mjs') }}
+        timeout-minutes: 2
       - &font-image
         name: Identify Ubuntu runner image
         id: fonts
@@ -375,10 +383,17 @@ jobs:
           path: ${{ runner.temp }}/playwright-fonts
           key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
         timeout-minutes: 2
-      - &browser-dependencies
+      - &web-dependencies
         name: Install dependencies and verify cached Ubuntu font archives
         run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+        env:
+          WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
         timeout-minutes: 11
+      - name: Save pnpm downloads from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with: *web-downloads-key
+        timeout-minutes: 2
       - name: Bind tracked schema before generation
         run: |-
           echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
@@ -400,6 +415,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
       - name: Verify generated clients and tracked SDL
         run: node scripts/local-migration/check-generated-integrity.mjs
         timeout-minutes: 5
@@ -426,9 +442,10 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - *web-downloads
       - *font-image
       - *font-cache
-      - *browser-dependencies
+      - *web-dependencies
       - name: Generate backend Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
@@ -438,6 +455,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
       - *font-save
     name: frontend-browser-tests
   dashboard:
@@ -462,9 +480,10 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - *web-downloads
       - *font-image
       - *font-cache
-      - *browser-dependencies
+      - *web-dependencies
       - name: Generate backend Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
@@ -478,6 +497,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
     name: frontend-dashboard-tests
   demo:
     needs: validation-selection
@@ -501,9 +521,10 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - *web-downloads
       - *font-image
       - *font-cache
-      - *browser-dependencies
+      - *web-dependencies
       - name: Generate backend Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
@@ -513,6 +534,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
       - *font-save
     name: frontend-demo-tests
   desktop:
@@ -657,7 +679,10 @@ jobs:
         timeout-minutes: 1
       - *font-image
       - *font-cache
-      - *browser-dependencies
+      - &browser-dependencies
+        name: Install dependencies and verify cached Ubuntu font archives
+        run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+        timeout-minutes: 11
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

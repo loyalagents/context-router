@@ -1,0 +1,93 @@
+// Test-only process ownership. A spare has its own empty root and a closed
+// store gate. It never receives another test's credentials or browser.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { prepareUi } from './browser-processes.mjs';
+
+export function prestartSlot(create) {
+  let spare;
+  return {
+    fill() { spare ??= create(); },
+    take() {
+      const next = spare;
+      spare = undefined;
+      return next;
+    },
+    async close() { await spare?.dispose(); },
+  };
+}
+
+export function launchUiServer({ root, exportRoot }, env, { model = false, sharing = false, timed }) {
+  const child = spawn(process.execPath, [
+    '--no-global-search-paths', path.join(import.meta.dirname, 'fixture-ui.mjs'),
+    model ? 'serve-model' : 'serve', '--unlock-dir', exportRoot, '--port', '0', '--mcp-port', '0',
+  ], {
+    cwd: root,
+    env: timed ? { ...env, LOCAL_UI_TEST_TIMING: '1' } : env,
+    stdio: ['pipe', 'pipe', 'pipe', 'pipe', ...(timed ? ['pipe'] : []), ...(sharing ? ['ipc'] : [])],
+  });
+  return ownUiServer(child, timed);
+}
+
+export function ownUiServer(child, timed) {
+  let stdout = '', stderr = '', startup = '';
+  let claimed = false, stopping = false, failure;
+  const gate = child.stdio?.[3];
+  function failed(message) {
+    if (!claimed && !stopping) failure ??= new Error(message);
+  }
+  child.once('error', () => failed('Local UI spawn failed'));
+  const closed = new Promise(resolve => child.once('close', () => {
+    failed('Local UI exited before claim');
+    resolve();
+  }));
+  gate?.once('error', () => failed('Local UI setup pipe failed'));
+  child.stdout?.on('data', chunk => { stdout += chunk; });
+  child.stderr?.on('data', chunk => { stderr += chunk; });
+  if (timed && child.pid) {
+    child.stdio[4].on('error', () => {}).on('data', chunk => {
+      if (startup.length <= 512) startup += chunk;
+    });
+  }
+
+  function check() {
+    if (!child.pid) throw new Error('Local UI spawn failed');
+    if (failure) throw failure;
+    if (stdout.includes('context-router.local-ui.ready')) throw new Error('Local UI ready before claim');
+  }
+  return {
+    child,
+    stdout: () => stdout,
+    stderr: () => stderr,
+    startup: () => startup,
+    claim(prepare) {
+      assert.ok(!claimed, 'Local UI already claimed');
+      check();
+      claimed = true;
+      return prepareUi(child, prepare, () => stderr);
+    },
+    async stop() {
+      stopping = true;
+      gate?.destroy();
+      if (child.pid && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+      let timer;
+      try {
+        await Promise.race([
+          closed,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Local UI shutdown deadline')), 12000);
+          }),
+        ]);
+      } catch (error) {
+        if (child.pid) child.kill('SIGKILL');
+        await closed;
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+      assert.equal(stderr.includes('LOCAL_UI_TEST_FORBIDDEN_EGRESS'), false, 'backend attempted external egress');
+      if (!claimed) check();
+    },
+  };
+}

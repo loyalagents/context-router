@@ -21,7 +21,10 @@ export async function withFrontendSuites(signal, run, now, task) {
     const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
     delete env.DATABASE_URL;
     delete env.MIGRATION_TEST_ADMIN_URL;
-    if (historical) delete env.LOCAL_UI_TEST_TIMING;
+    if (historical) {
+      delete env.LOCAL_UI_TEST_TIMING;
+      delete env.LOCAL_UI_TEST_PRESTART;
+    }
     const argv = !historical
       ? ['pnpm', '--filter', 'web', 'exec', 'node', '../../' + script, name]
       : ['node', script, name];

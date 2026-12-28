@@ -2,27 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { after } from 'node:test';
-import { fixtureCacheEnv, prepareUi, startBrowser } from './browser-processes.mjs';
+import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
+import { launchUiServer, prestartSlot } from './fixture-server.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
-const cacheEnv = fixtureCacheEnv(after);
+let removeCache;
+const cacheEnv = fixtureCacheEnv(cleanup => { removeCache = cleanup; });
+const timed = process.env.LOCAL_UI_TEST_TIMING === '1';
+const prestart = process.env.LOCAL_UI_TEST_PRESTART === '1' && !!cacheEnv.NODE_COMPILE_CACHE;
 
-export async function browserFixture(t, { model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false } = {}) {
-  if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
-  if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
-  if (demoSample !== 'full' && (!demo || model || healthDemo)) throw new Error('Compact seed is only for basic demo UI fixtures');
-  const timed = process.env.LOCAL_UI_TEST_TIMING === '1';
-  const timing = createFixtureTiming({
-    enabled: timed, model, demo,
-    report: row => t.diagnostic(JSON.stringify(row)),
-  });
+function createWorkspace() {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ui-browser-')),
   );
@@ -39,6 +34,44 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     LOCAL_IDENTITY_STATE_ROOT: path.join(root, 'identity'),
     NODE_OPTIONS: `--require=${path.join(import.meta.dirname, 'deny-egress.cjs')}`,
   };
+  return { root, env, exportRoot };
+}
+
+const slot = prestartSlot(() => {
+  const workspace = createWorkspace();
+  const remove = () => fs.rmSync(workspace.root, { recursive: true, force: true });
+  try {
+    const launched = performance.now();
+    const server = launchUiServer(workspace, workspace.env, { timed });
+    return {
+      workspace, server, launched,
+      async dispose() {
+        try { await server.stop(); }
+        finally { remove(); }
+      },
+    };
+  } catch (error) {
+    remove();
+    throw error;
+  }
+});
+after(async () => {
+  try { await slot.close(); }
+  finally { removeCache?.(); }
+});
+
+export async function browserFixture(t, { model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false } = {}) {
+  if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
+  if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
+  if (demoSample !== 'full' && (!demo || model || healthDemo)) throw new Error('Compact seed is only for basic demo UI fixtures');
+  const timing = createFixtureTiming({
+    enabled: timed, model, demo,
+    report: row => t.diagnostic(JSON.stringify(row)),
+  });
+  const eligible = prestart && !demo && !model && !sharing;
+  const spare = eligible ? slot.take() : undefined;
+  const workspace = spare?.workspace ?? createWorkspace();
+  const { root, env } = workspace;
   const runNode = (entry, ...args) => {
     const result = spawnSync(
       process.execPath,
@@ -62,13 +95,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     const command = ['provision', '--label', label, '--out', output];
     return readFixtureReceipts(cli('local-mcp.js', ...command).stdout, [command]);
   }
-  let child,
-    session,
-    closed,
-    peer,
-    peerCleanup,
-    stdout = '',
-    stderr = '';
+  let server = spare?.server, session, peer, peerCleanup;
   const outbound = [],
     errors = [],
     policyViolations = [];
@@ -76,12 +103,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     timing.cleanupStarted();
     try {
       if (session) await session.close();
-      else if (child) await stopServer();
-      assert.equal(
-        stderr.includes('LOCAL_UI_TEST_FORBIDDEN_EGRESS'),
-        false,
-        'backend attempted external network',
-      );
+      else await server?.stop();
       assert.equal(fs.existsSync(root), true);
       assert.deepEqual(outbound, []);
       assert.deepEqual(errors, []);
@@ -93,6 +115,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
         try {
           fs.rmSync(root, { recursive: true, force: true });
         } finally {
+          if (server && timed) timing.recordStartup(server.startup());
           timing.finish();
         }
       }
@@ -148,65 +171,9 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   }
   if (healthDemo) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
   if (sharing) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'sharing-preload.cjs')}`;
-  if (timed) uiEnv.LOCAL_UI_TEST_TIMING = '1';
-  const uiReadyDone = timing.start('uiReadyMs');
-  const launched = spawn(
-    process.execPath,
-    [
-      '--no-global-search-paths',
-      path.join(import.meta.dirname, 'fixture-ui.mjs'),
-      model ? 'serve-model' : 'serve',
-      '--unlock-dir',
-      exportRoot,
-      '--port',
-      '0',
-      '--mcp-port',
-      '0',
-    ],
-    { cwd: root, env: uiEnv, stdio: [
-      'pipe', 'pipe', 'pipe', 'pipe', ...(timed ? ['pipe'] : []), ...(sharing ? ['ipc'] : []),
-    ] },
-  );
-  // Resource exhaustion can fail before Node creates any stdio pipes.
-  if (!launched.pid) {
-    const [error] = await once(launched, 'error');
-    throw new Error('Local UI spawn failed: ' + error.code);
-  }
-  child = launched;
-  if (timed) {
-    // Separate from readiness, unlock, captured stderr and sharing IPC.
-    let record = '';
-    child.stdio[4].on('error', () => {}).on('data', chunk => {
-      if (record.length <= 512) record += chunk;
-    }).once('end', () => timing.recordStartup(record));
-  }
-  closed = new Promise(resolve => child.once('close', resolve));
-  child.stdout.on('data', (chunk) => {
-    stdout += chunk;
-  });
-  child.stderr.on('data', (chunk) => {
-    stderr += chunk;
-  });
-  async function stopServer() {
-    child.stdio[3].destroy();
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    let timer;
-    try {
-      await Promise.race([
-        closed,
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error('Local UI shutdown deadline')), 12000);
-        }),
-      ]);
-    } catch (error) {
-      child.kill('SIGKILL');
-      await closed;
-      throw error;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  const { ready: uiReady } = await prepareUi(child, prepareStore, () => stderr);
+  const uiReadyDone = timing.start('uiReadyMs', spare?.launched);
+  server ??= launchUiServer(workspace, uiEnv, { model, sharing, timed });
+  const { ready: uiReady } = await server.claim(prepareStore);
   session = startBrowser(uiReady.then(ready => {
     uiReadyDone();
     return ready;
@@ -220,7 +187,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     });
     chromiumDone();
     return browser;
-  }, stopServer);
+  }, server.stop);
   const [ready, browser] = await session.ready;
   const pageDone = timing.start('pageMs');
   const context = await browser.newContext();
@@ -280,6 +247,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   }
   finalizeDone();
   timing.setupComplete();
+  if (eligible) slot.fill();
   return {
     root,
     peer,
@@ -292,11 +260,11 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     provision,
     setupDemoRoles,
     cli,
-    child,
+    child: server.child,
     database,
     graphql,
-    stdout: () => stdout,
-    stderr: () => stderr,
+    stdout: server.stdout,
+    stderr: server.stderr,
     outbound,
     errors,
     policyViolations,

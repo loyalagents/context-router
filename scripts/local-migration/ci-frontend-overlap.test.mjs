@@ -13,10 +13,15 @@ function launch(lane) {
   }
   const run = async (argv, options) => {
     if (argv[1]?.endsWith('/build-diagnostics.mjs')) throw new Error('optional');
+    const lowered = argv[0] === '/usr/bin/nice';
+    if (lowered) {
+      assert.deepEqual(argv.slice(0, 3), ['/usr/bin/nice', '-n', '10']);
+      argv = argv.slice(3);
+    }
     const name = argv.at(-1) === 'build' ? argv[2] :
       argv[1]?.endsWith('/ci-install-chromium.mjs') ? 'chromium' : argv.at(-1);
     assert.equal(calls.has(name), false);
-    calls.set(name, { argv, ...options });
+    calls.set(name, { argv, lowered, ...options });
     started.get(name).resolve();
     await finish.get(name).promise;
   };
@@ -78,7 +83,8 @@ for (const [lane, early, first] of [
     await done;
     assert.equal(calls.size, 6);
     const dirs = new Set();
-    for (const [name, { env, argv, signal, echo }] of calls) {
+    for (const [name, { env, argv, signal, echo, lowered }] of calls) {
+      assert.equal(lowered, ['source', 'demo', 'historical'].includes(name), name);
       assert.equal(signal, controller.signal);
       assert.equal(echo, true);
       if (['backend', 'web', 'chromium'].includes(name)) continue;
@@ -133,6 +139,18 @@ test('an early test rejection cannot go green or suppress independent tests when
     assert.deepEqual(error.errors.map(e => e.message).sort(), ['oauth', 'permissions']);
     return true;
   });
+});
+
+test('demo workers keep normal priority when Next has already finished', async () => {
+  const { calls, done, wait, pass } = launch('demo');
+  await wait('web', 'backend', 'chromium');
+  pass('web', 'backend');
+  await new Promise(resolve => setImmediate(resolve));
+  pass('chromium');
+  await wait('source', 'demo', 'historical');
+  pass('source', 'demo', 'historical');
+  await done;
+  for (const call of calls.values()) assert.equal(call.lowered, false);
 });
 
 test('source, grant and historical failures are all retained after early source failure', async () => {
