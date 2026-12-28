@@ -1,0 +1,188 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { capacity, openProfiles } from "../src/profiles/history.mjs";
+import { ProfileAccess } from "../src/profiles/access.mjs";
+import { samples } from "../src/profiles/samples.mjs";
+
+function setup(t) {
+  const home = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "cr-owner-")),
+  );
+  const root = path.join(home, "profiles");
+  const file = path.join(root, "marina", "profile.sqlite");
+  const open = (mode = "open") => openProfiles(root, mode, samples);
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const child = (script) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+ import { openProfiles } from "./history.mjs";
+ import { ProfileAccess } from "./access.mjs";
+ import { samples } from "./samples.mjs";
+ import net from "node:net";
+ import assert from "node:assert/strict";
+ import { DatabaseSync } from "node:sqlite";
+ const root=process.argv[1],file=root+"/marina/profile.sqlite";
+ const open=mode=>openProfiles(root,mode,samples);
+ ${script}`,
+        root,
+      ],
+      {
+        cwd: path.join(import.meta.dirname, "../src/profiles"),
+        env: {},
+        timeout: 10000,
+        encoding: "utf8",
+      },
+    );
+  return { home, root, file, open, child };
+}
+const clock = () => ({ wall: Date.now(), elapsed: 1 });
+function grant(app) {
+  const peer = app.join(() => {});
+  const code = peer.call("connect").text;
+  assert.ok(code);
+  assert.equal(
+    app.manage({ action: "allow", code, revision: app.revision }),
+    true,
+  );
+  return peer;
+}
+test("live owner refuses competing writers and recovery, including from a second process", (t) => {
+  const { open, child } = setup(t);
+  const store = open("create");
+  const app = new ProfileAccess(store, clock);
+  const peer = grant(app);
+  const result = child(`
+ assert.throws(()=>open("open"));
+ assert.throws(()=>open("recover"));
+ const db=new DatabaseSync(file,{timeout:0});
+ assert.throws(()=>db.exec("BEGIN IMMEDIATE"),error=>error.errcode===5);
+ db.close();`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(peer.call("preference").text, samples[0].preference);
+  app.close();
+});
+test("clock failure ends access, records interruption and allows clean locked reopen", (t) => {
+  const { open } = setup(t);
+  let fail = false;
+  const app = new ProfileAccess(open("create"), () => {
+    if (fail) throw Error("clock");
+    return clock();
+  });
+  const peer = grant(app);
+  fail = true;
+  assert.throws(() => peer.call("preference"));
+  assert.deepEqual(peer.call("preference"), { error: "locked" });
+  app.close();
+  const again = new ProfileAccess(open(), clock);
+  assert.deepEqual(
+    again.view().history.map((e) => e.type),
+    ["approved", "interrupted"],
+  );
+  assert.equal(again.view().state, "locked");
+  again.close();
+});
+test("forced exit with a live socket requires explicit recovery, preserving history but never access", (t) => {
+  const { open, child, home } = setup(t);
+  const result = child(`
+ const store=open("create"),app=new ProfileAccess(store,()=>({wall:20,elapsed:1}));
+ const server=net.createServer();
+ process.chdir(root+"/..");
+ server.listen("endpoint",()=>{
+ store.bindEndpoint();
+ const a=app.join(()=>{});
+ const code=a.call("connect").text;
+ assert.ok(app.manage({action:"allow",code,revision:app.revision}));
+ assert.equal(a.call("preference").text,samples[0].preference);
+ process.kill(process.pid,"SIGKILL");
+ });`);
+  assert.equal(result.signal, "SIGKILL", result.stderr);
+  assert.throws(() => open());
+  const recovered = new ProfileAccess(open("recover"), clock);
+  assert.equal(recovered.view().state, "locked");
+  assert.deepEqual(
+    recovered.view().history.map((e) => e.type),
+    ["approved", "read", "interrupted"],
+  );
+  assert.deepEqual(recovered.join(() => {}).call("preference"), {
+    error: "locked",
+  });
+  assert.ok(fs.readdirSync(home).some((n) => n.startsWith("retired-")));
+  recovered.close();
+  assert.throws(() => open("recover"));
+  const final = open();
+  assert.deepEqual(
+    final.history("marina").map((e) => e.type),
+    ["approved", "read", "interrupted"],
+  );
+  final.close();
+});
+test("stale markers never authorize replacing an unrelated endpoint", (t) => {
+  const { child, open, home } = setup(t);
+  assert.equal(child('open("create");process.exit(0)').status, 0);
+  const file = path.join(home, "endpoint");
+  fs.writeFileSync(file, "unexpected", { mode: 0o600 });
+  assert.throws(() => open("recover"));
+  assert.equal(fs.readFileSync(file, "utf8"), "unexpected");
+});
+test("reject unexpected SQLite sidecars and linked journals before opening", (t) => {
+  const { open, file, home } = setup(t);
+  open("create").close();
+  const outside = path.join(home, "untouched");
+  fs.writeFileSync(outside, "untouched");
+  for (const suffix of ["-wal", "-journal"]) {
+    fs.symlinkSync(outside, file + suffix);
+    assert.throws(() => open());
+    fs.unlinkSync(file + suffix);
+  }
+  fs.writeFileSync(file + "-journal", Buffer.from("d9d505f920a163d7", "hex"), {
+    mode: 0o600,
+  });
+  assert.throws(() => open());
+  assert.equal(fs.readFileSync(outside, "utf8"), "untouched");
+});
+for (const end of ["revoke", "capacity"])
+  test(
+    "reserve a durable ending with an older revoked peer at capacity: " + end,
+    (t) => {
+      const { open, file } = setup(t);
+      open("create").close();
+      const db = new DatabaseSync(file);
+      db.prepare(
+        `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<?)
+ INSERT INTO demo_activity(seq,permission,type,at)
+ SELECT i,'00000000-0000-0000-0000-000000000001',CASE WHEN i=1 THEN 'approved' WHEN i=? THEN 'closed' ELSE 'read' END, i FROM seq`,
+      ).run(capacity - 6, capacity - 6);
+      db.close();
+      const app = new ProfileAccess(open(), clock);
+      const old = grant(app);
+      assert.ok(app.manage({ action: "revoke", revision: app.revision }));
+      const current = grant(app);
+      assert.equal(current.call("preference").text, samples[0].preference);
+      for (let n = 0; n < 4; n++)
+        assert.equal(old.call("preference").error, "revoked");
+      if (end === "revoke")
+        assert.ok(app.manage({ action: end, revision: app.revision }));
+      else assert.deepEqual(current.call("preference"), { error: "capacity" });
+      assert.deepEqual(app.join(() => {}).call("connect"), { error: "locked" });
+      app.close();
+      const reopened = open(),
+        history = reopened.history("marina");
+      assert.equal(history.length, capacity);
+      assert.equal(
+        history.at(-1).type,
+        end === "revoke" ? "revoked" : "capacity",
+      );
+      assert.equal(history.at(-1).permission, history.at(-4).permission);
+      assert.notEqual(history.at(-1).permission, history.at(-2).permission);
+      reopened.close();
+    },
+  );

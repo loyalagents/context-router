@@ -1,6 +1,6 @@
 # C8d · Profile permissions in the Desktop demo
 
-**Checkpoint 1 · Synthetic Claude Desktop demo.** The supervised Marina trial passed on the consent build. The subsequent revocation display change passed offline on both synthetic profiles. This is the closeout boundary for the demo. A further Desktop setup, live prompt, personal use or release requires a separate decision.
+**Checkpoint 2A · Editable synthetic profiles, offline only.** The [checkpoint 1 merge](https://github.com/loyalagents/context-router/pull/248) at `382c81b3` is the baseline. Its supervised Marina result belongs to the earlier consent build. Use the [offline verification](#offline-verification) for this change. Stop before any Claude setup, live call, personal data or release.
 
 | Question | Evidence | Limit |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 ## Architecture and scope
 
 - This is an opt-in CR Desktop trial composition. The ordinary Mac menu, historical demo, personal dashboard and [sealed HCP exercise](c8d-offline-recovery.md#desktop-mcp-rehearsal) are separate. This build never consumes their stores, identities, access tokens or results. There is no HCP conformance claim.
-- [Profile registry](../../../../apps/desktop/src/profiles/samples.mjs) supplies two public, independently authored examples. Stable profile IDs select records. Display labels and list positions convey no authority. Each has its own private directory and Activity record bound to the profile, instance and directory. The installation pins the registry and code. A changed registry requires a fresh demo instance. No automatic adoption or migration of old state.
+- The [registry](../../../../apps/desktop/src/profiles/samples.mjs) seeds Marina and Rowan. Adding another fictional profile takes one independent entry and a fresh instance. Stable IDs select profiles. Labels and positions never confer authority. Registry or storage format changes are refused on reopen. Preserve checkpoint 1 roots with their original artifacts.
 - [Permission controller](../../../../apps/desktop/src/profiles/access.mjs) owns one active profile. Each transport starts locked. Ask for a code using the connection tool, check that you initiated the request and enter the eight characters in CR within one minute. The code only correlates a pending request. It is not a credential. Only the CR management view can approve a read of that profile’s response preference. No write, sensitive access, work context, refresh or persistence. Expiration uses wall time and a sleep-inclusive Mac clock, with a 15-minute maximum.
 - The interface uses a fresh, offline browser context, private management binding and fixed local document. There is no HTTP management listener. The Mac stdio relay and the app check the immediate peer using the Unix socket’s OS audit token, user and executable path. This requires an intact, locally trusted build and OS account. It cannot authenticate the assistant, a tab, account or cloud processor. A person or process controlling the same account can compromise the installation or run another copy of the same binary.
 - Only three argument-free tools are exposed. `request_demo_access` creates a pending request, `read_demo_preference` attempts the approved read, and `check_demo_work` tests the blocked category. No tool accepts a profile or permission selector. See the [connection limits](#connection-limits) before discovery.
@@ -26,9 +26,20 @@ The [consent screen](../../../../apps/desktop/src/profiles/profile.html) names C
 2. Decline unexpected requests. For a request you initiated, enter the eight-character code within 60 seconds. Pressing Return in the field leaves access locked. Activate **Allow preference reads** to approve. You can correct an incomplete code while the request is pending. If you decline, submit a different validly formatted code or run out of time, request a new code.
 3. Check the expiry in the permission panel and the permission ID in Activity. A work denial leaves the approved preference readable. Choose **Revoke access** to stop new reads. The panel now says **Access revoked**, **No access** and **Ended**. A fresh read on that connection should show a denial under the same permission. Reconnect after revocation, permission expiry or a profile switch. Closing the controls or losing the connection ends access.
 
-The confirmation appears when the app records an explicit revocation of the active permission. It remains visible through further denials. A new request, profile change or reopen clears the confirmation. If an active connection closes without revocation, the panel returns to **Locked**. Historical revocations remain in Activity. The permission engine and its stored events are unchanged.
+The confirmation appears when the app records explicit revocation. It survives further denials until another request, edit, profile change or reopen. A disconnected active permission returns to **Locked**. The event stays in Activity.
 
-Activity starts with approval for each permission. It records allowed preference reads, work denials, how access ended and requests denied on that connection after revocation. Declined, expired or failed pairing requests and reads attempted before approval leave no entry. An allowed read does not establish that the client received the result.
+Activity starts with approval. It shows admitted reads, work denials, endings and subsequent denials on the original connection after revocation, editing or deletion while space remains. Declines, failed or expired pairing, and locked reads create no permission events. An allowed read does not confirm delivery. Each profile has 4,096 slots. Approval needs room for an approval, an attempt and an ending. All nonterminal writes reserve the last slot, including traffic from older connections. When only the ending fits, a further active read ends access without a result. Retain full instances and start fresh. There is no automatic history rotation.
+
+## Editable fictional examples
+
+1. Select Marina. In **Edit preference**, enter one line of fictional text (up to 300 characters). Do not enter private information. The draft stays local. Until Save, the original preference and rule remain effective. Cancel discards the draft.
+2. Preview **Read with approval**, **Blocked** or **Sensitive · blocked**. Only the first permits a new request for the response preference. Work stays blocked. The rule is a local ceiling. No client gets a persistent grant.
+3. Save. A pending code becomes invalid. For active access, look for **Access ended after an edit** and a denial on the old connection. Only an independently paired, newly approved connection can read the updated text. Restoring the old text never restores access.
+4. Choose **Delete** and confirm. Activity remains, and new requests are blocked until a preference is added with an eligible sharing rule. Removal from this example is not secure erasure. Switch to Rowan to check separate history and settings. Reopen locked.
+
+The [data layer](../../../../apps/desktop/src/profiles/memory.mjs) uses one private SQLite file per profile with the [application schema](../../../../apps/backend/src/infrastructure/storage/sqlite/sqlite-schema.ts) and separate demo metadata and Activity tables. The staged artifact includes only dependency-free schema and decision code, alongside the existing request parser. It never opens the user's database, authenticates a real client or starts the ordinary backend. The narrow [read preview](../../../../apps/backend/src/modules/permission-grant/grant-decision.ts) reuses the grant evaluator and target matching. Tests compare its decisions to the CR permission editor. This path requires an explicit exact read rule, an active global value and the expected owner and definition. No other target, archived definition, sensitive field or edit is available to MCP.
+
+The control page sends the reviewed revision. A competing request, switch or committed edit invalidates stale actions. Approval and release check the connection, profile, exact value, definition, policy and a persisted change counter. A save first retires access in memory. The edit and ending commit together. Activity stores permission IDs, event kinds, timestamps and optional fixed disconnect reasons. It never stores preference text, codes or raw tool messages. Data stays in the private temporary demo directory. No encryption or permanent retention is claimed.
 
 ## Supervised evidence
 
@@ -44,9 +55,9 @@ Use this procedure only after a new decision to run the synthetic example. The o
 
 ### Connection limits
 
-The [demo server](../../../../apps/desktop/src/profiles/protocol.mjs) advertises tools only. It closes the connection without an error reply on malformed frames, duplicate request IDs or an unsupported protocol version. Even well-formed messages outside this subset can close it, including `resources/list`, `prompts/list`, `notifications/cancelled` and `notifications/roots/list_changed`. The 129th request also closes the connection. Initialization, pings and tool listings count toward the 128 requests per connection.
+The [demo server](../../../../apps/desktop/src/profiles/protocol.mjs) advertises tools only. It offers a supported version when a client proposes another dated version. Unknown requests such as `resources/list` return `-32601`. Unrecognized MCP notifications and valid cancellation notices for completed calls do not end permission. Processing is synchronous. There is no pending tool execution at the next frame. Duplicate IDs, malformed frames, partial requests crossing a permission transition and invalid tool calls still close the connection. Up to 128 requests (including initialization, pings and lists) and separately 128 notifications (including initialized) are accepted per connection.
 
-A disconnect ends any active permission. Activity can show **Connection closed** without the reason. A disconnect before approval can leave no entry. Stop the attempt and check the independent observer before drawing conclusions. The cause of the earlier discovery disconnect remains unknown.
+A disconnect ends any active permission. The local screen shows a fixed reason for the most recent attached peer to close. An active disconnect records that reason on the permission. A disconnect before approval can leave no Activity entry. The reason does not identify a client or diagnose the earlier unexplained discovery disconnect. Stop the supervised attempt on loss of continuity.
 
 ### Prepare a fresh instance
 
@@ -118,9 +129,13 @@ node apps/desktop/test/offline/profile-journey.mjs
 
 The last command builds a new private trial directory, stages the pinned Node executable, reviewed modules, strict request parser, Playwright dependencies and native programs, and binds inputs to a SHA-256 receipt. The integration driver runs under the staged Node with a clean environment. It opens the installed management screen headlessly. An MCP SDK host running in a separate process launches the staged stdio relay, with no Claude, provider, account or key. The test compares actual tool responses with the screen and both saved histories. It also checks restart, narrow layout, and access loss when the management document stops acknowledging updates. The relay permits pipes and local stream sockets for standard input/output. Tests exercise inherited IP socket refusal on both descriptors. The directory is retained for review. Each run creates a different one.
 
-The simulator exercises the same consent document as the intended Desktop flow. Check the disclosures with both profiles, decline, incomplete and stale codes, explicit keyboard and pointer approval, fresh denials and the displayed permission against saved Activity. Check the controls at desktop and narrow widths. Screenshots show synthetic examples with no code entered. They establish no live identity or delivery.
+The simulator exercises the same consent document as the intended Desktop flow. Check the disclosures with both profiles, decline, incomplete and stale codes, explicit keyboard and pointer approval, fresh denials and the displayed permission against saved Activity. Check the controls at desktop and narrow widths. Exercise saving during access, fresh approval, blocked sensitivity, deletion, recreation and another locked reopen. Compare both stored histories. The portable suite also kills an isolated synthetic owner and exercises explicit recovery. Screenshots show synthetic examples with no code entered. They establish no live identity or delivery.
 
-On disk the instance owner is exclusive. An unexpected lock, interrupted history update, corrupted identity or unverified install must stop the review. Preserve failed attempts. Use a fresh artifact for another run rather than deleting markers, replacing another profile or claiming an uncertain write succeeded. Receipt verification is local input matching. It does not establish publisher identity.
+### Recovery after interruption
+
+Normal shutdown ends access and closes the listener before releasing ownership. Use `open` only after clean shutdown. If the owner died, preserve the instance and check the original artifact and receipt first. With no client connected, use `run_profile_review recover` from [the same verified setup](#prepare-a-fresh-instance) only for that failed synthetic instance. Never remove a marker or journal manually.
+
+[Recovery](../../../../apps/desktop/src/profiles/history.mjs) requires a dead owner PID, a matching private registry and file identities, exclusive SQLite ownership of every profile, valid schema, records and Activity. SQLite may recover its own rollback journal. A matching stale socket is moved aside. An unfinished approval receives one interruption event. Recovery starts locked, never repeats a call and never reconstructs authority. PID reuse, a damaged marker, an unknown endpoint or uncertain data must stop the attempt. Keep failed roots separate. This covers the tested local process failures, not power loss, cross-boot or distribution qualification.
 
 ## Open alignment decisions
 
@@ -129,7 +144,7 @@ On disk the instance owner is exclusive. An unexpected lock, interrupted history
 
 Return to Lucas before any new Desktop setup or live prompts. Recheck the exact artifact, executable, host, destination, account, model, tools, time, data and retention, and how the temporary change will be reversed. The first discovery connection closed early for an unknown reason. A repeat stayed connected until normal quit after 20 seconds. Stop on a disconnect or mismatch and require fresh approval. Do not use the developer test runner as a live launcher. Preserve all previous artifacts and unrelated configuration.
 
-## Review and integration boundary
+## Checkpoint 1 review and integration boundary
 
 The coordinator is the sole writer. For the original profile implementation a separate plan reviewer and two fresh final reviewers covered authorization, persistence, UX, packaging and the Mac relay. All requested inherited models at extra-high effort. Effective settings were not independently exposed. The review led to distinct revoked-work and revoked-preference events, persistent invalid-code feedback, refusal of inherited network sockets, a control-screen watchdog, explicit cleanup on audit errors, and new transport ordering and isolation tests.
 
@@ -137,8 +152,10 @@ The consent update received a separate plan review and an independent review of 
 
 The branch incorporated main through [#247 at `466c0576`](https://github.com/loyalagents/context-router/commit/466c0576d8e7f93d019dbc3d6140d98a024a463b). The additional Desktop MCP suite runs in a separate Jest wrapper alongside the existing test pairs. The shared contract inventory retains the main branch entries. [PR #248](https://github.com/loyalagents/context-router/pull/248) records the reviewed head, GitHub test merge, CI results, Mac checks and final receipts. The offline journey exercises the staged modules and SDK host. It does not qualify the standalone command line, OS signal recovery, ordinary release package, human AppKit experience or a new live connection.
 
-## Handoff after checkpoint 1
+## Checkpoint 2A review and handoff
 
-Stop before checkpoint 2. A proposed first step, subject to a separate decision, is to exercise a synthetic copy of the personal data model through the same consent screen. Verify the actual policy preview, conflicts, changing or deleted records, isolation across restart, and what Activity can disclose before considering any real profile. No current test authorizes a personal store. D3 and CR-Q9 still apply.
+The coordinator is the sole writer. Independent plan review covered exact-value binding, profile ownership, stale sockets, permission preview parity, Activity capacity and transport behavior. Run the focused backend preview and grant tests, existing UI management tests, portable profile suite, native relay and fresh staged Mac journey. Review the complete diff and check Product CI on the frozen revision. Record results and remaining limits in the PR. The separate sealed HCP exercises, protocol pins, client setup and installed app are unchanged.
+
+Stop before checkpoint 2B or any new external session. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 
 The ordinary menu, distribution, human acceptance and further demo polish remain separate. Keep sharing reports, damaged-policy export, portability and remaining Activity work with their owners. C9 owns formal discovery and Provider Interop qualification. Revisit the local permission design when 1A and 1B are resolved. No grant migration, API-key path or new Claude Code trial is part of this checkpoint.

@@ -165,7 +165,8 @@ may precede application admission.
 [C8d HCP verification](../plans/active/hcp-alignment/c8d-offline-recovery.md)
 uses a fixed local client or an offline Desktop rehearsal registration.
 The [separate profile demo](../plans/active/hcp-alignment/c8d-demo-profiles.md)
-pairs a local stdio connection with permission to read a public sample.
+pairs a local stdio connection with permission to read one reviewed version
+of a fictional preference. Checkpoint 2A exercises edits and recovery offline.
 It has no HCP token, HCP grant or access to the provider store. Keep
 [local client authorization and external processing](../plans/active/hcp-alignment/c8d-demo-profiles.md#open-alignment-decisions)
 separate when evaluating interoperability. Neither pin changes.

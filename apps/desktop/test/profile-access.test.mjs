@@ -186,21 +186,21 @@ test("ownership change, damaged or swapped history fail closed, no automatic ado
   assert.throws(() => open());
   const a = app.join(() => {});
   approve(app, a);
-  const [x, y] = samples.map((s) => path.join(root, s.id, "activity.json"));
+  const x = path.join(root, samples[0].id, "profile.sqlite");
+  assert.ok(
+    !JSON.stringify(app.view().history).includes(samples[0].preference),
+  );
   fs.chmodSync(x, 0o644);
   assert.throws(() => a.call("preference"));
   assert.equal(a.call("preference").error, "locked");
   fs.chmodSync(x, 0o600);
-  const data = fs.readFileSync(x);
-  fs.writeFileSync(x, fs.readFileSync(y));
   assert.throws(() => open());
-  fs.writeFileSync(x, data);
-  assert.ok(!data.includes(samples[0].preference));
+  app.close();
 });
 test("cleanly closed fixture refuses swapped or missing files and duplicate ids", (t) => {
   const { app, root, open } = fixture(t);
   app.close();
-  const [a, b] = samples.map((s) => path.join(root, s.id, "activity.json"));
+  const [a, b] = samples.map((s) => path.join(root, s.id, "profile.sqlite"));
   assert.throws(() => openProfiles(root, "open", [samples[0], samples[0]]));
   fs.writeFileSync(a, fs.readFileSync(b));
   assert.throws(() => open());
@@ -208,7 +208,7 @@ test("cleanly closed fixture refuses swapped or missing files and duplicate ids"
 test("a missing profile log is never recreated on reopen", (t) => {
   const { app, root, open } = fixture(t);
   app.close();
-  const missing = path.join(root, samples[1].id, "activity.json");
+  const missing = path.join(root, samples[1].id, "profile.sqlite");
   fs.unlinkSync(missing);
   assert.throws(() => open());
   assert.equal(fs.existsSync(missing), false);

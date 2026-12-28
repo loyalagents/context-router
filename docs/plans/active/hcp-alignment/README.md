@@ -40,7 +40,10 @@ profiles have offline coverage. The [sealed HCP exercise](c8d-offline-recovery.m
 separately verifies grant handling, query/get, denials, callback loss and
 restart with local fixtures. No live HCP grant was shared with Claude.
 The ordinary HCP demo now uses a fixed local review. The API route is parked.
-Pause before checkpoint 2, personal data, any further host setup or live use.
+[Checkpoint 2A](c8d-demo-profiles.md#editable-fictional-examples) uses fresh
+synthetic SQLite profiles, editable response preferences, version-bound approval
+and explicit recovery. Pause before checkpoint 2B, personal data, any further
+host setup or live use.
 C9 owns formal discovery and interoperability qualification.
 
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and

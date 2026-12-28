@@ -1,5 +1,6 @@
 // Mac-only. A fresh installed pair, a private management page and a real SDK
 // host. No Desktop setup, inherited MCP config, model, or credential path.
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import fs from "node:fs";
@@ -80,6 +81,11 @@ async function journey(root, digest) {
   const load = (name) => import(pathToFileURL(path.join(root, name)));
   const { start } = await load("main.mjs");
   const { samples } = await load("samples.mjs");
+  const { parseRequestJson } = await load("request.cjs");
+  assert.throws(
+    () => parseRequestJson('{"method":"ping","me\\u0074hod":"tools/call"}'),
+    (error) => error.kind === "duplicate",
+  );
   const hostClients = new Set();
   async function connect() {
     const child = fork(import.meta.filename, ["host", root], {
@@ -434,13 +440,17 @@ async function journey(root, digest) {
     await next.stop();
     await Promise.all([...hostClients].map((c) => c.close()));
   }
-  const history = (s) =>
-    JSON.parse(
-      fs.readFileSync(
-        path.join(root, "profiles", s.id, "activity.json"),
-        "utf8",
-      ),
-    ).events;
+  const history = (s) => {
+    const db = new DatabaseSync(
+      path.join(root, "profiles", s.id, "profile.sqlite"),
+      { readOnly: true },
+    );
+    try {
+      return db.prepare("SELECT * FROM demo_activity ORDER BY seq").all();
+    } finally {
+      db.close();
+    }
+  };
   const first = history(samples[0]),
     second = history(samples[1]);
   assert.deepEqual(
@@ -486,5 +496,110 @@ async function journey(root, digest) {
   assert.ok(!fs.existsSync(path.join(root, "endpoint")));
   console.log(
     "Reopened locked. Exact revoked permission matched. Stalled management screen retired access. No listener remains.",
+  );
+  hostClients.clear();
+  const edited = {
+    ...samples[0],
+    preference: "Give two steps for the <fictional> lighthouse & stop.",
+  };
+  async function checkEditEnded() {
+    await page.locator("#editor").waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("status").innerText(), "Locked");
+    assert.equal(
+      await page.locator("#endedTitle").innerText(),
+      "Access ended after an edit",
+    );
+    assert.equal(await page.locator("#accessMode").innerText(), "No access");
+    assert.ok(await page.locator("#ended").isVisible());
+    assert.ok(!(await page.locator("#locked").isVisible()));
+    assert.ok(!(await allowButton().isVisible()));
+  }
+  const editor = await start("open", digest, { headless: true });
+  page = editor.page;
+  try {
+    page.setDefaultTimeout(4500);
+    await checkLocked();
+    const original = await connect();
+    await allow(original);
+    await page.click("#edit");
+    await page.fill("#draft", edited.preference);
+    assert.equal(text(await read(original)), samples[0].preference);
+    await page.click("#save");
+    await wait(edited.preference);
+    await checkEditEnded();
+    await wait("Access ended after an edit");
+    denied(await read(original), /changed/);
+    await wait("Preference denied after an edit");
+    await capture("edited");
+    const again = await connect();
+    await allow(again, edited);
+    assert.equal(text(await read(again)), edited.preference);
+    await page.setViewportSize({ width: 390, height: 780 });
+    await page.click("#edit");
+    await page.selectOption("#policy", "sensitive");
+    await checkWidth("#save");
+    await checkWidth("#draft");
+    await capture("editor-narrow");
+    await page.click("#save");
+    await wait("Sensitive preferences cannot be shared in this demo.");
+    await checkEditEnded();
+    denied(await read(again), /changed/);
+    const blocked = await connect();
+    denied(await pair(blocked), /No permission/);
+    await page.click("#delete");
+    await page.click("#cancelDelete");
+    assert.equal(
+      await page.locator("#preference").textContent(),
+      edited.preference,
+    );
+    await page.click("#delete");
+    await page.click("#confirmDelete");
+    await wait("No response preference saved.");
+    await page.click("#edit");
+    await page.fill("#draft", edited.preference);
+    await page.selectOption("#policy", "shareable");
+    await page.click("#save");
+    await wait(edited.preference);
+    denied(await read(again), /changed/);
+    await switchTo(samples[1]);
+    await switchTo(edited);
+  } finally {
+    await editor.stop();
+    await Promise.all([...hostClients].map((c) => c.close()));
+    hostClients.clear();
+  }
+  const confirm = await start("open", digest, { headless: true });
+  page = confirm.page;
+  try {
+    await checkLocked();
+    await wait(edited.preference);
+    denied(await read(await connect()), /No permission/);
+    await switchTo(samples[1]);
+    assert.equal(await page.locator("#activity li").count(), second.length);
+  } finally {
+    await confirm.stop();
+    await Promise.all([...hostClients].map((c) => c.close()));
+  }
+  assert.deepEqual(history(samples[1]), second);
+  const after = history(samples[0]);
+  assert.deepEqual(
+    after.slice(first.length).map((e) => e.type),
+    [
+      "approved",
+      "read",
+      "changed",
+      "preference-changed",
+      "approved",
+      "read",
+      "changed",
+      "preference-changed",
+      "preference-changed",
+    ],
+  );
+  assert.ok(!JSON.stringify(after).includes(edited.preference));
+  assert.ok(!fs.existsSync(path.join(root, "endpoint")));
+  assert.ok(!fs.existsSync(path.join(root, "profiles", "running")));
+  console.log(
+    "Edited, blocked, deleted and recreated one example. Fresh consent, isolation, narrow editor and locked reopen verified.",
   );
 }

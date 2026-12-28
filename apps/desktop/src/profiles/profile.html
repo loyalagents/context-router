@@ -151,6 +151,69 @@
         font-weight: 600;
         display: block;
       }
+      #preference,
+      #policyNote,
+      #editor {
+        overflow-wrap: anywhere;
+      }
+      #preference {
+        white-space: pre-wrap;
+      }
+      #policyNote {
+        font-size: 14px;
+        margin-bottom: 12px;
+      }
+      #editor {
+        margin: 14px 0;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+      }
+      #editor label {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      #editor textarea,
+      #editor select {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        margin: 6px 0 12px;
+        padding: 9px;
+        font: inherit;
+        color: var(--ink);
+        border: 1px solid #b8c9c3;
+        border-radius: 8px;
+        background: white;
+      }
+      #editor textarea {
+        resize: vertical;
+        min-height: 85px;
+      }
+      #editor p,
+      #removal p {
+        font-size: 14px;
+        margin: 0 0 12px;
+      }
+      #editor .row,
+      #memoryActions,
+      #removal .row {
+        justify-content: flex-start;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      #memoryActions,
+      #removal {
+        margin: 12px 0;
+      }
+      #delete,
+      #confirmDelete {
+        color: var(--red);
+      }
+      #lastClose {
+        display: block;
+        margin-top: 10px;
+      }
       #preference {
         font-size: 18px;
         line-height: 1.42;
@@ -383,6 +446,49 @@
         <article>
           <h2>Response preference</h2>
           <p id="preference"></p>
+          <p id="policyNote"></p>
+          <div class="row" id="memoryActions">
+            <button id="edit">Edit preference</button>
+            <button id="delete">Delete</button>
+          </div>
+          <section id="editor" hidden aria-label="Edit demo preference">
+            <p>
+              Use fictional examples only. Never enter personal information.
+            </p>
+            <label for="draft">Response preference</label>
+            <textarea
+              id="draft"
+              maxlength="300"
+              rows="3"
+              autocomplete="off"
+              spellcheck="false"
+            ></textarea>
+            <label for="policy">Sharing rule</label>
+            <select id="policy">
+              <option value="shareable">Read with approval</option>
+              <option value="blocked">Blocked</option>
+              <option value="sensitive">Sensitive · blocked</option>
+            </select>
+            <p id="preview"></p>
+            <p>
+              Saving cancels any request and ends current access. Until then,
+              the saved preference and rule still apply.
+            </p>
+            <div class="row">
+              <button class="primary" id="save">Save changes</button>
+              <button id="cancelEdit">Cancel</button>
+            </div>
+          </section>
+          <section id="removal" hidden>
+            <p>
+              Delete this demo preference and end access? Activity stays. This
+              does not erase earlier copies.
+            </p>
+            <div class="row">
+              <button id="confirmDelete">Delete preference</button
+              ><button id="cancelDelete">Cancel</button>
+            </div>
+          </section>
           <details id="work">
             <summary>Preview blocked work context</summary>
             <p id="workText"></p>
@@ -428,6 +534,10 @@
               access expires, you revoke it or you switch profiles.
             </p>
           </div>
+          <div class="box" id="ended" hidden>
+            <b id="endedTitle"></b>
+            <p id="endedText"></p>
+          </div>
           <div class="box" id="revoked" hidden>
             <b>New reads are blocked on this connection.</b>
             <p>
@@ -471,6 +581,7 @@
             <button type="button" id="revoke">Revoke access</button>
           </div>
           <p role="alert" id="feedback"></p>
+          <small id="lastClose"></small>
         </article>
         <article>
           <div class="row">
@@ -482,9 +593,10 @@
         </article>
       </div>
       <footer>
-        Only public examples are available here. Activity starts with approval.
-        It shows allowed preference reads, work denials, how access ended and
-        denials after revocation. An allowed read does not confirm delivery.
+        Fictional examples only. Activity starts with approval. It shows allowed
+        reads, work denials, how access ended and later denials after a change,
+        deletion or revocation while space remains. An allowed read does not
+        confirm delivery.
       </footer>
     </main>
     <script>
@@ -503,6 +615,14 @@
           switched: "Access ended on profile switch",
           disconnected: "Connection closed",
           closed: "Access ended on shutdown",
+          changed: "Access ended after an edit",
+          deleted: "Access ended after deletion",
+          "preference-changed": "Preference denied after an edit",
+          "work-changed": "Work denied after an edit",
+          "preference-deleted": "Preference denied after deletion",
+          "work-deleted": "Work denied after deletion",
+          capacity: "Access ended because Activity is full",
+          interrupted: "Access ended after interruption",
         };
         const time = (ms) =>
           new Date(ms).toLocaleTimeString([], {
@@ -512,7 +632,58 @@
           });
         let current,
           busy = false,
-          revoked = false;
+          revoked = false,
+          ended,
+          draftRevision;
+        const rules = {
+          shareable: "A new approval allows only this preference to be read.",
+          blocked: "This rule blocks all preference reads.",
+          sensitive: "Sensitive preferences cannot be shared in this demo.",
+        };
+        function finishEdit() {
+          draftRevision = undefined;
+          get("draft").value = "";
+          get("editor").hidden = get("removal").hidden = true;
+          get("memoryActions").hidden = false;
+          get("allow").disabled = false;
+        }
+        function beginEdit(remove) {
+          draftRevision = current.revision;
+          get("allow").disabled = true;
+          get("code").value = "";
+          get("memoryActions").hidden = true;
+          get("removal").hidden = !remove;
+          get("editor").hidden = remove;
+          get("draft").value = current.preference ?? "";
+          get("policy").value = current.policy;
+          get("policy").onchange();
+          get(remove ? "cancelDelete" : "draft").focus();
+        }
+        get("policy").onchange = () => {
+          const choice = get("policy").value;
+          get("preview").textContent = current.preview[choice]
+            ? rules.shareable
+            : choice === "sensitive"
+              ? rules.sensitive
+              : rules.blocked;
+        };
+        get("edit").onclick = () => beginEdit(false);
+        get("delete").onclick = () => beginEdit(true);
+        get("cancelEdit").onclick = get("cancelDelete").onclick = finishEdit;
+        get("save").onclick = () => {
+          const preference = get("draft").value.trim();
+          if (!preference || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(preference)) {
+            get("preview").textContent =
+              "Enter one line of fictional text without control characters.";
+            return;
+          }
+          action(
+            { action: "save", preference, policy: get("policy").value },
+            draftRevision,
+          );
+        };
+        get("confirmDelete").onclick = () =>
+          action({ action: "delete" }, draftRevision);
         function countdown() {
           if (current?.pendingUntil)
             get("timer").textContent =
@@ -521,15 +692,19 @@
                 Math.ceil((current.pendingUntil - Date.now()) / 1000),
               ) + "s left";
         }
-        async function action(change) {
+        async function action(change, revision = current.revision) {
           if (busy) return;
           busy = true;
           const ok = await window.profileAction(key, {
             ...change,
-            revision: current.revision,
+            revision,
           });
           busy = false;
-          if (!ok)
+          if (!ok && ["save", "delete"].includes(change.action)) {
+            finishEdit();
+            get("feedback").textContent =
+              "The profile changed. Review the saved preference before editing again.";
+          } else if (!ok)
             get("feedback").textContent =
               "This request is no longer valid. Check the profile and request a new code.";
         }
@@ -550,6 +725,20 @@
           get(name).onclick = () => action({ action: name });
         window.renderReview = (view) => {
           if (current?.revision !== view.revision) {
+            finishEdit();
+            ended =
+              current?.id === view.id &&
+              view.state === "locked" &&
+              view.history
+                .slice(current.history.length)
+                .find((e) =>
+                  ["changed", "deleted", "capacity"].includes(e.type),
+                )?.type;
+            if (
+              current?.preference !== view.preference ||
+              current?.policy !== view.policy
+            )
+              get("feedback").textContent = "";
             // A refresh can include both the revocation and a later denial.
             // Keep the confirmation until the next permission or profile change.
             revoked =
@@ -568,11 +757,36 @@
           get("profile").value = view.id;
           const label = view.profiles.find((p) => p.id === view.id).label;
           get("title").textContent = label + "’s demo";
-          get("preference").textContent = view.preference;
+          get("preference").textContent =
+            view.preference ?? "No response preference saved.";
+          get("edit").textContent =
+            view.preference === null ? "Add preference" : "Edit preference";
+          get("delete").hidden = view.preference === null;
+          get("policyNote").textContent =
+            view.preference === null
+              ? "Add a fictional preference to continue."
+              : rules[view.policy];
+          const unavailable =
+            !view.allowed || (view.full && view.state === "locked");
+          const showEnd =
+            view.state === "locked" && !revoked && !!(ended || unavailable);
+          get("ended").hidden = !showEnd;
+          get("endedTitle").textContent =
+            labels[ended] ??
+            (view.full ? "Activity is at capacity" : "Preference unavailable");
+          get("endedText").textContent = view.full
+            ? "No new permissions. Retain this instance and use a fresh demo."
+            : !view.allowed
+              ? "Reading is blocked. Check the preference and its sharing rule."
+              : "Reconnect and approve the updated preference to share it.";
+          get("lastClose").textContent = view.lastClose
+            ? "Last connection closed (" + view.lastClose + ")."
+            : "";
+          const noAccess = revoked || showEnd;
           get("workText").textContent = view.work;
           get("scope").textContent = label + "’s preference";
-          get("accessMode").textContent = revoked ? "No access" : "Read only";
-          get("duration").textContent = revoked ? "Ended" : "Up to 15 minutes";
+          get("accessMode").textContent = noAccess ? "No access" : "Read only";
+          get("duration").textContent = noAccess ? "Ended" : "Up to 15 minutes";
           get("status").textContent = {
             pending: "Approval requested",
             locked: revoked ? labels.revoked : "Locked",
@@ -582,7 +796,7 @@
           get("status").classList.toggle("revoked", revoked);
           get("revoked").hidden = !revoked;
           for (const s of ["pending", "locked", "active"])
-            get(s).hidden = revoked || s !== view.state;
+            get(s).hidden = noAccess || s !== view.state;
           get("until").textContent = view.expires
             ? "Access ends by " + time(view.expires) + " or on disconnect."
             : "";
@@ -603,7 +817,7 @@
               decision.textContent = labels[e.type];
               text.append(decision);
               text.className =
-                e.type.endsWith("-revoked") || e.type === "scope"
+                e.type.includes("-") || e.type === "scope"
                   ? "negative"
                   : e.type === "read"
                     ? "positive"
