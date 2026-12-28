@@ -5,7 +5,7 @@ import { forwardRestartTimings } from "./restart-timings.mjs";
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
-import { createCpuMonitor, measureWrites, reportNextBuild } from './build-diagnostics.mjs';
+import { createCpuMonitor, measureWrites, reportCpuModel, reportNextBuild } from './build-diagnostics.mjs';
 import { createPackagingOperationTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
 
 import assert from "node:assert/strict";
@@ -172,7 +172,7 @@ export function approvedPackagingChildArgv(
     case "prisma-generate":
       return ["pnpm", "--filter", "backend", "prisma:generate"];
     case "chromium-install":
-      return [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"];
+      return ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"];
     case "backend-build":
       return ["pnpm", "--filter", "backend", "build"];
     case "web-build":
@@ -1349,9 +1349,10 @@ export async function preparePackagingBuild(environment, diagnostics, signal, bu
       PLAYWRIGHT_BROWSERS_PATH !== path.join(RUNNER_TEMP, "playwright") || LOCAL_UI_BROWSER_EXECUTABLE) {
     throw new Error("Invalid CI packaging browser configuration");
   }
+  // Only the Ubuntu installer and its descendants yield CPU to the concurrent build.
   await runPairedTasks(signal, "packaging build and Chromium", build, async stop => {
     const result = await install(assertApprovedPackagingChildCommand(
-      "chromium-install", [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"],
+      "chromium-install", ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"],
     ), {
       cwd: defaultRepositoryRoot, signal: stop, timeoutMs: 600_000, terminationGraceMs: 10_000,
       env: { CI: "true", PATH, HOME, LANG, PLAYWRIGHT_BROWSERS_PATH },
@@ -3623,6 +3624,7 @@ async function runPackagingSmokeWithPrivateUmask({
   const startedAt = Date.now();
   const progress = createPackagingProgressReporter();
   const operationTimer = createPackagingOperationTimer();
+  reportCpuModel();
   const cpu = createCpuMonitor();
   const { measure, recordWorker } = operationTimer;
   const requestedDiagnostics =

@@ -1,0 +1,52 @@
+name: Mac native qualification
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  push:
+    tags: ['**']
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  native:
+    name: native-qualification
+    if: ${{ github.event_name != 'push' || github.event.deleted == false }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    # ci-path-filters.test.mjs verifies parity with the required Product CI job.
+    steps:
+      - name: Check out ${{ github.sha }} for ${{ github.ref }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm --filter context-router-monorepo --filter 'backend...' --filter 'desktop...' install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Assert supported native architecture
+        run: node -e "if(process.platform!=='darwin'||process.arch!=='arm64')process.exit(1)"
+        timeout-minutes: 1
+      - name: Verify compiler and SDK
+        run: /usr/bin/clang --version && /usr/bin/xcrun --show-sdk-path
+        timeout-minutes: 1
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build native guardian and shell
+        run: node scripts/local-migration/ci-build-desktop.mjs
+        timeout-minutes: 6
+      - name: Headless native fixtures
+        run: pnpm --filter desktop test:native
+        timeout-minutes: 8

@@ -564,6 +564,28 @@
         "maxResults": 32
       }
     },
+    "localMcpTemporary": {
+      "mode": "local-ui",
+      "method": "POST",
+      "path": "/api/local/mcp/temporary",
+      "auth": "browser-session",
+      "contentType": "application/json",
+      "availability": "Isolated synthetic composition only. Other runtimes return 404.",
+      "success": {
+        "status": 200
+      },
+      "sharedBoundary": "localBrowser",
+      "request": {
+        "required": ["action"],
+        "variants": {
+          "status": [],
+          "review": ["code"],
+          "approve": ["id"],
+          "revoke": ["id"]
+        },
+        "additionalFields": false
+      }
+    },
     "localMcpPreview": {
       "mode": "local-ui",
       "method": "POST",
@@ -783,6 +805,7 @@
         "capabilities report selected upload intersections and client deadlines only shorten the bound",
         "rename and label routes require browser authority, exact envelopes and preserve token identity",
         "permissions endpoints are strict human-only local browser administration and return commit revision",
+        "temporary sharing is absent by default and isolated from normal credentials",
         "temporary sensitive access is unavailable in ordinary local mode and remains behind UI authentication",
         "sensitive UI allowance changes real same-session MCP reads, summaries and End without persisting authority",
         "demo request details match actual MCP wire bodies and remain private, session-bound and history-bound",

@@ -1,0 +1,227 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { SqliteDatabase } = require('../../dist/infrastructure/storage/sqlite/sqlite-database.js');
+const { SqliteBackup } = require('../../dist/infrastructure/storage/sqlite/sqlite-backup.js');
+const { TemporarySharing } = require('../../dist/local-ui/temporary-sharing.js');
+
+const human = { key: 'session', current: () => true };
+const status = app => app.manage({ action: 'status' }, human);
+function approve(app, peer) {
+  const code = peer.request();
+  assert.match(code, /^[A-F0-9]{8}$/);
+  const view = app.manage({ action: 'review', code }, human);
+  assert.equal(view.stage, 'review');
+  assert.equal(view.value, 'Beacon 27');
+  const active = app.manage({ action: 'approve', id: view.id }, human);
+  assert.equal(active.stage, 'active');
+  assert.ok(!('value' in active));
+  return active.id;
+}
+function read(peer) {
+  let value;
+  peer.prepareRead()(v => { value = v; });
+  return value;
+}
+function fixture(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-share-')));
+  fs.chmodSync(root, 0o700);
+  const paths = { databaseRoot: path.join(root, 'data'), identityRoot: path.join(root, 'identity') };
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [path.resolve('dist/local-identity.js'), 'initialize'], {
+    env: { LOCAL_DATABASE_ROOT: paths.databaseRoot, LOCAL_IDENTITY_STATE_ROOT: paths.identityRoot },
+    timeout: 10000,
+  });
+  assert.equal(result.status, 0);
+  const user = JSON.parse(fs.readFileSync(path.join(paths.identityRoot, 'identity.json'))).principalId;
+  const db = SqliteDatabase.open(paths);
+  const writer = db.connect();
+  t.after(() => writer.close());
+  for (const id of ['mine', 'other']) {
+    writer.run(`INSERT INTO preference_definitions
+      (id,namespace,slug,description,value_type,scope,owner_user_id,created_at,updated_at)
+      VALUES (?,?,'response.format','Fixture','STRING','GLOBAL',?,1,1)`,
+      [id, id === 'mine' ? 'USER:' + user : 'GLOBAL', id === 'mine' ? user : null]);
+    writer.run(`INSERT INTO user_preferences
+      (id,user_id,context_key,definition_id,value,last_actor_type,last_origin,created_at,updated_at)
+      VALUES (?,?,'GLOBAL',?,?,'USER','GRAPHQL',1,1)`,
+      [id, user, id, JSON.stringify(id === 'mine' ? 'Beacon 27' : 'Blocked neighbor')]);
+  }
+  let now = Date.now();
+  const app = new TemporarySharing(db, user, () => now);
+  t.after(() => app.close());
+  return { root, db, writer, user, app, peer: app.connect(), advance: ms => { now += ms; } };
+}
+
+test('one peer and one exact field, admission and revocation before delayed handoff', t => {
+  const { app, peer, writer } = fixture(t);
+  const other = app.connect();
+  assert.equal(read(peer), undefined);
+  const id = approve(app, peer);
+  assert.equal(other.request(), null);
+  assert.equal(read(other), undefined);
+  assert.equal(read(peer), 'Beacon 27');
+  const release = peer.prepareRead();
+  app.manage({ action: 'revoke', id }, human);
+  assert.equal(read(peer), undefined);
+  const next = approve(app, peer);
+  assert.notEqual(next, id);
+  release(assert.fail);
+  assert.throws(() => app.manage({ action: 'revoke', id }, human));
+  const single = peer.prepareRead();
+  single(v => assert.equal(v, 'Beacon 27'));
+  single(assert.fail);
+  const events = writer.all('SELECT * FROM mcp_access_events');
+  assert.ok(events.some(e => e.operation_name === 'temporary.admitted' && e.correlation_id === id));
+  assert.ok(events.some(e => e.operation_name === 'temporary.revoked' && e.correlation_id === id));
+  assert.ok(events.some(e => e.operation_name === 'temporary.denied' && e.correlation_id === id));
+  assert.doesNotMatch(JSON.stringify(events), /Beacon|neighbor|response\.format|session/);
+  peer.close();
+  assert.equal(status(app).stage, 'idle');
+  assert.equal(peer.request(), null);
+  assert.equal(read(peer), undefined);
+});
+
+test('changes outside the private handle retire every stage, including exact edit and undo', t => {
+  const { app, peer, writer } = fixture(t);
+  const undo = () => writer.exec(`UPDATE user_preferences SET value='"New"' WHERE id='mine';
+    UPDATE user_preferences SET value='"Beacon 27"' WHERE id='mine'`);
+  const code = peer.request();
+  undo();
+  assert.throws(() => app.manage({ action: 'review', code }, human));
+  const view = app.manage({ action: 'review', code: peer.request() }, human);
+  undo();
+  assert.throws(() => app.manage({ action: 'approve', id: view.id }, human));
+  approve(app, peer);
+  const release = peer.prepareRead();
+  undo();
+  release(assert.fail);
+  assert.equal(read(peer), undefined);
+  approve(app, peer);
+  writer.exec("UPDATE preference_definitions SET is_sensitive=1 WHERE id='mine'");
+  assert.equal(read(peer), undefined);
+  assert.equal(peer.request(), null);
+  writer.exec("UPDATE preference_definitions SET is_sensitive=0 WHERE id='mine'");
+  writer.exec("UPDATE user_preferences SET last_actor_type='MCP_CLIENT',last_origin='MCP' WHERE id='mine'");
+  assert.equal(peer.request(), null);
+  writer.exec("UPDATE user_preferences SET last_actor_type='USER',last_origin='GRAPHQL',status='SUGGESTED' WHERE id='mine'");
+  assert.equal(peer.request(), null);
+});
+
+test('code, session, time limits and interrupted delivery fail closed', t => {
+  const { app, peer, advance } = fixture(t);
+  const code = peer.request();
+  assert.throws(() => app.manage({ action: 'review', code, extra: true }, human));
+  assert.throws(() => app.manage({ action: 'review', code: code === 'FFFFFFFF' ? '00000000' : 'FFFFFFFF' }, human));
+  advance(60_000);
+  assert.throws(() => app.manage({ action: 'review', code }, human));
+  const view = app.manage({ action: 'review', code: peer.request() }, human);
+  assert.throws(() => app.manage({ action: 'approve', id: view.id }, { ...human, key: 'another' }));
+  let current = true;
+  app.manage({ action: 'approve', id: view.id }, { ...human, current: () => current });
+  current = false;
+  assert.equal(read(peer), undefined);
+  approve(app, peer);
+  const expired = peer.prepareRead();
+  advance(900_000);
+  expired(assert.fail);
+  assert.equal(read(peer), undefined);
+  approve(app, peer);
+  const send = peer.prepareRead();
+  assert.throws(() => send(() => { throw new Error('interrupted'); }));
+  send(assert.fail);
+  assert.equal(status(app).stage, 'idle');
+});
+
+test('no data on admission failure and revocation still works with a locked writer', t => {
+  const { writer, app, peer } = fixture(t);
+  const id = approve(app, peer);
+  writer.exec('BEGIN IMMEDIATE');
+  try {
+    assert.throws(() => app.manage({ action: 'revoke', id }, human));
+  } finally { writer.exec('ROLLBACK'); }
+  assert.equal(read(peer), undefined);
+  approve(app, peer);
+  writer.exec('BEGIN IMMEDIATE');
+  try { assert.equal(read(peer), undefined); } finally { writer.exec('ROLLBACK'); }
+  assert.equal(read(peer), undefined);
+});
+
+test('existing history survives reopen and matching-pair restore without usable permission', async t => {
+  const { db, writer, root, app, user, peer } = fixture(t);
+  const id = approve(app, peer);
+  const release = peer.prepareRead();
+  writer.close();
+  app.close();
+  release(assert.fail);
+  const bundle = path.join(root, 'bundle');
+  const backup = new SqliteBackup();
+  await backup.create(db, bundle);
+  const restored = await backup.restore(bundle, path.join(root, 'restored'));
+  for (const database of [SqliteDatabase.open(db.paths), restored]) {
+    const reopened = new TemporarySharing(database, user);
+    try {
+      assert.equal(status(reopened).stage, 'idle');
+      assert.ok(status(reopened).activity.some(e => e.id === id && e.event === 'approved'));
+      assert.equal(read(reopened.connect()), undefined);
+      assert.throws(() => reopened.manage({ action: 'approve', id }, human));
+    } finally { reopened.close(); }
+  }
+});
+
+test('SDK response boundary cannot outlive approval, reroute a read or expose ordinary MCP', async t => {
+  const { app, peer } = fixture(t);
+  const { syntheticPeer } = require('./synthetic-peer.cjs');
+  const id = approve(app, peer);
+  let delay = false;
+  const client = await syntheticPeer(peer, () => {
+    if (delay) app.manage({ action: 'revoke', id }, human);
+  });
+  t.after(() => client.close());
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['request_access', 'read_preference']);
+  for (const call of [
+    { name: 'read_preference', arguments: { field: 'work.project' } },
+    { name: 'preferences_search' }, { name: 'preferences_mutate' },
+  ]) {
+    const response = await client.callTool(call);
+    assert.equal(response.isError, true);
+    assert.doesNotMatch(JSON.stringify(response), /Beacon|neighbor/);
+  }
+  assert.equal(status(app).activity.filter(e => e.event === 'denied' && e.id === id).length, 3);
+  const read = () => client.callTool({ name: 'read_preference' });
+  assert.equal((await read()).content[0].text, 'Beacon 27');
+  delay = true;
+  const blocked = await read();
+  assert.equal(blocked.isError, true);
+  assert.doesNotMatch(JSON.stringify(blocked), /Beacon|neighbor/);
+  assert.equal(status(app).activity[0].event, 'withheld');
+  delay = false;
+  approve(app, peer);
+  await client.close();
+  assert.equal(status(app).stage, 'idle');
+});
+
+test('an Activity insert that cannot commit admits nothing and requires reapproval', t => {
+  const { app, peer, writer } = fixture(t);
+  approve(app, peer);
+  // DELETE journal mode permits BEGIN IMMEDIATE and INSERT while another
+  // reader holds a snapshot, but not the final upgrade to an exclusive lock.
+  writer.exec('BEGIN');
+  try {
+    writer.get('SELECT count(*) FROM mcp_access_events');
+    assert.equal(read(peer), undefined);
+  } finally { writer.exec('ROLLBACK'); }
+  const view = status(app);
+  assert.equal(view.stage, 'idle');
+  assert.equal(view.historyGap, true);
+  assert.equal(view.activity.some(event => event.event === 'admitted'), false);
+  assert.equal(read(peer), undefined);
+  approve(app, peer);
+  assert.equal(read(peer), 'Beacon 27');
+});
