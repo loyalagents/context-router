@@ -63,8 +63,10 @@ export class SqliteTemporarySharing {
     if (!this.removalEnabled || this.wasRemoved() || this.c.get('PRAGMA user_version')?.user_version !== 2)
       return null;
     const row = this.candidate();
+    // Scope changes leave location rows in place even after history is cleared.
+    // Only the reviewed global row may exist under this personal definition.
     if (!row || this.c.get(`SELECT 1 FROM user_preferences WHERE user_id=? AND
-        definition_id=? AND context_key='GLOBAL' AND (id<>? OR evidence IS NOT NULL)`,
+        definition_id=? AND (id<>? OR evidence IS NOT NULL)`,
         [this.principal, row.definition, row.row]) ||
         this.c.get(`SELECT 1 FROM preference_audit_events WHERE user_id=? AND target_type='PREFERENCE'
           AND target_id=? AND (event_type<>'PREFERENCE_SET' OR origin<>'GRAPHQL' OR actor_type<>'USER')`,

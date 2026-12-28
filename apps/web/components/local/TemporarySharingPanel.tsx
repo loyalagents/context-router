@@ -57,7 +57,7 @@ export default function TemporarySharingPanel() {
       if (operation.current !== controller) return;
       setUnknown(true);
       if (change) setError(action === 'reviewRemoval'
-        ? 'Couldn’t review removal. This fixture needs one manually saved response.format with no earlier deleted copies or archived definitions.'
+        ? 'Couldn’t review removal. This fixture needs one manually saved global response.format. Location copies, earlier deletions or archived definitions can prevent removal.'
         : action === 'review'
         ? 'Review failed. Check the code and request time.'
         : 'Change unconfirmed. Check current access before taking another action.');

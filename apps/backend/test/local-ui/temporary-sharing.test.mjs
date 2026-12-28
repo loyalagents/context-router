@@ -96,6 +96,87 @@ for (const history of ['deleted and re-saved', 'archived and recreated', 'unreso
   });
 }
 
+function addLocation(writer, user) {
+  writer.run(`INSERT INTO locations (location_id,user_id,type,label,address,created_at,updated_at)
+    VALUES ('harbor',?,'OTHER','Harbor','Synthetic',1,1)`, [user]);
+}
+
+function saveAtLocation(writer, user, definition) {
+  writer.run(`INSERT INTO user_preferences
+    (id,user_id,definition_id,location_id,context_key,value,last_actor_type,last_origin,created_at,updated_at)
+    VALUES (?,?,?,'harbor','LOCATION:harbor','"Beacon 27"','USER','GRAPHQL',1,1)`,
+    ['local-' + definition, user, definition]);
+}
+
+test('logical removal refuses location rows even without audit and rechecks a pending review', t => {
+  const { app, writer, user } = fixture(t, true);
+  addLocation(writer, user);
+  const review = () => app.manage({action:'reviewRemoval'}, human);
+  const pending = review().removal;
+  saveAtLocation(writer, user, 'mine');
+  assert.throws(() => app.manage({action:'confirmRemoval',id:pending.id}, human));
+  for (const state of ['ACTIVE','SUGGESTED','REJECTED']) {
+    writer.run("UPDATE user_preferences SET status=? WHERE id='local-mine'", [state]);
+    assert.throws(review, /Refresh the request/);
+  }
+  assert.equal(status(app).removed, false);
+  assert.equal(writer.get("SELECT count(*) AS n FROM user_preferences WHERE definition_id='mine'").n, 2);
+  assert.deepEqual(writer.all('SELECT * FROM preference_audit_events'), []);
+});
+
+test('logical removal protects personal locations and aliases after reopen while preserving separate fields', t => {
+  const { app, writer, user, db } = fixture(t, true);
+  addLocation(writer, user);
+  saveAtLocation(writer, user, 'other');
+  writer.run(`INSERT INTO preference_definitions
+    (id,namespace,slug,description,value_type,scope,owner_user_id,created_at,updated_at)
+    VALUES ('work',?,'work.project','Unrelated','STRING','LOCATION',?,1,1)`, ['USER:' + user,user]);
+  saveAtLocation(writer, user, 'work');
+  const {removal} = app.manage({action:'reviewRemoval'}, human);
+  app.manage({action:'confirmRemoval',id:removal.id}, human);
+  app.close();
+  writer.close();
+  const c = SqliteDatabase.open(db.paths).connect();
+  try {
+    c.exec("UPDATE preference_definitions SET slug='renamed',scope='LOCATION' WHERE id='mine'");
+    const blocked = { name:'StorageUnavailableError', message:'This response format was removed. Start a fresh synthetic fixture to save it again.' };
+    assert.throws(() => saveAtLocation(c, user, 'mine'), blocked);
+    assert.throws(() => c.exec("UPDATE user_preferences SET definition_id='mine' WHERE id='local-work'"), blocked);
+    assert.throws(() => c.exec("UPDATE preference_definitions SET slug='response.format' WHERE id='work'"), blocked);
+    assert.equal(c.get("SELECT slug FROM preference_definitions WHERE id='work'").slug, 'work.project');
+    for (const id of ['local-other','local-work']) {
+      assert.equal(c.get('SELECT value FROM user_preferences WHERE id=?', [id]).value, '"Beacon 27"');
+      assert.equal(c.run('UPDATE user_preferences SET value=? WHERE id=?', ['"independent"',id]).changes, 1);
+    }
+  } finally { c.close(); }
+});
+
+test('logical removal refuses the previous global-only trigger layout on reopen', t => {
+  const { app, db, writer } = fixture(t, true);
+  const { removal } = app.manage({action:'reviewRemoval'}, human);
+  app.manage({action:'confirmRemoval', id:removal.id}, human);
+  app.close();
+  // Recreate the three old triggers from f5094371 in this disposable database.
+  for (const action of ['INSERT','UPDATE']) {
+    writer.exec(`DROP TRIGGER block_removed_${action};
+      CREATE TRIGGER block_removed_${action} BEFORE ${action} ON user_preferences
+      WHEN EXISTS (SELECT 1 FROM synthetic_removals r WHERE NEW.id=r.preference OR
+        (NEW.user_id=r.principal AND NEW.context_key='GLOBAL' AND
+          (NEW.definition_id=r.definition OR EXISTS (SELECT 1 FROM preference_definitions d
+             WHERE d.id=NEW.definition_id AND d.slug='response.format'))))
+      BEGIN SELECT RAISE(ABORT,'removed'); END`);
+  }
+  writer.exec(`DROP TRIGGER block_removed_alias;
+    CREATE TRIGGER block_removed_alias BEFORE UPDATE ON preference_definitions
+    WHEN NEW.slug='response.format' AND NEW.archived_at IS NULL AND
+      NEW.namespace='USER:' || NEW.owner_user_id AND EXISTS (
+        SELECT 1 FROM synthetic_removals r JOIN user_preferences p ON p.user_id=r.principal
+        WHERE NEW.owner_user_id=r.principal AND p.definition_id=OLD.id AND p.context_key='GLOBAL')
+    BEGIN SELECT RAISE(ABORT,'removed'); END`);
+  writer.close();
+  assert.throws(() => SqliteDatabase.open(db.paths), {name:'StorageUnavailableError'});
+});
+
 test('logical removal withholds queued reads, redacts exact snapshots and blocks stale saves after reopen', t => {
   const { app, peer, user, writer, db } = fixture(t, true);
   writer.run(`INSERT INTO preference_audit_events

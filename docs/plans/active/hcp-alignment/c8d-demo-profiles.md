@@ -353,12 +353,12 @@ the database changes and ends in-memory access. Complex suggestion histories
 are outside this manual preference path.
 
 Review and confirmation require a single identifiable personal
-`response.format` history. Deleting and saving again, archiving and
-recreating a definition, or finding earlier records of uncertain ownership
-prevents removal. The app leaves those copies in place. A separate,
-identifiable system-defined preference with the same slug keeps its own
-value and history. After removal, saving the field again requires a fresh
-fixture, including when a lookup would fall back to the system definition.
+`response.format` history. Changing the scope back to global can leave a
+location preference in place. Any other row under the same personal
+definition prevents removal, even after clearing history. The app also
+refuses removal when history shows a deleted copy, an archived definition
+remains or ownership is unclear. It leaves those copies in place. An
+independent system-defined preference keeps its own value and history.
 
 **4B.2 · HCP experiment.** Only a fresh test store created and reopened with
 `logicalRemoval: true` accepts the
@@ -385,11 +385,17 @@ lists changed event IDs. The literal describes the redaction convention.
 It does not certify permanent deletion.
 
 **4B.3 · Reuse and verification.** The synthetic dashboard adds a narrow
-SQLite guard on confirmation. It blocks saving the same global field again
-in that fixture, even through an old definition or replacement slug. Ordinary
-launchers reject that extended layout. The HCP fixture retains the erased ID
-and a consumed operation key with identifiers and outcome only. Exact and
-changed retries cannot obtain a prior result. This includes queued retries.
+SQLite guard on confirmation. After removal, the same personal field cannot
+be saved globally or at a location, even after a scope change or definition
+replacement. The guard also blocks a global save that falls back to a system
+definition. Independent system location preferences remain separate.
+Ordinary launchers reject the extended layout. A disposable fixture with
+the previous global-only triggers cannot reopen on this version. Use a
+fresh fixture and preserve the previous one.
+
+The HCP fixture retains the erased ID and a consumed operation key with
+identifiers and outcome only. Exact and changed retries cannot obtain
+a prior result. This includes queued retries.
 An original create, revision or withdrawal that committed before removal
 can still report HTTP 200 on its original channel with only
 `{"outcome":"committed","representation":"not-included"}`. Queued reads
