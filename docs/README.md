@@ -1,68 +1,71 @@
-# Docs Guide
+# Docs guide
 
-- Status: reference
-- Read when: adding or changing docs
-- Current entry points: [application](current/LOCAL_APPLICATION.md), [work portfolio](plans/README.md)
+Start with the [project overview](../README.md) for orientation,
+[installed support and limits](IMPORTANT/CURRENT_STATE.md) for the Mac app or
+[work portfolio](plans/README.md) for priorities and open decisions.
+[Agent instructions](../AGENTS.md#read-what-the-task-needs) direct contributors
+to the required reading for each task.
 
-Use [AGENTS.md](../AGENTS.md#read-what-the-task-needs) to find task-specific references.
+## Find the right reference
 
-## Folder Layout
-
-| Path | Purpose |
+| I want to… | Start here |
 | --- | --- |
-| `docs/IMPORTANT/` | [Current state](IMPORTANT/CURRENT_STATE.md) of the local app and pilot, including acceptance limits and safety rules. |
-| `docs/useful/` | Runbooks and operational references to consult as needed for the task. |
-| `docs/current/` | Canonical docs for implemented systems where prose still adds value beyond reading the code directly. |
-| `docs/plans/README.md` | Canonical priorities and task routing; priority is separate from parallel-work eligibility. |
-| `docs/plans/active/` | Currently coordinated outcome briefs and reviewed implementation plans. A brief is not blanket execution approval. |
-| `docs/plans/backlog/` | Wanted but unactivated stabilization/features; one canonical brief per outcome. |
-| `docs/evidence/` | Frozen test inputs and historical machine receipts that still have consumers; not an archive of all planning prose. |
+| Install, update or troubleshoot the Mac app | [Installed Mac runbook](useful/INSTALLED_MAC_APP.md) · [App behavior and limits](current/LOCAL_APPLICATION.md) · [Pilot acceptance](plans/active/colleague-pilot/README.md) |
+| Connect a client or change access | [MCP setup](useful/MCP_LOCAL_SETUP.md) · [Edit permissions](useful/MCP_LOCAL_SETUP.md#shared-dashboard-composition) · [Authorization](current/MCP_AUTHORIZATION.md) · [Build-specific results](current/LOCAL_APPLICATION.md#qualification-and-known-limits) |
+| Run a local development session | [Dashboard](useful/LOCAL_UI.md) · [Identity and backup](useful/LOCAL_IDENTITY_ADMIN.md) · [Manual model](useful/LOCAL_MODEL.md) |
+| Trace an upload or AI operation | [Document analysis and review](current/DOCUMENT_ANALYSIS.md) · [PDF form fill](current/FORM_FILL.md) · [AI workflows](current/WORKFLOWS.md) |
+| Understand stored data | [Storage boundaries](current/STORAGE_BOUNDARIES.md) · [Preference schema](current/PREFERENCE_SCHEMA.md) · [Audit and history](current/AUDIT_AND_ACCESS_HISTORY.md) · [Reset boundaries](current/DATA_RESET.md) |
+| Develop or operate the hosted service | [Setup, branch and tests](useful/HOSTED_DEVELOPMENT.md) · [Login](useful/AUTH0_LOGIN_GATING.md) · [Prisma](useful/PRISMA_COMMANDS.md) · [Cloud Run deployment](useful/CLOUD_RUN_DEPLOY.md) |
+| Run imports against the hosted backend on a development machine | [Local orchestrator commands](useful/local-orchestrator-commands.md) |
+| Understand the HCP experiment | [Integration and spec pin](useful/HCP_INTEGRATION.md) · [Synthetic source runbook](useful/HCP_SOURCE.md) · [Current milestone and gaps](plans/active/hcp-alignment/README.md) |
+| Plan a change or check compatibility | [Agent workflow and validation](useful/AGENT_WORKFLOW.md) · [Interface evolution](useful/INTERFACE_EVOLUTION.md) · [Contract baseline](current/LOCAL_MIGRATION_CONTRACT_BASELINE.md) · [Migration closeout](current/LOCAL_MIGRATION_CLOSEOUT.md#remaining-decision-ownership) |
 
-## Writing Rules
+## Where to write
 
-- Keep `docs/IMPORTANT/` to a few short files. If a document feels long, it does not belong there.
-- Prefer one canonical doc per topic. Replace or merge overlapping docs instead of letting duplicates accumulate.
-- Do not keep large repo trees or code-derived inventories in prose when a script or the code itself is a better source of truth.
-- Sanitize brittle or sensitive values. Do not commit passwords, raw client IDs, fixed IPs, or environment-specific secrets into repo docs.
-- Delete superseded docs instead of building a large archive inside the repo. Git history is the archive.
-- Keep active and backlog status explicit. Once shipped, distill lasting behavior into
-  `docs/current/` or runbooks and delete superseded prose. Preserve referenced frozen
-  machine evidence byte-for-byte and update its readers if its location changes.
-- Do not equate a merged PR, test pass or closed program with all manual/platform/
-  distribution acceptance. Keep failures, untested cases and scoped exceptions visible.
-- Historical protected registry ownership is not current task activation. Use the
-  [closeout mapping](current/LOCAL_MIGRATION_CLOSEOUT.md#remaining-decision-ownership).
-- For edits and moves, run `node scripts/check-markdown-links.mjs`, check
-  whitespace and follow [AGENTS.md](../AGENTS.md#changes-and-verification)
-  to find and run the tests and checkers that read those files.
+Keep one maintained answer per question. Link to it from other entry points.
+Code and tests establish behavior. Use prose for decisions, consequences,
+limits and procedures that a reader would have to reconstruct.
 
-## Useful Runbooks
+- `IMPORTANT/CURRENT_STATE.md` gives a short summary of installed support,
+  safety and open acceptance. Put detailed behavior in `current/` and
+  repeatable procedures in `useful/`.
+- `plans/README.md` sets priority and routes work. Keep one brief per outcome
+  in `plans/backlog/` until the owner explicitly activates it. A brief grants
+  no authority to implement, distribute or use data.
+- `evidence/` holds [frozen inputs and receipts](evidence/local-migration/README.md)
+  for tests and audits. Preserve their bytes, including failures. Update
+  readers together if an approved move changes a path.
 
-- [Contributor and hosted development](useful/HOSTED_DEVELOPMENT.md) — toolchain,
-  retained hosted environment, commands and testing; not installed-app prerequisites.
-- [Interface evolution](useful/INTERFACE_EVOLUTION.md) — additive transitions,
-  consumer inventory, compatibility windows and explicit removal gates.
-- [HCP integration](useful/HCP_INTEGRATION.md) — relationship to the protocol
-  repository, pinned draft, and implementation feedback; the
-  [active alignment brief](plans/active/hcp-alignment/README.md) owns the gap
-  analysis, proposed checkpoints, and evaluation of the current spec's adoption
-  experience. Initial [spec questions](plans/active/hcp-alignment/spec-questions.md)
-  stay here until concrete findings warrant focused upstream improvements.
-- [Synthetic HCP source dashboard](useful/HCP_SOURCE.md) — explicit private
-  initialization, exact fixture approval, owned TLS browser, correction review,
-  retained history and reopen; no installed/personal-state integration.
+Keep secrets, raw client identifiers, private logs and machine-specific values
+out of docs. Prefer the [structure script](../print-repo-structure.sh) or
+source links to inventories copied from code.
 
-- [Installed Mac pilot](useful/INSTALLED_MAC_APP.md) — menu, model, installed CLI,
-  private storage, backup/restore, replacement and removal of the local candidate.
+## Maintain a plan
 
-- [Storage boundaries](current/STORAGE_BOUNDARIES.md) — application-owned persistence,
-  transaction lifetimes, SQLite local and PostgreSQL reference adapters, and local identity coordination.
+For routine fixes, state the outcome and how to verify it. For longer work,
+use the [task brief](useful/AGENT_WORKFLOW.md#reusable-task-brief).
+Keep the opening of `plans/active/<outcome>/README.md` useful to a new reader.
 
-- [Agent workflow](useful/AGENT_WORKFLOW.md) covers model selection by risk,
-  delegation, independent review and the [validation matrix](useful/AGENT_WORKFLOW.md#default-and-exceptions).
-- [Local identity administration](useful/LOCAL_IDENTITY_ADMIN.md) — initialize,
-  rotate, perform terminate-and-reap recovery, understand matching-pair backup, and run the non-listening SQLite preview or explicit PostgreSQL reference.
+1. **Where are we?** Give the outcome, current milestone, owner and revision.
+2. **What can happen next?** Name the next action, scope, blockers, approvals
+   and required reading. Link a separate milestone file if details are long.
+3. **How will we know?** Give acceptance checks, results and gaps. Distinguish
+   merged source, an installed build, human observations and distribution.
+   Keep failures, untested cases and exceptions visible.
 
-- [Manual local model preview](useful/LOCAL_MODEL.md) — pinned manual runtime, private sessions, explicit SQLite integration, capabilities, limits and recovery.
+| When | Responsibility |
+| --- | --- |
+| Activation | The coordinator moves the brief, updates links and confirms the writer, scope and reviews. Set priority separately from parallel eligibility. |
+| Checkpoint or handoff | The writer updates the opening in place, preserving decisions and reasons. Leave session transcripts out. |
+| Review and merge | The writer updates affected references and runbooks with the change. Reviewers check the evidence and follow-up owners. The coordinator reconciles the actual merge result. |
+| Pause or close | Keep open acceptance with its owner. Move unactivated follow-ups to the backlog. Once obligations and readers are accounted for, retire superseded prose to Git history. Pin a revision for history that still needs a citation. |
+| Priority change or milestone close | The coordinator compares active folders with portfolio links and checks for missing owners, conflicting status and unreachable references. Correct each at its source. |
 
-- [Local dashboard](useful/LOCAL_UI.md) — manual production launch, browser unlock/session, shared MCP administration, history clear and selected local AI.
+## Check a documentation change
+
+Before moving or retiring text, search with `rg` for old and new paths, names,
+anchors and distinctive wording. Check tests, scripts, registry references and
+inbound links. Note where material moved and who owns unresolved questions in
+the PR. Run `node scripts/check-markdown-links.mjs`, verify changed heading
+links, check whitespace with `git diff --check` and run the
+[affected readers and checks](../AGENTS.md#changes-and-verification).

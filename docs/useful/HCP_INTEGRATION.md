@@ -75,7 +75,7 @@ required. Start with a fresh HCP schema and isolated synthetic stores. Prioritiz
 working HCP behavior quickly and concrete adoption findings that lead to reusable
 specification, guidance, or tooling fixes. Deployment/adapter support is a separate
 C0 decision, now settled as SQLite only. C1–C4 merged in PRs #204–#207. The
-[C4 merge record](../plans/active/hcp-alignment/README.md#c4-merge-and-c5-planning-ownership-2026-11-14)
+[C4 merge record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c4-merge-and-c5-planning-ownership-2026-11-14)
 binds final review/CI to merge `666f9d1b5ff3dde322ad4c368b44d2f4399f203e`.
 C4 implements isolated person/model writes, immutable versions, confirmation and
 lifecycle history, private staging, structural conflicts and durable retries.
@@ -85,7 +85,7 @@ success on their original channel, with response data authorized separately.
 These are bounded application contracts, not full pinned-spec conformance.
 
 **Bounded C5 merged in [PR #208](https://github.com/loyalagents/context-router/pull/208).**
-The [merge record](../plans/active/hcp-alignment/README.md#c5-merge-and-c6-planning-ownership-2026-11-15)
+The [merge record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-merge-and-c6-planning-ownership-2026-11-15)
 records exact source/CI identities, final independent review, successful CI and the
 two unexplained local aggregate crashes. C5 provides synthetic governance,
 persistent rotating refresh, summaries/reporting, signed revocation delivery and
@@ -94,22 +94,18 @@ deferred; broader import/reporting/OAuth/dormancy and full Core remain incomplet
 Earlier candidate-era pending/writer wording is historical.
 
 **C6's bounded first source slice merged in [PR #209](https://github.com/loyalagents/context-router/pull/209).**
-The [current status](../plans/active/hcp-alignment/README.md#demo-first-continuation-2026-11-19)
+The [November 19 record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#demo-first-continuation-2026-11-19)
 binds green source CI and the accepted November 19 human correction journey to
 its scope; human Ctrl-C/full stop-reopen remain deferred. The
 [source runbook](HCP_SOURCE.md) describes the isolated synthetic dashboard.
 This is partial C6, not installed-artifact or conformance qualification.
 
-The current sequence is the C6 source UI handoff; C7a controlled MCP reads
-(merged); C7b's merged implementation and completed bounded real-host trial; merged
-[C7c activity and permission visibility](../plans/active/hcp-alignment/README.md#c7c-activity-and-permission-visibility);
-active [C8 concrete protocol fixes and CR adoption/realignment](../plans/active/hcp-alignment/c8-resolution-brief.md); C9 selected capability
-completion and package/profile qualification, including C7c coverage. Old “C8
-qualification” records map to C9. Existing management/write/release services support UI work without a new
-framework or completion of every spec issue first. Broader C6 workflows and
-mandatory C5 gaps remain owned; installed Mac packaging is a separate selected
-milestone if needed. No legacy compatibility, conversion or migration history is
-required, while new HCP history retains its guarantees.
+The [alignment plan](../plans/active/hcp-alignment/README.md) owns the
+current milestone and open decisions. The C6 UI and
+[C7c Activity](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c7c-activity-and-permission-visibility)
+handoffs have merged. C8 covers protocol fixes and CR adoption. C9 owns the
+remaining mandatory capabilities and qualification, including C7c coverage.
+Older references to C8 qualification mean C9.
 
 C7 initially selects synthetic read-only query/get; useful writes are optional and
 need completion/retry evidence. Concrete provisional output/error/query-default/N4
@@ -213,8 +209,7 @@ that distinction when using Context Router's evaluations as evidence.
 ## Working Across The Repositories
 
 Keep the [canonical alignment brief](../plans/active/hcp-alignment/README.md)
-under the [work portfolio](../plans/README.md); promote it when runtime work is
-scoped and activated rather than copying it. Link to this reference for repository
+under the [work portfolio](../plans/README.md). Update it in place. Link to this reference for repository
 ownership. These documents do not change pilot priorities or authorize a migration.
 
 The plan records an HCP-specific exception to legacy-contract preservation and

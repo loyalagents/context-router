@@ -1,7 +1,9 @@
 # Context Router And HCP: Gap Analysis
 
-- Status: historical source assessment plus C6 inventory and merged bounded source evidence; demo-first C6–C9 routing below; no conformance established
-- Assessed: 2026-11-07
+The [Draft 4 matrix](#draft-4-adoption) tracks current obligations. The
+original November 7 assessment and later checkpoint records below it retain
+their dated scope. No conformance has been established.
+
 - Plan and decisions: [HCP alignment brief](README.md)
 - Relationship: [HCP integration reference](../../../useful/HCP_INTEGRATION.md)
 
@@ -17,7 +19,8 @@ bounded issuance, the returned reference, exact Activity and fresh denial
 after revocation and restart. `read-contract.test.cjs` covers uncertain
 directives. `activity.test.cjs` and `governance.test.cjs` distinguish
 Activity associations from client participation and bind audit cursors
-to the caller, view, filters and snapshot. C8c and C8d own the installed connection and fresh rehearsal.
+to the caller, view, filters and snapshot. See the [current milestone](README.md#start-here)
+for the separate C8c and C8d results and the pause after 2A.
 
 Previously [CR #226](https://github.com/loyalagents/context-router/pull/226) selected the
 [merged Draft 4 snapshot](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5)
@@ -185,7 +188,7 @@ controls. Schema validation or tests mirroring new helper functions are insuffic
 C0 adds this prospective matrix at CR base `cb9d3f9fc36a6c90dcc5bcf96dbdd33e9bf70fa2`;
 **the assessed source evidence above is unchanged**. D8 now selects local SQLite
 only. Every row is an acceptance obligation or reasoned exclusion, **not a test
-pass**. The [scope record](README.md#c0-scope-record) fixes the contracts; this
+pass**. The [scope record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c0-scope-record) fixes the contracts; this
 matrix supplies observable checks. `Build` means build for C3, `Contract` means
 fixed at C0, `Deferred` names the disabled capability/dependency, and `N/A` means
 inapplicable to this bounded slice. CR-Q1's read contract was selected on
@@ -246,7 +249,7 @@ is the only selected HCP adapter. This is historical C1 evidence, not a C2 pass.
 
 ## C2 Requirement Selection (2026-11-08)
 
-The [concrete C2 plan](README.md#c2-activation-and-concrete-plan-2026-11-08) is
+The [concrete C2 plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c2-activation-and-concrete-plan-2026-11-08) is
 activated from merged C1 at `077d0a13b223d9f450e1464076e7a7a5b3ac4c05` and was
 independently reviewed before implementation. The canonical brief records focused
 C2 implementation evidence and corrections; final review/qualification passed
@@ -271,7 +274,7 @@ private entry IDs. C3 public retrieval is now activated by the November 9 instru
 ## C3 Requirement Selection (2026-11-09)
 
 Activated from C2 merge `6a7db3f5531557a489e6398945b352952e0220a0`; the
-[concrete plan](README.md#c3-concrete-implementation-plan) maps R04–R15/R17/R18
+[concrete plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c3-concrete-implementation-plan) maps R04–R15/R17/R18
 and renews affected C1/C2 authority/durability/isolation evidence (R01–R03/R16).
 The checkpoint table is an acceptance plan, not test results. Public writes,
 confirmations, inference and durable mutation replay remain R19/C4; full governance,
@@ -287,7 +290,7 @@ their deferred/inapplicable scope. No normative pin or conformance claim changes
 | R06/R10/R13 | Serialized final authority/policy revalidation, durable attempted-read audit, postcommit token/grant/current/selected/copy deadlines; revoke/policy races, slow recipient, injected failure and kill/reap/reopen | Receipt/client compliance and physical host loss not proved; pinned dormant deadline discrepancy unresolved |
 | R14/R15/R17/R18 | Independent human paginated history and conservative copy deadline, governance denial for context credentials, TLS-verified Chromium A1/A2/B journey and legacy route/credential rejection | No installed integration, notifications, canonical discovery or conformance claim |
 
-The [canonical checkpoint record](README.md#c3-implementation-checkpoints-2026-11-09)
+The [canonical checkpoint record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c3-implementation-checkpoints-2026-11-09)
 owns freeze-time commands, passed checks and carry-forward. Final review/CI and
 the human merge of PR #206 are recorded in the C4 activation; older pending
 statements retain their historical scope.
@@ -297,7 +300,7 @@ application candidate, not package/profile or independent-host interoperability.
 ## C4 Requirement Selection (2026-11-09)
 
 Activated from C3 merge `a1ad0c6c248af74f8353c26c7a86f2f43f1ee2ec` under
-the [concrete C4 plan](README.md#c4-activation-and-concrete-plan-2026-11-09).
+the [concrete C4 plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c4-activation-and-concrete-plan-2026-11-09).
 This expands C0-R19 and affected shared contracts, not a claim that they pass.
 Lucas selected CR-Q2 permission-change response-cache invalidation on November 11;
 on November 13 he selected original-request completion-only success with separately
@@ -320,7 +323,7 @@ No dependent backend changes precede those gates; C5–C8 remain unactivated.
 
 ### C4 Implementation Evidence (2026-11-13)
 
-The [local implementation/adoption record](README.md#c4-local-implementation-and-adoption-record-2026-11-13)
+The [local implementation/adoption record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c4-local-implementation-and-adoption-record-2026-11-13)
 maps the selected rows to person/model writes, exact human review and retained
 history, private controlled staging, per-edge conflict handling, durable retry
 receipts and original-channel minimal completion. The 57 focused write/graph tests,
@@ -338,11 +341,11 @@ completion behavior but does not alter the pinned normative target.
 ## C5 Planning Requirement Expansion (2026-11-14)
 
 C4 is merged in PR #207 at `666f9d1b5ff3dde322ad4c368b44d2f4399f203e`;
-its [merge/evidence record](README.md#c4-merge-and-c5-planning-ownership-2026-11-14)
+its [merge/evidence record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c4-merge-and-c5-planning-ownership-2026-11-14)
 supersedes earlier candidate-era pending statements. This table expands C0-R20 and
 affected shared rows for **the activated bounded C5 implementation**, at that base and the unchanged normative
 pin. The user authorized runtime after independent plan approval; this table is not a test result. The original source assessment
-above remains historical. The [C5 plan](README.md#c5-planning-and-decisions-2026-11-14)
+above remains historical. The [C5 plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-planning-and-decisions-2026-11-14)
 owns selected D1–D6 directions, including D3 hard-delete deferral, checkpoints,
 copy inventory and validation. These product selections do not resolve the named spec dependencies.
 
@@ -370,16 +373,16 @@ used to waive a MUST. Required source/OS/browser/persistence evidence, independe
 complete-diff review and all applicable exact-candidate CI follow the unchanged
 workflow. The original planning-only checks remain historical; the activated runtime
 candidate and focused evidence are recorded in the
-[C5 implementation checkpoint](README.md#c5-implementation-checkpoint-2026-11-15-utc).
+[C5 implementation checkpoint](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-implementation-checkpoint-2026-11-15-utc).
 C5-R01–R12/R14/R15 are implemented within the stated experimental boundaries,
-with final review/CI passed in merged PR #208; the [C5 merge record](README.md#c5-merge-and-c6-planning-ownership-2026-11-15) preserves scope and local aggregate crashes. C5-R13 remains an explicit capability gap.
+with final review/CI passed in merged PR #208; the [C5 merge record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-merge-and-c6-planning-ownership-2026-11-15) preserves scope and local aggregate crashes. C5-R13 remains an explicit capability gap.
 
 ## C6 Current Access-Path Inventory (2026-11-15)
 
 Refreshed by read-only source inspection at CR C5 merge
 `c3c953a769596930b5b760735344f3f89626fd55`. This supersedes the historical bypass
 inventory for C6 planning, not its original source observations. The
-[concrete proposal](README.md#c6-application-planning-2026-11-15) selects an isolated
+[concrete proposal](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c6-application-planning-2026-11-15) selects an isolated
 source dashboard only. No runtime was launched and no new behavior is proved here.
 Paths below are relative to the repository, primarily under `apps/backend/src/`.
 The inventory groups every current producer/consumer family, including direct
@@ -455,7 +458,7 @@ checks, the proposed freeze milestone and remaining platform/artifact evidence.
 ### C6 Merged Source Evidence
 
 The inventory above remains the application disposition for the first slice.
-The [implementation checkpoint](README.md#c6-source-implementation-checkpoint-2026-11-15)
+The [implementation checkpoint](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c6-source-implementation-checkpoint-2026-11-15)
 and [source runbook](../../../useful/HCP_SOURCE.md) now supersede planning-only
 availability statements for that slice. C6-R01/R02 have source dashboard inspection,
 view-only guard, exact replacement and authority tests. R03/R04 have actual source
@@ -463,9 +466,9 @@ process/SQLite fault, lost-reply, duplicate-suppression and reopen evidence. R05
 exact import isolation, real old-adapter denials and source-origin route denials.
 R06 has owned Chromium/TLS/lease checks and R07 has truthful source controls/runbook
 limits. Both fresh reviews approved the corrected source candidate in the
-[final handoff](README.md#c6-reviewed-source-handoff-2026-11-15); each result remains
+[final handoff](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c6-reviewed-source-handoff-2026-11-15); each result remains
 bounded by its test inputs. PR #209 source CI passed; the
-[current status](README.md#demo-first-continuation-2026-11-19) records the accepted
+[November 19 status](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#demo-first-continuation-2026-11-19) records the accepted
 bounded human correction journey and deferred human Ctrl-C/full stop-reopen checks.
 The existing add-statement route is available code, not part of that human pass.
 No C5 pass is relabelled C6, and

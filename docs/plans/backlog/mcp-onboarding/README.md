@@ -1,11 +1,10 @@
 # MCP Onboarding Product Follow-Up
 
-- Status: source bridge implemented for the pilot trial; real Claude Desktop acceptance pending
-- Outcome owner: product owner and assigned colleague-pilot coordinator
-- Trigger: the assisted colleague pilot requires Claude Desktop; ChatGPT desktop follows
-- Next action: complete the reviewed [connection slice](../../active/colleague-pilot/plan.md)
-  trial and real-client acceptance; broader C/C+ onboarding remains backlog
-- Last reviewed: 2026-10-10
+**Backlog.** The product owner and pilot coordinator will select any broader
+onboarding work. The [source bridge](../../../useful/MCP_LOCAL_SETUP.md#claude-desktop-assisted-source-bridge-trial)
+has [bounded real-client evidence](../../active/colleague-pilot/plan.md#actual-claude-acceptance-and-cleanup).
+The later [personal rehearsal](../../active/colleague-pilot/assisted-alpha.md#personal-acceptance-and-remaining-actions-2026-11-01)
+covered read-only use on a different pair. The pilot owns remaining acceptance.
 
 This is the canonical onboarding brief, prioritized by the
 [assisted pilot](../../active/colleague-pilot/README.md). Claude Desktop is a
@@ -54,8 +53,7 @@ verifying their supported configuration and credential-handling mechanisms.
 ## First Pilot Slice
 
 Qualify client versions/account modes with current official docs and a real
-installed-app test. Retain loopback HTTP; investigate a thin authenticated local
-stdio bridge only if the chosen client needs it. Do not build a second backend,
+installed-app test. Retain loopback HTTP and the supported source bridge for clients that need it. Do not build a second backend,
 registry or OAuth service as an incidental adapter. No public/LAN exposure or
 automatic personal-client edits without reviewed scope and consent.
 
@@ -71,10 +69,21 @@ Explain that CR is local while a cloud-backed assistant may send tool results
 off-device. ChatGPT qualification must name the actual desktop app/mode/account;
 support in Codex does not prove support in ordinary ChatGPT conversations.
 
-The minimum Claude Desktop implementation plan belongs in the active pilot's
-`plan.md`; this backlog brief supplies shared boundaries, not a second active plan.
-If broader C/C+ work is separately activated, move its remaining brief under
-`docs/plans/active/` and create its reviewed plan there. Once a slice ships,
-distill durable behavior into the MCP setup/current-system documentation and
-remove superseded planning material; retain only wanted unactivated work here.
-Git remains the archive.
+## Native demo follow-ups
+
+The [native setup work](https://github.com/loyalagents/context-router/pull/184)
+shipped finite helpers and same-envelope model reuse. The product owner can
+activate the following [separate proposals](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/native-demo-assistant-setup/plan.md#separate-unactivated-follow-ups)
+individually. Check the [current launcher boundaries](../../../useful/INSTALLED_MAC_APP.md#historical-demo-mode)
+and later [connection changes](../../active/demo-sidebar-redesign/README.md) first.
+
+- **Deeper supervision** needs a supported foreground and descendant lifetime
+  model, independent ownership review and tests for shutdown, owner loss,
+  reconnect, leaked descriptors, duplicate profile use and false status.
+- **Retained-guard recovery** needs positive lifetime proof and independent
+  review. A missing PID, timeout or guess is insufficient. Preserve guards and
+  profiles. Never delete or copy them, switch profiles to bypass refusal or
+  replay a mutation.
+- **Transient `accept()` error** remains an unconfirmed report. Reproduce with
+  an owned fixture, capture native readiness and error evidence, then prove safe
+  recovery or refusal without relaxing admission.

@@ -90,7 +90,7 @@ prior generation files are never automatically reclaimed. See the
 
 ## Isolated HCP C1 Experiment
 
-The [active HCP brief](../plans/active/hcp-alignment/README.md#c1-activation-and-implementation-plan-2026-11-08)
+The [C1 design record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c1-activation-and-implementation-plan-2026-11-08)
 tracks a separate, non-listening synthetic composition at
 `apps/backend/src/composition/hcp-experiment.ts`. Existing Nest, GraphQL, MCP,
 document/model and installed-app roots do not receive its store. It has no HTTP,

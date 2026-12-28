@@ -403,17 +403,30 @@ Then update the local backend configuration that advertises the MCP server URL b
 
 - MCP uses HTTP JSON-RPC. `POST /mcp` is the main transport.
 - OAuth metadata and DCR shim behavior live in `apps/backend/src/mcp/auth/`.
-- For current authorization behavior and tool inventory, read `docs/current/MCP_AUTHORIZATION.md`.
+- See [MCP authorization](../current/MCP_AUTHORIZATION.md) for the access rules and tool inventory.
 
 ## Shared Dashboard Composition
 
 [Local dashboard](LOCAL_UI.md) starts the same MCP edge alongside its independent
 browser listener. Use that one process instead of a second `local-mcp serve`
-instance. The browser can inspect and rename actual client IDs, narrow grants and revoke;
-provision and rotate remain CLI operations. The authenticated dashboard can also
-atomically edit maximum policy and grants after a server preview. Its browser bearer
-never authenticates MCP, and MCP retains native Origin denial. Hosted setup above
-is unchanged.
+instance. Its browser bearer never authenticates MCP, and MCP retains native
+Origin denial. Provision and rotate credentials with the CLI.
+
+To edit the maximum and rules together in the personal dashboard, use the
+combined editor. Individual **Save grant** and **Remove grant** actions under
+**Inspect authority** are separate and do not use this preview.
+
+1. Identify the instance by its full ID. Names can repeat. Compare the maximum
+   policy with the effective access summary when available. Choose **Edit permissions**.
+2. Review the proposed maximum and rules together. Choose **Preview resulting
+   access** and check for any widening before choosing **Save permissions**.
+3. If another edit conflicts, read current permissions, resolve the differences
+   and preview again. If Save was unconfirmed, inspect current access before
+   deciding what to do. A read cannot prove that the earlier request failed.
+   Do not replay it automatically.
+
+See [dashboard editing and recovery](LOCAL_UI.md#memory-schema-clients-and-history)
+for exceptions, draft handling and limits.
 
 ## Installed Historical Demo
 
