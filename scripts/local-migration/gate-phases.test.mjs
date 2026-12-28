@@ -51,6 +51,94 @@ import {
 } from "./migration-gate.mjs";
 import { RESTART_SMOKE_BOUNDED_CLEANUP_BUDGET_MS } from "./restart-smoke.mjs";
 
+const restartRunner = {
+  GITHUB_ACTIONS: "true", GITHUB_JOB: "restart", RUNNER_OS: "Linux",
+  CI_RESTART_INSTALL_CHROMIUM: "github-hosted", RUNNER_TEMP: "/private/runner",
+  PLAYWRIGHT_BROWSERS_PATH: "/private/runner/playwright", PATH: "/bin", HOME: "/runner",
+  MIGRATION_TEST_ADMIN_URL: "private", DATABASE_URL: "private", GITHUB_TOKEN: "private",
+};
+
+test("restart joins the pinned browser install and the isolated workspace before probing", { timeout: 5000 }, async () => {
+  const ready = Promise.withResolvers(), installing = Promise.withResolvers();
+  let finished = false;
+  const workspace = { workspace: "/disposable" };
+  const result = await timingGate.prepareRestartWorkspace("/logs", new AbortController().signal, {}, {
+    environment: restartRunner,
+    async prepare(directory, signal, options) {
+      assert.equal(directory, "/logs");
+      assert.equal(options.parallelStore, true);
+      ready.resolve();
+      await installing.promise;
+      signal.throwIfAborted();
+      return workspace;
+    },
+    async commandRunner(argv, options) {
+      assert.deepEqual(argv, [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"]);
+      assert.equal(options.timeoutMs, 600_000);
+      assert.equal(options.env.PLAYWRIGHT_BROWSERS_PATH, restartRunner.PLAYWRIGHT_BROWSERS_PATH);
+      assert.ok(!Object.values(options.env).includes("private"));
+      assert.equal(options.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS, undefined);
+      installing.resolve();
+      await ready.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      finished = true;
+      return { outputTail: "ignored" };
+    },
+  });
+  assert.equal(result, workspace);
+  assert.ok(finished);
+});
+
+test("local smoke keeps its prepared browser and CI refuses ambiguous installation targets", async () => {
+  const invoke = environment => timingGate.prepareRestartWorkspace("/logs", new AbortController().signal, {}, {
+    environment, prepare: async (_, signal, options) => options.parallelStore,
+    commandRunner: () => assert.fail("unexpected installer"),
+  });
+  assert.equal(await invoke({}), true);
+  for (const overrides of [
+    { RUNNER_OS: "macOS" }, { CI_RESTART_INSTALL_CHROMIUM: "self-hosted" },
+    { CI_RESTART_INSTALL_CHROMIUM: undefined }, { GITHUB_JOB: "packaging" },
+    { RUNNER_TEMP: "relative" }, { PLAYWRIGHT_BROWSERS_PATH: "/other" },
+    { LOCAL_UI_BROWSER_EXECUTABLE: "/other" }, { GITHUB_ACTIONS: "false" },
+  ]) await assert.rejects(invoke({ ...restartRunner, ...overrides }), /restart browser/);
+});
+
+for (const failure of ["install", "workspace", "abort"]) {
+  test("restart setup cancels and drains both tasks on " + failure, { timeout: 5000 }, async () => {
+    const controller = new AbortController();
+    const ready = Promise.withResolvers();
+    const primary = new Error(failure);
+    let drained = false, ownership;
+    async function task(branch, signal) {
+      if (branch === failure || (failure === "abort" && branch === "install")) {
+        await ready.promise;
+        if (failure === "abort") controller.abort(primary);
+        else throw primary;
+      } else {
+        const stopped = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        ready.resolve();
+        await stopped;
+        await new Promise(resolve => setImmediate(resolve));
+        drained = true;
+      }
+      signal.throwIfAborted();
+    }
+    const run = timingGate.prepareRestartWorkspace("/logs", controller.signal, {
+      onWorkspaceCreated: item => { ownership = item; },
+    }, {
+      environment: restartRunner,
+      prepare: (_, signal, options) => {
+        options.onWorkspaceCreated("partial");
+        return task("workspace", signal);
+      },
+      commandRunner: (_, { signal }) => task("install", signal),
+    });
+    await assert.rejects(run, error => error === primary);
+    assert.equal(ownership, "partial");
+    assert.ok(drained);
+  });
+}
+
 const manifest = JSON.parse(
   await readFile(new URL("./gate-phases.json", import.meta.url), "utf8"),
 );

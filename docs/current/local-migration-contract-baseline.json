@@ -2549,6 +2549,12 @@
       "id": "product-ci-chromium-install",
       "sources": [
         {
+          "path": "scripts/local-migration/migration-gate.mjs",
+          "fingerprints": [
+            "commandRunner([process.execPath, \"scripts/local-migration/ci-install-chromium.mjs\", \"smoke\"]"
+          ]
+        },
+        {
           "path": "scripts/local-migration/ci-install-chromium.mjs",
           "fingerprints": [
             "spawn(process.execPath, [cli, ...args], { env, stdio: 'inherit' })",
@@ -2633,6 +2639,7 @@
           "path": "scripts/local-migration/restart-smoke.mjs",
           "fingerprints": [
             "net.connect({ host, port })",
+            "commandRunner([\"pnpm\", \"--filter\", ...args]",
             "spawn(process.execPath, [BACKEND_PRODUCTION_ENTRYPOINT]",
             "const response = await fetch(url, { ...options, signal })"
           ]
@@ -6517,7 +6524,7 @@
       "path": "scripts/local-migration/migration-gate.mjs",
       "sinks": {
         "exec-file": 1,
-        "subprocess-wrapper": 6
+        "subprocess-wrapper": 7
       }
     },
     {
@@ -6539,7 +6546,7 @@
         "net-connect": 1,
         "node-http-import": 1,
         "spawn": 1,
-        "subprocess-wrapper": 10
+        "subprocess-wrapper": 7
       }
     },
     {

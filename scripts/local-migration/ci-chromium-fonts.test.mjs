@@ -77,6 +77,19 @@ test('a symlinked archive or cache directory cannot redirect cache reads or writ
   assert.deepEqual(readFileSync(archive), data);
 });
 
+test('only the overlapping restore gets extra time to verify APT metadata', t => {
+  const { cache, archives } = fixture(t);
+  mkdirSync(cache);
+  const timeouts = [];
+  for (const mode of ['restore', 'save']) {
+    assert.equal(syncFonts(mode, { cache, archives, lookup: timeout => {
+      timeouts.push(timeout);
+      return '';
+    } }), 0);
+  }
+  assert.deepEqual(timeouts, [5000, 2000]);
+});
+
 test('a stalled optional APT index query falls back to the mandatory installer', async t => {
   const { root } = fixture(t);
   mkdirSync(path.join(root, 'playwright-fonts'));

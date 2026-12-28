@@ -39,6 +39,7 @@ import {
 } from "./restart-smoke.mjs";
 import { WEB_SUPPORT_BOUNDED_TERMINATION_BUDGET_MS } from "./web-support-smoke.mjs";
 import { hasLiveProcessGroupMembers, isProcessLive } from "./gate-runner.mjs";
+import { queryDatabase } from "./test-database.mjs";
 import {
   activateJournaledNodeChild,
   assertStateBytesUnchanged,
@@ -172,6 +173,144 @@ test("restart persistence is verified by opaque principal rather than legacy ema
   assert.doesNotMatch(source, /@clients@m2m\.local/u);
 });
 
+test("restart diagnostics report independent intervals and forward only fixed numeric records", async () => {
+  const { restartTimer, forwardRestartTimings } = await import("./restart-timings.mjs");
+  const lines = [];
+  let clock = 10;
+  const start = restartTimer(line => lines.push(line), () => clock);
+  const web = start("web-build");
+  clock += 10;
+  const seed = start("catalog-seed-1");
+  clock += 4;
+  seed();
+  clock += 15;
+  web();
+  start("untrusted")();
+  assert.deepEqual(lines, ["restart-timing: phase=catalog-seed-1 elapsedMs=4", "restart-timing: phase=web-build elapsedMs=29"]);
+  const chromium = "chromium-install: depsMs=66 downloadMs=4 validationMs=3 wallMs=70";
+  const forwarded = [];
+  forwardRestartTimings([
+    "[stdout] " + lines[0], lines[1], "[stdout] " + chromium,
+    lines[0] + " private", lines[1].replace("29", "-2"), chromium + " private",
+    lines[1].replace("web-build", "untrusted"), "[stderr] " + lines[0],
+    "##[error]untrusted", lines[0] + "000000000000000000000",
+  ].join("\n"), line => forwarded.push(line));
+  assert.deepEqual(forwarded, [...lines, chromium]);
+  const fail = () => { throw new Error("unavailable"); };
+  assert.doesNotThrow(() => restartTimer(fail)("catalog-seed-1")());
+  assert.doesNotThrow(() => restartTimer(fail, fail)("catalog-seed-1")());
+  assert.doesNotThrow(() => forwardRestartTimings(chromium, fail));
+});
+
+test("restart web build overlaps migration and both seeds before snapshot and backend build", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-seeds-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const web = Promise.withResolvers(), backend = Promise.withResolvers();
+  const toolEnvironment = { DATABASE_URL: "fixture", NODE_ENV: "test" };
+  const commands = [];
+  const result = await buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment },
+    async (argv, { env, signal, logPath, timeoutMs }) => {
+      if (argv[2] === "web") {
+        assert.equal(env.DATABASE_URL, undefined);
+        web.resolve();
+        await backend.promise;
+        return;
+      }
+      await web.promise;
+      signal.throwIfAborted();
+      commands.push([argv.slice(3).join(" "), path.basename(logPath)]);
+      if (argv[3] === "build") backend.resolve();
+      else {
+        assert.equal(env, toolEnvironment);
+        assert.equal(timeoutMs, 120_000);
+      }
+    },
+    async (root, url, signal) => {
+      assert.equal(root, "/repo");
+      assert.equal(url, "fixture");
+      signal.throwIfAborted();
+      commands.push("snapshot");
+      return ["catalog"];
+    });
+  assert.deepEqual(commands, [
+    ["exec prisma migrate deploy", "migrations.log"],
+    ["exec ts-node prisma/seed-catalog-smoke.ts", "catalog-seed-1.log"],
+    ["exec ts-node prisma/seed-catalog-smoke.ts", "catalog-seed-2.log"],
+    "snapshot", ["build", "backend-build.log"],
+  ]);
+  assert.deepEqual(result, ["catalog"]);
+});
+
+test("a failed second restart seed cancels and drains web before cleanup", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-failure-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  let drained = false;
+  await assert.rejects(buildRestartOutputs({ diagnostics, toolEnvironment: {} }, async (argv, { signal, logPath }) => {
+    if (argv[2] === "web") {
+      started.resolve();
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      drained = true;
+    } else {
+      assert.equal(argv[3], "exec");
+      await started.promise;
+      if (logPath.endsWith("catalog-seed-2.log")) throw new Error("seed failure");
+    }
+  }, () => assert.fail("unexpected catalog snapshot")), /seed failure/);
+  assert.ok(drained);
+});
+
+test("web failure during the catalog snapshot retains PostgreSQL cleanup errors", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-snapshot-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  const primary = new Error("web build failed"), cleanup = new Error("client close failed");
+  const toolEnvironment = { DATABASE_URL: "postgresql://fixture@127.0.0.1/context_router_fixture_test" };
+  const builds = buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment },
+    async argv => {
+      if (argv[2] === "web") {
+        await started.promise;
+        throw primary;
+      }
+      assert.equal(argv[3], "exec");
+    },
+    (root, url, signal) => queryDatabase(root, url, "SELECT 1", [], {
+      signal,
+      createClient: () => ({
+        connection: { stream: { remoteAddress: "127.0.0.1", destroy() {} } },
+        async connect() {},
+        query() { started.resolve(); return new Promise(() => {}); },
+        async end() { throw cleanup; },
+      }),
+    }));
+  await assert.rejects(builds, error => {
+    assert.equal(error.primaryError, primary);
+    assert.deepEqual(error.secondaryErrors, [cleanup]);
+    return true;
+  });
+});
+
+test("web failure during migration drains the database command without seeding", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-migrate-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  const primary = new Error("web build failed");
+  const calls = [];
+  await assert.rejects(buildRestartOutputs({ diagnostics, toolEnvironment: {} }, async (argv, { signal }) => {
+    if (argv[2] === "web") {
+      await started.promise;
+      throw primary;
+    }
+    calls.push(argv.slice(3).join(" "));
+    started.resolve();
+    await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+    await new Promise(resolve => setImmediate(resolve));
+    calls.push("drained");
+  }, () => assert.fail("unexpected snapshot")), error => error === primary);
+  assert.deepEqual(calls, ["exec prisma migrate deploy", "drained"]);
+});
+
 test("restart builds overlap with isolated output environments and the original limits", { timeout: 5000 }, async t => {
   const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-builds-"));
   t.after(() => rm(diagnostics, { recursive: true, force: true }));
@@ -181,6 +320,7 @@ test("restart builds overlap with isolated output environments and the original 
   const smokeCanaries = ["synthetic"];
   await buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment, smokeCanaries },
     async (argv, options) => {
+      if (argv[3] === "exec") return;
       const app = argv[2];
       assert.deepEqual(argv, ["pnpm", "--filter", app, "build"]);
       builds.set(app, options.env);
@@ -194,7 +334,7 @@ test("restart builds overlap with isolated output environments and the original 
       assert.equal(options.env.COREPACK_HOME, "/prepared");
       assert.equal(options.signal.aborted, false);
       await writeFile(path.join(options.env.TMPDIR, "same-name"), "private", { flag: "wx" });
-    });
+    }, async () => []);
   assert.equal(builds.get("backend").DATABASE_URL, "backend-only");
   assert.ok(!("DATABASE_URL" in builds.get("web")));
   for (const key of ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
@@ -214,6 +354,7 @@ for (const failure of ["backend", "web", "abort"]) {
     let drained = false;
     const run = buildRestartOutputs({ diagnostics, toolEnvironment: {}, signal: controller.signal },
       async (argv, { signal }) => {
+        if (argv[3] === "exec") return;
         if (argv[2] === (failure === "abort" ? "backend" : failure)) {
           await ready.promise;
           if (failure === "abort") controller.abort(primary);
@@ -225,7 +366,7 @@ for (const failure of ["backend", "web", "abort"]) {
           await new Promise(resolve => setImmediate(resolve));
           drained = true;
         }
-      });
+      }, async () => []);
     await assert.rejects(run, error => error === primary);
     assert.ok(drained);
   });

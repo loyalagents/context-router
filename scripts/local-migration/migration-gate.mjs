@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { assertLocalUiSmokeSuccessResources } from './local-ui-lifecycle.mjs';
 import { localUiBrowserPrerequisite } from './local-ui-browser.mjs';
+import { runPairedTasks } from './smoke-pair.mjs';
+import { forwardRestartTimings, restartTimer } from './restart-timings.mjs';
 import { assertLocalMcpSmokeSuccessResources } from './local-mcp-lifecycle.mjs';
 import { assertLocalModelSmokeSuccessResources } from './local-model-lifecycle.mjs';
 
@@ -76,6 +78,7 @@ import {
 const execFileAsync = promisify(execFile);
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptDirectory, "../..");
+const startRestartPhase = restartTimer();
 const dependencyRoots = ["", "apps/backend", "apps/web", "apps/local-orchestrator", "apps/desktop"];
 const disposableWorkspaceMarkerRelativePath = path.join(
   ".git",
@@ -1230,6 +1233,7 @@ export async function prepareDisposableWorkspace(
     onWorkspaceCreated = () => {},
     beforeWorkspacePreparation = () => {},
     onSourceCaptured = () => {},
+    parallelStore = false,
   } = {},
 ) {
   let workspaceOwnership;
@@ -1259,9 +1263,9 @@ export async function prepareDisposableWorkspace(
           signal,
         });
       }
-      await cloneDependencyTrees(repositoryRoot, workspace, dependencyRoots, {
-        signal,
-      });
+      const endClone = parallelStore ? startRestartPhase("dependency-clone") : undefined;
+      await cloneDependencyTrees(repositoryRoot, workspace, dependencyRoots, { signal, parallelStore });
+      endClone?.();
       const sourceCorepackHome =
         process.env.COREPACK_HOME ??
         path.join(
@@ -2362,6 +2366,46 @@ async function executeFullGate({
   return summary;
 }
 
+// Only Product CI installs Chromium here. Local callers already have the
+// pinned browser, and full qualification retains its own preflight.
+export async function prepareRestartWorkspace(
+  diagnostics, signal, callbacks,
+  { environment = process.env, prepare = prepareDisposableWorkspace, commandRunner = runCommand } = {},
+) {
+  const workspace = async stop => {
+    const finish = startRestartPhase("workspace");
+    try {
+      return await prepare(diagnostics, stop, { ...callbacks, parallelStore: true });
+    } finally {
+      finish();
+    }
+  };
+  const { GITHUB_ACTIONS, GITHUB_JOB, RUNNER_OS, RUNNER_TEMP, CI_RESTART_INSTALL_CHROMIUM,
+    PLAYWRIGHT_BROWSERS_PATH, LOCAL_UI_BROWSER_EXECUTABLE, PATH, HOME, LANG } = environment;
+  if (CI_RESTART_INSTALL_CHROMIUM === undefined &&
+      !(GITHUB_ACTIONS === "true" && GITHUB_JOB === "restart")) return workspace(signal);
+  if (CI_RESTART_INSTALL_CHROMIUM !== "github-hosted" || GITHUB_ACTIONS !== "true" ||
+      GITHUB_JOB !== "restart" || RUNNER_OS !== "Linux" || !path.isAbsolute(RUNNER_TEMP ?? "") ||
+      PLAYWRIGHT_BROWSERS_PATH !== path.join(RUNNER_TEMP, "playwright") || LOCAL_UI_BROWSER_EXECUTABLE) {
+    throw new Error("Invalid CI restart browser configuration");
+  }
+
+  const [prepared] = await runPairedTasks(signal, "restart preparation", workspace, async stop => {
+    const finish = startRestartPhase("chromium");
+    try {
+      const result = await commandRunner([process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"], {
+        cwd: repositoryRoot, signal: stop, timeoutMs: 600_000, terminationGraceMs: 10_000,
+        env: { CI: "true", PATH, HOME, LANG, PLAYWRIGHT_BROWSERS_PATH },
+        logPath: path.join(diagnostics, "chromium-install.log"),
+      });
+      forwardRestartTimings(result.outputTail);
+    } finally {
+      finish();
+    }
+  });
+  return prepared;
+}
+
 async function executeSmokeOnly({
   workspace,
   source,
@@ -2377,7 +2421,11 @@ async function executeSmokeOnly({
     temporaryHome,
     corepackHome,
   );
-  environment.LOCAL_UI_BROWSER_EXECUTABLE = localUiBrowserPrerequisite(workspace, sourceEnvironment).executable;
+  const endBrowser = startRestartPhase("browser-check");
+  const browserRoot = sourceEnvironment.CI_RESTART_INSTALL_CHROMIUM
+    ? sourceEnvironment.PLAYWRIGHT_BROWSERS_PATH : undefined;
+  environment.LOCAL_UI_BROWSER_EXECUTABLE = localUiBrowserPrerequisite(workspace, sourceEnvironment, browserRoot).executable;
+  endBrowser();
   if (sourceEnvironment.MIGRATION_TEST_ADMIN_URL) {
     environment.MIGRATION_TEST_ADMIN_URL = sourceEnvironment.MIGRATION_TEST_ADMIN_URL;
   }
@@ -2385,7 +2433,8 @@ async function executeSmokeOnly({
     diagnosticsDirectory,
     "restart-smoke",
   );
-  await executeSmokeCommand({
+  const endSmoke = startRestartPhase("smoke");
+  const command = await executeSmokeCommand({
     label: "restart smoke",
     executeCommand: () =>
       runCommand([process.execPath, "scripts/local-migration/restart-smoke.mjs"], {
@@ -2402,6 +2451,8 @@ async function executeSmokeOnly({
         { commandSucceeded },
       ),
   });
+  endSmoke();
+  forwardRestartTimings(command.outputTail);
   return markGateSuccessCandidate({
     status: "running", mode: "smoke-only", source,
   });
@@ -2680,10 +2731,10 @@ async function executeGate({ timeline: suppliedTimeline } = {}) {
       callerIntegrity = await captureCallerIntegrity(callerIntegrityPaths, {
         signal: cancellation.signal,
       });
-      disposable = await prepareDisposableWorkspace(
-      diagnosticsDirectory,
-      cancellation.signal,
-      {
+      disposable = await prepareRestartWorkspace(
+        diagnosticsDirectory,
+        cancellation.signal,
+        {
           onSourceCaptured(value) {
             source = value;
           },
@@ -2708,7 +2759,9 @@ async function executeGate({ timeline: suppliedTimeline } = {}) {
     } finally {
       if (callerIntegrity) {
         try {
+          const finish = startRestartPhase("caller-verify");
           await assertCallerIntegrity(callerIntegrity);
+          finish();
           callerIntegrityVerified = true;
         } catch (error) {
           cleanupErrors.push(error);
@@ -2716,7 +2769,9 @@ async function executeGate({ timeline: suppliedTimeline } = {}) {
       }
       if (disposable?.workspace) {
         try {
+          const finish = startRestartPhase("workspace-remove");
           await removeDisposableWorkspace(disposable);
+          finish();
         } catch (error) {
           cleanupErrors.push(error);
         }

@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 export function localUiBrowserPrerequisite(
   repositoryRoot,
   environment = process.env,
+  browserRoot,
 ) {
   const require = createRequire(
     path.join(repositoryRoot, 'apps/web/package.json'),
@@ -34,6 +35,12 @@ export function localUiBrowserPrerequisite(
   } catch {
     throw new Error(
       'Pinned Chromium prerequisite missing; run pnpm --filter web exec playwright install chromium before the gate.',
+    );
+  }
+  if (browserRoot) {
+    assert.ok(
+      fs.lstatSync(browserRoot).isDirectory() && executable.startsWith(fs.realpathSync(browserRoot) + path.sep),
+      'Pinned Chromium executable must be in the private installation',
     );
   }
   const result = spawnSync(executable, ['--version'], {
