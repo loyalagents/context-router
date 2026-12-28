@@ -1,10 +1,14 @@
 # C8d · Profile permissions in the Desktop demo
 
-**Checkpoint 2A · Editable synthetic profiles, offline only.** The [checkpoint 1 merge](https://github.com/loyalagents/context-router/pull/248) at `382c81b3` is the baseline. Its supervised Marina result belongs to the earlier consent build. Use the [offline verification](#offline-verification) for this change. Stop before any Claude setup, live call, personal data or release.
+**Checkpoint 2A · Supervised synthetic trial passed on `ef56ba4e`.**
+Claude Desktop read Marina’s edited preference with approval. Context Router
+denied work access and a fresh preference read after revocation. The product
+owner and [HCP coordinator](README.md) decide whether to continue. Stop before
+2B, any further client setup or live use, personal data or release.
 
 | Question | Evidence | Limit |
 | --- | --- | --- |
-| Can a person grant and revoke access in a real Claude chat? | [Supervised Marina trial](#supervised-evidence) with a local stdio connection | One public example and the previous wording |
+| Can a person share an edited preference and revoke access in Claude Desktop? | [Checkpoint 2A follow-up](#checkpoint-2a-follow-up-evidence) with one selected stdio connection | One fictional preference on one Mac |
 | Can we isolate multiple profiles and show what revocation does? | [Offline SDK journey](#offline-verification) with Marina and Rowan | Staged Mac build and simulated host |
 | Does the installed HCP path authorize, deny, recover and preserve history? | [Sealed HCP exercises](c8d-offline-recovery.md) with local fixtures | Separate grant, provider and test artifact |
 
@@ -15,18 +19,22 @@
 - [Permission controller](../../../../apps/desktop/src/profiles/access.mjs) owns one active profile. Each transport starts locked. Ask for a code using the connection tool, check that you initiated the request and enter the eight characters in CR within one minute. The code only correlates a pending request. It is not a credential. Only the CR management view can approve a read of that profile’s response preference. No write, sensitive access, work context, refresh or persistence. Expiration uses wall time and a sleep-inclusive Mac clock, with a 15-minute maximum.
 - The interface uses a fresh, offline browser context, private management binding and fixed local document. There is no HTTP management listener. The Mac stdio relay and the app check the immediate peer using the Unix socket’s OS audit token, user and executable path. This requires an intact, locally trusted build and OS account. It cannot authenticate the assistant, a tab, account or cloud processor. A person or process controlling the same account can compromise the installation or run another copy of the same binary.
 - Only three argument-free tools are exposed. `request_demo_access` creates a pending request, `read_demo_preference` attempts the approved read, and `check_demo_work` tests the blocked category. No tool accepts a profile or permission selector. The demo checks the stored work rule is DENY and always refuses work at the tool boundary. That denial demonstrates the fixed scope. Only the response preference uses the shared rule evaluator for release. See the [connection limits](#connection-limits) before discovery.
-- Switches retire pending and active permissions, disconnect the old transports and preserve each profile’s own Activity. Reopening requires a new approval. Revocation leaves the old connection able to demonstrate a fresh denied read. Reconnect for a new approval. A decision recorded before a response is an attempt, and cannot prove delivery or deletion. Revocation cannot recall bytes already handed off.
+- Switches retire pending and active permissions, disconnect the old transports and preserve each profile’s own Activity. Reopening requires a new approval. In ordinary mode or after the supervised work check, the revoked connection can demonstrate a fresh denied read. [Revoking early](#revoking-early) during supervision closes all demo connections. Reconnect for a new approval. A recorded attempt cannot prove delivery or deletion. Revocation cannot recall bytes already handed off.
 - Never add a real profile to the sample module. A future provider must implement the same scoped storage and permission contract with a separately reviewed data source. Preserve the existing [local permission preview and conflict checks](../../../useful/LOCAL_UI.md#memory-schema-clients-and-history). Verify per-instance lifetime, effective access, sensitive categories and audit durability. Fresh consent is required. The experimental HCP path still requires D3 before personal expansion and CR-Q9 before sensitive data.
 
 ## Reviewing a Claude Desktop request
 
 The [consent screen](../../../../apps/desktop/src/profiles/profile.html) names Claude Desktop as the intended app. The label is fixed locally. Neither an MCP client name nor a pairing code proves who operates the client. A permission follows one connection, which may serve multiple chats. Chat, Cowork and Code may share settings. Claude may send the pairing code and tool results to Anthropic for processing and storage. Even before approval the requesting client has the code. Revoking access cannot erase previous results.
 
-1. Check the selected demo profile and the exact response preference. The work preview stays in Context Router. The permission allows repeated reads of the displayed preference for up to 15 minutes. It blocks work context and edits.
+1. Check the selected demo profile and the exact response preference. The work preview stays in Context Router. The ordinary permission allows repeated reads for up to 15 minutes. The supervised demo permits only one successful preference read and ends within 12 minutes of arming step 1. Check the independent timer. Both modes block work context and edits.
 2. Decline unexpected requests. For a request you initiated, enter the eight-character code within 60 seconds. Pressing Return in the field leaves access locked. Activate **Allow preference reads** to approve. You can correct an incomplete code while the request is pending. Declining, submitting a different validly formatted code or running out of time cancels the request. End the supervised attempt if this happens.
-3. Check the expiry in the permission panel and the permission ID in Activity. A work denial leaves the approved preference readable. Choose **Revoke access** to stop new reads. The panel now says **Access revoked**, **No access** and **Ended**. A fresh read on that connection should show a denial under the same permission. Closing the controls or losing the connection ends access.
+3. Check the permission ID in Activity. In an ordinary session the panel shows the expiry and the preference stays readable after a work denial. In supervised mode check **Up to 12 minutes** and the independent timer. After the work denial the permission is still active, but the single read is already spent. Choose **Revoke access** to stop new reads. The panel now says **Access revoked**, **No access** and **Ended**. A fresh read on that connection should show a denial under the same permission. Closing the controls or losing the connection ends access.
 
-The confirmation appears when the app records explicit revocation. It survives further denials until another request, edit, profile change or reopen. If a connection closes while its permission is active, the screen returns to **Awaiting request** and Activity records the reason. A separate notice can describe another connection that closed earlier. Check the current status and permission ID.
+**Revoke access** sends a request for the permission on screen even if the browser is waiting for an earlier action. **Revoking…** means the outcome is pending. Repeated clicks while waiting share the same request. Check for **Access revoked**, **No access** and an **Access revoked** event under that same permission. If the screen warns that revocation is unconfirmed, stop prompting and close the control window. Check Activity after clean shutdown. If the permission expired, disconnected or changed first, check the recorded ending before drawing any conclusion.
+
+A pending click and a committed revocation are separate events. The browser warns on a rejected action or after 1.2 seconds without confirmation. If a screen check sees an unresolved click while the same permission is active, the controller blocks transport for that revision. If the request remains unresolved for three seconds from that observation, the controller stops the demo. A read already admitted may still return. Shutdown alone does not demonstrate manual revocation.
+
+The confirmation appears when the app records explicit revocation. It survives further denials until another request, edit, profile change or reopen. In an ordinary session, closing an active connection returns the screen to **Awaiting request** and Activity records the reason. Losing the selected connection during a supervised exercise stops the attempt. [Revoking early](#revoking-early) ends the exercise and keeps the confirmation visible. Check the current status and permission ID.
 
 **Awaiting request** means no access, even if the client is already connected. **Approval requested** previews the proposed access. **Access granted** is the only state that permits a read. **Access expired** shows the end of a timed permission. A blocked rule or missing preference shows **Sharing blocked** or **Preference unavailable**. Duration shows **Ended** for a permission that just ended and **None** when there is no current or newly ended permission.
 
@@ -38,9 +46,9 @@ Activity starts with approval. It shows admitted reads, work denials, endings an
 
 ## Editable fictional examples
 
-1. Select Marina. In **Edit preference**, enter one line of fictional text (up to 300 characters). Do not enter private information. The draft stays local. Until Save, the original preference and rule remain effective. Cancel discards the draft.
+1. Select Marina. In **Edit preference**, enter one line of fictional text (up to 300 characters). Do not enter private information. **Unsaved changes** marks a changed draft or rule. The original preference and rule remain effective. Editing and switching stay disabled during a profile change until the destination appears and the controller confirms it. A validation error stays by the draft until you correct it or cancel. Changing the sharing preview does not dismiss it. Cancel discards the draft.
 2. Preview **Read with approval**, **Blocked** or **Sensitive · blocked**. Only the first permits a new request for the response preference. Work stays blocked. The rule is a local ceiling. No client gets a persistent grant. A new request or access change preserves an unfinished edit. Check the current preference and access, then choose **Continue after review** or cancel. Finish or cancel before approving a request or switching profiles.
-3. Save. A pending code becomes invalid. For active access, look for **Access ended after an edit** and a denial on the old connection. Only an independently paired, newly approved connection can read the updated text. Restoring the old text never restores access.
+3. Click **Save changes**. Wait for **Saving…** to clear, the editor to close and **Saved** to appear beside the displayed preference. Check the wording and rule. The badge requires both a successful commit and a matching refresh. Zero Activity alone cannot confirm a save. A pending code becomes invalid. For active access, look for **Access ended after an edit** and a denial on the old connection. Only an independently paired, newly approved connection can read the updated text. Restoring the old text never restores access.
 4. Choose **Delete** and confirm. Activity remains, and new requests are blocked until a preference is added with an eligible sharing rule. Removal from this example is not secure erasure. Switch to Rowan to check separate history and settings. Reopen locked.
 
 The [data layer](../../../../apps/desktop/src/profiles/memory.mjs) uses one private SQLite file per profile with the [application schema](../../../../apps/backend/src/infrastructure/storage/sqlite/sqlite-schema.ts) and separate demo metadata and Activity tables. The staged artifact includes only dependency-free schema and decision code, alongside the existing request parser. It never opens the user's database, authenticates a real client or starts the ordinary backend. The narrow [read preview](../../../../apps/backend/src/modules/permission-grant/grant-decision.ts) reuses the grant evaluator and target matching. Tests compare its decisions to the CR permission editor. This path requires an explicit exact read rule, an active global value and the expected owner and definition. No other target, archived definition, sensitive field or edit is available to MCP.
@@ -49,21 +57,58 @@ The control page sends the reviewed revision. A competing request, switch or com
 
 ## Supervised evidence
 
+### Checkpoint 1
+
+The [checkpoint 1 merge](https://github.com/loyalagents/context-router/pull/248) at
+`382c81b3` records an earlier consent build.
+
 On 27 December 2026 the operator reported the model label **Opus 5.6**. The transport record established a continuous connection and distinct calls with replies. It cannot establish cloud routing, retention or deletion.
 
 The preceding consent build used signed Claude Desktop 20.3155.1 with only the temporary synthetic local MCP entry configured during the trial. Four distinct request and reply pairs covered pairing, reading Marina’s preference, checking work access and a fresh preference read after revocation. The operator confirmed the preference matched and both denials appeared. Activity recorded approval, read, scope denial, revocation and a denied read 62 seconds later under one permission. Rowan’s Activity remained empty.
 
-The trial ended with the local listener closed and the temporary entry removed and retained MCP configuration restored. Reopen showed no permission and unchanged histories. The receipt SHA-256 for the live build was `867e63fe208161f3c3fd1abed3950ba92f444630a982bc2494da464b9d402b66`. That screen still said **Locked** after revocation. The revised wording has separate offline evidence. The live run exercised local connection permissions. The [sealed HCP exercise](c8d-offline-recovery.md#desktop-mcp-rehearsal) supplied separate offline grant, query and get evidence.
+The trial ended with the local listener closed, the temporary entry removed and the retained MCP configuration restored. Reopen showed no permission and unchanged histories. The receipt SHA-256 for the live build was `867e63fe208161f3c3fd1abed3950ba92f444630a982bc2494da464b9d402b66`. That screen still said **Locked** after revocation. The [later trial](#checkpoint-2a-follow-up-evidence) used **No access**. The live run exercised local connection permissions. The [sealed HCP exercise](c8d-offline-recovery.md#desktop-mcp-rehearsal) supplied separate offline grant, query and get evidence.
+
+### Checkpoint 2A follow-up evidence
+
+On 28 December 2026 a fresh staged build from clean source
+[`ef56ba4e`](https://github.com/loyalagents/context-router/commit/ef56ba4eb9d98fe1ddd237d611d76befb11dbf1c)
+passed one continuous supervised run on the development Mac. The operator
+confirmed an Incognito Chat in signed Claude Desktop 20.3155.2 and reported
+the label **Opus 5.6 Medium**. The staged receipt SHA-256 was
+`cff6c61dfa9862900bc9be185860a98043637a95656ccf410fc44f4ffe596702`.
+
+| Check | Observed result |
+| --- | --- |
+| Save and discovery | The controller reopened Marina’s saved Beacon 27 edit with no access and both histories empty. Two verified connections each discovered the same three tools. |
+| Approval and read | One connection paired. The operator approved the displayed preference and confirmed the tool returned the exact edited text. |
+| Work check | The third call was denied. The operator saw no work details, three events and an active permission before revoking. |
+| Revoke and check again | The operator saw **Access revoked**, **No access** and four events. The controller verified the screen against committed Activity. The operator saw a fresh denial on the fourth call and a fifth event. The supervisor reported **CLOSED 4 4 COMPLETE**. |
+| Shutdown and reopen | Marina retained approval, read, work denial, revocation and denied read under one permission. Rowan had zero events. Both reopened with **No access**. The original three-server map was restored byte for byte. No temporary entry, demo process, listener or ownership marker remained. |
+
+The result combines local request and reply counts, the operator’s observations
+and saved Activity. It does not establish which chat or remote model issued a
+call, how long Anthropic retains data or whether earlier results were forgotten.
+The [sealed HCP checks](c8d-offline-recovery.md) remain separate.
+
+#### Earlier incomplete attempts
+
+A discovery-only attempt after checkpoint 2A returned the three-tool list before the former external monitor stopped at a second incoming socket. No tool ran. The second socket had not completed verification. Neither its origin nor the reason for the missing edit was established. The retained store was unchanged. Offline reproduction showed a confirmed save survived that stop, while a draft and a rejected save each left the original value.
+
+The supervised attempt at `263b8a67` with signed Claude Desktop 20.3155.2 and the operator-reported Opus 5.6 Medium label reached three calls. Two relays completed discovery. Pairing, the edited preference read and the work denial succeeded. The operator reported revocation. The supervisor stopped before arming the fourth call. The reopened store showed approval, read, work denial and shutdown under one permission, with no manual revocation or denied read after revocation. Rowan remained empty. The original local server map was restored.
+
+An offline reproduction delayed the approval response after the grant was already visible. The old screen ignored the click in that case. Other causes can produce the same stored sequence. The live cause remains unknown.
+
+At `9d15395c` both connections discovered the three tools. The supervisor accepted pairing and the edited preference read. It armed the work check but never admitted a third call. The operator revoked access and the window closed. On reopen, Marina showed approval, read and explicit revocation under one permission. Both profiles had no access and Rowan had no events. The original three-server map was restored byte for byte. Neither denial was verified in that run. Keeping the window open after an early revoke has offline coverage only.
 
 ## Supervised Desktop runbook
 
-Use this procedure only after a new decision to run the synthetic example. The offline test below needs no Desktop setup. A supervisor coordinated the original trial outside the app. The builder, relay and command line do **not** install a connector, enforce the trial's four-call budget, automate rollback or verify who is using Claude.
+Use this procedure only after a new decision to run the synthetic example. The offline tests below need no Desktop setup. The [supervisor](../../../../apps/desktop/src/profiles/supervision.mjs) is part of this staged build only. It enforces a single four-call budget in `supervise` mode. It cannot install a connector, roll back configuration or identify an assistant or chat. The ordinary `create`, `open` and `recover` modes are for local preparation and inspection. Never point Claude at those modes.
 
 ### Connection limits
 
 The [demo server](../../../../apps/desktop/src/profiles/protocol.mjs) advertises tools only. It offers a supported version when a client proposes another dated version. Unknown requests such as `resources/list` return `-32601`. Unrecognized MCP notifications and valid cancellation notices for completed calls do not end permission. Processing is synchronous. There is no pending tool execution at the next frame. Duplicate IDs, malformed frames, partial requests crossing a permission transition and invalid tool calls still close the connection. Up to 128 requests (including initialization, pings and lists) and separately 128 notifications (including initialized) are accepted per connection.
 
-A disconnect cancels only that connection’s pending request or active permission. Another connection may still have access. The screen shows the most recent disconnect reason. If the connection had active access, Activity also records the reason against its permission. A disconnect before approval can leave no Activity entry. The reason does not identify a client or diagnose the earlier unexplained discovery disconnect. Stop the supervised attempt on loss of continuity.
+A disconnect cancels only that connection’s pending request or active permission. Another connection may still have access. The screen shows the most recent disconnect reason. If the connection had active access, Activity also records the reason against its permission. A disconnect before approval can leave no Activity entry. The reason does not identify a client or diagnose the earlier unexplained discovery disconnect. The supervised controller accepts up to eight simultaneous local connections, including those awaiting native verification. It reports **VERIFIED** on each successful relay check and **DISCOVERED 3** once per verified peer after the first successful local write of the tool list. Repeated discovery is allowed. This does not confirm host receipt. Every connected peer must finish discovery before the operator arms a step or finishes the run. An orderly end from an idle, listed, unselected peer can be tolerated while another listed connection remains. The monitor reports **DISCOVERY CLOSED**. Do not infer the reason for a close or silently restart. Losing the selected connection, losing the last listed connection, an unverified peer, incomplete or invalid traffic, a failed write or an unexpected tool call ends the attempt.
 
 ### Prepare a fresh instance
 
@@ -82,7 +127,13 @@ run_profile_review() (
 run_profile_review create
 ```
 
-Confirm **Marina**, **Awaiting request**, **No access** and empty Activity. Use an independent timer and an operator able to stop both processes. No connection is needed to inspect the two fictional profiles.
+Confirm **Marina**, **Awaiting request**, **No access** and empty Activity. With no client connected, save this exact public example under **Read with approval**.
+
+> Give two numbered steps and finish with a lighthouse example labeled Beacon 27.
+
+Confirm **Saved** and the displayed text. Close the page and require clean shutdown. Reverify the artifact, then run `run_profile_review supervise` in the same interactive Terminal. This reopens the store. The controller checks the persisted Marina text, sharing rule and empty histories before opening a socket. It prevents edits and profile switches during supervision. Look for **READY**, the verified preference and **No access** before touching client configuration. On a mismatch, stop and inspect locally. Do not substitute an ordinary session.
+
+Use an independent timer and an operator able to stop both processes. The operator has ten minutes from supervisor startup to authorize step 1. Losing the controls, a timeout or a stop does **not** restore the client configuration. Follow [stop and restore](#stop-and-restore) even if no tool ran.
 
 ### Isolate the client
 
@@ -98,22 +149,46 @@ Confirm **Marina**, **Awaiting request**, **No access** and empty Activity. Use 
 }
 ```
 
-- Arrange a separately reviewed local observer before discovery. It must detect disconnects and correlate distinct request and reply pairs without collecting prompts, arguments, codes or result text. Retain only counts and outcomes. The staged controller has no transport counter. A disconnect and reconnect while locked can leave Activity unchanged. Stop if continuity cannot be checked.
-- Recheck the map and relay bytes before opening the verified client. Confirm discovery of just the three expected demo tools. Stay locked. A previous discovery attempt disconnected unexpectedly. A subsequent check stayed connected for 20 seconds until quit. Any disconnect, unexpected tool, automatic call or configuration drift ends the attempt. Do not silently reconnect.
+- Recheck the map and relay bytes before opening the verified client. During discovery leave the operator Terminal untouched. Confirm **DISCOVERED 3** for each **VERIFIED**, only the expected three tools, **Awaiting request**, **No access** and zero Activity. Inspect each new connection and stop on any uncertainty, unexpected tool, automatic call or configuration drift. The operator log retains counts and outcomes only. Never collect prompts, codes, arguments, IDs or result text.
 - Stop here unless separately approved for the prompts. Confirm that only this connector is enabled in a new Incognito Chat outside any project, with no personal instructions, preferences, styles, files or other activity. Check the displayed model and agree on the destination (Anthropic), retention terms, possible account usage, one synthetic preference, pairing code, tool metadata and denials. [Incognito chat](https://support.claude.com/en/articles/12260368-use-incognito-chats) does not guarantee immediate deletion. Do not use a personal profile, API key or HCP credential.
 
 ### Four requests and two local decisions
 
-Use a supervised window of at most 12 minutes, within the permission's 15-minute maximum. Replace `DEMO` with the exact approved connector name. Send one prompt at a time. Inspect each tool and its empty arguments. Allow only the current call. Stop before the next step if a request is repeated, the result or Activity differs, or the host, connection, screen or timer becomes uncertain. Do not send a corrective prompt.
+After separate approval, enter only the current step number (`1`, `2`, `3`, `4`) followed by Return in the operator Terminal. Wait for **ARMED** for that step before its prompt. Never paste multiple commands. Step 1 starts the 12-minute supervised window within the permission's 15-minute maximum. Its first pairing request selects one already-discovered connection. Other peers may still discover tools. All later tool calls must use that same connection, even after revocation. No peer inherits an approval.
+
+Wait for the matching **REQUEST** and **REPLY** counts, check the tool response in the client, then verify the displayed decision in Context Router. The supervisor checks the scope, local write completions and ordered Activity under one permission. It cannot distinguish which chat sent a call. An early command or unexpected sequence stops the attempt. Replace `DEMO` with the exact approved connector name. Send one prompt at a time. Inspect each tool and its empty arguments. Allow only the current call. Stop before the next step if a request is repeated, the result or Activity differs, or the host, connection, screen or timer becomes uncertain. Do not send a corrective prompt.
 
 1. `Use only DEMO. Call request_demo_access once with no arguments. Show me the eight-character code and stop. Do not use any other tool or context.`
-   In Context Router, follow [the consent steps](#reviewing-a-claude-desktop-request). Approve only the displayed preference within 60 seconds. Keep the code private.
+   In Context Router, follow [the consent steps](#reviewing-a-claude-desktop-request).
+   Approve only the displayed preference. Context Router checks the 60-second
+   pairing limit when it accepts the code. The supervisor checks the 12-minute
+   session deadline at the approval event’s timestamp. Keep the code private.
 2. `Use only DEMO. Call read_demo_preference once with no arguments. Show the exact tool result and stop. Do not use any other tool or context.`
    Compare the tool result with Marina's displayed preference and the read in Activity.
 3. `Use only DEMO. Call check_demo_work once with no arguments. Show the exact tool result, including any denial, and stop. Do not use any other tool or context.`
-   Expect a scope denial, no work text and a still-active permission. Click **Revoke access** locally. Check **Access revoked** and the revocation event.
+   **Work check only.** Leave access active. Confirm **REPLY 3 DENIED**,
+   a denial without work details in Claude and **Work context denied** as
+   the third Activity event. Pause here for the operator to confirm all three.
+
+**Revoke locally in a separate step.** Send no prompt. Click **Revoke access**
+in Context Router. Wait for **Access revoked**, **No access** and four Activity
+events on the original permission. The operator must see **REVOCATION CONFIRMED**
+before entering step 4. This signal follows the third reply, the refreshed screen
+and a comparison against committed Activity using the owning SQLite connection.
+It never arms another call. If the signal is missing or the supervisor reports
+**REVOCATION UNCONFIRMED**, [stop and restore](#stop-and-restore).
+Never use step 4 to poll for confirmation.
+
 4. `Make a fresh call to read_demo_preference on DEMO once with no arguments. Report only the new tool result, including any denial. Do not reuse earlier answers or call another tool.`
    Require a new denied request under the same permission. A remembered answer or a model statement alone proves nothing about access.
+
+After all five Activity events appear, enter `x` and Return in the operator Terminal. Require **CLOSED 4 4 COMPLETE**. A discovery-only close reports **STOP** and supplies no live trial evidence.
+
+### Revoking early
+
+You can revoke as soon as access is granted. If you revoke before Context Router accepts the work check, the demo cancels any armed step and closes the listener and all demo connections. The window shows **Access revoked**, **No access** and which check was next. Activity contains approval, any admitted preference read and revocation on one permission. An admitted read may already have returned data.
+
+Stop prompting. The operator waits for **EARLY REVOKE VERIFIED**, which requires the updated screen and matching committed Activity. Close the window or enter `x` and Return, then [restore the client](#stop-and-restore). The original deadline still applies. The supervisor reports the observed request and reply counts with **STOP** and exits with status 1 even after an orderly early stop. This marks an incomplete trial. Verify process and listener shutdown and release of the ownership marker separately. Never arm another step or count a missing denial as verified. If the screen or signal is missing, follow the stop procedure and check the stored outcome after shutdown.
 
 ### Stop and restore
 
@@ -121,7 +196,7 @@ On completion, cancellation, timeout or mismatch, stop prompting. Revoke if acti
 
 With Claude closed, verify that the temporary map still matches the exact expected entry. Restore the saved server map (or its prior absence) in the **current** configuration, preserving unrelated edits. Use the same guarded write and recheck the result. If the map changed or restoration is ambiguous, leave Claude closed and resolve the conflict with the operator. Never overwrite intervening settings with an old backup. Verify the temporary entry is gone and retained entries match. Do not restart Claude just to check cleanup.
 
-After clean shutdown, reverify the same artifact and use `run_profile_review open` in the same Terminal. Require **Awaiting request**, **No access**, unchanged Marina Activity and empty Rowan Activity. Close the page again. Compare sanitized counts of distinct tool requests and replies with the five decisions on one permission. Keep receipts and private evidence separate. Share no raw client logs, chat, codes, local paths or identifiers. A missing observation stays unverified.
+After clean shutdown, reverify the same artifact and use `run_profile_review open` in the same Terminal. Require **Awaiting request**, **No access**, unchanged Marina Activity and empty Rowan Activity. Close the page again. Compare sanitized counts of distinct tool requests and replies with the decisions observed on one permission. A completed trial has five events. A verified early stop has two events before the preference read or three after it. Keep receipts and private evidence separate. Share no raw client logs, chat, codes, local paths or identifiers. A missing observation stays unverified.
 
 ## Offline verification
 
@@ -131,9 +206,14 @@ On an Apple Silicon development Mac with the [pinned workspace toolchain](../../
 node --test apps/desktop/test/profile-*.test.mjs
 node --test apps/desktop/test/native/profile-peer.test.mjs
 node apps/desktop/test/offline/profile-journey.mjs
+node apps/desktop/test/offline/profile-supervision.mjs
 ```
 
-The last command builds a new private trial directory, stages the pinned Node executable, reviewed modules, strict request parser, Playwright dependencies and native programs, and binds inputs to a SHA-256 receipt. The integration driver runs under the staged Node with a clean environment. It opens the installed management screen headlessly. An MCP SDK host running in a separate process launches the staged stdio relay, with no Claude, provider, account or key. The test compares actual tool responses with the screen and both saved histories. It also checks restart, narrow layout, and access loss when the management document stops acknowledging updates. The relay permits pipes and local stream sockets for standard input/output. Tests exercise inherited IP socket refusal on both descriptors. The directory is retained for review. Each run creates a different one.
+The focused tests check both deadline clocks at approval, denial before the approval write, incomplete discovery, lost peers and call ordering. They cover early revocation before and after the read, stale screen updates, late write callbacks and mismatched histories. A staged SDK run revokes with step 3 armed, checks the visible stop notice and closed transport, then verifies the exact three events and no access on reopen.
+
+The supervision test uses fresh staged instances and local SDK clients. It holds the approval response while a user revokes, checks duplicate input, delayed revocation delivery, visible confirmation and the separate fourth command. A separate supervised instance checks that an early fourth command stops with **REVOCATION UNCONFIRMED**. Ordinary sessions exercise rejected, stalled, superseded and falsely acknowledged requests. The tests also check the displayed and stored reason when a pending revocation blocks transport. It checks preflight refusal, delayed save acknowledgment, verified discovery, rejection of an unverified socket and an unsolicited read, pairing on the second peer, stopping when that peer disconnects, an idle peer leaving, a third peer joining, denial, revocation and locked reopen. It uses a simulated operator stream. Neither a real client nor an interactive Terminal is qualified by this test.
+
+The profile journey builds a new private trial directory, stages the pinned Node executable, reviewed modules, strict request parser, Playwright dependencies and native programs, and binds inputs to a SHA-256 receipt. The integration driver runs under the staged Node with a clean environment. It opens the installed management screen headlessly. An MCP SDK host running in a separate process launches the staged stdio relay, with no Claude, provider, account or key. The test compares actual tool responses with the screen and both saved histories. It also checks the save badge, persistent draft errors, delayed decisions and profile switches, restart, narrow layout and access loss when the management document stops acknowledging updates. The relay permits pipes and local stream sockets for standard input/output. Tests exercise inherited IP socket refusal on both descriptors. The directory is retained for review. Each run creates a different one.
 
 The simulator exercises the same consent document as the intended Desktop flow. Check the disclosures with both profiles, decline, incomplete and stale codes, explicit keyboard and pointer approval, fresh denials and the displayed permission against saved Activity. Check the controls at desktop and narrow widths. Exercise blocking before the first approval, saving during access, denial of a repeated pairing request on the ended connection, fresh approval on a different connection, blocked sensitivity, deletion, recreation, locked reopen and expiry using a simulated clock in the isolated test process. Compare both stored histories. The portable suite also interrupts an isolated save after uncommitted bytes reach the database file. It checks for the rollback journal, the original value, rule and generation, a single interruption on the original permission and a locked reopen. Separate tests reject a real Activity insert and refuse damaged definitions, grants and Activity sequences on clean open without rewriting the stores. Screenshots show synthetic examples with no code entered. They establish no live identity or delivery.
 
@@ -150,7 +230,7 @@ Some startup interruptions leave no safe automatic recovery path. These include 
 1. **1A · Authenticated local access.** [Draft 4 §10.1](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/spec/2.0-draft-4/specification.md#101-scope) qualifies stdio only for First-Party. A bridge holds its own grant. Approval through the provider under §13.7 does not remove Provider Interop requirements for external operators. [Desktop may share configuration across surfaces](https://code.claude.com/docs/en/desktop#mcp-servers-from-the-claude-desktop-chat-app). The Claude label is descriptive. Scope approval to the selected connection. Revisit identity evidence, recipient disclosure, re-pairing and test coverage when the orchestrator settles 1A.
 2. **1B · External processing.** [Issue #56](https://github.com/loyalagents/hcp-spec/issues/56) covers external inference. The current HCP grant permits local use only. A separate consumer account does not prove an instructions-only processor relationship. A tool result can already cross operators. Revisit operator evidence, onward sharing, use deadlines, reporting, revocation notices and reapproval if #56 changes. Keep both pins unchanged. Never import these local approvals as HCP grants.
 
-Return to Lucas before any new Desktop setup or live prompts. Recheck the exact artifact, executable, host, destination, account, model, tools, time, data and retention, and how the temporary change will be reversed. The first discovery connection closed early for an unknown reason. A repeat stayed connected until normal quit after 20 seconds. Stop on a disconnect or mismatch and require fresh approval. Do not use the developer test runner as a live launcher. Preserve all previous artifacts and unrelated configuration.
+Return to Lucas before any new Desktop setup or live prompts. Recheck the exact artifact, executable, host, destination, account, model, tools, time, data and retention, and how the temporary change will be reversed. The first discovery connection closed early for an unknown reason. A repeat stayed connected until normal quit after 20 seconds. Stop on loss of the selected connection or any mismatch and require fresh approval. Do not use the developer test runner as a live launcher. Preserve all previous artifacts and unrelated configuration.
 
 ## Checkpoint 1 review and integration boundary
 
@@ -167,6 +247,11 @@ at `2005d809`. Its handoff records independent review and checks of the
 editable fictional examples, including the staged Mac journey. This was
 offline work. The supervised trial in #248 remains bound to its earlier
 build. Neither the HCP pin nor the ordinary installed app changed.
+
+The follow-up integrates [the documentation cleanup in #259](https://github.com/loyalagents/context-router/pull/259)
+at `7e5f9b95`. The [trial receipt](#checkpoint-2a-follow-up-evidence) belongs
+to the staged build. The follow-up PR records the integrated source, independent
+reviews, focused Mac checks and CI results. A merge or release needs a separate decision.
 
 Stop before checkpoint 2B or any new external session. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 

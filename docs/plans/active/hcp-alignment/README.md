@@ -1,8 +1,9 @@
 # HCP alignment plan
 
 **C8 adoption is active. C8d is paused after checkpoint 2A.**
-[PR #252](https://github.com/loyalagents/context-router/pull/252) merged at
-`2005d809`. The product owner decides whether to continue. The HCP coordinator
+[PR #252](https://github.com/loyalagents/context-router/pull/252) merged the
+editable examples at `2005d809`. The [supervised follow-up](c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+passed on `ef56ba4e`. The product owner decides whether to continue. The HCP coordinator
 (`01a1b827-ae7c-7b23-9160-d7b69d0ee2b0`) owns sequencing and assigns one
 writer per checkout at activation. The assisted pilot remains first priority.
 
@@ -18,7 +19,7 @@ adoption of CR-Q9. No HCP conformance or distribution claim is established.
 | --- | --- |
 | Which requirements apply? | [Integration reference](../../../useful/HCP_INTEGRATION.md#reference-baseline) and [C8a adoption](c8a-draft4-adoption.md). Both the normative and adoption pins select [Draft 4 at `3b35be43`](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad). Read the affected pinned sections before changing a mapping. |
 | Which gaps and decisions remain? | [Draft 4 requirements matrix](gap-analysis.md#draft-4-adoption), [C8 resolution and ownership](c8-resolution-brief.md), [questions and dispositions][questions]. The earlier Draft 3 analysis and December 18 target are historical. |
-| What did the Desktop trial establish? | [Checkpoints 1 and 2A](c8d-demo-profiles.md) distinguish the supervised synthetic trial in [#248](https://github.com/loyalagents/context-router/pull/248) from offline edits, version-bound approval and recovery in #252. The standalone profile uses local permission. No HCP grant was shared with Claude. |
+| What did the Desktop trial establish? | The [trial record](c8d-demo-profiles.md#supervised-evidence) separates [#248](https://github.com/loyalagents/context-router/pull/248), the offline work in #252 and the later Claude Desktop read of an edited synthetic preference. The local permission blocked work and a fresh read after revocation. Claude received no HCP grant. |
 | What exercised HCP itself? | [C8b grant and revocation](c8b-grants-and-permissions.md), [C8c offline Mac trial](c8c-installed-claude-demo.md#pr-237-review-corrections) and [C8d sealed offline checks](c8d-offline-recovery.md). Use the [synthetic source runbook](../../../useful/HCP_SOURCE.md) for the source dashboard with fresh version 5 data and lease files. Preserve prior stores. The API route is parked. |
 
 C8a through C8c merged in [#229](https://github.com/loyalagents/context-router/pull/229),

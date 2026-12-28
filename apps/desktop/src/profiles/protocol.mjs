@@ -47,12 +47,13 @@ const reasons = {
 
 // Parse only bounded lines on the already verified socket. One synchronous
 // decision per complete request. No deferred calls, ambient authority or replay.
-export function serve(socket, access, parse, alive, fatal) {
+export function serve(socket, access, parse, alive, fatal, trial) {
   let stage = "initial",
     tail = Buffer.alloc(0),
     partialRevision;
   const ids = new Set(),
     utf8 = new TextDecoder("utf-8", { fatal: true });
+  const monitor = trial?.attach(socket);
   const peer = access.join(() => socket.destroy());
   let done = false,
     notifications = 0;
@@ -61,7 +62,8 @@ export function serve(socket, access, parse, alive, fatal) {
     done = true;
     socket.destroy();
     try {
-      peer.detach(reason);
+      peer.detach(reason === "end" ? "transport" : reason);
+      monitor?.detach(reason);
     } catch {
       fatal();
     }
@@ -111,7 +113,10 @@ export function serve(socket, access, parse, alive, fatal) {
     const reply = (payload) => {
       check(writable());
       check(
-        socket.write(JSON.stringify({ jsonrpc: "2.0", id, ...payload }) + "\n"),
+        socket.write(
+          JSON.stringify({ jsonrpc: "2.0", id, ...payload }) + "\n",
+          monitor?.writing(method),
+        ),
       );
     };
     const send = (result) => reply({ result });
@@ -145,6 +150,7 @@ export function serve(socket, access, parse, alive, fatal) {
       return reply({ error: { code: -32601, message: "Method not found" } });
     if (method === "ping" && object(params, ["_meta"])) return send({});
     if (method === "tools/list" && object(params, ["_meta"])) {
+      monitor?.list(tools);
       stage = "listed";
       return send({ tools });
     }
@@ -158,7 +164,9 @@ export function serve(socket, access, parse, alive, fatal) {
     check(def);
     let result;
     try {
+      monitor?.admit(def[0]);
       result = peer.call(def[0]);
+      monitor?.outcome(result.error);
     } catch {
       fatal();
       return stop("unavailable");
@@ -169,6 +177,8 @@ export function serve(socket, access, parse, alive, fatal) {
   }
   socket.on("data", (chunk) => {
     try {
+      // Local suspension (including a pending revoke) is not a parser error.
+      if (!alive()) return stop("unavailable");
       check(!tail.length || partialRevision === access.revision);
       let start = 0;
       for (;;) {
@@ -177,9 +187,11 @@ export function serve(socket, access, parse, alive, fatal) {
         check(tail.length + part.length <= 16384);
         tail = Buffer.concat([tail, part]);
         if (end < 0) {
+          monitor?.partial(!!tail.length);
           partialRevision = access.revision;
           break;
         }
+        monitor?.partial(false);
         receive(parse(utf8.decode(tail)));
         if (done) return;
         tail = Buffer.alloc(0);
@@ -190,5 +202,9 @@ export function serve(socket, access, parse, alive, fatal) {
     }
   });
   for (const event of ["close", "end", "error", "timeout"])
-    socket.on(event, () => stop(event === "timeout" ? "idle" : "transport"));
+    socket.on(event, () =>
+      stop(
+        event === "timeout" ? "idle" : event === "end" ? "end" : "transport",
+      ),
+    );
 }

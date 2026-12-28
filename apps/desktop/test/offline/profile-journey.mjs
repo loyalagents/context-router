@@ -605,11 +605,53 @@ async function journey(root, digest) {
     });
     await page.click(button);
   }
+  async function delayAcknowledgement() {
+    await page.evaluate(() => {
+      const submit = window.profileAction;
+      window.profileAction = async (...args) => {
+        window.profileAction = submit;
+        const ok = await submit(...args);
+        return new Promise((resolve) => {
+          window.releaseAck = () => {
+            delete window.releaseAck;
+            resolve(ok);
+          };
+        });
+      };
+    });
+  }
   const editor = await start("open", digest, { headless: true });
   page = editor.page;
   try {
     page.setDefaultTimeout(4500);
     await checkLocked();
+    // A rejected draft must never look saved, even if the preview changes.
+    const saveStatus = () => page.innerText("#saveState");
+    await page.setViewportSize({ width: 390, height: 780 });
+    await page.click("#edit");
+    await page.selectOption("#policy", "blocked");
+    assert.equal(await saveStatus(), "Unsaved changes");
+    for (const value of ["  ", "two\nlines", "a".repeat(301)]) {
+      await page.fill("#draft", value);
+      await page.click("#save");
+      const error = await page.innerText("#draftError");
+      assert.ok(error);
+      assert.equal(await page.getAttribute("#draft", "aria-invalid"), "true");
+      await page.selectOption("#policy", "sensitive");
+      assert.equal(await page.innerText("#draftError"), error);
+      assert.equal(await page.inputValue("#draft"), value);
+      assert.equal(
+        await page.textContent("#preference"),
+        samples[0].preference,
+      );
+      assert.equal(await saveStatus(), "Unsaved changes");
+      await checkWidth("#save");
+    }
+    await page.fill("#draft", edited.preference);
+    assert.equal(await page.innerText("#draftError"), "");
+    await page.click("#cancelEdit");
+    assert.equal(await saveStatus(), "");
+    await page.setViewportSize({ width: 1080, height: 790 });
     const original = await connect();
     // Pause one real Save at the renderer boundary until an MCP pairing
     // request invalidates it. Neither the poll nor the refusal may erase it.
@@ -621,10 +663,12 @@ async function journey(root, digest) {
       "This rule blocks all preference reads.",
     );
     await delayAction("#save");
+    assert.equal(await saveStatus(), "Saving…");
     assert.match(text(await pair(original)), /^[A-F0-9]{8}$/);
     await wait("Approval requested");
     assert.equal(await page.evaluate(() => window.sendDelayedAction()), false);
     async function checkDraft() {
+      assert.equal(await saveStatus(), "Unsaved changes");
       assert.equal(await page.inputValue("#draft"), edited.preference);
       assert.equal(await page.inputValue("#policy"), "blocked");
       assert.ok(await page.isVisible("#editor"));
@@ -642,8 +686,12 @@ async function journey(root, digest) {
     await page.click("#reviewEdit");
     assert.ok(await page.isEnabled("#save"));
     assert.ok(await allowButton().isDisabled());
+    // The refreshed decision can beat the Decline acknowledgement.
+    await delayAcknowledgement();
     await page.click("#decline");
     await checkLocked();
+    await checkDraft();
+    await page.evaluate(() => window.releaseAck());
     await checkDraft();
     await page.click("#cancelEdit");
     assert.ok(await page.isEnabled("#profile"));
@@ -658,6 +706,7 @@ async function journey(root, digest) {
     await page.click("#save");
     await wait(edited.preference);
     await checkEditEnded();
+    assert.equal(await saveStatus(), "Saved");
     await wait("Access ended after an edit");
     denied(await read(original), /changed/);
     denied(await pair(original), /changed/);
@@ -680,6 +729,7 @@ async function journey(root, digest) {
     await page.click("#save");
     await wait("Sensitive preferences cannot be shared in this demo.");
     await checkEditEnded(true);
+    assert.equal(await saveStatus(), "Saved");
     denied(await read(again), /changed/);
     const blocked = await connect();
     denied(await pair(blocked), /No permission/);
@@ -693,6 +743,7 @@ async function journey(root, digest) {
     await page.click("#confirmDelete");
     await wait("No response preference saved.");
     await checkNoAccess("Preference unavailable", "None");
+    assert.equal(await saveStatus(), "");
     assert.ok(await page.isHidden("#reconnect"));
     assert.ok(await page.isHidden("#locked"));
     await page.click("#edit");
@@ -701,8 +752,38 @@ async function journey(root, digest) {
     await page.click("#save");
     await wait(edited.preference);
     denied(await read(again), /changed/);
+    // No edit on a departing profile, whichever half of a switch finishes first.
+    const switching = async () => {
+      for (const id of ["#profile", "#edit", "#delete"])
+        assert.ok(await page.isDisabled(id), id);
+    };
+    await delayAcknowledgement();
     await switchTo(samples[1]);
-    await switchTo(edited);
+    await switching();
+    await page.evaluate(() => window.releaseAck());
+    const departing = await connect();
+    assert.match(text(await pair(departing)), /^[A-F0-9]{8}$/);
+    await wait("Approval requested");
+    await page.evaluate(() => {
+      const submit = window.profileAction;
+      window.profileAction = async (...args) => {
+        window.profileAction = submit;
+        window.completeSwitch = () => submit(...args);
+        return true;
+      };
+    });
+    await page.selectOption("#profile", edited.id);
+    await switching();
+    // A last click on the old request can settle after the new view renders.
+    await delayAction("#decline");
+    assert.equal(await page.evaluate(() => window.completeSwitch()), true);
+    await wait(edited.label + "’s demo");
+    await checkLocked();
+    assert.equal(await page.evaluate(() => window.sendDelayedAction()), false);
+    assert.equal(await page.textContent("#preference"), edited.preference);
+    assert.ok(await page.isEnabled("#profile"));
+    assert.ok(await page.isEnabled("#edit"));
+    assert.equal(await saveStatus(), "");
   } finally {
     await editor.stop();
     await Promise.all([...hostClients].map((c) => c.close()));
@@ -723,9 +804,11 @@ async function journey(root, digest) {
     const now = Date.now;
     const clock = mock.method(Date, "now", () => now() + 900000);
     try {
+      // Allow the pending revocation fence to clear on the expired revision.
+      // A read during that fence is covered separately in profile-supervision.
+      await checkNoAccess("Access expired", "Ended");
       denied(await read(expiring), /expired/);
       denied(await pair(expiring), /expired/);
-      await checkNoAccess("Access expired", "Ended");
       assert.equal(
         await page.evaluate(() => window.sendDelayedAction()),
         false,

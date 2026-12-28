@@ -229,3 +229,23 @@ test("registry rejects ambiguous labels, unsafe or reserved slots before creatin
     assert.equal(fs.existsSync(dest), false);
   }
 });
+
+test("a supervisor veto at the approval timestamp leaves no durable permission", (t) => {
+  const { app, open, clock } = fixture(t);
+  const peer = app.join(() => {});
+  const code = peer.call("connect").text;
+  const input = { action: "allow", revision: app.view().revision, code };
+  assert.throws(
+    () =>
+      app.manage(input, (now) => {
+        assert.deepEqual(now, clock);
+        throw Error("approval expired");
+      }),
+    /approval expired/,
+  );
+  app.close();
+  const reopened = open();
+  assert.deepEqual(events(reopened), []);
+  assert.equal(reopened.view().state, "locked");
+  reopened.close();
+});

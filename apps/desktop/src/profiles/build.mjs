@@ -78,6 +78,7 @@ export function stage() {
     "memory.mjs",
     "samples.mjs",
     "protocol.mjs",
+    "supervision.mjs",
   ])
     copy(path.join(here, name), name);
   const backend = createRequire(path.join(repo, "apps/backend/package.json"));

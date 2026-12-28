@@ -162,8 +162,10 @@ may precede application admission.
 uses a fixed local client or an offline Desktop rehearsal registration.
 The [separate profile demo](../plans/active/hcp-alignment/c8d-demo-profiles.md)
 pairs a local stdio connection with permission to read one reviewed version
-of a fictional preference. Checkpoint 2A exercises edits and recovery offline.
-It has no HCP token, HCP grant or access to the provider store. Keep
+of a fictional preference. The [checkpoint 2A follow-up](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+verified that Claude Desktop could read the approved edit and that a fresh
+read after revocation was denied. Recovery testing used offline fixtures.
+The demo has no HCP token, HCP grant or access to the provider store. Keep
 [local client authorization and external processing](../plans/active/hcp-alignment/c8d-demo-profiles.md#open-alignment-decisions)
 separate when evaluating interoperability. Neither pin changes.
 

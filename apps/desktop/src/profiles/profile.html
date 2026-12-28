@@ -186,6 +186,21 @@
         border-radius: 8px;
         background: white;
       }
+      #preferenceHeading {
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      #saveState:empty,
+      #draftError:empty {
+        display: none;
+      }
+      #draftError {
+        color: var(--red);
+        font-weight: 600;
+      }
+      #draft[aria-invalid="true"] {
+        border-color: var(--red);
+      }
       #editor textarea {
         resize: vertical;
         min-height: 85px;
@@ -438,13 +453,18 @@
       <div class="row heading">
         <div>
           <h1 id="title"></h1>
-          <p>Switching profiles ends access and disconnects all demo tools.</p>
+          <p id="profileHint">
+            Switching profiles ends access and disconnects all demo tools.
+          </p>
         </div>
         <label>Profile<select id="profile"></select></label>
       </div>
       <div class="grid">
         <article>
-          <h2>Response preference</h2>
+          <div class="row" id="preferenceHeading">
+            <h2>Response preference</h2>
+            <span class="pill" id="saveState" aria-live="polite"></span>
+          </div>
           <p id="preference"></p>
           <p id="policyNote"></p>
           <div class="row" id="memoryActions">
@@ -463,14 +483,15 @@
             <p>
               Use fictional examples only. Never enter personal information.
             </p>
-            <label for="draft">Response preference</label>
+            <label for="draft">Draft · one line, up to 300 characters</label>
             <textarea
               id="draft"
-              maxlength="300"
+              aria-describedby="draftError"
               rows="3"
               autocomplete="off"
               spellcheck="false"
             ></textarea>
+            <p id="draftError" role="alert"></p>
             <label for="policy">Sharing rule</label>
             <select id="policy">
               <option value="shareable">Read with approval</option>
@@ -526,8 +547,10 @@
           <p class="notice" id="connection">
             Context Router verifies only the local relay. It can’t verify the
             app, account or chat. Chat, Cowork and Code may share settings.
-            Approval allows repeated reads on this connection, including from
-            other chats.
+            <span id="readRule"
+              >Approval allows repeated reads on this connection, including from
+              other chats.</span
+            >
           </p>
           <p class="notice" id="sharing">
             Claude may send the pairing code and tool results off this Mac to
@@ -549,6 +572,7 @@
           </div>
           <div class="box" id="revoked" hidden>
             <b>New reads are blocked on this connection.</b>
+            <p id="earlyEnd" role="status" hidden></p>
             <p>Claude may still remember earlier results.</p>
           </div>
           <p class="notice" id="reconnect" hidden>
@@ -616,7 +640,7 @@
     </main>
     <script>
       "use strict";
-      window.startReview = (key, initial) => {
+      window.startReview = (key, initial, supervised = false) => {
         delete window.startReview;
         const get = (id) => document.getElementById(id);
         const labels = {
@@ -657,10 +681,14 @@
           });
         let current,
           busy = false,
+          submittingEdit = false,
+          switchTarget,
+          revoking,
+          supersededRevoke = false,
           revoked = false,
           ended,
           draftRevision,
-          committed = false;
+          committed;
         const rules = {
           shareable: "A new approval allows only this preference to be read.",
           blocked: "This rule blocks all preference reads.",
@@ -670,21 +698,67 @@
           get("changedDuringEdit").hidden = !required;
           get("save").disabled = get("confirmDelete").disabled = required;
         }
+        function saveStatus(text) {
+          const badge = get("saveState");
+          badge.textContent = text;
+          badge.dataset.state = text === "Saved" ? "active" : "pending";
+        }
+        function validateDraft() {
+          const field = get("draft");
+          const value = field.value.trim();
+          const error =
+            value.length > 300
+              ? "Shorten the draft to 300 characters or fewer."
+              : !value ||
+                  !value.isWellFormed() ||
+                  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+                ? "Enter one line of fictional text without control characters."
+                : "";
+          get("draftError").textContent = error;
+          field.setAttribute("aria-invalid", String(!!error));
+          return !error;
+        }
+        function updateDraft() {
+          const changed =
+            get("draft").value !== (current.preference ?? "") ||
+            get("policy").value !== current.policy;
+          saveStatus(changed ? "Unsaved changes" : "");
+        }
         function finishEdit() {
-          committed = false;
+          committed = undefined;
+          saveStatus("");
+          get("draftError").textContent = "";
+          get("draft").removeAttribute("aria-invalid");
           setSubmitting(false);
           requireReview(false);
           draftRevision = undefined;
           get("draft").value = "";
           get("editor").hidden = get("removal").hidden = true;
-          get("memoryActions").hidden = false;
+          get("memoryActions").hidden = supervised;
+          get("profile").disabled = supervised;
+          get("code").disabled = get("allow").disabled = false;
+        }
+        // A successful action and the committed snapshot may arrive in either order.
+        function confirmEdit(view) {
+          const saved =
+            committed.action === "save" &&
+            view.id === committed.id &&
+            view.preference === committed.preference &&
+            view.policy === committed.policy;
+          finishEdit();
+          if (saved) saveStatus("Saved");
+        }
+        // Keep both profiles read-only until the switch has been acknowledged
+        // and the destination is on screen, in either order.
+        function updateSwitch() {
+          if (!busy && switchTarget === current.id) switchTarget = undefined;
+          get("edit").disabled = get("delete").disabled = !!switchTarget;
           get("profile").disabled =
-            get("code").disabled =
-            get("allow").disabled =
-              false;
+            supervised || !!switchTarget || !!draftRevision;
         }
         function beginEdit(remove) {
-          if (busy) return;
+          if (busy || switchTarget) return;
+          saveStatus("");
           draftRevision = current.revision;
           get("profile").disabled =
             get("code").disabled =
@@ -699,7 +773,12 @@
           get("policy").onchange();
           get(remove ? "cancelDelete" : "draft").focus();
         }
+        get("draft").oninput = () => {
+          updateDraft();
+          if (get("draftError").textContent) validateDraft();
+        };
         get("policy").onchange = () => {
+          updateDraft();
           const choice = get("policy").value;
           get("preview").textContent = current.preview[choice]
             ? rules.shareable
@@ -717,12 +796,11 @@
         };
         get("cancelEdit").onclick = get("cancelDelete").onclick = finishEdit;
         get("save").onclick = () => {
-          const preference = get("draft").value.trim();
-          if (!preference || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(preference)) {
-            get("preview").textContent =
-              "Enter one line of fictional text without control characters.";
+          if (!validateDraft()) {
+            get("draft").focus();
             return;
           }
+          const preference = get("draft").value.trim();
           action(
             { action: "save", preference, policy: get("policy").value },
             draftRevision,
@@ -742,20 +820,32 @@
           if (busy) return;
           busy = true;
           const editing = ["save", "delete"].includes(change.action);
+          const id = current.id;
+          if (change.action === "select") {
+            switchTarget = change.id;
+            updateSwitch();
+          }
           if (editing) setSubmitting(true);
+          if (change.action === "save") saveStatus("Saving…");
           const ok = await window.profileAction(key, {
             ...change,
             revision,
           });
           busy = false;
+          if (change.action === "select" && !ok) switchTarget = undefined;
+          // An action from the departing profile may settle after the switch.
+          updateSwitch();
           if (editing) {
             // An acknowledgement and the corresponding refresh can arrive
             // in either order. Never re-enable approval against a stale view.
-            committed = ok;
             if (!ok) {
               setSubmitting(false);
+              if (change.action === "save") saveStatus("Unsaved changes");
               requireReview(true);
-            } else if (revision !== current.revision) finishEdit();
+            } else {
+              committed = { id, ...change };
+              if (revision !== current.revision) confirmEdit(current);
+            }
           } else if (!ok)
             get("feedback").textContent =
               change.action === "allow"
@@ -763,6 +853,7 @@
                 : "The status changed before this action took effect. Check the current access above.";
         }
         function setSubmitting(value) {
+          submittingEdit = value;
           for (const id of [
             "draft",
             "policy",
@@ -787,13 +878,56 @@
           action({ action: "allow", code: get("code").value.toUpperCase() });
           get("code").value = "";
         };
-        for (const name of ["decline", "revoke"])
-          get(name).onclick = () => action({ action: name });
+        get("decline").onclick = () => action({ action: "decline" });
+
+        // An approval can be visible before its binding promise settles.
+        // Revoke immediately against the displayed revision, without taking
+        // or releasing the busy flag owned by another action.
+        const lastApproval = (v) =>
+          v.history.findLast((e) => e.type === "approved")?.permission;
+        const earlyNotice = (v) =>
+          (v.history.some((e) => e.type === "read")
+            ? "The demo ended before the work check."
+            : "The demo ended before the preference read.") +
+          " Close this window without sending another prompt.";
+        get("revoke").onclick = async () => {
+          if (current.state !== "active" || revoking) return;
+          const request = {
+            revision: current.revision,
+            permission: lastApproval(current),
+          };
+          revoking = request;
+          get("feedback").textContent = "";
+          get("revoke").setAttribute("aria-busy", "true");
+          get("status").textContent = "Revoking…";
+          const warn = () => {
+            if (revoking !== request) return;
+            get("feedback").textContent =
+              "Revocation not confirmed. Close this window to end access.";
+          };
+          request.timer = setTimeout(warn, 1200);
+          try {
+            const ok = await window.profileAction(key, {
+              action: "revoke",
+              revision: request.revision,
+            });
+            if (!ok) warn();
+          } catch {
+            warn();
+          }
+          // Only the refreshed Activity can confirm a revocation.
+        };
         window.renderReview = (view) => {
           if (current?.revision !== view.revision) {
-            if (current?.id !== view.id || committed) {
-              finishEdit();
-            } else if (draftRevision) requireReview(true);
+            if (current?.id !== view.id) finishEdit();
+            else if (committed) confirmEdit(view);
+            else if (draftRevision && !submittingEdit) requireReview(true);
+            else if (
+              !draftRevision &&
+              (current.preference !== view.preference ||
+                current.policy !== view.policy)
+            )
+              saveStatus("");
             ended =
               current?.id === view.id &&
               view.state === "locked" &&
@@ -817,13 +951,38 @@
               view.state === "locked" &&
               view.history
                 .slice(current.history.length)
-                .some((e) => e.type === "revoked");
-            get("code").value = "";
-            if (view.id !== current?.id || view.state !== "locked")
+                .some(
+                  (e) =>
+                    e.type === "revoked" &&
+                    e.permission === revoking?.permission,
+                );
+            // Disconnect and a replacement pairing may arrive in one refresh
+            // or two. Keep the earlier outcome visible in both cases.
+            if (
+              view.id !== current?.id ||
+              view.state === "active" ||
+              (view.state === "pending" && !supersededRevoke)
+            )
               get("feedback").textContent = "";
+            supersededRevoke = !!revoking && !revoked;
+            if (revoking) {
+              const prior = current.profiles.find(
+                (p) => p.id === current.id,
+              ).label;
+              clearTimeout(revoking.timer);
+              revoking = undefined;
+              get("revoke").removeAttribute("aria-busy");
+              get("feedback").textContent = revoked
+                ? ""
+                : "The status changed before we could confirm revocation of " +
+                  prior +
+                  "’s previous permission. Check Activity for that profile.";
+            }
+            get("code").value = "";
             get("work").open = false;
           }
           current = view;
+          updateSwitch();
           get("profile").value = view.id;
           const label = view.profiles.find((p) => p.id === view.id).label;
           get("title").textContent = label + "’s demo";
@@ -838,7 +997,10 @@
               : rules[view.policy];
           get("capacity").hidden = !view.full;
           get("reconnect").hidden =
-            view.full || !view.allowed || !(revoked || ended);
+            view.endedEarly ||
+            view.full ||
+            !view.allowed ||
+            !(revoked || ended);
           const unavailable =
             view.preference === null
               ? "Preference unavailable"
@@ -854,17 +1016,22 @@
               : !view.allowed
                 ? "Reading is blocked. Check the preference and its sharing rule."
                 : "New reads are blocked on this connection.";
-          get("lastClose").textContent = view.lastClose
-            ? "Most recent disconnect — " +
-              closeReasons[view.lastClose] +
-              (view.state === "active" ? " Current access remains active." : "")
-            : "";
+          get("lastClose").textContent =
+            view.lastClose && !view.endedEarly
+              ? "Most recent disconnect — " +
+                closeReasons[view.lastClose] +
+                (view.state === "active"
+                  ? " Current access remains active."
+                  : "")
+              : "";
           const locked = view.state === "locked";
           get("workText").textContent = view.work;
           get("scope").textContent = label + "’s preference";
           get("accessMode").textContent = locked ? "No access" : "Read only";
           get("duration").textContent = !locked
-            ? "Up to 15 minutes"
+            ? supervised
+              ? "Up to 12 minutes"
+              : "Up to 15 minutes"
             : revoked || ended
               ? "Ended"
               : "None";
@@ -877,16 +1044,22 @@
           get("status").textContent = {
             pending: "Approval requested",
             locked: idleStatus,
-            active: "Access granted",
+            active: revoking ? "Revoking…" : "Access granted",
           }[view.state];
           get("status").dataset.state = view.state;
           get("status").classList.toggle("revoked", revoked);
           get("revoked").hidden = !revoked;
+          get("earlyEnd").hidden = !view.endedEarly;
+          get("earlyEnd").textContent = view.endedEarly
+            ? earlyNotice(view)
+            : "";
           get("locked").hidden = !locked || revoked || showEnd || view.full;
           get("active").hidden = view.state !== "active";
           get("pending").hidden = view.state !== "pending";
           get("until").textContent = view.expires
-            ? "Access ends by " + time(view.expires) + " or on disconnect."
+            ? supervised
+              ? "Access ends when this connection closes or the supervised demo stops."
+              : "Access ends by " + time(view.expires) + " or on disconnect."
             : "";
           countdown();
           get("count").textContent =
@@ -928,8 +1101,54 @@
               !control.getClientRects().length)
           )
             return null;
-          return current.revision;
+          if (supervised) {
+            const rows = [...get("activity").children].reverse();
+            if (
+              get("profile").value !== current.id ||
+              get("preference").textContent !== current.preference ||
+              get("status").dataset.state !== current.state ||
+              (current.endedEarly &&
+                (!get("earlyEnd").getClientRects().length ||
+                  get("earlyEnd").textContent !== earlyNotice(current) ||
+                  !get("reconnect").hidden ||
+                  get("lastClose").textContent !== "")) ||
+              (current.history.some((e) => e.type === "revoked") &&
+                (get("status").textContent !== "Access revoked" ||
+                  get("accessMode").textContent !== "No access" ||
+                  get("duration").textContent !== "Ended" ||
+                  !get("duration").getClientRects().length ||
+                  !get("revoked").getClientRects().length ||
+                  !get("status").getClientRects().length ||
+                  !get("accessMode").getClientRects().length ||
+                  !get("active").hidden)) ||
+              !get("editor").hidden ||
+              !get("removal").hidden ||
+              rows.length !== current.history.length ||
+              rows.some((row, i) => {
+                const id = row.querySelector("small"),
+                  decision = row.querySelector("span");
+                const event = current.history[i];
+                return (
+                  !row.getClientRects().length ||
+                  !id?.getClientRects().length ||
+                  !decision?.getClientRects().length ||
+                  id.title !== event.permission ||
+                  id.textContent !==
+                    "Permission " + event.permission.slice(0, 8) ||
+                  decision.textContent !== labels[event.type]
+                );
+              })
+            )
+              return null;
+          }
+          return { revision: current.revision, revoking: !!revoking };
         };
+        if (supervised) {
+          get("profileHint").textContent =
+            "Saved preference verified. This demo permits one preference read and ends within 12 minutes of starting the pairing step. Editing and switching are paused.";
+          get("readRule").textContent =
+            "The permission normally allows repeated reads for up to 15 minutes. This demo permits only one read. That read could come from other chats on this connection.";
+        }
         window.renderReview(initial);
         setInterval(countdown, 500);
       };
