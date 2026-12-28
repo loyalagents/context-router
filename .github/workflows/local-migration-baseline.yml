@@ -754,19 +754,19 @@ jobs:
       - name: Seed offline package manager
         run: corepack prepare pnpm@10.25.0 --activate
         timeout-minutes: 5
-      - name: Seed Prisma engine and install pinned Chromium
-        run: bash scripts/local-migration/ci-prepare-web.sh smoke
-        timeout-minutes: 11
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - *font-save
+      - name: Seed Prisma engine before workspace preparation
+        run: pnpm --filter backend exec prisma --version
+        timeout-minutes: 5
       - name: Source hosted OAuth and restart contracts
         run: pnpm migration:smoke:restart
-        timeout-minutes: 20
+        timeout-minutes: 31
         env:
+          CI_RESTART_INSTALL_CHROMIUM: ${{ runner.environment }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           MIGRATION_GATE_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           MIGRATION_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5433/postgres
           MIGRATION_GATE_PYTHON_BIN: python3
+      - *font-save
     name: restart-smoke
     services:
       postgres:

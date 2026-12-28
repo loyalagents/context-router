@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { restartTimer } from "./restart-timings.mjs";
 import { runSmokePair } from "./smoke-pair.mjs";
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
@@ -547,25 +548,43 @@ export function buildSmokeBuildEnvironment(sourceEnvironment) {
   return { ...sourceEnvironment, NODE_ENV: "production" };
 }
 
-// After the catalog snapshot, Next codegen reads the tracked SDL, independent
-// of the backend dist output. Both builds must settle before any runtime probe.
-export function buildRestartOutputs(
-  { diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal },
+// Next reads the tracked SDL, so it can start while the backend prepares
+// its database. Carry the paired signal through every ordered operation.
+export async function buildRestartOutputs(
+  { diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, start = restartTimer() },
   commandRunner = runCommand,
+  snapshot = directCatalogSnapshot,
 ) {
-  return runSmokePair(
+  let catalog;
+  async function run(phase, args, env, childSignal, timeoutMs = 120_000) {
+    childSignal.throwIfAborted();
+    const finish = start(phase);
+    try {
+      await commandRunner(["pnpm", "--filter", ...args], {
+        cwd: repositoryRoot, env, timeoutMs, logPath: path.join(diagnostics, phase + ".log"),
+        canaries: smokeCanaries, signal: childSignal,
+      });
+    } finally {
+      finish();
+    }
+  }
+  await runSmokePair(
     diagnostics, buildSmokeBuildEnvironment(toolEnvironment), signal, "build",
-    (env, childSignal) => commandRunner(["pnpm", "--filter", "backend", "build"], {
-      cwd: repositoryRoot, env, timeoutMs: 300_000,
-      logPath: path.join(diagnostics, "backend-build.log"),
-      canaries: smokeCanaries, signal: childSignal,
-    }),
-    (env, childSignal) => commandRunner(["pnpm", "--filter", "web", "build"], {
-      cwd: repositoryRoot, env, timeoutMs: 600_000,
-      logPath: path.join(diagnostics, "web-build.log"),
-      canaries: smokeCanaries, signal: childSignal,
-    }),
+    async (env, childSignal) => {
+      await run("migrations", ["backend", "exec", "prisma", "migrate", "deploy"], toolEnvironment, childSignal);
+      for (const generation of [1, 2]) {
+        await run(`catalog-seed-${generation}`,
+          ["backend", "exec", "ts-node", "prisma/seed-catalog-smoke.ts"], toolEnvironment, childSignal);
+      }
+      childSignal.throwIfAborted();
+      const finishSnapshot = start("catalog-snapshot");
+      catalog = await snapshot(repositoryRoot, toolEnvironment.DATABASE_URL, childSignal);
+      finishSnapshot();
+      await run("backend-build", ["backend", "build"], env, childSignal, 300_000);
+    },
+    (env, childSignal) => run("web-build", ["web", "build"], env, childSignal, 600_000),
   );
+  return catalog;
 }
 
 export function buildSmokeBackendEnvironment({
@@ -1304,6 +1323,7 @@ export async function runRestartSmoke({
   workflowOverride,
 } = {}) {
   const startedAt = Date.now();
+  const start = restartTimer();
   const requestedDiagnostics =
     diagnosticsDirectory ?? environment.MIGRATION_RESTART_SMOKE_DIAGNOSTICS_DIR;
   const ownsDiagnostics = !requestedDiagnostics;
@@ -1353,7 +1373,9 @@ export async function runRestartSmoke({
       signal,
       requiredPnpmVersion: EXPECTED_PNPM_VERSION,
     });
+    let endCleanup;
     const result = await withCleanupStack(async (defer) => {
+      const endDatabaseSetup = start("database-setup");
       const administration = await prepareTestAdministration({
         repositoryRoot,
         diagnosticsDirectory: diagnostics,
@@ -1421,13 +1443,14 @@ export async function runRestartSmoke({
             { expectedOwnershipMarker: database.ownershipMarker },
           ),
       );
-
+      endDatabaseSetup();
       const toolEnvironment = buildSmokeToolEnvironment(
         environment,
         database.databaseUrl,
         runtimeHome,
         runtimeCorepack,
       );
+      const endGenerate = start("prisma-generate");
       await runCommand(["pnpm", "--filter", "backend", "prisma:generate"], {
         cwd: repositoryRoot,
         env: toolEnvironment,
@@ -1436,33 +1459,13 @@ export async function runRestartSmoke({
         canaries: smokeCanaries,
         signal,
       });
-      await runCommand(["pnpm", "--filter", "backend", "exec", "prisma", "migrate", "deploy"], {
-        cwd: repositoryRoot,
-        env: toolEnvironment,
-        timeoutMs: 120_000,
-        logPath: path.join(diagnostics, "migrations.log"),
-        canaries: smokeCanaries,
-        signal,
+      endGenerate();
+      const initialCatalog = await buildRestartOutputs({
+        diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, start,
       });
-      for (const generation of [1, 2]) {
-        await runCommand(["pnpm", "--filter", "backend", "exec", "ts-node", "prisma/seed-catalog-smoke.ts"], {
-          cwd: repositoryRoot,
-          env: toolEnvironment,
-          timeoutMs: 120_000,
-          logPath: path.join(diagnostics, `catalog-seed-${generation}.log`),
-          canaries: smokeCanaries,
-          signal,
-        });
-      }
-      const initialCatalog = await directCatalogSnapshot(
-        repositoryRoot,
-        database.databaseUrl,
-        signal,
-      );
-
-      await buildRestartOutputs({ diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal });
       const { DATABASE_URL: _databaseUrl, ...webToolEnvironment } = toolEnvironment;
 
+      const endTls = start("tls");
       const secretDirectory = await mkdtemp(path.join(os.tmpdir(), "context-router-smoke-secrets-"));
       await registerTrackedResource(
         defer,
@@ -1504,10 +1507,12 @@ export async function runRestartSmoke({
         jwks.close,
         "closed",
       );
+      endTls();
       const webClientSecret = `synthetic-web-${randomBytes(16).toString("hex")}`;
       const webSessionSecret = randomBytes(32).toString("hex");
       journal.addCanary(webClientSecret);
       journal.addCanary(webSessionSecret);
+      const endWebSupport = start("web-support");
       const webResourceId = "web-support-subprocess";
       await journal.acquiring({
         id: webResourceId,
@@ -1559,6 +1564,7 @@ export async function runRestartSmoke({
           "web support subprocess",
         );
       }
+      endWebSupport();
       const clientIds = {
         claude: `migration-smoke-${randomBytes(8).toString("hex")}`,
         codex: `migration-smoke-codex-${randomBytes(8).toString("hex")}`,
@@ -1592,8 +1598,12 @@ export async function runRestartSmoke({
         journal,
         smokeCanaries,
       };
+      const endHosted1 = start("hosted-1");
       const first = await probeGeneration({ ...generationArguments, generation: 1 });
+      endHosted1();
+      const endHosted2 = start("hosted-2");
       const second = await probeGeneration({ ...generationArguments, generation: 2 });
+      endHosted2();
       assertGenerationStatesEqual(first, second);
       assert.deepEqual(first.catalog, initialCatalog);
       const jwksHits = jwks.requests.filter(
@@ -1628,6 +1638,7 @@ export async function runRestartSmoke({
         "DATABASE_URL=postgresql://hostile:hostile@203.0.113.9:5432/hostile\nAUTH0_ISSUER=https://hostile.invalid/\n",
         { mode: 0o600 },
       );
+      const endLocalIdentity = start("local-identity");
       const localIdentity = await runLocalIdentitySmoke({
         repositoryRoot,
         entrypoint: path.join(
@@ -1677,6 +1688,8 @@ export async function runRestartSmoke({
           );
         },
       });
+      endLocalIdentity();
+      const endLocalDatabase = start("local-database");
       const localDatabase = await runLocalDatabaseSmoke({
         entrypoint: path.join(repositoryRoot, "apps/backend/dist/local-identity.js"),
         cwd: hostileLocalCwd,
@@ -1687,21 +1700,29 @@ export async function runRestartSmoke({
         environment,
         signal,
       });
+      endLocalDatabase();
+      const endLocalModel = start("local-model");
       const localModel = await runLocalModelSmoke({
         entrypoint: path.join(repositoryRoot, 'apps/backend/dist/local-identity.js'), cwd: hostileLocalCwd,
         home: path.join(secretDirectory, 'local-model-home'), temporaryDirectory: path.join(secretDirectory, 'local-model-tmp'),
         stateParent: secretDirectory, journal, environment, signal,
       });
+      endLocalModel();
+      const endLocalMcp = start("local-mcp");
       const localMcp = await runLocalMcpSmoke({
         entrypoint: path.join(repositoryRoot, 'apps/backend/dist/local-mcp.js'), cwd: hostileLocalCwd,
         home: path.join(secretDirectory, 'local-mcp-home'), temporaryDirectory: path.join(secretDirectory, 'local-mcp-tmp'),
         stateParent: secretDirectory, journal, environment, signal,
       });
+      endLocalMcp();
+      const endLocalUi = start("local-ui");
       const localUi = await runLocalUiSmoke({
         webRoot: path.join(repositoryRoot, 'apps/web'), repositoryRoot, cwd: hostileLocalCwd,
         home: path.join(secretDirectory, 'local-ui-home'), temporaryDirectory: path.join(secretDirectory, 'local-ui-tmp'),
         stateParent: secretDirectory, journal, environment, signal,
       });
+      endLocalUi();
+      endCleanup = start("runtime-cleanup");
       return {
         databaseName: database.databaseName,
         administrationSource: administration.source,
@@ -1718,6 +1739,7 @@ export async function runRestartSmoke({
         elapsedMs: Date.now() - startedAt,
       };
     });
+    endCleanup();
     await journal.finish("passed");
     success = true;
     return result;
