@@ -41,19 +41,24 @@ test('missing, ambiguous, stale or invalid metadata never counts as a queue samp
   assert.equal(calls, 0);
 });
 
-test('Mac trial compares identical native steps on main only with explicit paid opt-in', async () => {
+test('Mac trial runs identical native steps and restricts explicit paid opt-in to main', async () => {
   const workflow = async file => parse(await readFile(new URL('../../.github/workflows/' + file, import.meta.url), 'utf8'));
   const product = await workflow('local-migration-baseline.yml');
   const trial = await workflow('mac-runner-trial.yml');
   assert.deepEqual(Object.keys(trial.on), ['workflow_dispatch']);
-  const { confirm } = trial.on.workflow_dispatch.inputs;
+  const { confirm, comparison } = trial.on.workflow_dispatch.inputs;
+  assert.equal(comparison.type, 'choice');
+  assert.equal(comparison.required, true);
+  assert.equal(comparison.default, 'macos-26');
+  assert.deepEqual(comparison.options, ['macos-26', 'macos-15-xlarge']);
   assert.equal(confirm.type, 'boolean');
   assert.equal(confirm.default, false);
   assert.equal(confirm.required, true);
   assert.deepEqual(trial.permissions, { contents: 'read' });
   const { compare, timings } = trial.jobs;
-  assert.equal(compare.if, "${{ github.ref == 'refs/heads/main' && inputs.confirm }}");
-  const runner = ['macos-15', 'macos-15-xlarge'];
+  const guard = "inputs.confirm && github.ref_type == 'branch' && (inputs.comparison == 'macos-26' || (inputs.comparison == 'macos-15-xlarge' && github.ref == 'refs/heads/main'))";
+  assert.equal(compare.if, "${{ " + guard + " }}");
+  const runner = ['macos-15', '${{ inputs.comparison }}'];
   assert.deepEqual(compare.strategy, { 'fail-fast': false, matrix: { runner } });
   assert.equal(compare['runs-on'], '${{ matrix.runner }}');
   assert.equal(compare.name, 'trial-${{ matrix.runner }}');
@@ -61,13 +66,20 @@ test('Mac trial compares identical native steps on main only with explicit paid 
   assert.equal(compare['timeout-minutes'], product.jobs.desktop['timeout-minutes']);
   assert.deepEqual(compare.steps, product.jobs.desktop.steps);
   assert.equal(timings.needs, 'compare');
-  assert.equal(timings.if, "${{ always() && github.ref == 'refs/heads/main' && inputs.confirm }}");
+  assert.equal(timings.if, "${{ always() && " + guard + " }}");
   assert.deepEqual(timings.permissions, { contents: 'read', actions: 'read' });
   const report = product.jobs['local-migration-baseline'].steps.at(-2);
-  assert.deepEqual(timings.steps.at(-1), report);
+  assert.deepEqual(timings.steps.at(-1), {
+    ...report, env: { ...report.env, CI_TRIAL_RUNNER: '${{ inputs.comparison }}' },
+  });
   assert.equal(report.run, "node scripts/local-migration/ci-mac-queue.mjs || echo 'mac-queue status=unavailable'");
   assert.deepEqual(report.env, { CI_TIMING_TOKEN: '${{ github.token }}' });
-  assert.deepEqual(await macQueueLines({ ...env, GITHUB_WORKFLOW: trial.name },
-    read(...runner.map(label => ({ ...job, name: 'trial-' + label, labels: [label] })))),
-  runner.map(label => 'mac-queue attempt=2 runner=' + label + ' status=assigned queueSeconds=9 executionSeconds=892'));
+  for (const label of comparison.options) {
+    const labels = ['macos-15', label];
+    assert.deepEqual(await macQueueLines({ ...env, GITHUB_WORKFLOW: trial.name, CI_TRIAL_RUNNER: label },
+      read(...labels.map(name => ({ ...job, name: 'trial-' + name, labels: [name] })))),
+    labels.map(name => 'mac-queue attempt=2 runner=' + name + ' status=assigned queueSeconds=9 executionSeconds=892'));
+  }
+  assert.deepEqual(await macQueueLines({ ...env, GITHUB_WORKFLOW: trial.name, CI_TRIAL_RUNNER: 'untrusted' },
+    read(job)), ['mac-queue status=unavailable']);
 });

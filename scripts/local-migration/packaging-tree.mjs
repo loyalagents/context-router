@@ -1,6 +1,7 @@
 import { hash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
+import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import { claimStoreEntries } from "./store-entries.mjs";
 import { isDigest, recordWorkerTime, waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
@@ -277,15 +278,17 @@ function scanInWorker(root, name, store, times) {
     Array.isArray(rows) && rows.length > 0 && rows[0]?.path === name);
 }
 
-// Two payload workers plus the coordinator, which walks web, manifest.json,
-// the root itself and every other entry. Sort globally: backend.txt can sort
+// The coordinator owns the root, manifest and all undelegated entries.
+// Only verification can delegate web to a fourth scanner sharing the same
+// fresh store cursor. Sort globally: backend.txt can sort
 // between backend and backend/a. No results are reused across checks.
-async function parallelStageRows(root, scan, scanRemaining, times) {
+async function parallelStageRows(root, scan, scanRemaining, times, parallelism = 3) {
   const stage = await fs.realpath(root);
   const names = (await fs.readdir(stage)).sort();
   const delegated = names.filter(name => name === "backend" || name === "local-ui");
-  const rootEntries = names.filter(name => !delegated.includes(name));
   const store = scanRemaining && names.includes("local-ui") ? await stageStoreQueue(stage) : undefined;
+  if (parallelism >= 4 && store && delegated.length === 2 && names.includes("web")) delegated.push("web");
+  const rootEntries = names.filter(name => !delegated.includes(name));
   // A synchronous Worker constructor failure must still drain its siblings.
   const results = await Promise.allSettled([
     ...delegated.map(async name => scan(stage, name, store, times)),
@@ -302,8 +305,8 @@ async function parallelStageRows(root, scan, scanRemaining, times) {
   return rows;
 }
 
-export async function parallelStageDigest(root, scan = scanInWorker, scanRemaining, times) {
-  const rows = await parallelStageRows(root, scan, scanRemaining, times);
+export async function parallelStageDigest(root, scan = scanInWorker, scanRemaining, times, parallelism) {
+  const rows = await parallelStageRows(root, scan, scanRemaining, times, parallelism);
   const start = times && performance.now();
   const digest = sha256(JSON.stringify(rows));
   if (times) times.final[1] = performance.now() - start;
@@ -311,23 +314,23 @@ export async function parallelStageDigest(root, scan = scanInWorker, scanRemaini
 }
 
 export const verifyFields = ["readMs", "hashMs", "sortMs", "transferMs", "finalDigestMs"];
-const scanners = { backend: "stageBackendMs", "local-ui": "stageLocalUiMs", web: "stageWebMs" };
+const scanners = { backend: "stageBackendMs", "local-ui": "stageLocalUiMs", web: "stageWebMs", root: "stageRootMs" };
 const [scan, read, hashFile, transfer] = [0, 1, 2, 3];
 
 export function recordScan(times, name, elapsed, profile) {
-  const slots = times[name ?? "web"];
+  const slots = times[name ?? "root"];
   slots[scan] = elapsed;
   slots[read] = profile.readMs;
   slots[hashFile] = profile.hashMs;
   if (name) slots[transfer] = performance.now();
 }
 
-export async function verifyTreeInWorker(root, recordWorker) {
+export async function verifyTreeInWorker(root, recordWorker, parallelism = availableParallelism()) {
   // One shared block per scanner. Timings are separate from the validated
   // result and read only after all workers exit.
   const buffer = n => new Float64Array(new SharedArrayBuffer(n * Float64Array.BYTES_PER_ELEMENT));
-  const times = recordWorker && { backend: buffer(4), "local-ui": buffer(4), web: buffer(4), final: buffer(2) };
-  const digest = await stageDigestResult(startWorker({ operation: "verify", root, times }));
+  const times = recordWorker && { backend: buffer(4), "local-ui": buffer(4), web: buffer(4), root: buffer(4), final: buffer(2) };
+  const digest = await stageDigestResult(startWorker({ operation: "verify", root, times, parallelism }));
   if (times) {
     for (const [name, key] of Object.entries(scanners)) recordWorkerTime(recordWorker, key, times[name][scan]);
     const sum = slot => Object.keys(scanners).reduce((total, name) => total + times[name][slot], 0);
