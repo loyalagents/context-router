@@ -51,12 +51,14 @@ export class ProfileAccess {
     this.#peers.clear();
     for (const peer of peers) peer.disconnect();
   }
-  #record(permission, type, reason = null) {
+  #record(permission, type, reason = null, guard) {
+    const now = this.#now();
+    guard?.(now);
     this.#store.append(this.#current, {
       type,
       permission,
       reason,
-      at: this.#now().wall,
+      at: now.wall,
     });
   }
   #end(type) {
@@ -113,7 +115,7 @@ export class ProfileAccess {
       };
     });
   }
-  manage(input) {
+  manage(input, checkApproval) {
     return this.#owned(() => {
       this.tick();
       if (!input || input.revision !== this.#revision) return false;
@@ -183,7 +185,9 @@ export class ProfileAccess {
       )
         return false;
       const permission = randomUUID();
-      this.#record(permission, "approved");
+      // A supervised exercise may veto an otherwise valid approval at
+      // its exact audit timestamp. Denial and revocation remain available.
+      this.#record(permission, "approved", null, checkApproval);
       this.#grant = {
         id: permission,
         profile: this.#current,

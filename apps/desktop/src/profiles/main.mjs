@@ -43,7 +43,8 @@ function installed(digest) {
   check(hash(browser.path) === browser.sha256);
   return { browser, files };
 }
-function endpoint(access, alive, serve, parse, files, fatal) {
+function endpoint(access, alive, serve, parse, files, fatal, trial) {
+  let verifying = 0;
   const pending = new Set(),
     address = here("endpoint");
   check(
@@ -52,7 +53,11 @@ function endpoint(access, alive, serve, parse, files, fatal) {
   );
   const server = net.createServer({ pauseOnConnect: true }, (socket) => {
     socket.on("error", () => socket.destroy());
-    if (!alive() || pending.size >= 8) return socket.destroy();
+    function reject() {
+      socket.destroy();
+      trial?.abort();
+    }
+    if (!alive() || pending.size >= 8) return reject();
     pending.add(socket);
     socket.once("close", () => pending.delete(socket));
     const revision = access.revision;
@@ -66,30 +71,33 @@ function endpoint(access, alive, serve, parse, files, fatal) {
         timeout: 2000,
         stdio: [socket, "ignore", "ignore"],
       });
-      child.on("error", () => socket.destroy());
+      verifying++;
+      child.on("error", reject);
       child.once("exit", (status) => {
+        verifying--;
         if (
           status !== 0 ||
           !alive() ||
           socket.destroyed ||
           access.revision !== revision
         )
-          return socket.destroy();
+          return reject();
         try {
           socket.setTimeout(20 * 60_000);
-          serve(socket, access, parse, alive, fatal);
+          serve(socket, access, parse, alive, fatal, trial);
           socket.resume();
         } catch {
-          socket.destroy();
+          reject();
         }
       });
     } catch {
-      socket.destroy();
+      reject();
     }
   });
   return {
     server,
     address,
+    verifying: () => verifying !== 0,
     async close() {
       for (const socket of pending) socket.destroy();
       if (server.listening)
@@ -98,7 +106,12 @@ function endpoint(access, alive, serve, parse, files, fatal) {
   };
 }
 
-export async function start(mode, digest, { headless = false } = {}) {
+export async function start(
+  mode,
+  digest,
+  { headless = false, control = process.stdin, report = console.log } = {},
+) {
+  const supervised = mode === "supervise";
   process.umask(0o077);
   const pack = installed(digest);
   const [
@@ -108,6 +121,7 @@ export async function start(mode, digest, { headless = false } = {}) {
     { ProfileAccess },
     { serve },
     { parseRequestJson },
+    { preflight, supervise },
   ] = await Promise.all([
     import("playwright"),
     import("./history.mjs"),
@@ -115,8 +129,13 @@ export async function start(mode, digest, { headless = false } = {}) {
     import("./access.mjs"),
     import("./protocol.mjs"),
     import("./request.cjs"),
+    import("./supervision.mjs"),
   ]);
-  const store = openProfiles(here("profiles"), mode, samples);
+  const store = openProfiles(
+    here("profiles"),
+    supervised ? "open" : mode,
+    samples,
+  );
   const clock = () => {
     verify(here("verify"), pack.files.verify);
     const elapsed = Number(
@@ -141,6 +160,7 @@ export async function start(mode, digest, { headless = false } = {}) {
   let browser,
     page,
     channel,
+    trial,
     timer,
     heartbeat,
     lastAck,
@@ -156,6 +176,8 @@ export async function start(mode, digest, { headless = false } = {}) {
   function stop(failed = false) {
     if (stopped) return closed.promise;
     stopped = true;
+    const summary = trial?.close();
+    if (trial) process.stdout.off("error", trial.abort);
     clearTimeout(timer);
     clearTimeout(heartbeat);
     try {
@@ -170,7 +192,13 @@ export async function start(mode, digest, { headless = false } = {}) {
       } catch {
         failed = true;
       }
-      closed.resolve(!failed && results.every((r) => r.status === "fulfilled"));
+      const clean = !failed && results.every((r) => r.status === "fulfilled");
+      if (summary) {
+        const { calls, replies, complete } = summary;
+        const result = complete && clean ? "COMPLETE" : "STOP";
+        report(`CLOSED ${calls} ${replies} ${result}`);
+      }
+      closed.resolve(clean && (!summary || summary.complete || !summary.calls));
     });
     return closed.promise;
   }
@@ -179,6 +207,16 @@ export async function start(mode, digest, { headless = false } = {}) {
   // No event loop turn between acquiring ownership and installing handlers.
   for (const sig of signals) process.on(sig, onSignal);
   try {
+    if (supervised) {
+      try {
+        preflight(store);
+      } catch (error) {
+        report(
+          "STOP Check the saved Marina preference, sharing rule and empty Activity in both profiles.",
+        );
+        throw error;
+      }
+    }
     const home = fs.mkdtempSync(here("browser-"));
     browser = await chromium.launch({
       executablePath: pack.browser.path,
@@ -231,20 +269,53 @@ export async function start(mode, digest, { headless = false } = {}) {
         )
           return false;
         try {
-          return access.manage(input);
+          if (
+            supervised &&
+            !["allow", "decline", "revoke"].includes(input?.action)
+          )
+            return false;
+          return access.manage(input, trial?.checkApproval);
         } catch {
           stop(true);
           return false;
         }
       },
     );
-    await page.evaluate(({ key, view }) => window.startReview(key, view), {
-      key: nonce,
-      view: access.view(),
-    });
+    await page.evaluate(
+      ({ key, view, supervised }) => window.startReview(key, view, supervised),
+      {
+        supervised,
+        key: nonce,
+        view: access.view(),
+      },
+    );
     check(!stopped);
-    channel = endpoint(access, alive, serve, parseRequestJson, pack.files, () =>
-      stop(true),
+    let last = "",
+      displayed = "";
+    // Idle discovery peers can change the disconnect notice without changing
+    // the displayed permission, preference or Activity.
+    const signature = (v) => v.revision + "/" + v.history.length;
+    if (supervised) {
+      check(!control.destroyed && !control.readableEnded);
+      trial = supervise({
+        control,
+        report,
+        clock,
+        stop,
+        view: () => access.view(),
+        displayed: (v) => alive() && signature(v) === displayed,
+        verifying: () => channel.verifying(),
+      });
+      process.stdout.on("error", trial.abort);
+    }
+    channel = endpoint(
+      access,
+      alive,
+      serve,
+      parseRequestJson,
+      pack.files,
+      () => stop(true),
+      trial,
     );
     channel.server.listen(channel.address);
     await once(channel.server, "listening");
@@ -253,13 +324,12 @@ export async function start(mode, digest, { headless = false } = {}) {
     check(!stopped);
     lastAck = performance.now();
     running = true;
-    let last = "";
     async function tick() {
       if (!alive()) return stop(true);
       try {
         const view = access.view();
-        const signature =
-          view.revision + "/" + view.history.length + "/" + view.lastClose;
+        trial?.observe(view);
+        const next = signature(view) + "/" + view.lastClose;
         // Require a responsive management document even between changes.
         // A live Chromium process alone doesn't mean Revoke is usable.
         heartbeat = setTimeout(() => stop(true), 2500);
@@ -268,18 +338,20 @@ export async function start(mode, digest, { headless = false } = {}) {
             if (data) window.renderReview(data);
             return window.reviewStatus();
           },
-          last === signature ? null : view,
+          last === next ? null : view,
         );
         clearTimeout(heartbeat);
         check(alive() && response === view.revision);
         lastAck = performance.now();
-        last = signature;
+        last = next;
+        displayed = signature(view);
         timer = setTimeout(tick, 350);
       } catch {
         stop(true);
       }
     }
     await tick();
+    if (supervised && !stopped) report("READY");
     return { page, stop, closed: closed.promise };
   } catch {
     await stop(true);
@@ -290,6 +362,9 @@ export async function start(mode, digest, { headless = false } = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     check(process.argv.length === 4);
+    if (process.argv[2] === "supervise") {
+      check(process.stdin.isTTY && process.stdout.isTTY);
+    }
     const session = await start(process.argv[2], process.argv[3]);
     if (!(await session.closed)) throw Error();
   } catch {

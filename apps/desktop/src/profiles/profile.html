@@ -186,6 +186,21 @@
         border-radius: 8px;
         background: white;
       }
+      #preferenceHeading {
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      #saveState:empty,
+      #draftError:empty {
+        display: none;
+      }
+      #draftError {
+        color: var(--red);
+        font-weight: 600;
+      }
+      #draft[aria-invalid="true"] {
+        border-color: var(--red);
+      }
       #editor textarea {
         resize: vertical;
         min-height: 85px;
@@ -438,13 +453,18 @@
       <div class="row heading">
         <div>
           <h1 id="title"></h1>
-          <p>Switching profiles ends access and disconnects all demo tools.</p>
+          <p id="profileHint">
+            Switching profiles ends access and disconnects all demo tools.
+          </p>
         </div>
         <label>Profile<select id="profile"></select></label>
       </div>
       <div class="grid">
         <article>
-          <h2>Response preference</h2>
+          <div class="row" id="preferenceHeading">
+            <h2>Response preference</h2>
+            <span class="pill" id="saveState" aria-live="polite"></span>
+          </div>
           <p id="preference"></p>
           <p id="policyNote"></p>
           <div class="row" id="memoryActions">
@@ -463,14 +483,15 @@
             <p>
               Use fictional examples only. Never enter personal information.
             </p>
-            <label for="draft">Response preference</label>
+            <label for="draft">Draft · one line, up to 300 characters</label>
             <textarea
               id="draft"
-              maxlength="300"
+              aria-describedby="draftError"
               rows="3"
               autocomplete="off"
               spellcheck="false"
             ></textarea>
+            <p id="draftError" role="alert"></p>
             <label for="policy">Sharing rule</label>
             <select id="policy">
               <option value="shareable">Read with approval</option>
@@ -526,8 +547,10 @@
           <p class="notice" id="connection">
             Context Router verifies only the local relay. It can’t verify the
             app, account or chat. Chat, Cowork and Code may share settings.
-            Approval allows repeated reads on this connection, including from
-            other chats.
+            <span id="readRule"
+              >Approval allows repeated reads on this connection, including from
+              other chats.</span
+            >
           </p>
           <p class="notice" id="sharing">
             Claude may send the pairing code and tool results off this Mac to
@@ -616,7 +639,7 @@
     </main>
     <script>
       "use strict";
-      window.startReview = (key, initial) => {
+      window.startReview = (key, initial, supervised = false) => {
         delete window.startReview;
         const get = (id) => document.getElementById(id);
         const labels = {
@@ -657,10 +680,12 @@
           });
         let current,
           busy = false,
+          submittingEdit = false,
+          switchTarget,
           revoked = false,
           ended,
           draftRevision,
-          committed = false;
+          committed;
         const rules = {
           shareable: "A new approval allows only this preference to be read.",
           blocked: "This rule blocks all preference reads.",
@@ -670,21 +695,67 @@
           get("changedDuringEdit").hidden = !required;
           get("save").disabled = get("confirmDelete").disabled = required;
         }
+        function saveStatus(text) {
+          const badge = get("saveState");
+          badge.textContent = text;
+          badge.dataset.state = text === "Saved" ? "active" : "pending";
+        }
+        function validateDraft() {
+          const field = get("draft");
+          const value = field.value.trim();
+          const error =
+            value.length > 300
+              ? "Shorten the draft to 300 characters or fewer."
+              : !value ||
+                  !value.isWellFormed() ||
+                  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+                ? "Enter one line of fictional text without control characters."
+                : "";
+          get("draftError").textContent = error;
+          field.setAttribute("aria-invalid", String(!!error));
+          return !error;
+        }
+        function updateDraft() {
+          const changed =
+            get("draft").value !== (current.preference ?? "") ||
+            get("policy").value !== current.policy;
+          saveStatus(changed ? "Unsaved changes" : "");
+        }
         function finishEdit() {
-          committed = false;
+          committed = undefined;
+          saveStatus("");
+          get("draftError").textContent = "";
+          get("draft").removeAttribute("aria-invalid");
           setSubmitting(false);
           requireReview(false);
           draftRevision = undefined;
           get("draft").value = "";
           get("editor").hidden = get("removal").hidden = true;
-          get("memoryActions").hidden = false;
+          get("memoryActions").hidden = supervised;
+          get("profile").disabled = supervised;
+          get("code").disabled = get("allow").disabled = false;
+        }
+        // A successful action and the committed snapshot may arrive in either order.
+        function confirmEdit(view) {
+          const saved =
+            committed.action === "save" &&
+            view.id === committed.id &&
+            view.preference === committed.preference &&
+            view.policy === committed.policy;
+          finishEdit();
+          if (saved) saveStatus("Saved");
+        }
+        // Keep both profiles read-only until the switch has been acknowledged
+        // and the destination is on screen, in either order.
+        function updateSwitch() {
+          if (!busy && switchTarget === current.id) switchTarget = undefined;
+          get("edit").disabled = get("delete").disabled = !!switchTarget;
           get("profile").disabled =
-            get("code").disabled =
-            get("allow").disabled =
-              false;
+            supervised || !!switchTarget || !!draftRevision;
         }
         function beginEdit(remove) {
-          if (busy) return;
+          if (busy || switchTarget) return;
+          saveStatus("");
           draftRevision = current.revision;
           get("profile").disabled =
             get("code").disabled =
@@ -699,7 +770,12 @@
           get("policy").onchange();
           get(remove ? "cancelDelete" : "draft").focus();
         }
+        get("draft").oninput = () => {
+          updateDraft();
+          if (get("draftError").textContent) validateDraft();
+        };
         get("policy").onchange = () => {
+          updateDraft();
           const choice = get("policy").value;
           get("preview").textContent = current.preview[choice]
             ? rules.shareable
@@ -717,12 +793,11 @@
         };
         get("cancelEdit").onclick = get("cancelDelete").onclick = finishEdit;
         get("save").onclick = () => {
-          const preference = get("draft").value.trim();
-          if (!preference || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(preference)) {
-            get("preview").textContent =
-              "Enter one line of fictional text without control characters.";
+          if (!validateDraft()) {
+            get("draft").focus();
             return;
           }
+          const preference = get("draft").value.trim();
           action(
             { action: "save", preference, policy: get("policy").value },
             draftRevision,
@@ -742,20 +817,32 @@
           if (busy) return;
           busy = true;
           const editing = ["save", "delete"].includes(change.action);
+          const id = current.id;
+          if (change.action === "select") {
+            switchTarget = change.id;
+            updateSwitch();
+          }
           if (editing) setSubmitting(true);
+          if (change.action === "save") saveStatus("Saving…");
           const ok = await window.profileAction(key, {
             ...change,
             revision,
           });
           busy = false;
+          if (change.action === "select" && !ok) switchTarget = undefined;
+          // An action from the departing profile may settle after the switch.
+          updateSwitch();
           if (editing) {
             // An acknowledgement and the corresponding refresh can arrive
             // in either order. Never re-enable approval against a stale view.
-            committed = ok;
             if (!ok) {
               setSubmitting(false);
+              if (change.action === "save") saveStatus("Unsaved changes");
               requireReview(true);
-            } else if (revision !== current.revision) finishEdit();
+            } else {
+              committed = { id, ...change };
+              if (revision !== current.revision) confirmEdit(current);
+            }
           } else if (!ok)
             get("feedback").textContent =
               change.action === "allow"
@@ -763,6 +850,7 @@
                 : "The status changed before this action took effect. Check the current access above.";
         }
         function setSubmitting(value) {
+          submittingEdit = value;
           for (const id of [
             "draft",
             "policy",
@@ -791,9 +879,15 @@
           get(name).onclick = () => action({ action: name });
         window.renderReview = (view) => {
           if (current?.revision !== view.revision) {
-            if (current?.id !== view.id || committed) {
-              finishEdit();
-            } else if (draftRevision) requireReview(true);
+            if (current?.id !== view.id) finishEdit();
+            else if (committed) confirmEdit(view);
+            else if (draftRevision && !submittingEdit) requireReview(true);
+            else if (
+              !draftRevision &&
+              (current.preference !== view.preference ||
+                current.policy !== view.policy)
+            )
+              saveStatus("");
             ended =
               current?.id === view.id &&
               view.state === "locked" &&
@@ -824,6 +918,7 @@
             get("work").open = false;
           }
           current = view;
+          updateSwitch();
           get("profile").value = view.id;
           const label = view.profiles.find((p) => p.id === view.id).label;
           get("title").textContent = label + "’s demo";
@@ -864,7 +959,9 @@
           get("scope").textContent = label + "’s preference";
           get("accessMode").textContent = locked ? "No access" : "Read only";
           get("duration").textContent = !locked
-            ? "Up to 15 minutes"
+            ? supervised
+              ? "Up to 12 minutes"
+              : "Up to 15 minutes"
             : revoked || ended
               ? "Ended"
               : "None";
@@ -886,7 +983,9 @@
           get("active").hidden = view.state !== "active";
           get("pending").hidden = view.state !== "pending";
           get("until").textContent = view.expires
-            ? "Access ends by " + time(view.expires) + " or on disconnect."
+            ? supervised
+              ? "Access ends when this connection closes or the supervised demo stops."
+              : "Access ends by " + time(view.expires) + " or on disconnect."
             : "";
           countdown();
           get("count").textContent =
@@ -928,8 +1027,33 @@
               !control.getClientRects().length)
           )
             return null;
+          if (supervised) {
+            const rows = [...get("activity").children].reverse();
+            if (
+              get("profile").value !== current.id ||
+              get("preference").textContent !== current.preference ||
+              get("status").dataset.state !== current.state ||
+              !get("editor").hidden ||
+              !get("removal").hidden ||
+              rows.length !== current.history.length ||
+              rows.some(
+                (row, i) =>
+                  row.querySelector("small").title !==
+                    current.history[i].permission ||
+                  row.querySelector("span").textContent !==
+                    labels[current.history[i].type],
+              )
+            )
+              return null;
+          }
           return current.revision;
         };
+        if (supervised) {
+          get("profileHint").textContent =
+            "Saved preference verified. This demo permits one preference read and ends within 12 minutes of starting the pairing step. Editing and switching are paused.";
+          get("readRule").textContent =
+            "The permission normally allows repeated reads for up to 15 minutes. This demo permits only one read. That read could come from other chats on this connection.";
+        }
         window.renderReview(initial);
         setInterval(countdown, 500);
       };
