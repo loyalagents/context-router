@@ -934,6 +934,8 @@ test("backend deploy command policy permits exactly one offline production targe
       argv,
     );
   }
+  assert.throws(() => assertApprovedPackagingChildCommand("chromium-install",
+    [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "web"]), /allowlist/);
   const rejected = [
     ["pnpm", "--filter", "backend", "deploy", "--prod", context.stageBackend],
     ["pnpm", "install", "--frozen-lockfile"],
@@ -953,6 +955,85 @@ test("backend deploy command policy permits exactly one offline production targe
     /unapproved packaging child command id/,
   );
 });
+
+const ciPackaging = {
+  GITHUB_ACTIONS: "true", GITHUB_JOB: "packaging", RUNNER_OS: "Linux",
+  PACKAGING_RUNNER: "github-hosted", RUNNER_TEMP: "/runner", PLAYWRIGHT_BROWSERS_PATH: "/runner/playwright",
+  HOME: "/home", PATH: "/bin", LANG: "C", DATABASE_URL: "private", MIGRATION_TEST_ADMIN_URL: "private",
+  GITHUB_TOKEN: "private", PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS: "1",
+};
+
+test("packaging overlaps builds with private Chromium and checks its version before continuing", { timeout: 5000 }, async () => {
+  const { preparePackagingBuild } = await import("./packaging-smoke.mjs");
+  const building = Promise.withResolvers(), installing = Promise.withResolvers();
+  let built = false, installed = false;
+  const result = await preparePackagingBuild(ciPackaging, "/diagnostics", undefined, async signal => {
+    building.resolve();
+    await installing.promise;
+    signal.throwIfAborted();
+    built = true;
+  }, {
+    async install(argv, options) {
+      assert.deepEqual(argv, [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"]);
+      assert.equal(options.cwd, repositoryRoot);
+      assert.equal(options.timeoutMs, 600_000);
+      assert.deepEqual(options.env, { CI: "true", PATH: "/bin", HOME: "/home", LANG: "C", PLAYWRIGHT_BROWSERS_PATH: "/runner/playwright" });
+      installing.resolve();
+      await building.promise;
+      installed = true;
+      return { outputTail: "" };
+    },
+    probe(root, environment, browserRoot) {
+      assert.equal(root, repositoryRoot);
+      assert.ok(built && installed);
+      assert.equal(browserRoot, ciPackaging.PLAYWRIGHT_BROWSERS_PATH);
+      return { executable: browserRoot + "/chrome" };
+    },
+  });
+  assert.equal(result.LOCAL_UI_BROWSER_EXECUTABLE, "/runner/playwright/chrome");
+  assert.equal(ciPackaging.LOCAL_UI_BROWSER_EXECUTABLE, undefined);
+});
+
+test("packaging preserves local setup and refuses an ambiguous CI browser", async () => {
+  const { preparePackagingBuild } = await import("./packaging-smoke.mjs");
+  const local = { LOCAL_UI_BROWSER_EXECUTABLE: "/local/chrome" };
+  const prepare = environment => preparePackagingBuild(environment, "/diagnostics", undefined,
+    () => assert.equal(environment, local), { install: () => assert.fail("unexpected install") });
+  assert.equal(await prepare(local), local);
+  for (const overrides of [
+    { RUNNER_OS: "macOS" }, { PACKAGING_RUNNER: "self-hosted" }, { PACKAGING_RUNNER: undefined },
+    { LOCAL_UI_BROWSER_EXECUTABLE: "/other" }, { GITHUB_JOB: "restart" }, { GITHUB_ACTIONS: "false" },
+    { RUNNER_TEMP: "relative" }, { PLAYWRIGHT_BROWSERS_PATH: "/other" },
+  ]) await assert.rejects(prepare({ ...ciPackaging, ...overrides }), /packaging browser/);
+});
+
+for (const failure of ["build", "install", "interrupt"]) {
+  test("packaging cancels and drains browser and build on " + failure, { timeout: 5000 }, async () => {
+    const { preparePackagingBuild } = await import("./packaging-smoke.mjs");
+    const controller = new AbortController();
+    const ready = Promise.withResolvers(), reason = new Error(failure);
+    let drained = false;
+    async function run(name, signal) {
+      if (name === failure || (failure === "interrupt" && name === "install")) {
+        await ready.promise;
+        if (failure === "interrupt") controller.abort(reason);
+        throw reason;
+      }
+      const stopped = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      ready.resolve();
+      await stopped;
+      await new Promise(resolve => setImmediate(resolve));
+      drained = true;
+      signal.throwIfAborted();
+    }
+    await assert.rejects(preparePackagingBuild(ciPackaging, "/diagnostics", controller.signal,
+      signal => run("build", signal), {
+        install: (_, options) => run("install", options.signal),
+        probe: () => assert.fail("unexpected browser probe"),
+      }), error => error === reason);
+    assert.ok(drained);
+  });
+}
 
 test("packaging tools force copied pnpm imports and staged Node disables global search", async () => {
   const packaging = await import("./packaging-smoke.mjs");
@@ -2130,7 +2211,7 @@ async function withTraversalProbe(t, operation) {
 
 const probeEvent = (promise) => waitWithTimeout(promise, 2000, "traversal probe event");
 
-test("synchronous seal walks re-list every entry and match the independent reference inventory", async () => {
+test("parallel seal walks re-list every entry and match the independent reference inventory", async () => {
   const { scanSealInventory, walkTree } = await import("./packaging-tree.mjs");
   const fs = await import("node:fs");
   const io = { realpath: fs.realpathSync.native, lstat: fs.lstatSync, readFile: fs.readFileSync,
@@ -2138,6 +2219,10 @@ test("synchronous seal walks re-list every entry and match the independent refer
   await temporaryDirectory("seal-scan-", async root => {
     const stage = path.join(root, "stage");
     await mkdir(path.join(stage, "backend", "inner"), { recursive: true });
+    const store = path.join(stage, "local-ui/node_modules/.pnpm");
+    await mkdir(store, { recursive: true });
+    for (let i = 0; i < 15; i++) await writeFile(path.join(store, String(i)), "one");
+    await symlink("../backend/inner/entry", path.join(stage, "local-ui", "link"));
     await writeFile(path.join(stage, "backend", "inner", "entry"), "one");
     await symlink("backend/inner/entry", path.join(stage, "alias"));
     await symlink("stage", path.join(root, "stage-alias"));
@@ -2146,11 +2231,45 @@ test("synchronous seal walks re-list every entry and match the independent refer
     assert.deepEqual(first, await walkTree(stage));
     await writeFile(path.join(stage, "backend.txt"), "sibling sorts before backend/inner");
     await writeFile(path.join(stage, "backend", "inner", "entry"), "two");
+    await writeFile(path.join(store, "8"), "two");
+    await writeFile(path.join(store, "extra"), "new");
+    await chmod(path.join(store, "2"), 0o444);
     const second = await scan();
     assert.deepEqual(second, await walkTree(stage));
     assert.notDeepEqual(first.at(-1), second.at(-1));
+    for (const file of ["backend/inner/entry", "local-ui/node_modules/.pnpm/8"]) {
+      assert.notEqual(first.find(row => row.path === file).sha256, second.find(row => row.path === file).sha256);
+    }
     await symlink("../outside", path.join(stage, "escape"));
     await assert.rejects(scan(), /escapes the stage/);
+    await rm(path.join(stage, "escape"));
+    await symlink("../../../../outside", path.join(store, "escape"));
+    await assert.rejects(scan(), /escapes the stage/);
+  });
+});
+
+test("seal timings exclude private data and preserve the independent final digest", async () => {
+  const { stageTreeDigest, walkTree } = await import("./packaging-tree.mjs");
+  const lines = [];
+  const timer = packagingProgress.createPackagingOperationTimer({ write: line => lines.push(line) });
+  await temporaryDirectory("seal-timing-", async root => {
+    const stage = path.join(root, "stage");
+    for (const name of ["backend", "web", "local-ui"]) {
+      await mkdir(path.join(stage, name), { recursive: true });
+      await writeFile(path.join(stage, name, "private"), "secret");
+    }
+    const result = await sealAndDescribeStage(stage, {}, timer.recordWorker);
+    assert.deepEqual(result.manifest.inventory, (await walkTree(stage)).filter(row => row.path !== "manifest.json"));
+    assert.equal(result.stageTreeSha256, await stageTreeDigest(stage));
+    timer.finish();
+    const row = lines.find(line => line.startsWith("packaging-smoke: seal "));
+    assert.match(row, /^packaging-smoke: seal validateMs=\d+ permissionsMs=\d+ inventoryMs=\d+ manifestMs=\d+ digestMs=\d+\n$/);
+    const parse = extra => packagingProgress.parsePackagingTimings(Buffer.from(completeTimingLog() + extra));
+    const phases = parse(row).sealTimings;
+    assert.ok(phases.validateMs > 0 && phases.inventoryMs > 0);
+    for (const bad of [row + row, row.trimEnd(), row.replace(/=\d+/, "=-1"), row.replace("manifestMs", "private")]) {
+      assert.deepEqual(parse(bad), parse(""));
+    }
   });
 });
 

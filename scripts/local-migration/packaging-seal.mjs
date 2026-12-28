@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, lstat, open, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { sha256, stageTreeDigest, walkTree } from "./packaging-tree.mjs";
+import { recordWorkerTime } from "./digest-worker.mjs";
 
 async function sealPayloadDirectory(directory, io) {
   const entries = await io.readdir(directory, { withFileTypes: true });
@@ -39,7 +40,13 @@ async function atomicWriteReadonlyJson(filePath, value) {
   }
 }
 
-export async function sealStage(stage, metadata, io, inventoryScan = root => walkTree(root, { io })) {
+export async function sealStage(stage, metadata, io, inventoryScan = root => walkTree(root, { io }), record) {
+  let start = performance.now();
+  function finished(phase) {
+    const end = performance.now();
+    recordWorkerTime(record, phase, end - start);
+    start = end;
+  }
   const manifestPath = path.join(stage, "manifest.json");
   const existingManifest = await lstat(manifestPath).catch((error) => {
     if (error.code === "ENOENT") return null;
@@ -61,14 +68,17 @@ export async function sealStage(stage, metadata, io, inventoryScan = root => wal
 
   // Validate the complete unsealed payload before changing its modes.
   await inventoryScan(stage);
+  finished("validateMs");
   for (const required of payloads) {
     const directory = path.join(stage, required);
     await sealPayloadDirectory(directory, io);
     await chmod(directory, 0o555);
   }
+  finished("permissionsMs");
   const inventory = (await inventoryScan(stage)).filter(
     ({ path: entry }) => entry !== "manifest.json",
   );
+  finished("inventoryMs");
   const manifest = {
     ...metadata,
     inventoryExcludes: ["manifest.json"],
@@ -78,10 +88,13 @@ export async function sealStage(stage, metadata, io, inventoryScan = root => wal
   await chmod(stage, 0o555);
 
   const manifestContent = await readFile(manifestPath);
+  const manifestSha256 = sha256(manifestContent);
+  finished("manifestMs");
   const stageTreeSha256 = await stageTreeDigest(stage, io);
+  finished("digestMs");
   return {
     manifest,
-    manifestSha256: sha256(manifestContent),
+    manifestSha256,
     stageTreeSha256,
   };
 }

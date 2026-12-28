@@ -8,7 +8,7 @@ import { historicalArguments, partition, webArguments } from './ci-test-partitio
 
 const apps = path.resolve(import.meta.dirname, '../../apps');
 const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts');
-const boundaries = ['mcp', 'oauth', 'read', 'write-http'].map(wrapper);
+const boundaries = ['mcp', 'oauth', 'read', 'write-http', 'writes'].map(wrapper);
 const governance = ['governance-http', 'source'].map(wrapper);
 const sqlite = [...boundaries, ...governance];
 const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser']

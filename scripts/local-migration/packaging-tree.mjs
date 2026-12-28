@@ -136,12 +136,11 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
   return rows;
 }
 
-// The seal worker has synchronous I/O. Each full pass gets a new canonical
-// listing, with no shared store queue. Match the reference's global ordering.
-export async function scanSealInventory(root, io) {
-  const stage = io.realpath(root);
-  const rows = await scanStageEntries(stage, io.readdir(stage).sort(), false, io);
-  return rows.sort(compareRows);
+// A seal inventory excludes the root row. Both passes list the tree afresh,
+// including a new store queue, with the permission changes strictly between.
+export function scanSealInventory(root, io) {
+  return parallelStageRows(root, scanInWorker, (stage, entries, store) =>
+    scanStageEntries(stage, entries, false, io, store));
 }
 
 export async function walkTree(root, { includeRoot = false, io = fs, rootEntries } = {}) {
@@ -248,10 +247,15 @@ export function prepareRemovalInWorker(root, { dev, ino }) {
   return waitForWorkerResult(worker, "directory preparation", value => value === "prepared");
 }
 
-export function sealInWorker(root, metadata) {
-  const worker = startWorker({ operation: "seal", root, metadata });
-  return waitForWorkerResult(worker, "stage seal", value =>
+export const sealFields = Object.freeze(["validateMs", "permissionsMs", "inventoryMs", "manifestMs", "digestMs"]);
+
+export async function sealInWorker(root, metadata, recordWorker) {
+  const times = recordWorker && new Float64Array(new SharedArrayBuffer(sealFields.length * Float64Array.BYTES_PER_ELEMENT));
+  const worker = startWorker({ operation: "seal", root, metadata, times });
+  const sealed = await waitForWorkerResult(worker, "stage seal", value =>
     Array.isArray(value?.manifest?.inventory) && isDigest(value.manifestSha256) && isDigest(value.stageTreeSha256));
+  if (times) sealFields.forEach((key, index) => recordWorkerTime(recordWorker, key, times[index]));
+  return sealed;
 }
 
 function scanInWorker(root, name, store, times) {
@@ -263,7 +267,7 @@ function scanInWorker(root, name, store, times) {
 // Two payload workers plus the coordinator, which walks web, manifest.json,
 // the root itself and every other entry. Sort globally: backend.txt can sort
 // between backend and backend/a. No results are reused across checks.
-export async function parallelStageDigest(root, scan = scanInWorker, scanRemaining, times) {
+async function parallelStageRows(root, scan, scanRemaining, times) {
   const stage = await fs.realpath(root);
   const names = (await fs.readdir(stage)).sort();
   const delegated = names.filter(name => name === "backend" || name === "local-ui");
@@ -278,7 +282,11 @@ export async function parallelStageDigest(root, scan = scanInWorker, scanRemaini
   ]);
   const failure = results.find(result => result.status === "rejected");
   if (failure) throw failure.reason;
-  const rows = results.flatMap(result => result.value).sort(compareRows);
+  return results.flatMap(result => result.value).sort(compareRows);
+}
+
+export async function parallelStageDigest(root, scan = scanInWorker, scanRemaining, times) {
+  const rows = await parallelStageRows(root, scan, scanRemaining, times);
   return sha256(JSON.stringify(rows));
 }
 

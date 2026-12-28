@@ -245,7 +245,7 @@ mechanism tests. Independent jobs run affected suites once:
 | Job | Evidence and selection |
 | --- | --- |
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP and browser-boundary suites. Each Node suite runs up to two files at once. |
-| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read and write HTTP. Another runs governance HTTP and source, then the complete portable desktop suite with up to two files at once. The third runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
+| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read, write HTTP and durable writes. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
 | Web | After Prisma generation, four Linux jobs each run both production builds and the pinned Chromium installation concurrently. All three commands must succeed before tests. One job runs Activity, OAuth and permissions. Another runs the demo dashboard, launch and session suites. A third runs MCP grants and HCP source browsers, then all historical demo files except home and recovery. The fourth runs the remaining web files, the historical demo home and recovery tests, then one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
@@ -287,6 +287,10 @@ Native suites with identical driver inputs can [compile once per suite](../../ap
 Each case runs a separate executable copy in its private fixture. Different
 compiler inputs still require separate builds.
 
+The governance job reports elapsed milliseconds per command and per paired
+HCP child suite. Each pair still settles before the next starts, including
+failures. Timing records contain only fixed suite names and durations.
+
 The six Product CI jobs that install Chromium can reuse downloaded Ubuntu font
 archives. Verification runs alongside the frozen workspace install. Each runner
 checks the package name, version, architecture, size and
@@ -299,13 +303,14 @@ browser binaries concurrently. Only the download defers host validation.
 Both must succeed before the final install with host validation enabled.
 Each job requires fresh validation markers for the pinned Chromium revision
 in a new private directory. Web jobs also require the headless shell. The
-real browser tests still run. After Corepack preparation, packaging seeds the
-Prisma engine alongside full Chromium setup before taking its snapshot.
-The restart job seeds Prisma first, then installs Chromium alongside disposable
-workspace preparation. The installer receives no database credentials. If
-either task fails, both settle before cleanup. The executable must resolve
-inside the private installation and match the pinned version before the smoke
-can start. Local restart runs still require an already installed browser.
+real browser tests still run. Packaging and restart seed Corepack and Prisma
+first. Packaging installs Chromium from the checkout alongside the isolated
+backend and web builds, after the caller snapshot and before the built source
+snapshot. Restart installs it alongside disposable workspace preparation.
+The installer receives no database credentials. If either task fails, both
+settle before cleanup. The executable must resolve inside the private
+installation and match the pinned version before runtime probes. Local
+smokes still require an already installed browser.
 
 The optional `chromium-install` line reports dependency, download, validation
 and total milliseconds. The first two overlap. Compare total elapsed time
@@ -601,10 +606,11 @@ before any payload copying or verification. Workers copy the staged payloads
 and exit before verification begins.
 During cleanup a worker checks the root identity and prepares only directories
 for removal. The coordinator checks the root again before asynchronous removal.
-A worker uses separate synchronous scans to validate the full stage before
-changing permissions and inventory it afterward. Each pass lists the tree
-afresh and sorts by path. After writing the manifest atomically the worker
-uses the independent reference traversal to compute the final digest.
+The seal worker validates the full stage before changing permissions and
+inventories it afterward. Both passes use the parallel traversal described
+below, with fresh listings and independent work queues. Each excludes the
+stage root row. After writing the manifest atomically the worker uses the
+independent reference traversal to compute the final digest including the root.
 Each recheck reads the entire stage again while independently parsing, hashing
 and comparing the manifest. Up to three workers share one root listing, read
 regular files synchronously and validate links against the whole stage. On
@@ -616,6 +622,10 @@ before claiming entries and after scanning. Smaller stores and other layouts
 use the normal traversal. The coordinator sorts all entries by path and hashes
 the same inventory format as the reference. Both checks settle and all workers
 exit before cleanup.
+
+The optional `packaging-smoke: seal` record separates initial validation,
+permission changes, inventory collection, manifest publication and hashing,
+and the final reference digest. Milliseconds exclude worker startup and exit.
 
 The optional `packaging-smoke: filesystem` record reports clone workers,
 logical file and byte counts, files per second and private root removal time.
