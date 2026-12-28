@@ -14,7 +14,8 @@ import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin
 const webRoot = path.resolve(import.meta.dirname, '..');
 const cacheEnv = fixtureCacheEnv(after);
 
-export async function browserFixture(t, { model = false, demo = false, healthDemo = false, demoSample = 'full' } = {}) {
+export async function browserFixture(t, { model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false } = {}) {
+  if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
   if (demoSample !== 'full' && (!demo || model || healthDemo)) throw new Error('Compact seed is only for basic demo UI fixtures');
   const timing = createFixtureTiming({
@@ -99,7 +100,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   let initialClient;
   async function prepareStore() {
     const adminDone = timing.start('adminMs');
-    initialClient = batch(demo ? 'before-seed' : 'manual');
+    initialClient = batch(demo || sharing ? 'before-seed' : 'manual');
     adminDone();
     if (demo) {
       const seedDone = timing.start('seedMs');
@@ -146,6 +147,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     modelDone();
   }
   if (healthDemo) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
+  if (sharing) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'sharing-preload.cjs')}`;
   const uiReadyDone = timing.start('uiReadyMs');
   const launched = spawn(
     process.execPath,
@@ -160,7 +162,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
       '--mcp-port',
       '0',
     ],
-    { cwd: root, env: uiEnv, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] },
+    { cwd: root, env: uiEnv, stdio: ['pipe', 'pipe', 'pipe', 'pipe', ...(sharing ? ['ipc'] : [])] },
   );
   // Resource exhaustion can fail before Node creates any stdio pipes.
   if (!launched.pid) {

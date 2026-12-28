@@ -14,6 +14,7 @@ import {
 } from './local-ui-request';
 import { localUiRuntime } from './local-ui-runtime';
 import type { LocalUiAiPolicy } from './local-ui-ai';
+import type { TemporarySharing } from './temporary-sharing';
 import { LocalUiManagement } from './local-ui-management';
 
 export type LocalUiWebHandler = (
@@ -50,6 +51,7 @@ const apiRoutes = new Set([
   '/api/local/mcp/labels',
   '/api/local/mcp/targets',
   '/api/local/mcp/preview',
+  '/api/local/mcp/temporary',
   '/api/local/mcp/save',
   '/api/local/mcp/exchange',
   '/api/local/mcp/changes',
@@ -171,6 +173,7 @@ export class LocalUiBoundary {
     private readonly aiPolicy?: LocalUiAiPolicy,
     private readonly demoClaude?: DemoClaudeActions,
     private readonly demoCodex?: DemoClaudeActions,
+    private readonly sharing?: TemporarySharing,
   ) {}
 
   middleware = (
@@ -248,7 +251,8 @@ export class LocalUiBoundary {
       await this.web(req, res);
       return;
     }
-    if (!apiRoutes.has(route)) return rejectUiRequest(res, 404);
+    if (!apiRoutes.has(route) || (route === '/api/local/mcp/temporary' && !this.sharing))
+      return rejectUiRequest(res, 404);
     if (req.method !== 'POST') return rejectUiRequest(res, 405);
     if (
       req.headers.origin !== origin ||
@@ -409,6 +413,11 @@ export class LocalUiBoundary {
       }
       if (route.startsWith('/api/local/mcp/')) {
         req[UI_REVALIDATE]();
+        if (route === '/api/local/mcp/temporary') {
+          const view = this.sharing.manage(body, this.sessions.witness(token));
+          req[UI_REVALIDATE]();
+          return reply(res, 200, view);
+        }
         if (!this.management) return rejectUiRequest(res, 503);
         const result = await this.management.handle(route, body, req[UI_REVALIDATE]);
         req[UI_REVALIDATE]();
@@ -445,6 +454,7 @@ export class LocalUiBoundary {
             remainingMilliseconds,
             operations: this.aiPolicy,
             runtime: localUiRuntime(),
+            ...(this.sharing ? { syntheticSharing: true } : {}),
           });
         }
       }

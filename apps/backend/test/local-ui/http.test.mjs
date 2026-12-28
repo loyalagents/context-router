@@ -1708,3 +1708,22 @@ test('ordinary local mode never exposes demo call bodies', async t => {
   const result=await f.request('/api/local/mcp/exchange',{token,body:{clientKey:'local:'+'a'.repeat(22),correlationId:'00000000-0000-4000-8000-000000000001'}});
   assert.equal(result.status,200);assert.deepEqual(result.json(),{available:false,reason:'unavailable'});
 });
+
+test('temporary sharing is absent by default and isolated from normal credentials', async t => {
+  const route = '/api/local/mcp/temporary';
+  const ordinary = await fixture(t);
+  const unlocked = await ordinary.unlock();
+  assert.equal((await ordinary.request(route, { token: unlocked.token })).status, 404);
+  let peer;
+  const f = await fixture(t, { syntheticSharing: connect => { peer = connect(); } });
+  const { token } = await f.unlock();
+  for (const wrong of [undefined, f.identity.credential, f.mcpToken])
+    assert.equal((await f.request(route, { token: wrong })).status, 401);
+  const body = { action: 'status' };
+  assert.equal((await f.request(route, { token, body, headers: { origin: 'https://invalid.example' } })).status, 403);
+  assert.equal((await f.request(route, { token, method: 'GET' })).status, 405);
+  assert.equal((await f.request(route, { token, body: { ...body, target: '*' } })).status, 400);
+  assert.equal((await f.request(route, { token, body })).json().stage, 'idle');
+  assert.equal(peer.request(), null);
+  assert.equal(f.runtime.credentials.list().length, 1);
+});

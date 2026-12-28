@@ -1,10 +1,9 @@
 # C8d · Profile permissions in the Desktop demo
 
-**Checkpoint 2A · Supervised synthetic trial passed on `ef56ba4e`.**
-Claude Desktop read Marina’s edited preference with approval. Context Router
-denied work access and a fresh preference read after revocation. The product
-owner and [HCP coordinator](README.md) decide whether to continue. Stop before
-2B, any further client setup or live use, personal data or release.
+**[Checkpoint 2B](#checkpoint-2b-offline-dashboard) · Synthetic dashboard only.**
+The standalone [2A trial](#checkpoint-2a-follow-up-evidence) on `ef56ba4e`
+used Claude Desktop. The new exercise uses a simulated connection. Stop before
+further client setup, live use, personal data or release.
 
 | Question | Evidence | Limit |
 | --- | --- | --- |
@@ -253,6 +252,78 @@ at `7e5f9b95`. The [trial receipt](#checkpoint-2a-follow-up-evidence) belongs
 to the staged build. The follow-up PR records the integrated source, independent
 reviews, focused Mac checks and CI results. A merge or release needs a separate decision.
 
-Stop before checkpoint 2B or any new external session. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
+The product owner subsequently approved only offline synthetic phases 2, 3 and 5 of 2B. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 
 The ordinary menu, distribution, human acceptance and further demo polish remain separate. Keep sharing reports, damaged-policy export, portability and remaining Activity work with their owners. C9 owns formal discovery and Provider Interop qualification. Revisit the local permission design when 1A and 1B are resolved. No grant migration, API-key path or new Claude Code trial is part of this checkpoint.
+
+## Checkpoint 2B offline dashboard
+
+**Scope.** [#261](https://github.com/loyalagents/context-router/pull/261) at
+`6857b80f` is the starting point. The C8d owner integrates the local backend,
+dashboard, test fixtures and HTTP inventory in one isolated worktree on
+`codex/c8d-2b-synthetic`. Use the [validation policy](../../../useful/AGENT_WORKFLOW.md)
+and [local UI prerequisites](../../../useful/LOCAL_UI.md#automated-and-human-validation).
+The [HCP pins](../../../useful/HCP_INTEGRATION.md#reference-baseline) and
+[1A and 1B decisions](#open-alignment-decisions) are unchanged. This permission
+has no HCP grant or onward-sharing authority.
+
+The [browser fixture](../../../../apps/web/test/browser-fixture.mjs) creates a
+fresh local identity and SQLite database. It starts the regular dashboard with
+no model and no provisioned MCP clients. Only the test injects the two-tool
+[in-memory peer](../../../../apps/backend/test/local-ui/synthetic-peer.cjs).
+The installed and ordinary launchers have no switch for this. The 2A
+profile registry, Mac relay and supervision script stay separate.
+
+1. In the fixture, create a global, non-sensitive text definition named
+   `response.format` and manually save a fictional preference. A second
+   fictional work field remains private.
+2. The simulated connection calls `request_access`. Under **MCP Clients →
+   Temporary sharing**, enter its eight-character code within one minute.
+   Review the exact value and decline or explicitly allow repeated reads
+   for up to 15 minutes. The code only correlates the request.
+3. Only that connection can call `read_preference` for the approved value.
+   Neither tool takes selectors. There is no search, enumeration, write,
+   renewal or ordinary bearer. Other independently provisioned clients would
+   retain their own policies.
+4. Revoke, then try a fresh read. No prior copy can be recalled. A new
+   request, review and approval are needed even on the same connection.
+   A failed or lost response calls for checking current status. Never replay
+   a decision automatically.
+
+### Boundaries and verification
+
+- The [management route](../../../../apps/backend/src/local-ui/local-ui-http.ts)
+  accepts authenticated same-origin browser POSTs to `/api/local/mcp/temporary`
+  only in this composition. Status, review, approve and revoke use distinct
+  exact bodies. The reviewing browser session must approve. Logout, timeout,
+  peer loss and shutdown end authority. Closing a tab alone is not logout.
+- The [controller](../../../../apps/backend/src/local-ui/temporary-sharing.ts)
+  holds authority only in memory. The [SQLite adapter](../../../../apps/backend/src/infrastructure/storage/sqlite/sqlite-temporary-sharing.ts)
+  requires the exact owner, definition, active global row and dashboard
+  attribution. A name or user source alone is insufficient. One pinned
+  connection compares its own SQLite data version across transactions.
+  Any other connection's commit, even unrelated work or an edit followed
+  by undo, conservatively ends pending and active access. This tradeoff
+  avoids changing the installed schema. Never compare versions across handles.
+- A read requires a committed admission event. A one-use continuation
+  rechecks the same permission and saved state under a writer reservation
+  at synchronous SDK handoff. Admission does not prove delivery. A different
+  transport needs its own handoff analysis. Failed history writes stop access,
+  including when the revocation receipt cannot be saved. Inspect the latest
+  30 events by time and permission prefix. The events contain no preference,
+  code or prompt. Existing preference audit snapshots and backups can retain
+  values. Reopening or restoring history gives no temporary access.
+- With pinned dependencies and both apps built, run from the repository root
+  `pnpm --filter backend exec node --test test/local-ui/temporary-sharing.test.mjs test/local-ui/http.test.mjs test/local-ui/sessions.test.mjs`
+  and `pnpm --filter web exec node --test --test-name-pattern='temporary sharing' test/permissions-browser.test.mjs`.
+  The latter drives one isolated Chromium journey. Storage tests cover
+  contention, failed commit, interrupted handoff, edit and undo, disconnect,
+  restart and matching-pair restore. The PR records exact revisions,
+  independent findings and CI. Plan and final reviewers requested inherited
+  model and effort settings. Effective settings were not independently exposed.
+  Plan review identified SDK scheduling and human attribution as required checks.
+
+Return to the product owner and [HCP coordinator](README.md) before further
+work. Phase 4, personal acceptance, live transport, Mac package and human
+qualification remain open. This exercise establishes no host or account
+identity, provider behavior, personal safety clearance or conformance.
