@@ -24,6 +24,15 @@ export function runScenarios(work, retention, scenarios, launch) {
       assert.equal(read(dir + "/inputs.json").scenario, scenario);
       assert.equal(evidence.sealed, sha(dir + "/sealed.json"));
       assert.equal(evidence.manifest, sha(dir + "/package-manifest.json"));
+      const records = fs.readdirSync(dir);
+      assert.ok(!records.includes("retention-failure.json"));
+      if (keep) assert.ok(!records.includes("retention-started.json"));
+      else
+        assert.deepEqual(read(dir + "/retention-started.json"), {
+          version: 1,
+          status: "started",
+          targets: ["HCP Recovery Test.app"],
+        });
       assert.deepEqual(read(dir + "/retention.json"), {
         version: 1,
         status: keep ? "kept" : "compact",

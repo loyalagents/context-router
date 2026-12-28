@@ -709,18 +709,25 @@ Routine offline runs keep a private record of what passed. A runner may
 remove **only its own fresh, verified copies** after all assertions pass,
 children exit cleanly and the evidence has been written. This is permanent
 teardown of disposable test outputs. No runner scans old directories.
+If no runner below supports a one-off check, keep the whole directory for
+separate review.
 
 | Runner | Removed on success | Kept in the private run directory |
 | --- | --- | --- |
 | [Profile journey](../../apps/desktop/test/offline/profile-journey.mjs) | Staged Node and Playwright dependencies | Receipt, result, scripts, screenshots and both histories |
+| [Profile supervision](../../apps/desktop/test/offline/profile-supervision.mjs) | Each passing suite’s staged Node and Playwright dependencies | Receipt, suite result, scripts and both histories for each of the four runs |
 | [Offline recovery](../../apps/desktop/test/offline/recovery/run.mjs) | Sealed rehearsal app | Inputs, manifest, sealed byte receipt, results and the bound instance at its original path |
 | [Fresh recovery batch](../../apps/desktop/test/offline/recovery/fresh.mjs) | Both staged dependency trees once all requested scenarios pass | Deployment metadata and each scenario’s evidence |
 | [Installed smoke](../../scripts/local-migration/installation/installed-smoke.mjs) | Temporary previous and reinstalled apps | Original source app at its original path, source inventory, receipt, screenshots, backups and managed state |
 
 Set **`CR_KEEP_TEST_ARTIFACTS=1` before launch** for qualification, named
 evidence, manual follow-up or any run that must reopen. Each command prints
-its private directory. A successful run writes `retention.json` with status
-`kept` or `compact` and the targets removed. A compact run supports inspection.
+its private directory. Before removing anything, the runner saves
+`retention-started.json` with the intended targets. This record stays in
+the directory. On success, `retention.json` lists the removed targets and
+reports `compact`. A run with the keep setting writes only the final
+`retention.json` with status `kept` and an empty list of removals.
+A compact run supports inspection.
 Use a fresh run for replay. Temporary directories can expire independently.
 Keep required records in approved private storage and only share sanitized
 results and digests.
@@ -728,9 +735,11 @@ results and digests.
 Keep failed and interrupted attempts, uncertain shutdowns and changed
 payloads for diagnosis. A failed later scenario preserves batch staging
 and the failed attempt. Earlier successes may already be compact. Stop on
-a nonzero exit, a missing completion record or `retention-failure.json`.
-A filesystem failure can leave a partial teardown. The failure record lists
-only fully removed targets. Never clear a guard or journal to finish cleanup.
+a nonzero exit, a missing or invalid completion record or any
+`retention-failure.json`, even if the test result says it passed. A start
+record without confirmed completion means some files may already be gone.
+The failure record lists only fully removed targets. Preserve the directory
+as found. Never resume teardown or clear a guard or journal to finish cleanup.
 The lower-level runner leaves caller-supplied deployments alone.
 
 Review older runs separately. Preserve current, cited, live, active and

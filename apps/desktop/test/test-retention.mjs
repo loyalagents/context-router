@@ -144,17 +144,30 @@ export function trackTestRun(root, kind) {
       requireSafe(identity(at(name), name !== "node") === pins.get(name));
     }
   }
-  function record(name, status, removed) {
+  function record(name, status, details) {
     checkRoot();
     fs.writeFileSync(
       at(name),
-      JSON.stringify({ version: 1, status, removed }) + "\n",
+      JSON.stringify({ version: 1, status, ...details }) + "\n",
       {
         flag: "wx",
         mode: 0o600,
         flush: true,
       },
     );
+    // Flush the new directory entry too. If this fails for the start record
+    // we must stop before the first unlink.
+    const directory = fs.openSync(
+      root,
+      fs.constants.O_RDONLY |
+        fs.constants.O_DIRECTORY |
+        fs.constants.O_NOFOLLOW,
+    );
+    try {
+      fs.fsyncSync(directory);
+    } finally {
+      fs.closeSync(directory);
+    }
   }
   let finished = false;
   return {
@@ -182,10 +195,14 @@ export function trackTestRun(root, kind) {
       try {
         checkPins();
         checkStopped();
-        if (keep) return record("retention.json", "kept", removed);
-        for (const name of ["retention.json", "retention-failure.json"]) {
+        for (const name of [
+          "retention-started.json",
+          "retention.json",
+          "retention-failure.json",
+        ]) {
           requireSafe(!fs.lstatSync(at(name), { throwIfNoEntry: false }));
         }
+        if (keep) return record("retention.json", "kept", { removed });
         const entries = [];
         const expected = () => {
           const map = new Map(files.map((f) => [f.path, f]));
@@ -218,6 +235,10 @@ export function trackTestRun(root, kind) {
         }
         checkStopped();
         checkPins();
+        record("retention-started.json", "started", { targets: allowed });
+        // The sync can take time. Recheck the whole set before any removal.
+        checkStopped();
+        checkPins();
         for (const { file, id } of entries) {
           requireSafe(stamp(fs.lstatSync(file, { bigint: true })) === id);
         }
@@ -237,9 +258,17 @@ export function trackTestRun(root, kind) {
           const name = path.relative(root, file);
           if (pins.has(name)) removed.push(name);
         }
-        record("retention.json", "compact", removed);
+        record("retention.json", "compact", { removed });
       } catch (error) {
-        record("retention-failure.json", "incomplete", removed);
+        try {
+          record("retention-failure.json", "incomplete", { removed });
+        } catch (recordError) {
+          throw new AggregateError(
+            [error, recordError],
+            "Test retention failed and the failure record could not be saved",
+            { cause: error },
+          );
+        }
         throw error;
       }
     },

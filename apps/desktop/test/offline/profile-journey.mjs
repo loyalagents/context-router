@@ -6,55 +6,12 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync, fork } from "node:child_process";
-import { createHash } from "node:crypto";
+import { fork } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { stage } from "../../src/profiles/build.mjs";
-import { trackTestRun } from "../test-retention.mjs";
+import { checkSession, runProfile } from "./profile-run.mjs";
 
-if (process.argv.length === 2) {
-  const { root, digest } = stage();
-  console.log("Private offline artifact", root, digest);
-  const retention = trackTestRun(root, "profile");
-  retention.pin("node");
-  retention.pin("node_modules");
-  const child = spawnSync(
-    path.join(root, "node"),
-    ["--no-global-search-paths", import.meta.filename, root, digest],
-    {
-      cwd: root,
-      env: {
-        PATH: "/usr/bin:/bin",
-        LANG: "C",
-        HOME: root,
-        TMPDIR: root,
-        DO_NOT_TRACK: "1",
-      },
-      timeout: 90000,
-      stdio: ["inherit", "inherit", "inherit", "pipe"],
-    },
-  );
-  if (child.error) throw child.error;
-  assert.equal(child.status, 0);
-  // A normal exit alone cannot distinguish an early exit from the last assertion.
-  assert.equal(child.output[3].toString(), digest);
-  const receipt = fs.readFileSync(path.join(root, "receipt.json"));
-  assert.equal(createHash("sha256").update(receipt).digest("hex"), digest);
-  const runtime = Object.entries(JSON.parse(receipt).files)
-    .filter(([name]) => name === "node" || name.startsWith("node_modules/"))
-    .map(([path, sha256]) => ({ path, kind: "file", sha256 }));
-  fs.writeFileSync(
-    path.join(root, "result.json"),
-    JSON.stringify({ status: "passed", receiptSha256: digest }) + "\n",
-    { flag: "wx", mode: 0o600, flush: true },
-  );
-  retention.finish(runtime, () => {
-    assert.ok(!fs.readdirSync(root).includes("endpoint"));
-    const names = fs.readdirSync(path.join(root, "profiles"));
-    assert.ok(names.includes("registry.json"));
-    assert.ok(!names.some((n) => n === "running" || n.startsWith(".next-")));
-  });
-} else if (process.argv[2] === "host") await runHost(process.argv[3]);
+if (process.argv.length === 2) runProfile(import.meta.filename, "journey");
+else if (process.argv[2] === "host") await runHost(process.argv[3]);
 else await journey(process.argv[2], process.argv[3]);
 
 // Run the simulated assistant separately from the application. It uses the
@@ -335,7 +292,7 @@ async function journey(root, digest) {
   const capture = async (name) =>
     page.screenshot({ path: path.join(root, name + ".png"), fullPage: true });
   let revokedPermission;
-  try {
+  await checkSession(session, hostClients, true, async () => {
     page.setDefaultTimeout(4500);
     await checkLocked();
     await checkConsent(samples[0], { idle: true });
@@ -486,14 +443,10 @@ async function journey(root, digest) {
     console.log(
       "Second profile: distinct result, isolated Activity and both switch directions verified.",
     );
-  } finally {
-    await session.stop();
-    await Promise.all([...hostClients].map((c) => c.close()));
-    hostClients.clear();
-  }
+  });
   const next = await start("open", digest, { headless: true });
   page = next.page;
-  try {
+  await checkSession(next, hostClients, false, async () => {
     page.setDefaultTimeout(4500);
     await checkLocked();
     await wait("Access ended on shutdown");
@@ -534,10 +487,7 @@ async function journey(root, digest) {
     await new Promise((resolve) => setTimeout(resolve, 3300));
     await assert.rejects(read(last), /Disconnected/);
     assert.equal(await next.closed, false);
-  } finally {
-    await next.stop();
-    await Promise.all([...hostClients].map((c) => c.close()));
-  }
+  });
   const history = (s) => {
     const db = new DatabaseSync(
       path.join(root, "profiles", s.id, "profile.sqlite"),
@@ -595,7 +545,6 @@ async function journey(root, digest) {
   console.log(
     "Reopened locked. Exact revoked permission matched. Stalled management screen retired access. No listener remains.",
   );
-  hostClients.clear();
   const edited = {
     ...samples[0],
     preference: "Give two steps for the <fictional> lighthouse & stop.",
@@ -647,7 +596,7 @@ async function journey(root, digest) {
   }
   const editor = await start("open", digest, { headless: true });
   page = editor.page;
-  try {
+  await checkSession(editor, hostClients, true, async () => {
     page.setDefaultTimeout(4500);
     await checkLocked();
     // A rejected draft must never look saved, even if the preview changes.
@@ -809,15 +758,10 @@ async function journey(root, digest) {
     assert.ok(await page.isEnabled("#profile"));
     assert.ok(await page.isEnabled("#edit"));
     assert.equal(await saveStatus(), "");
-  } finally {
-    const clean = await editor.stop();
-    await Promise.all([...hostClients].map((c) => c.close()));
-    hostClients.clear();
-    assert.equal(clean, true, "Editor shutdown was not confirmed");
-  }
+  });
   const confirm = await start("open", digest, { headless: true });
   page = confirm.page;
-  try {
+  await checkSession(confirm, hostClients, true, async () => {
     page.setDefaultTimeout(4500);
     await checkLocked();
     await wait(edited.preference);
@@ -855,11 +799,7 @@ async function journey(root, digest) {
     assert.equal(await page.locator("#activity li").count(), second.length);
     await switchTo(edited);
     await wait("Access expired");
-  } finally {
-    const clean = await confirm.stop();
-    await Promise.all([...hostClients].map((c) => c.close()));
-    assert.equal(clean, true, "Reopened profile shutdown was not confirmed");
-  }
+  });
   assert.deepEqual(history(samples[1]), second);
   const after = history(samples[0]);
   assert.deepEqual(
