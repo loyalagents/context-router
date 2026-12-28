@@ -22,6 +22,29 @@ Use the host commands below. The `prisma:migrate` Docker helper assumes a
 CLI and configuration that the final [backend image](../../apps/backend/Dockerfile)
 doesn't package together.
 
+## Step 03 migration guard
+
+On `main`, the checked-in Prisma config checks the target before
+`migrate deploy`, `migrate dev` (including `--create-only`) and `migrate reset`.
+Use the explicit `DATABASE_URL` examples above. The guard rejects `--url`
+overrides. Client generation and `migrate status` do not grant clearance
+to apply migrations.
+
+- Development uses `context_router` on port 5432. Tests use
+  `context_router_test` on an explicit port (normally 5433, dynamically
+  assigned for isolated TLS containers). Use a loopback address or
+  `localhost`, which the guard pins to `127.0.0.1`. The only optional URL
+  parameter for these targets is `schema=public`.
+- The migration gate also uses generated `context_router_<hex>_test`
+  databases. It verifies ownership separately and can use a local Unix
+  socket in a system temporary or PostgreSQL run directory.
+
+If you see `Unsafe Step 03 migration target`, stop and check the branch,
+container, port and effective URL. A port forward or socket proxy can still
+reach a shared database with a matching name. A different Prisma config
+or direct SQL can bypass this check. Never use either to override a refusal.
+For hosted work, follow [shared or cloud database](#shared-or-cloud-database).
+
 ## Local development
 
 Start with a new development database or inspect the existing migration
