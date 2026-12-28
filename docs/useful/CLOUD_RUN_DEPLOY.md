@@ -131,12 +131,8 @@ verify_image
 
 ## Record the recovery point
 
-Before changing an existing service or database, record the serving
-revisions, percentages, tags, latest-revision routing and runtime identity.
-For a separately confirmed first deployment, define both functions but skip
-the initial service and revision lookups. This procedure assumes a provisioned
-database with migration history. A failed lookup alone never establishes
-that the service is new.
+Define these functions for both existing and new services. A failed lookup
+alone never establishes that the service is new.
 
 ```bash
 inspect_service() {
@@ -149,14 +145,17 @@ inspect_revision() {
     --region "${REGION:?}" --project "${PROJECT_ID:?}" \
     --format='yaml(spec.serviceAccountName,status.imageDigest)'
 }
-inspect_service
 ```
 
-Run `inspect_revision "$REVISION"` for each serving revision, setting
-`REVISION` to its exact name. Resolve any implicit identity. Confirm the
-current identity matches `RUNTIME_SERVICE_ACCOUNT` and retains Cloud SQL,
-Vertex AI and secret access. Changing it needs separate approval. Confirm a
-recent, restorable [Cloud SQL backup](https://docs.cloud.google.com/sql/docs/postgres/backup-recovery/backups)
+For an existing service, run `inspect_service`. Record the serving revisions,
+percentages, tags, latest-revision routing and runtime identity. Set `REVISION`
+to each serving revision's exact name and run `inspect_revision "$REVISION"`.
+Resolve any implicit identity and confirm it matches `RUNTIME_SERVICE_ACCOUNT`.
+Changing it needs separate approval. Skip these initial lookups only for a
+separately confirmed first deployment.
+
+In both cases, verify the approved runtime identity has Cloud SQL, Vertex AI
+and required secret access. Confirm a recent, restorable [Cloud SQL backup](https://docs.cloud.google.com/sql/docs/postgres/backup-recovery/backups)
 and record its ID and recovery owner before migrating.
 
 ## Review and apply migrations
@@ -239,9 +238,9 @@ access only to the required secrets. Omit secret-backed keys from the file
 and verify their bindings. When adding or updating them, include
 `--update-secrets` with reviewed, explicit secret versions in the deployment.
 
-Recheck existing service identity and traffic. Stop if either changed since
-review. Latest-revision traffic can move on deploy. Pinned traffic can remain
-on older revisions. Confirm that behavior matches the approved rollout.
+For an existing service, recheck identity and traffic. Stop if either changed
+since review. Latest-revision traffic can move on deploy. Pinned traffic can
+remain on older revisions. Confirm that behavior matches the approved rollout.
 
 ```bash
 verify_image &&
@@ -287,8 +286,15 @@ stop and follow the approved database recovery plan.
 
 ## One-time setup
 
+This section covers service prerequisites only. Have the database owner
+provision Cloud SQL and establish the approved schema and migration history
+separately. Stop before rollout if the database, history or recovery point
+is missing.
+
 Only for separately approved provisioning, enable Cloud Run, Cloud Build,
 Artifact Registry, Cloud SQL Admin and Vertex AI in the selected project.
+If using Secret Manager, also [enable its API](https://docs.cloud.google.com/secret-manager/docs/configuring-secret-manager)
+(`secretmanager.googleapis.com`) before configuring secret bindings.
 
 ```bash
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com \

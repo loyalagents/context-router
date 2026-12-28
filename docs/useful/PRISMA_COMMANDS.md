@@ -44,22 +44,26 @@ DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma migrate dev
 ```
 
 To create a migration while changing the schema, add `--name <change_name>`.
-Seeding writes data. Run it only when the local fixture needs it.
+Seeding writes catalog entries and sample users. Run it only when the local
+fixture needs it. On this branch, prefer TypeScript extensions so the seed
+loads the catalog wrapper instead of the adjacent JSON data.
 
 ```bash
-DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma db seed
+TS_NODE_PREFER_TS_EXTS=true DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma db seed
 DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma studio
 ```
 
 ## Test database
 
-**Integration tests and end-to-end tests truncate tables.** Use the
+**Integration tests, end-to-end tests and the eval harness truncate tables.**
+Use the
 [isolated test service](../../apps/backend/docker-compose.test.yml) exclusively.
 Set `TEST_DB` from [Connection strings](#connection-strings). Run
 `pnpm test:db:up` and wait for the test container to be healthy.
 Verify that it owns port 5433 and that `TEST_DB` names `context_router_test`
-there. The migration script uses that fixed target, but Jest inherits
-`DATABASE_URL`. On this branch the [test reset](../../apps/backend/test/setup/test-db.ts)
+there. The migration script uses that fixed target, but Jest and the eval
+harness inherit `DATABASE_URL`. If the URL is missing, local configuration
+can supply the development database. The [hosted test reset](../../apps/backend/test/setup/test-db.ts)
 doesn't check the target before truncating tables. `${TEST_DB:?}` catches an
 empty variable only. Verify the actual value and rule out port forwarding.
 
@@ -78,7 +82,10 @@ DATABASE_URL="${TEST_DB:?}" pnpm test:e2e:tests-only
 
 Use the same explicit `DATABASE_URL="${TEST_DB:?}"` prefix for integration
 tests and full backend test runs. An exported URL takes precedence over
-`.env.test`. Run `pnpm test:db:down` after testing if you started the service.
+`.env.test`. For the [standalone eval harness](../../examples/eval/README.md#automated-smoke-check),
+return to the repository root in this shell and set both `NODE_ENV=test`
+and the verified `DATABASE_URL` on each invocation. When finished, run
+`pnpm test:db:down` from `apps/backend/` if you started the service.
 
 ## Shared or cloud database
 

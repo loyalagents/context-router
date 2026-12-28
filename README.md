@@ -238,8 +238,9 @@ Test database details:
 - `apps/backend/docker-compose.test.yml` starts PostgreSQL on `localhost:5433`
 - `pnpm --filter backend test:db:migrate` runs migrations against `context_router_test`
 - Follow the [isolated test procedure](docs/useful/PRISMA_COMMANDS.md#test-database)
-  before running any database suite. Jest can truncate tables in an inherited
-  `DATABASE_URL` even when migrations ran against the correct test database.
+  before running any database suite. Jest and the [eval harness](examples/eval/README.md#automated-smoke-check)
+  can truncate tables in an inherited `DATABASE_URL` even when migrations ran
+  against the correct test database.
 
 CI currently validates:
 
