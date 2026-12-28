@@ -44,7 +44,8 @@ function installed(digest) {
   return { browser, files };
 }
 function endpoint(access, alive, serve, parse, files, fatal, trial) {
-  let verifying = 0;
+  let verifying = 0,
+    closing;
   const pending = new Set(),
     address = here("endpoint");
   check(
@@ -55,9 +56,9 @@ function endpoint(access, alive, serve, parse, files, fatal, trial) {
     socket.on("error", () => socket.destroy());
     function reject() {
       socket.destroy();
-      trial?.abort();
+      if (!closing) trial?.abort();
     }
-    if (!alive() || pending.size >= 8) return reject();
+    if (closing || !alive() || pending.size >= 8) return reject();
     pending.add(socket);
     socket.once("close", () => pending.delete(socket));
     const revision = access.revision;
@@ -76,6 +77,7 @@ function endpoint(access, alive, serve, parse, files, fatal, trial) {
       child.once("exit", (status) => {
         verifying--;
         if (
+          closing ||
           status !== 0 ||
           !alive() ||
           socket.destroyed ||
@@ -98,10 +100,15 @@ function endpoint(access, alive, serve, parse, files, fatal, trial) {
     server,
     address,
     verifying: () => verifying !== 0,
-    async close() {
-      for (const socket of pending) socket.destroy();
-      if (server.listening)
-        await new Promise((resolve) => server.close(resolve));
+    close() {
+      // An early revoke retires the entire transport before the window
+      // closes. The final shutdown must await that same close operation.
+      closing ??= new Promise((resolve, reject) => {
+        for (const socket of pending) socket.destroy();
+        if (!server.listening) return resolve();
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+      return closing;
     },
   };
 }
@@ -277,7 +284,11 @@ export async function start(
             !["allow", "decline", "revoke"].includes(input?.action)
           )
             return false;
-          return access.manage(input, trial?.checkApproval);
+          const ok = access.manage(input, trial?.checkApproval);
+          if (ok && input.action === "revoke" && trial?.revoked()) {
+            channel.close().catch(() => stop(true));
+          }
+          return ok;
         } catch {
           stop(true);
           return false;
@@ -333,6 +344,7 @@ export async function start(
       try {
         const view = access.view();
         trial?.observe(view);
+        if (trial?.endedEarly) view.endedEarly = true;
         const next = signature(view) + "/" + view.lastClose;
         // Require a responsive management document even between changes.
         // A live Chromium process alone doesn't mean Revoke is usable.

@@ -393,15 +393,108 @@ test("approval requires the selected connection and its completed reply", (t) =>
   assert.throws(() => f.monitor.checkApproval({ ...f.time }), /stopped/);
 });
 
-function throughWork(t, pendingReply = false) {
+function beforeWork(t, { read = true, pending = false } = {}) {
   const f = fixture(t),
     peer = f.connect();
   f.command(1);
   peer.call(1);
   f.show(1);
+  f.view.revision = "approved";
+  f.monitor.observe(f.view);
   f.command(2);
+  if (!read) return { f, peer };
+  if (pending) peer.mode("pending");
   peer.call(2);
+  if (!pending) f.command(3);
+  return { f, peer };
+}
+
+function revokeEarly(f) {
+  f.view.revision = "revoked";
+  f.view.state = "locked";
+  f.view.history.push({ type: "revoked", permission: "private-id" });
+}
+
+for (const read of [false, true]) {
+  test(
+    "early revoke cancels armed step " +
+      (read ? 3 : 2) +
+      " without a trial pass",
+    (t) => {
+      const { f, peer } = beforeWork(t, { read });
+      const stale = structuredClone(f.view);
+      revokeEarly(f);
+      assert.equal(f.monitor.revoked(), true);
+      // The active page refresh that started before the click may arrive late.
+      f.monitor.rendered(stale);
+      peer.end();
+      assert.ok(!f.output.includes("EARLY REVOKE VERIFIED"));
+      f.monitor.observe(f.view);
+      f.monitor.rendered(f.view);
+      f.monitor.rendered(f.view);
+      assert.equal(f.stopped, undefined);
+      assert.equal(
+        f.output.filter((x) => x === "EARLY REVOKE VERIFIED").length,
+        1,
+      );
+      assert.ok(!f.output.includes("REVOCATION CONFIRMED"));
+      assert.throws(() => f.monitor.attach({}), /stopped/);
+      assert.throws(() => f.monitor.checkApproval(f.time), /stopped/);
+      f.command("x");
+      assert.equal(f.stopped, false);
+      const summary = f.monitor.close();
+      assert.equal(summary.calls, read ? 2 : 1);
+      assert.equal(summary.replies, summary.calls);
+      assert.equal(summary.complete, false);
+      assert.equal(summary.revocationConfirmed, false);
+    },
+  );
+}
+
+test("a late write callback and command cannot advance a revoked trial", (t) => {
+  const { f, peer } = beforeWork(t, { pending: true });
+  revokeEarly(f);
+  f.monitor.revoked();
+  peer.ack();
   f.command(3);
+  assert.equal(f.stopped, undefined);
+  assert.ok(!f.output.includes("ARMED 3"));
+  assert.ok(!f.output.includes("REPLY 2 OK"));
+  f.monitor.rendered(f.view);
+  assert.equal(f.output.at(-1), "EARLY REVOKE VERIFIED");
+  assert.equal(f.monitor.close().replies, 1);
+});
+
+for (const invalid of [
+  "state",
+  "prefix",
+  "permission",
+  "ending",
+  "deadline",
+  "storage",
+  "display",
+]) {
+  test("early revocation cannot be verified with invalid " + invalid, (t) => {
+    const { f } = beforeWork(t);
+    revokeEarly(f);
+    if (invalid === "state") f.view.state = "active";
+    if (invalid === "prefix") f.view.history.splice(1, 1);
+    if (invalid === "permission")
+      f.view.history.forEach((e) => (e.permission = "other"));
+    if (invalid === "ending") f.view.history.at(-1).type = "expired";
+    if (invalid === "deadline") f.time.elapsed += 720000;
+    assert.throws(() => {
+      f.monitor.revoked();
+      if (invalid === "display") f.stale();
+      if (invalid === "storage") f.damageHistory();
+      f.monitor.rendered(f.view);
+    }, /stopped|history mismatch/);
+    assert.ok(!f.output.includes("EARLY REVOKE VERIFIED"));
+  });
+}
+
+function throughWork(t, pendingReply = false) {
+  const { f, peer } = beforeWork(t);
   if (pendingReply) peer.mode("pending");
   peer.call(3);
   return { f, peer };
@@ -420,6 +513,7 @@ test("the fourth command cannot self-confirm an unseen revocation", (t) => {
 test("confirmation waits for the work reply and an acknowledged refresh, never arms a call", (t) => {
   const { f, peer } = throughWork(t, true);
   f.show(4);
+  assert.equal(f.monitor.revoked(), false);
   f.monitor.rendered(f.view);
   assert.ok(!f.output.includes("REVOCATION CONFIRMED"));
   peer.ack();

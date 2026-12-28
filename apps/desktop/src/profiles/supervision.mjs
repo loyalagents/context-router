@@ -40,6 +40,8 @@ export function supervise({
   let owner,
     permission,
     eligible,
+    earlyRevision,
+    earlyVerified = false,
     revocationConfirmed = false,
     armed = false,
     ended = false,
@@ -64,6 +66,19 @@ export function supervise({
     verifyProfile(v);
     time();
     const n = v.history.length;
+    if (earlyRevision) {
+      check(
+        v.revision === earlyRevision &&
+          v.state === "locked" &&
+          n === calls + 1 &&
+          v.history.every(
+            (e, i) =>
+              e.permission === permission &&
+              e.type === (i === calls ? "revoked" : events[i]),
+          ),
+      );
+      return;
+    }
     // Only local approval and local revocation can advance the timeline
     // between tool calls. They are never inferred from the number of replies.
     const allowed = [[0], [0, 1], [2], [3, 4], [5]][calls];
@@ -85,6 +100,11 @@ export function supervise({
   }
   function command(bytes) {
     try {
+      if (earlyRevision) {
+        // The socket is retired. A racing step number cannot restart the demo.
+        if (bytes.toString() === "x\n") stop(false);
+        return;
+      }
       check(
         !armed &&
           (calls !== 3 || revocationConfirmed) &&
@@ -124,10 +144,36 @@ export function supervise({
   return {
     observe,
     abort,
+    // Called synchronously only after the local binding committed a revoke.
+    // Once the work check was admitted, retain the normal denial proof.
+    revoked() {
+      check(!ended && !earlyRevision);
+      if (calls === 3) return false;
+      const v = view();
+      check((calls === 1 || calls === 2) && permission && v.revision);
+      armed = false;
+      earlyRevision = v.revision;
+      observe(v);
+      verifyHistory(v.id, v.history);
+      return true;
+    },
+    get endedEarly() {
+      return !!earlyRevision;
+    },
     // Only a completed screen heartbeat can confirm the local decision.
     // An operator command can neither create this evidence nor queue a call.
     rendered(v) {
       check(!ended);
+      if (earlyRevision) {
+        // An older heartbeat may still be returning from the browser.
+        if (v.revision !== earlyRevision || earlyVerified) return;
+        observe(v);
+        check(displayed(v));
+        verifyHistory(v.id, v.history);
+        earlyVerified = true;
+        report("EARLY REVOKE VERIFIED");
+        return;
+      }
       if (
         revocationConfirmed ||
         calls !== 3 ||
@@ -148,6 +194,7 @@ export function supervise({
       // revision. Check the same clock sample used for its durable event.
       check(
         !ended &&
+          !earlyRevision &&
           !armed &&
           calls === 1 &&
           replies === 1 &&
@@ -157,7 +204,7 @@ export function supervise({
       time(now);
     },
     attach(socket) {
-      check(!ended);
+      check(!ended && !earlyRevision);
       const p = { socket, pending: 0, partial: false, listed: false };
       peers.add(p);
       report("VERIFIED");
@@ -203,7 +250,7 @@ export function supervise({
           // protocol.reply creates this callback for the exact ID being
           // written. A local write does not establish host receipt.
           return (err) => {
-            if (ended) return;
+            if (ended || earlyRevision) return;
             p.pending--;
             if (err || !peers.has(p)) return abort();
             if (method === "tools/list" && !p.listed) {
@@ -219,7 +266,7 @@ export function supervise({
         },
         detach(reason) {
           peers.delete(p);
-          if (ended) return;
+          if (ended || earlyRevision) return;
           if (
             owner === p ||
             reason !== "end" ||

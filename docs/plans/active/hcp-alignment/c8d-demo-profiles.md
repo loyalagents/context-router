@@ -30,7 +30,7 @@ The [consent screen](../../../../apps/desktop/src/profiles/profile.html) names C
 
 A pending click and a committed revocation are separate events. The browser warns on a rejected action or after 1.2 seconds without confirmation. If a screen check sees an unresolved click while the same permission is active, the controller blocks transport for that revision. If the request remains unresolved for three seconds from that observation, the controller stops the demo. A read already admitted may still return. Shutdown alone does not demonstrate manual revocation.
 
-The confirmation appears when the app records explicit revocation. It survives further denials until another request, edit, profile change or reopen. In an ordinary session, closing an active connection returns the screen to **Awaiting request** and Activity records the reason. Losing the selected connection in supervised mode stops the whole attempt. A separate notice can describe another connection that closed earlier. Check the current status and permission ID.
+The confirmation appears when the app records explicit revocation. It survives further denials until another request, edit, profile change or reopen. In an ordinary session, closing an active connection returns the screen to **Awaiting request** and Activity records the reason. Losing the selected connection during a supervised exercise stops the attempt. [Revoking early](#revoking-early) ends the exercise and keeps the confirmation visible. Check the current status and permission ID.
 
 **Awaiting request** means no access, even if the client is already connected. **Approval requested** previews the proposed access. **Access granted** is the only state that permits a read. **Access expired** shows the end of a timed permission. A blocked rule or missing preference shows **Sharing blocked** or **Preference unavailable**. Duration shows **Ended** for a permission that just ended and **None** when there is no current or newly ended permission.
 
@@ -63,7 +63,9 @@ The trial ended with the local listener closed and the temporary entry removed a
 
 The supervised attempt at `263b8a67` with signed Claude Desktop 20.3155.2 and the operator-reported Opus 5.6 Medium label reached three calls. Two relays completed discovery. Pairing, the edited preference read and the work denial succeeded. The operator reported revocation. The supervisor stopped before arming the fourth call. The reopened store showed approval, read, work denial and shutdown under one permission, with no manual revocation or denied read after revocation. Rowan remained empty. The original local server map was restored.
 
-An offline reproduction delayed the approval response after the grant was already visible. The old screen ignored the click in that case. Other causes can produce the same stored sequence. The live cause remains unknown. The revised behavior has offline coverage only.
+An offline reproduction delayed the approval response after the grant was already visible. The old screen ignored the click in that case. Other causes can produce the same stored sequence. The live cause remains unknown.
+
+At `9d15395c` both connections discovered the three tools. The supervisor accepted pairing and the edited preference read. It armed the work check but never admitted a third call. The operator revoked access and the window closed. On reopen, Marina showed approval, read and explicit revocation under one permission. Both profiles had no access and Rowan had no events. The original three-server map was restored byte for byte. Neither denial was verified in that run. Keeping the window open after an early revoke has offline coverage only.
 
 ## Supervised Desktop runbook
 
@@ -136,13 +138,19 @@ Wait for the matching **REQUEST** and **REPLY** counts, check the tool response 
 
 After all five Activity events appear, enter `x` and Return in the operator Terminal. Require **CLOSED 4 4 COMPLETE**. A discovery-only close reports **STOP** and supplies no live trial evidence.
 
+### Revoking early
+
+You can revoke as soon as access is granted. If you revoke before Context Router accepts the work check, the demo cancels any armed step and closes the listener and all demo connections. The window shows **Access revoked**, **No access** and which check was next. Activity contains approval, any admitted preference read and revocation on one permission. An admitted read may already have returned data.
+
+Stop prompting. The operator waits for **EARLY REVOKE VERIFIED**, which requires the updated screen and matching committed Activity. Close the window or enter `x` and Return, then [restore the client](#stop-and-restore). The original deadline still applies. The supervisor reports the observed request and reply counts with **STOP** and exits with status 1 even after an orderly early stop. This marks an incomplete trial. Verify process and listener shutdown and release of the ownership marker separately. Never arm another step or count a missing denial as verified. If the screen or signal is missing, follow the stop procedure and check the stored outcome after shutdown.
+
 ### Stop and restore
 
 On completion, cancellation, timeout or mismatch, stop prompting. Revoke if active and reachable. Close the control page to end access. Quit Claude completely. Require a clean controller exit, no relay or listener and a released ownership marker. If shutdown is uncertain, isolate the connector with Claude closed, preserve the failed instance and investigate. Never force its lock open.
 
 With Claude closed, verify that the temporary map still matches the exact expected entry. Restore the saved server map (or its prior absence) in the **current** configuration, preserving unrelated edits. Use the same guarded write and recheck the result. If the map changed or restoration is ambiguous, leave Claude closed and resolve the conflict with the operator. Never overwrite intervening settings with an old backup. Verify the temporary entry is gone and retained entries match. Do not restart Claude just to check cleanup.
 
-After clean shutdown, reverify the same artifact and use `run_profile_review open` in the same Terminal. Require **Awaiting request**, **No access**, unchanged Marina Activity and empty Rowan Activity. Close the page again. Compare sanitized counts of distinct tool requests and replies with the five decisions on one permission. Keep receipts and private evidence separate. Share no raw client logs, chat, codes, local paths or identifiers. A missing observation stays unverified.
+After clean shutdown, reverify the same artifact and use `run_profile_review open` in the same Terminal. Require **Awaiting request**, **No access**, unchanged Marina Activity and empty Rowan Activity. Close the page again. Compare sanitized counts of distinct tool requests and replies with the decisions observed on one permission. A completed trial has five events. A verified early stop has two events before the preference read or three after it. Keep receipts and private evidence separate. Share no raw client logs, chat, codes, local paths or identifiers. A missing observation stays unverified.
 
 ## Offline verification
 
@@ -155,7 +163,7 @@ node apps/desktop/test/offline/profile-journey.mjs
 node apps/desktop/test/offline/profile-supervision.mjs
 ```
 
-The focused tests check both deadline clocks at approval, denial before the approval write, incomplete discovery, lost peers and call ordering.
+The focused tests check both deadline clocks at approval, denial before the approval write, incomplete discovery, lost peers and call ordering. They cover early revocation before and after the read, stale screen updates, late write callbacks and mismatched histories. A staged SDK run revokes with step 3 armed, checks the visible stop notice and closed transport, then verifies the exact three events and no access on reopen.
 
 The supervision test uses fresh staged instances and local SDK clients. It holds the approval response while a user revokes, checks duplicate input, delayed revocation delivery, visible confirmation and the separate fourth command. A separate supervised instance checks that an early fourth command stops with **REVOCATION UNCONFIRMED**. Ordinary sessions exercise rejected, stalled, superseded and falsely acknowledged requests. The tests also check the displayed and stored reason when a pending revocation blocks transport. It checks preflight refusal, delayed save acknowledgment, verified discovery, rejection of an unverified socket and an unsolicited read, pairing on the second peer, stopping when that peer disconnects, an idle peer leaving, a third peer joining, denial, revocation and locked reopen. It uses a simulated operator stream. Neither a real client nor an interactive Terminal is qualified by this test.
 

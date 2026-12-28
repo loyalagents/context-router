@@ -572,6 +572,7 @@
           </div>
           <div class="box" id="revoked" hidden>
             <b>New reads are blocked on this connection.</b>
+            <p id="earlyEnd" role="status" hidden></p>
             <p>Claude may still remember earlier results.</p>
           </div>
           <p class="notice" id="reconnect" hidden>
@@ -884,6 +885,11 @@
         // or releasing the busy flag owned by another action.
         const lastApproval = (v) =>
           v.history.findLast((e) => e.type === "approved")?.permission;
+        const earlyNotice = (v) =>
+          (v.history.some((e) => e.type === "read")
+            ? "The demo ended before the work check."
+            : "The demo ended before the preference read.") +
+          " Close this window without sending another prompt.";
         get("revoke").onclick = async () => {
           if (current.state !== "active" || revoking) return;
           const request = {
@@ -991,7 +997,10 @@
               : rules[view.policy];
           get("capacity").hidden = !view.full;
           get("reconnect").hidden =
-            view.full || !view.allowed || !(revoked || ended);
+            view.endedEarly ||
+            view.full ||
+            !view.allowed ||
+            !(revoked || ended);
           const unavailable =
             view.preference === null
               ? "Preference unavailable"
@@ -1007,11 +1016,14 @@
               : !view.allowed
                 ? "Reading is blocked. Check the preference and its sharing rule."
                 : "New reads are blocked on this connection.";
-          get("lastClose").textContent = view.lastClose
-            ? "Most recent disconnect — " +
-              closeReasons[view.lastClose] +
-              (view.state === "active" ? " Current access remains active." : "")
-            : "";
+          get("lastClose").textContent =
+            view.lastClose && !view.endedEarly
+              ? "Most recent disconnect — " +
+                closeReasons[view.lastClose] +
+                (view.state === "active"
+                  ? " Current access remains active."
+                  : "")
+              : "";
           const locked = view.state === "locked";
           get("workText").textContent = view.work;
           get("scope").textContent = label + "’s preference";
@@ -1037,6 +1049,10 @@
           get("status").dataset.state = view.state;
           get("status").classList.toggle("revoked", revoked);
           get("revoked").hidden = !revoked;
+          get("earlyEnd").hidden = !view.endedEarly;
+          get("earlyEnd").textContent = view.endedEarly
+            ? earlyNotice(view)
+            : "";
           get("locked").hidden = !locked || revoked || showEnd || view.full;
           get("active").hidden = view.state !== "active";
           get("pending").hidden = view.state !== "pending";
@@ -1091,6 +1107,11 @@
               get("profile").value !== current.id ||
               get("preference").textContent !== current.preference ||
               get("status").dataset.state !== current.state ||
+              (current.endedEarly &&
+                (!get("earlyEnd").getClientRects().length ||
+                  get("earlyEnd").textContent !== earlyNotice(current) ||
+                  !get("reconnect").hidden ||
+                  get("lastClose").textContent !== "")) ||
               (current.history.some((e) => e.type === "revoked") &&
                 (get("status").textContent !== "Access revoked" ||
                   get("accessMode").textContent !== "No access" ||

@@ -12,6 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { stage } from "../../src/profiles/build.mjs";
 
 if (process.argv.length === 2) {
+  run("early");
   run("supervised");
   run("unconfirmed");
   run("failures");
@@ -198,7 +199,7 @@ async function journey(root, digest, suite) {
     );
     return;
   }
-  assert.ok(["supervised", "unconfirmed"].includes(suite));
+  assert.ok(["early", "supervised", "unconfirmed"].includes(suite));
   async function checkEmpty() {
     clear();
     await assert.rejects(open("supervise"));
@@ -237,9 +238,9 @@ async function journey(root, digest, suite) {
     "Unsaved preflight refused. Saved confirmation needed both the refresh and the acknowledgement.",
   );
   const scenarios =
-    suite === "unconfirmed"
-      ? ["unconfirmed"]
-      : ["unverified", "automatic", "owner closed", "complete"];
+    suite === "supervised"
+      ? ["unverified", "automatic", "owner closed", "complete"]
+      : [suite];
   for (const scenario of scenarios) {
     const log = [],
       control = new PassThrough();
@@ -336,6 +337,71 @@ async function journey(root, digest, suite) {
             .getByText("Preference read allowed", { exact: true })
             .waitFor();
           await arm(3);
+          if (scenario === "early") {
+            // No work call arrived. Revoke with a step armed and the earlier
+            // approval response still pending in the browser.
+            const disconnected = new Set();
+            for (const client of [second, third])
+              client.onclose = () => disconnected.add(client);
+            await p.click("#revoke");
+            await p.waitForFunction(() => !!window.dispatchRevoke);
+            await p.evaluate(() => window.dispatchRevoke());
+            await wait("EARLY REVOKE VERIFIED");
+            assert.equal(await p.innerText("#status"), "Access revoked");
+            assert.equal(await p.innerText("#accessMode"), "No access");
+            assert.equal(await p.innerText("#duration"), "Ended");
+            assert.match(
+              await p.innerText("#earlyEnd"),
+              /before the work check/,
+            );
+            assert.ok(await p.isVisible("#earlyEnd"));
+            assert.ok(await p.isHidden("#reconnect"));
+            assert.equal(await p.innerText("#lastClose"), "");
+            assert.deepEqual(
+              await p.locator("#activity li span").allTextContents(),
+              ["Access revoked", "Preference read allowed", "Access approved"],
+            );
+            assert.ok(
+              await p.evaluate(() => {
+                const notice = document.querySelector("#earlyEnd");
+                notice.hidden = true;
+                const refused = window.reviewStatus() === null;
+                notice.hidden = false;
+                window.releaseRevoke();
+                window.releaseAllow();
+                const review = window.reviewStatus;
+                window.reviewStatus = () => {
+                  const response = review();
+                  window.refreshed = !!response;
+                  return response;
+                };
+                return refused && !!review();
+              }),
+            );
+            assert.ok(!fs.existsSync(root + "/endpoint"));
+            assert.ok(fs.existsSync(root + "/profiles/running"));
+            for (let n = 0; n < 100 && disconnected.size < 2; n++)
+              await delay(20);
+            assert.equal(disconnected.size, 2);
+            await assert.rejects(call(second, "check_demo_work"));
+            await assert.rejects(read(third));
+            await p.waitForFunction(() => window.refreshed);
+            assert.equal(await p.innerText("#status"), "Access revoked");
+            assert.equal(await p.innerText("#feedback"), "");
+            control.write("x\n");
+            assert.equal(await session.closed, false);
+            assert.deepEqual(log.slice(-5), [
+              "REQUEST 2",
+              "REPLY 2 OK",
+              "ARMED 3",
+              "EARLY REVOKE VERIFIED",
+              "CLOSED 2 2 STOP",
+            ]);
+            console.log(
+              "Early revoke kept the confirmation visible and stopped both relays.",
+            );
+            continue;
+          }
           const work = await call(second, "check_demo_work");
           assert.ok(
             work.isError &&
@@ -373,6 +439,7 @@ async function journey(root, digest, suite) {
             .getByText("Access revoked", { exact: true })
             .waitFor();
           await wait("REVOCATION CONFIRMED");
+          assert.ok(await p.isHidden("#earlyEnd"));
           assert.equal(await p.innerText("#accessMode"), "No access");
           assert.equal(await p.locator("#activity li").count(), 4);
           assert.ok(!log.includes("ARMED 4"));
@@ -459,6 +526,7 @@ async function journey(root, digest, suite) {
   try {
     assert.equal(await reopened.page.innerText("#status"), "Awaiting request");
     assert.equal(await reopened.page.innerText("#accessMode"), "No access");
+    assert.ok(await reopened.page.isHidden("#earlyEnd"));
     assert.equal(
       await reopened.page.textContent("#preference"),
       trialPreference,
@@ -478,9 +546,11 @@ async function journey(root, digest, suite) {
       assert.deepEqual(
         rows.map((x) => x.type),
         id === "marina"
-          ? suite === "unconfirmed"
-            ? ["approved", "read", "scope", "closed"]
-            : ["approved", "read", "scope", "revoked", "preference-revoked"]
+          ? suite === "early"
+            ? ["approved", "read", "revoked"]
+            : suite === "unconfirmed"
+              ? ["approved", "read", "scope", "closed"]
+              : ["approved", "read", "scope", "revoked", "preference-revoked"]
           : [],
       );
       assert.ok(rows.every((x) => x.permission === rows[0].permission));
