@@ -262,7 +262,9 @@ All four jobs are required together. Each test command runs up to two files at o
 - `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
   historical demo files other than home and recovery, including new files.
 - `frontend-build` runs historical recovery on its own to protect the real
-  importer checkpoint. It then runs historical home alongside AI, client names
+  importer checkpoint. The manifest case requires 96 and 192 completed writes
+  and a published manifest in order, with a 20-second stall limit and a
+  30-second total timeout. The job then runs historical home alongside AI, client names
   and the remaining web files before checking generated clients.
 
 [Paired commands](../../scripts/local-migration/ci-frontend-pair.mjs) use
