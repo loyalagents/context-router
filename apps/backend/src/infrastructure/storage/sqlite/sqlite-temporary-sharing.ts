@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { SYNTHETIC_REMOVAL_SCHEMA } from './sqlite-schema';
 import { SqliteConnection, SqliteDatabase } from './sqlite-database';
 
 export type SharingEvent =
-  | 'approved' | 'admitted' | 'denied' | 'revoked' | 'expired'
+  | 'removed' | 'approved' | 'admitted' | 'denied' | 'revoked' | 'expired'
   | 'changed' | 'disconnected' | 'declined' | 'withheld';
 
 const client = 'synthetic:temporary';
@@ -13,7 +14,9 @@ const field = 'response.format';
  * Never compare versions across handles or use them as persistent authority. */
 export class SqliteTemporarySharing {
   private readonly c: SqliteConnection;
+  readonly removalEnabled: boolean;
   constructor(database: SqliteDatabase, private readonly principal: string) {
+    this.removalEnabled = database.paths.syntheticRemoval === true;
     this.c = database.connect();
   }
 
@@ -50,6 +53,34 @@ export class SqliteTemporarySharing {
         /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value)) return null;
     return { field, row: row.id as string, definition: row.definition_id as string,
       version: version as number, value };
+  }
+
+  wasRemoved() {
+    return this.removalEnabled && !!this.c.get("SELECT 1 FROM sqlite_schema WHERE name='synthetic_removals'");
+  }
+
+  removalCandidate() {
+    if (!this.removalEnabled || this.wasRemoved() || this.c.get('PRAGMA user_version')?.user_version !== 2)
+      return null;
+    const row = this.candidate();
+    if (!row || this.c.get(`SELECT 1 FROM user_preferences WHERE user_id=? AND
+        definition_id=? AND context_key='GLOBAL' AND (id<>? OR evidence IS NOT NULL)`,
+        [this.principal, row.definition, row.row]) ||
+        this.c.get(`SELECT 1 FROM preference_audit_events WHERE user_id=? AND target_type='PREFERENCE'
+          AND target_id=? AND (event_type<>'PREFERENCE_SET' OR origin<>'GRAPHQL' OR actor_type<>'USER')`,
+          [this.principal, row.row])) return null;
+    return row;
+  }
+
+  remove(row: ReturnType<SqliteTemporarySharing['candidate']>) {
+    if (!this.removalEnabled || !this.c.inTransaction) throw new Error('Removal unavailable');
+    for (const sql of SYNTHETIC_REMOVAL_SCHEMA) this.c.exec(sql);
+    this.c.run('INSERT INTO synthetic_removals VALUES(1,?,?,?)', [this.principal, row.definition, row.row]);
+    this.c.run(`UPDATE preference_audit_events SET before_state=NULL,after_state=NULL,metadata=NULL
+      WHERE user_id=? AND target_type='PREFERENCE' AND target_id=?`, [this.principal, row.row]);
+    if (this.c.run(`DELETE FROM user_preferences WHERE id=? AND definition_id=? AND user_id=?
+        AND context_key='GLOBAL'`, [row.row, row.definition, this.principal]).changes !== 1)
+      throw new Error('Removal unavailable');
   }
 
   record(id: string, event: SharingEvent) {

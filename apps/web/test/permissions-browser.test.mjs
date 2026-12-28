@@ -1070,4 +1070,19 @@ test("temporary sharing from a dashboard edit through a simulated MCP connection
   await panel.getByText("Saved data changed", { exact: true }).waitFor();
   assert.doesNotMatch(await panel.innerText(), /Beacon|Never shown/);
   assert.deepEqual(clients(f), []);
+  await review("Replaced");
+  await button("Allow for 15 minutes").click();
+  await button("Revoke access").waitFor();
+  await button("Review removal").click();
+  await panel.getByText("Replaced", { exact: true }).waitFor();
+  await button("Remove from this fixture").click();
+  await panel.getByText("Preference removed locally", { exact: true }).waitFor();
+  await panel.getByText("No access", { exact: true }).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Beacon|Replaced|Never shown/);
+  assert.equal((await read()).isError, true);
+  assert.equal((await call({ name: "request_access" })).isError, true);
+  await assert.rejects(f.graphql('mutation { setPreference(input:{slug:"response.format",value:"Replaced"}) { id } }'),
+    error => error.code === "ERR_ASSERTION" && Array.isArray(error.actual) && error.actual.length > 0);
+  const remaining = await f.graphql('query { activePreferences { value } }');
+  assert.deepEqual(remaining.activePreferences, [{value:"Never shown"}]);
 });

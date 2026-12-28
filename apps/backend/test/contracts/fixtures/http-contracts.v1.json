@@ -581,7 +581,10 @@
           "status": [],
           "review": ["code"],
           "approve": ["id"],
-          "revoke": ["id"]
+          "revoke": ["id"],
+          "reviewRemoval": [],
+          "confirmRemoval": ["id"],
+          "cancelRemoval": ["id"]
         },
         "additionalFields": false
       }

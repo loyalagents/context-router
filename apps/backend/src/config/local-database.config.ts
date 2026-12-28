@@ -3,6 +3,8 @@ export interface LocalDatabaseConfiguration {
   kind: "sqlite";
   databaseRoot: string;
   stateRoot: string;
+  /** In-memory fixture option only. No environment or CLI switch. */
+  syntheticRemoval?: true;
 }
 function invalid(): never {
   throw new Error("Invalid local database configuration");

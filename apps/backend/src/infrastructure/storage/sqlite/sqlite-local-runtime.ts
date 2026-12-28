@@ -13,6 +13,7 @@ export function createSqliteIdentityRuntime(
   const paths = {
     databaseRoot: configuration.databaseRoot,
     identityRoot: configuration.stateRoot,
+    syntheticRemoval: configuration.syntheticRemoval,
   };
   const database = initialize
     ? SqliteDatabase.bootstrap(paths)

@@ -6,6 +6,7 @@ import { localJson } from '@/lib/authenticated-fetch';
 const labels = {
   approved: 'Access approved',
   revoked: 'Access revoked',
+  removed: 'Preference removed locally',
   admitted: 'Read admitted',
   denied: 'Request denied',
   withheld: 'Reply withheld',
@@ -21,6 +22,8 @@ type View = {
   field?: string;
   value?: string;
   historyGap: boolean;
+  removed: boolean;
+  removal?: { id: string; field: string; value: string; expires: number };
   activity: { event: keyof typeof labels; id: string; at: number }[];
 };
 const primary = 'rounded-lg bg-slate-900 px-4 py-2 font-medium text-white disabled:opacity-50';
@@ -52,7 +55,9 @@ export default function TemporarySharingPanel() {
     } catch {
       if (operation.current !== controller) return;
       setUnknown(true);
-      if (change) setError(action === 'review'
+      if (change) setError(action === 'reviewRemoval'
+        ? 'No eligible preference. Check the saved field and try again.'
+        : action === 'review'
         ? 'Review failed. Check the code and request time.'
         : 'Change unconfirmed. Check current access before taking another action.');
     } finally {
@@ -93,7 +98,8 @@ export default function TemporarySharingPanel() {
       <div className="grid gap-6 p-5 text-sm md:grid-cols-2">
         <div className="space-y-3">
           <p>This permission lets the simulated connection read only your saved response format. It cannot edit anything. Other connections keep their own permissions.</p>
-          {view?.stage === 'idle' && <p>Waiting for a request. Save a fictional text preference named <code>response.format</code> first.</p>}
+          {view?.removed && <p>The response format is unavailable in this fixture. Earlier replies and backups may still contain it.</p>}
+          {view?.stage === 'idle' && !view.removed && <p>Waiting for a request. Save a fictional text preference named <code>response.format</code> first.</p>}
           {view?.expires && !unknown && <p className="font-medium">
             {active ? 'Access ends' : 'Request expires'} at {new Date(view.expires).toLocaleTimeString()} · {view.id?.slice(0, 8)}
           </p>}
@@ -125,6 +131,21 @@ export default function TemporarySharingPanel() {
               onClick={() => void run('revoke', { id: view?.id })}>
               {active ? 'Revoke access' : 'Decline request'}
             </button>
+          </div>}
+          {view && !view.removed && !unknown && <div className="space-y-2 border-t pt-3">
+            {view.removal ? <>
+              <h3 className="font-semibold">Remove this synthetic {view.removal.field}?</h3>
+              <blockquote className="whitespace-pre-wrap break-words rounded-lg bg-slate-100 p-3">{view.removal.value}</blockquote>
+              <p>This ends sharing, clears the value and its history snapshots, and blocks saving this field again in this fixture. Activity remains. Backups, disk remnants and earlier replies may still contain the value.</p>
+              <p>Confirm by {new Date(view.removal.expires).toLocaleTimeString()}.</p>
+              <div className="flex flex-wrap gap-2">
+                <button disabled={busy} className="rounded-lg bg-red-800 px-4 py-2 font-medium text-white disabled:opacity-50"
+                  onClick={() => void run('confirmRemoval', { id: view.removal?.id })}>Remove from this fixture</button>
+                <button disabled={busy} className="rounded-lg border px-4 py-2"
+                  onClick={() => void run('cancelRemoval', { id: view.removal?.id })}>Cancel</button>
+              </div>
+            </> : <button disabled={busy} className="font-medium text-red-800 underline"
+              onClick={() => void run('reviewRemoval')}>Review removal</button>}
           </div>}
         </div>
         <div className="space-y-2">

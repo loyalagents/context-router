@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { dateTime } from "./audit";
+import { removalEnabled } from "./logical-removal";
 import { knownPolicy, principalPolicy } from "./use-policy";
 import { conflictEffects, contradicts } from "./conflicts";
 import {
@@ -259,6 +260,7 @@ export function interpretImport(
   db: DatabaseSync,
   request: any,
   now: number,
+  forReview?: (safe: any) => void,
 ): any {
   keys(request, ["export", "categoryMap"]);
   let bundle = request.export;
@@ -298,8 +300,34 @@ export function interpretImport(
     blockers.push("source delegations are unsupported");
   if (bundle.versions !== undefined && !Array.isArray(bundle.versions))
     invalid();
+  if (bundle.versions?.length > 5000) invalid();
+  const erased = new Set(
+    removalEnabled(db)
+      ? db
+          .prepare("SELECT id FROM erased_entries")
+          .all()
+          .map((r) => r.id)
+      : [],
+  );
+  if (erased.size) {
+    // Source audit may contain free-text revision reasons. Do not save
+    // unsupported attachments even as part of a rejected import review.
+    if (forReview && blockers.length) invalid();
+    bundle = {
+      ...bundle,
+      entries: bundle.entries.map((e) =>
+        erased.has(e?.id)
+          ? { id: e.id, subject: { id: bundle.subject.id } }
+          : e,
+      ),
+      ...(bundle.versions
+        ? { versions: bundle.versions.filter((v) => !erased.has(v?.id)) }
+        : {}),
+    };
+    request = { ...request, export: bundle };
+    forReview?.(request);
+  }
   const versions: any[] = bundle.versions ?? [];
-  if (versions.length > 5000) invalid();
   for (const e of [...bundle.entries, ...versions]) {
     if (!uri(e?.subject?.id)) blockers.push("invalid subject URI");
     else subjects.add(e.subject.id);
@@ -379,6 +407,7 @@ export function interpretImport(
   for (const source of bundle.entries) {
     const id = source?.id;
     try {
+      if (erased.has(id)) throw new Error("removed from this store");
       validateEntry(source);
       if (
         source.record.provenance.confirmations?.at(-1)?.disposition ===

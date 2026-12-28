@@ -29,7 +29,7 @@ function read(peer) {
   peer.prepareRead()(v => { value = v; });
   return value;
 }
-function fixture(t) {
+function fixture(t, removal = false) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-share-')));
   fs.chmodSync(root, 0o700);
   const paths = { databaseRoot: path.join(root, 'data'), identityRoot: path.join(root, 'identity') };
@@ -40,6 +40,11 @@ function fixture(t) {
   });
   assert.equal(result.status, 0);
   const user = JSON.parse(fs.readFileSync(path.join(paths.identityRoot, 'identity.json'))).principalId;
+  if (removal) {
+    const { SqliteMcpCredentials } = require('../../dist/infrastructure/storage/sqlite/sqlite-mcp-credentials.js');
+    new SqliteMcpCredentials(SqliteDatabase.open(paths), user).upgrade();
+    paths.syntheticRemoval = true;
+  }
   const db = SqliteDatabase.open(paths);
   const writer = db.connect();
   t.after(() => writer.close());
@@ -58,6 +63,76 @@ function fixture(t) {
   t.after(() => app.close());
   return { root, db, writer, user, app, peer: app.connect(), advance: ms => { now += ms; } };
 }
+
+test('logical removal withholds queued reads, redacts exact snapshots and blocks stale saves after reopen', t => {
+  const { app, peer, user, writer, db } = fixture(t, true);
+  writer.run(`INSERT INTO preference_audit_events
+    (id,user_id,subject_slug,occurred_at,target_type,target_id,event_type,actor_type,origin,correlation_id,before_state,after_state,metadata)
+    SELECT id,user_id,'response.format',1,'PREFERENCE',id,'PREFERENCE_SET','USER','GRAPHQL','fixture',value,value,value FROM user_preferences`);
+  approve(app, peer);
+  const release = peer.prepareRead();
+  const review = app.manage({ action:'reviewRemoval' }, human).removal;
+  assert.equal(review.value, 'Beacon 27');
+  const confirm = { action:'confirmRemoval', id:review.id };
+  const result = app.manage(confirm, human);
+  assert.equal(result.stage, 'idle');
+  assert.doesNotMatch(JSON.stringify(result), /Beacon/);
+  assert.equal(release(assert.fail), false);
+  assert.equal(peer.request(), null);
+  assert.throws(() => app.manage(confirm, human));
+  assert.equal(writer.get("SELECT count(*) AS n FROM user_preferences WHERE id='mine'").n, 0);
+  assert.equal(writer.get("SELECT value FROM user_preferences WHERE id='other'").value, '"Blocked neighbor"');
+  const audit = writer.all('SELECT * FROM preference_audit_events');
+  assert.equal(audit.length, 2);
+  assert.doesNotMatch(JSON.stringify(audit), /Beacon/);
+  assert.match(JSON.stringify(audit), /Blocked neighbor/);
+  assert.throws(() => SqliteDatabase.open({...db.paths, syntheticRemoval: false}));
+  const c = SqliteDatabase.open(db.paths).connect();
+  try {
+    const save = id => c.run(`INSERT INTO user_preferences
+      (id,user_id,context_key,definition_id,value,last_actor_type,last_origin,created_at,updated_at)
+      VALUES ('fresh',?,'GLOBAL',?,'"Beacon 27"','USER','GRAPHQL',1,1)`, [user,id]);
+    assert.throws(() => save('mine'), {name:'StorageUnavailableError'});
+    c.exec("UPDATE preference_definitions SET slug='renamed' WHERE id='mine'");
+    assert.throws(() => save('mine'), {name:'StorageUnavailableError'});
+    c.run(`INSERT INTO preference_definitions
+      (id,namespace,slug,description,value_type,scope,owner_user_id,created_at,updated_at)
+      VALUES ('new',?,'response.format','Fixture','STRING','GLOBAL',?,1,1)`, ['USER:' + user,user]);
+    assert.throws(() => save('new'), {name:'StorageUnavailableError'});
+  } finally { c.close(); }
+});
+
+test('logical removal rejects stale, cross-session, expired and failed confirmations', t => {
+  const { app, peer, writer, advance } = fixture(t, true);
+  const review = () => ({action:'confirmRemoval', id:app.manage({action:'reviewRemoval'}, human).removal.id});
+  const cancelled = review();
+  assert.throws(() => app.manage({...cancelled, action:['confirmRemoval']}, human));
+  app.manage({...cancelled, action:'cancelRemoval'}, human);
+  assert.throws(() => app.manage(cancelled, human));
+  const changed = review();
+  writer.exec(`UPDATE user_preferences SET value='"changed"' WHERE id='mine';
+    UPDATE user_preferences SET value='"Beacon 27"' WHERE id='mine'`);
+  assert.throws(() => app.manage(changed, human));
+  const wrong = review();
+  assert.throws(() => app.manage(wrong, {...human,key:'other'}));
+  const expired = review();
+  advance(60_000);
+  assert.throws(() => app.manage(expired, human));
+  writer.exec("CREATE TRIGGER failed BEFORE DELETE ON user_preferences BEGIN SELECT RAISE(ABORT,'fixture'); END");
+  approve(app, peer);
+  const fresh = review();
+  assert.throws(() => app.manage(fresh, human));
+  assert.equal(read(peer), undefined);
+  assert.equal(writer.get("SELECT value FROM user_preferences WHERE id='mine'").value, '"Beacon 27"');
+  assert.throws(() => app.manage(fresh, human));
+  assert.equal(writer.get("SELECT count(*) AS n FROM sqlite_schema WHERE name='synthetic_removals'").n, 0);
+  writer.exec('DROP TRIGGER failed');
+  const code = peer.request();
+  const decision = app.manage({action:'review',code},human);
+  app.manage(review(), human);
+  assert.throws(() => app.manage({action:'approve',id:decision.id},human));
+  assert.equal(read(peer), undefined);
+});
 
 test('one peer and one exact field, admission and revocation before delayed handoff', t => {
   const { app, peer, writer } = fixture(t);

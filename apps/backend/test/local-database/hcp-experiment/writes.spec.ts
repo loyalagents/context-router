@@ -2527,6 +2527,267 @@ describe("C4 durable person writes and original completion", () => {
     expect(release(commit(b.token, otherBody, "policy"))).toEqual(unaffected);
   });
 
+  describe("synthetic logical removal", () => {
+    const target = () => ({ sandbox, root: path.join(sandbox, "removal") });
+    const opts = () => ({ ...options(), logicalRemoval: true });
+    const secret = "unique-erasure-canary";
+    beforeEach(() => {
+      store.close();
+      store = SyntheticExperiment.create(target(), opts());
+      authority = store.authorization(config, human);
+      const r = authority.reviewBootstrap(human);
+      authority.approveBootstrap(human, r.reviewId, r.digest);
+    });
+    function seed() {
+      const { grant, token } = issue();
+      const body = input(grant);
+      body.content.value = secret;
+      const created = release(commit(token, body, "key-canary"));
+      const id = store
+        .inspectAudit()
+        .find(
+          (e) =>
+            e.grantId === grant.grantId && e.eventType === "context.created",
+        )!.entryId;
+      return { token, body, id, ref: created.body.ref };
+    }
+    function openAgain() {
+      store.close();
+      store = SyntheticExperiment.open(target(), opts());
+      authority = store.authorization(config, human);
+    }
+    it("retires delayed replies, history and replay while preserving neighbors across reopen", () => {
+      const { token, body, id, ref } = seed();
+      const correction = {
+        purpose: body.purpose,
+        expectedVersion: 1,
+        reason: secret + "-reason",
+        content: { ...body.content, value: secret + "-new" },
+        record: body.record,
+      };
+      const queued = commit(token, correction, "key-revise", "revise", ref);
+      const bundle = authority.exportContext(human, { include: "versions" });
+      const other = bundle.entries.find((e: any) => e.id !== id);
+      const review = () =>
+        authority.reviewImport(human, { export: bundle }, "browser");
+      const apply = (r: any) =>
+        authority.applyImport(human, r.reviewId, r.csrf, "browser", r.subjects);
+      const retire = withdrawalAttempt(id, 2);
+      const old = review();
+      const imported = apply(old);
+      const pending = review();
+      const read = authority.prepareRead(
+        token,
+        "get",
+        { purpose: body.purpose },
+        ref,
+      );
+      const ticket = authority.reviewLogicalRemoval(human, id);
+      expect(() =>
+        authority.confirmLogicalRemoval(human, { ...ticket }),
+      ).toThrow(AuthorityError);
+      authority.confirmLogicalRemoval(human, ticket);
+      const send = jest.fn(),
+        render = jest.fn();
+      expect(() => authority.releaseWrite(queued, send, render)).toThrow(
+        AuthorityError,
+      );
+      expect(render).not.toHaveBeenCalled();
+      expect(retire).toThrow(AuthorityError);
+      expect(() => authority.releaseRead(read, send)).toThrow(AuthorityError);
+      expect(send).not.toHaveBeenCalled();
+      expect(authority.releaseImport(imported)).toBe(false);
+      for (const r of [pending, old])
+        expect(() => apply(r)).toThrow(AuthorityError);
+      expect(() => authority.confirmLogicalRemoval(human, ticket)).toThrow(
+        AuthorityError,
+      );
+      expect(store.inspectEntry(id)).toBeFalsy();
+      expect(store.inspectEntry(other.id)).toEqual(other);
+      const audit = store.inspectAudit();
+      const revision = audit.find(
+        (e) => e.eventType === "context.revised" && e.entryId === id,
+      )!;
+      expect(
+        audit.find((e) => e.eventType === "context.logicalRemoval")?.data
+          .redacted,
+      ).toContain(revision.eventId);
+      expect(
+        audit.find((e) => e.eventType === "context.revised" && e.entryId === id)
+          ?.data.reason,
+      ).toBe("redacted on hard deletion");
+      expect(
+        audit.some(
+          (e) => e.eventType === "context.logicalRemoval" && e.entryId === id,
+        ),
+      ).toBe(true);
+      expect(
+        JSON.stringify(
+          authority.exportContext(human, { include: "versions,audit" }),
+        ),
+      ).not.toContain(secret);
+      openAgain();
+      expect(() => commit(token, body, "key-canary")).toThrow(AuthorityError);
+      expect(() =>
+        commit(
+          token,
+          { ...body, content: { ...body.content, value: "different" } },
+          "key-canary",
+        ),
+      ).toThrow(AuthorityError);
+      expect(() =>
+        commit(token, correction, "key-revise", "revise", ref),
+      ).toThrow(AuthorityError);
+      const restore = structuredClone(bundle);
+      const sibling = restore.entries.find(
+        (e: any) => e.record.status === "active" && e.id !== id,
+      );
+      sibling.id = "urn:uuid:" + randomUUID();
+      sibling.record.version = 1;
+      sibling.content.value = "unaffected newcomer";
+      restore.entries = [
+        restore.entries.find((e: any) => e.id === id),
+        sibling,
+      ];
+      restore.versions = restore.versions.filter((v: any) => v.id === id);
+      const mixed = authority.reviewImport(
+        human,
+        { export: JSON.stringify(restore) },
+        "browser",
+      );
+      expect(mixed.outcomes).toContainEqual(
+        expect.objectContaining({ id, outcome: "rejected" }),
+      );
+      expect(apply(mixed).outcomes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id, outcome: "rejected" }),
+          { id: sibling.id, outcome: "imported" },
+        ]),
+      );
+      expect(store.inspectEntry(sibling.id)!.content.value).toBe(
+        "unaffected newcomer",
+      );
+      expect(store.inspectEntry(id)).toBeFalsy();
+      store.close();
+      const db = new DatabaseSync(path.join(target().root, "entries.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        for (const { name } of db
+          .prepare("SELECT name FROM sqlite_schema WHERE type='table'")
+          .all())
+          expect(
+            JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()),
+          ).not.toContain(secret);
+      } finally {
+        db.close();
+      }
+    });
+    it("witnesses edits, invalidates across repositories, and preserves unrelated receipts", () => {
+      const { token, body, id, ref } = seed();
+      const other = {
+        ...body,
+        content: { ...body.content, value: "independent" },
+      };
+      const first = release(commit(token, other, "unrelated"));
+      const stale = authority.reviewLogicalRemoval(human, id);
+      const queued = commit(
+        token,
+        { purpose: body.purpose, expectedVersion: 1, reason: secret },
+        "withdraw-canary",
+        "withdraw",
+        ref,
+      );
+      expect(() => authority.confirmLogicalRemoval(human, stale)).toThrow(
+        AuthorityError,
+      );
+      const second = store.authorization(config, human);
+      second.confirmLogicalRemoval(
+        human,
+        second.reviewLogicalRemoval(human, id),
+      );
+      expect(() => release(queued)).toThrow(AuthorityError);
+      expect(release(commit(token, other, "unrelated"))).toEqual(first);
+      expect(JSON.stringify(store.inspectAudit())).not.toContain(secret);
+      const issued = store.inspectAudit().find((e) => e.data?.fixtureDigest);
+      expect(issued).toBeDefined();
+      const fixtureId = store
+        .inspectAudit()
+        .find((e) => e.data?.fixture)?.entryId;
+      authority.confirmLogicalRemoval(
+        human,
+        authority.reviewLogicalRemoval(human, fixtureId),
+      );
+      openAgain();
+      expect(store.inspectEntry(fixtureId)).toBeFalsy();
+      expect(store.inspectAudit().some((e) => e.data?.fixtureDigest)).toBe(
+        false,
+      );
+      store.close();
+      expect(() => SyntheticExperiment.open(target(), options())).toThrow();
+      const db = new DatabaseSync(path.join(target().root, "entries.sqlite"));
+      try {
+        expect(
+          db.prepare("SELECT bundle FROM fixture_bootstrap").get()?.bundle,
+        ).toBe("[]");
+        expect(db.prepare("SELECT * FROM removal_permit").all()).toHaveLength(
+          0,
+        );
+        expect(() => db.exec("UPDATE audit_events SET event='{}'")).toThrow();
+        expect(() =>
+          db.exec("UPDATE mutation_receipts SET binding='{}'"),
+        ).toThrow();
+        expect(() => db.exec("DELETE FROM erased_entries")).toThrow();
+        expect(() => db.exec("DELETE FROM entry_versions")).toThrow();
+        const rows = db
+          .prepare(
+            "SELECT binding,response FROM mutation_receipts WHERE invalidated=1",
+          )
+          .all();
+        expect(rows.length).toBeGreaterThan(0);
+        for (const row of rows) {
+          expect(row.response).toBeNull();
+          expect(Object.keys(JSON.parse(String(row.binding))).sort()).toEqual([
+            "committed",
+            "entryId",
+            "operation",
+            "target",
+          ]);
+        }
+      } finally {
+        db.close();
+      }
+    });
+    it("requires fresh human confirmation and rolls back a failure before audit", () => {
+      const { token, id } = seed();
+      expect(() => authority.reviewLogicalRemoval(token, id)).toThrow(
+        AuthorityError,
+      );
+      const review = () => authority.reviewLogicalRemoval(human, id);
+      const stale = review();
+      now += 60_000;
+      expect(() => authority.confirmLogicalRemoval(human, stale)).toThrow(
+        AuthorityError,
+      );
+      const nearExpiry = review();
+      clockBeforeCommit = now + 60_000;
+      expect(() => authority.confirmLogicalRemoval(human, nearExpiry)).toThrow(
+        AuthorityError,
+      );
+      expect(store.inspectEntry(id)!.content.value).toBe(secret);
+      const fresh = review();
+      failAt = "before-audit";
+      expect(() => authority.confirmLogicalRemoval(human, fresh)).toThrow();
+      failAt = undefined;
+      openAgain();
+      expect(store.inspectEntry(id)!.content.value).toBe(secret);
+      expect(
+        store
+          .inspectAudit()
+          .some((e) => e.eventType === "context.logicalRemoval"),
+      ).toBe(false);
+    });
+  });
   function personWithdraw(id: string, expectedVersion = 1) {
     return withdrawalAttempt(id, expectedVersion)();
   }

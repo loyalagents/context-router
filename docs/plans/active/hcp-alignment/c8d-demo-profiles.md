@@ -252,7 +252,7 @@ at `7e5f9b95`. The [trial receipt](#checkpoint-2a-follow-up-evidence) belongs
 to the staged build. The follow-up PR records the integrated source, independent
 reviews, focused Mac checks and CI results. A merge or release needs a separate decision.
 
-The product owner subsequently approved only offline synthetic phases 2, 3 and 5 of 2B. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
+The product owner initially approved offline synthetic phases 2, 3 and 5 of 2B, then [logical removal](#phase-4b-synthetic-logical-removal) through 4B.3. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 
 The ordinary menu, distribution, human acceptance and further demo polish remain separate. Keep sharing reports, damaged-policy export, portability and remaining Activity work with their owners. C9 owns formal discovery and Provider Interop qualification. Revisit the local permission design when 1A and 1B are resolved. No grant migration, API-key path or new Claude Code trial is part of this checkpoint.
 
@@ -323,7 +323,75 @@ profile registry, Mac relay and supervision script stay separate.
   model and effort settings. Effective settings were not independently exposed.
   Plan review identified SDK scheduling and human attribution as required checks.
 
-Return to the product owner and [HCP coordinator](README.md) before further
-work. Phase 4, personal acceptance, live transport, Mac package and human
-qualification remain open. This exercise establishes no host or account
-identity, provider behavior, personal safety clearance or conformance.
+## Phase 4B synthetic logical removal
+
+[PR #264](https://github.com/loyalagents/context-router/pull/264) merged the
+dashboard exercise at `eebd8e27`. The 4A inventory identified two stores.
+Clearing a dashboard preference leaves snapshots in preference history.
+Withdrawing an HCP entry keeps versions, evidence and potential replay data.
+4B starts at `7005f84e` and tests each store independently. There is no
+shared identity, cross-store delete or new assistant capability.
+
+**4B.1 · Contract.** Only a person can review one eligible item and confirm
+once within 60 seconds under the same authority. A changed target, expired
+session, ambiguous scope or missing proof must stop the operation. Review
+alone has no effect on access. A completed removal means the selected item
+and its tracked copies are unavailable in the current logical database,
+including after clean reopen. Activity retains attribution and outcome.
+If a reply is lost, inspect the current state before deciding what to do.
+
+**4B.2 · Dashboard.** In the [offline exercise](#checkpoint-2b-offline-dashboard),
+choose **Review removal** in Temporary sharing. Check the exact fictional
+value and choose **Remove from this fixture** or **Cancel**. Confirmation
+ends pending or active sharing and blocks queued replies. It clears the
+selected row and its before, after and metadata snapshots in one transaction.
+Other preferences and the definition remain. A failed transaction rolls back
+the database changes and ends in-memory access. Complex suggestion histories
+are outside this manual preference path.
+
+**4B.2 · HCP experiment.** Only a fresh test store created and reopened with
+`logicalRemoval: true` accepts the
+[separate layout](../../../../apps/backend/src/infrastructure/hcp-experiment/logical-removal.ts).
+The test calls human management methods directly. No client route or public
+hard-delete success is available. The transaction removes the selected
+versions, policy rows, confirmations, references and linked proposal. It
+retires temporary management work, pending consent reviews and audit cursors
+across the fixture. Expect to review unrelated pending work again. It clears
+the original bootstrap bundle when a seeded entry is removed. Related entries
+and quarantine cases require separate review and are refused.
+
+For [Draft 4](../../../useful/HCP_INTEGRATION.md#reference-baseline) §§5.4.2,
+8.2 and 9.6, the exercise preserves event identifiers, timing, participants,
+versions, purpose and unrelated outcomes. It drops copied detail and affected
+bundle digests. Revision and withdrawal reasons use the prescribed literal
+`redacted on hard deletion`. The internal `context.logicalRemoval` event
+lists changed event IDs. The literal describes the redaction convention.
+It does not certify permanent deletion.
+
+**4B.3 · Reuse and verification.** The synthetic dashboard adds a narrow
+SQLite guard on confirmation. It blocks saving the same global field again
+in that fixture, even through an old definition or replacement slug. Ordinary
+launchers reject that extended layout. The HCP fixture retains the erased ID
+and a consumed operation key with identifiers and outcome only. Exact and
+changed retries cannot obtain a prior result. Old reviews lose authority.
+A new mixed import discards the removed ID's content and versions before
+saving the review, and can still admit an unrelated entry. A copy supplied
+under a different identity is outside this ID-based check.
+
+Use the [dashboard checks](#boundaries-and-verification) above and
+`pnpm --filter backend exec jest --selectProjects local-database --runInBand --testPathPattern=local-database/hcp-experiment/`
+with the pinned toolchain, frozen dependencies and compiled backend.
+The [write tests](../../../../apps/backend/test/local-database/hcp-experiment/writes.spec.ts)
+check logical rows, mixed import, retries, failure rollback and reopen.
+The [sharing tests](../../../../apps/backend/test/local-ui/temporary-sharing.test.mjs)
+cover stale edits, queued reads, session and transaction failures. The PR
+records revisions, independent review and CI. Reviewers use inherited settings.
+The effective model and effort were not independently exposed.
+
+**Stop before 4C.** Earlier replies, exports, backups, journals, free pages,
+old stores or restored copies may still contain the value. This work does
+not test or guarantee physical erasure, backup recovery or recall. Return
+to the product owner and [HCP coordinator](README.md) before expanding scope.
+D3 remains open before personal data. CR-Q9 also remains required before
+sensitive real data. No client changes, live use, Mac qualification, host
+identity, provider behavior or conformance claim is authorized here.

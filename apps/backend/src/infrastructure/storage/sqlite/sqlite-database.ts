@@ -14,6 +14,7 @@ import {
   SQLITE_EXPECTED_SCHEMA,
   SQLITE_MCP_SCHEMA_VERSION,
   SQLITE_MCP_EXPECTED_SCHEMA,
+  SYNTHETIC_REMOVAL_EXPECTED_SCHEMA,
   SQLITE_TABLES,
   normalizeSchemaSql,
 } from "./sqlite-schema";
@@ -81,7 +82,7 @@ function driver(file: string): DatabaseSync {
     enableForeignKeyConstraints: true,
   });
 }
-function validate(db: DatabaseSync, expectedTarget?: string): string {
+function validate(db: DatabaseSync, expectedTarget?: string, syntheticRemoval = false): string {
   const version = db.prepare("PRAGMA user_version").get().user_version;
   if (
     process.versions.node !== "24.21.0" ||
@@ -101,8 +102,12 @@ function validate(db: DatabaseSync, expectedTarget?: string): string {
     .all()
     .map((row) => normalizeSchemaSql(String(row.sql)))
     .sort();
-  if (JSON.stringify(actual) !== JSON.stringify(version === SQLITE_SCHEMA_VERSION ? SQLITE_EXPECTED_SCHEMA : SQLITE_MCP_EXPECTED_SCHEMA))
-    unavailable();
+  const expected = version === SQLITE_SCHEMA_VERSION ? SQLITE_EXPECTED_SCHEMA : SQLITE_MCP_EXPECTED_SCHEMA;
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    if (!syntheticRemoval || version !== SQLITE_MCP_SCHEMA_VERSION ||
+        JSON.stringify(actual) !== JSON.stringify(SYNTHETIC_REMOVAL_EXPECTED_SCHEMA) ||
+        !db.prepare("SELECT 1 FROM synthetic_removals WHERE singleton=1").get()) unavailable();
+  }
   const metadata = db
     .prepare("SELECT singleton,target_id FROM local_metadata")
     .all();
@@ -274,7 +279,7 @@ export class SqliteDatabase {
       const mainPin = admitFile(root);
       release = reserveSqliteOwner();
       db = driver(path.join(root.path, DATABASE_BASENAME));
-      const target = validate(db, options.expectedTarget);
+      const target = validate(db, options.expectedTarget, options.syntheticRemoval);
       assertManagedTarget(target);
       assertDatabase(root, mainPin);
       return new SqliteDatabase(
@@ -491,7 +496,7 @@ export class SqliteDatabase {
       admitFile(this.root);
       release = reserveSqliteOwner();
       db = driver(path.join(this.root.path, DATABASE_BASENAME));
-      validate(db, this.targetId);
+      validate(db, this.targetId, this.paths.syntheticRemoval);
       assertManagedTarget(this.targetId);
       configure(db);
       assertDatabase(this.root, this.mainPin);

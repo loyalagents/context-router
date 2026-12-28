@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { REMOVAL_SCHEMA, removalEnabled } from "./logical-removal";
 import { withConfirmations } from "./entry-state";
 import { evaluateWrite, causalTransitions } from "./conflict-graph";
 import { storedEntry, CommitOutcomeUncertain } from "./writes";
@@ -58,6 +59,7 @@ export interface AuditEvent {
   data: any;
 }
 export interface ExperimentOptions {
+  logicalRemoval?: boolean;
   clock?: () => number;
   fault?: Fault;
   fixtures?: SyntheticFixture[];
@@ -69,13 +71,19 @@ const timestamp = (clock: () => number): string => {
   if (!Number.isSafeInteger(n)) throw new Error("Invalid experiment clock");
   return new Date(n).toISOString();
 };
-function dataConnection(lease: ExperimentLease): DatabaseSync {
+function dataConnection(lease: ExperimentLease, removal = false): DatabaseSync {
   const file = path.join(lease.root.path, DATA_FILE);
   const expected = lease.dataPin();
   inspectJournal(file + "-journal");
   const db = driver(file);
   try {
-    validateSchema(db, DATA_APPLICATION_ID, DATA_SCHEMA);
+    validateSchema(
+      db,
+      DATA_APPLICATION_ID,
+      removal ? REMOVAL_SCHEMA : DATA_SCHEMA,
+    );
+    if (removal && db.prepare("SELECT 1 FROM removal_permit").get())
+      throw new Error("Unexpected removal permit");
     const rows = db.prepare("SELECT * FROM store_metadata").all();
     if (
       rows.length !== 1 ||
@@ -107,7 +115,7 @@ function append(
   ).run(event.eventId, JSON.stringify(event), acknowledgedAt ?? null);
   // Credential saves do not change semantic state; restored values cannot revive reviews.
   if (
-    /^(context\.(created|revised|recategorized|restricted|withdrawn|confirmed|expired|imported)|conflict\.|rule\.|directive\.)/.test(
+    /^(context\.(created|revised|recategorized|restricted|withdrawn|confirmed|expired|imported|logicalRemoval)|conflict\.|rule\.|directive\.)/.test(
       event.eventType,
     )
   )
@@ -193,7 +201,11 @@ export class SyntheticExperiment {
       db = driver(file);
       db.exec("BEGIN IMMEDIATE");
       try {
-        createSchema(db, DATA_APPLICATION_ID, DATA_SCHEMA);
+        createSchema(
+          db,
+          DATA_APPLICATION_ID,
+          options.logicalRemoval ? REMOVAL_SCHEMA : DATA_SCHEMA,
+        );
         seed(
           db,
           lease.rootId,
@@ -216,7 +228,7 @@ export class SyntheticExperiment {
       syncClosedFile(file);
       syncDirectory(lease.root);
       lease.transition("ready", storeId, filePin);
-      db = dataConnection(lease);
+      db = dataConnection(lease, options.logicalRemoval);
       const result = new SyntheticExperiment(db, lease, options);
       result.reconcile();
       return result;
@@ -236,7 +248,7 @@ export class SyntheticExperiment {
       const state = lease.state();
       if (state.phase !== "ready" && state.phase !== "initializing")
         throw new Error("HCP store is not ready");
-      db = dataConnection(lease);
+      db = dataConnection(lease, options.logicalRemoval);
       lease.claim();
       if (state.phase === "initializing") {
         // Complete transaction (including fixtures/audit) proved by its marker; no partial repair.
@@ -245,7 +257,7 @@ export class SyntheticExperiment {
         syncClosedFile(path.join(paths.root, DATA_FILE));
         syncDirectory(lease.root);
         lease.transition("ready", state.store_id, lease.dataPin());
-        db = dataConnection(lease);
+        db = dataConnection(lease, options.logicalRemoval);
       }
       const result = new SyntheticExperiment(db, lease, options);
       result.reconcile(); // No handle/read admission until overdue state AND audit commit.
@@ -452,6 +464,7 @@ export class SyntheticExperiment {
     const endings: (() => void)[] = [];
     return new AuthorizationRepository(
       {
+        logicalRemoval: removalEnabled(this.#db),
         onGrantEnd: (action) => endings.push(action),
         assertUnchangedOwner: () => {
           this.#assertOwner();
