@@ -99,14 +99,18 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
       installationId: 'a'.repeat(32),
     });
   }
-  cli(
-    'local-mcp.js',
-    'provision',
-    '--label',
-    'synthetic-browser-peer',
-    '--out',
-    path.join(root, 'mcp.token'),
-  );
+  // Return only immutable setup identity. Read live policy, names and revocation via list.
+  function provision(label, output) {
+    const { stdout } = cli('local-mcp.js', 'provision', '--label', label, '--out', output);
+    const { type, version, operation, result } = JSON.parse(stdout);
+    assert.equal(type, 'context-router.local-mcp.admin');
+    assert.equal(version, 1);
+    assert.equal(operation, 'provision');
+    assert.ok(typeof result.id === 'string' && result.id.length > 0);
+    assert.equal(result.label, label);
+    return { id: result.id, label: result.label };
+  }
+  const initialClient = provision('synthetic-browser-peer', path.join(root, 'mcp.token'));
   if (model) {
     const { fixture } = await import(
       '../../backend/test/local-model/fixtures/session-fixture.mjs'
@@ -257,6 +261,8 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     ready,
     bootstrap,
     identity,
+    initialClient,
+    provision,
     cli,
     child,
     database,

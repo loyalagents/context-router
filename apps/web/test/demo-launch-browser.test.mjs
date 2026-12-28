@@ -105,7 +105,7 @@ test('both assistant tabs launch only their selected client and link its exact a
 });
 
 test('demo context refreshes external changes on focus without replacing active or newly opened drafts', {timeout:60000},async t=>{
- const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
  const catalog=(await f.graphql('query { preferenceCatalog { slug isSensitive } }')).preferenceCatalog;
  const selected=(await f.graphql('query { activePreferences { id slug value } }')).activePreferences.find(p=>p.slug.startsWith('work.demo001.')&&typeof p.value==='string'&&catalog.some(field=>field.slug===p.slug&&field.isSensitive));assert.ok(selected);
  const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');const path=await import('node:path');
@@ -254,7 +254,7 @@ test('passive context refresh keeps automatic selection and layout stable throug
 });
 
 test('passive context refresh updates sensitivity and preserves manual field interpretation until Clear', {timeout:60000},async t=>{
- const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
  const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs'),path=await import('node:path');
  const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),path.join(f.root,'demo/exports/agent-a.token'));t.after(()=>peer.close());
  const slug='work.demo001.polish_sensitive';

@@ -164,7 +164,7 @@ for(const demo of [false,true])test(`${demo?'demo':'personal'} uses its intended
 });
 
 test('seeded demo client rename preserves historical attribution and exact activity navigation', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);
  // Presentation metadata only: this source fixture is not native mode-switch proof.
  await f.page.route('**/api/local/capabilities',async route=>{
   const response=await route.fetch(),body=await response.json();

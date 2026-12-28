@@ -5,7 +5,7 @@ import {demoClientsFixture, demoConnectionsFixture, openDemo} from './demo-brows
 
 test('demo sidebar clears the Activity client filter and Back restores it', {timeout:60000},async t=>{
  const f=await browserFixture(t);f.page.setDefaultTimeout(10000);await openDemo(f);
- const clients=JSON.parse(f.cli('local-mcp.js','list').stdout).result,id=clients[0].id;
+ const id=f.initialClient.id;
  await f.page.goto(f.ready.origin+'/dashboard/history#mcp-client='+id);const panel=f.page.getByRole('tabpanel',{name:'Assistant access',exact:true});
  await panel.getByRole('button',{name:'Remove client filter',exact:true}).waitFor();
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();

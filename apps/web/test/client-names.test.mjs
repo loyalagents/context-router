@@ -105,7 +105,7 @@ for (const tab of ["Audit", "MCP Access"])
       { timeout: 60000 },
       async (t) => {
         const f = await browserFixture(t),
-          client = clients(f)[0];
+          client = f.initialClient;
         seed(f, client);
         await unlock(f);
         await f.page
@@ -197,7 +197,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     seed(f, client);
     await unlock(f, `/dashboard/history#mcp-client=${client.id}`);
     const panel = f.page.getByRole("tabpanel", { name: "MCP Access" });
@@ -285,7 +285,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     seed(f, client);
     await unlock(f);
     const second = await f.context.newPage();
@@ -334,17 +334,9 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
-    const b = JSON.parse(
-      f.cli(
-        "local-mcp.js",
-        "provision",
-        "--label",
-        a.label,
-        "--out",
-        path.join(f.root, "second.token"),
-      ).stdout,
-    ).result;
+      a = f.initialClient;
+    const b = f.provision(a.label, path.join(f.root, "second.token"));
+    assert.notEqual(b.id, a.id);
     seed(f, a);
     seed(f, b, "second");
     await unlock(f);
@@ -475,7 +467,7 @@ for (const outcome of ["confirmed", "lost-response"])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t),
-        a = clients(f)[0];
+        a = f.initialClient;
       await unlock(f);
       await f.page
         .getByRole("button", { name: `Rename ${a.id}`, exact: true })
@@ -547,7 +539,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
+      a = f.initialClient;
     seed(f, a);
     let reads = 0;
     await f.page.route("**/api/local/mcp/labels", async (route) => {
@@ -588,7 +580,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
+      a = f.initialClient;
     await unlock(f);
     await f.page
       .getByRole("button", { name: `Rename ${a.id}`, exact: true })
@@ -663,17 +655,9 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
-    const b = JSON.parse(
-      f.cli(
-        "local-mcp.js",
-        "provision",
-        "--label",
-        a.label,
-        "--out",
-        path.join(f.root, "second.token"),
-      ).stdout,
-    ).result;
+      a = f.initialClient;
+    const b = f.provision(a.label, path.join(f.root, "second.token"));
+    assert.notEqual(b.id, a.id);
     seed(f, a);
     seed(f, b, "second");
     await unlock(f, `/dashboard/history#mcp-client=${a.id}`);
@@ -754,17 +738,9 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
-    const b = JSON.parse(
-      f.cli(
-        "local-mcp.js",
-        "provision",
-        "--label",
-        "Second client",
-        "--out",
-        path.join(f.root, "second.token"),
-      ).stdout,
-    ).result;
+      a = f.initialClient;
+    const b = f.provision("Second client", path.join(f.root, "second.token"));
+    assert.notEqual(b.id, a.id);
     seed(f, a);
     seed(f, b, "second");
     const batches = [];
@@ -825,7 +801,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
+      a = f.initialClient;
     seed(f, a);
     f.cli("local-mcp.js", "revoke", "--id", a.id);
     const c = f.database.connect();
@@ -891,7 +867,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
+      a = f.initialClient;
     await unlock(f, "/dashboard");
     await f.page
       .getByRole("heading", { name: "Dashboard", exact: true })
@@ -950,7 +926,7 @@ for (const exit of ["expiry", "navigation"])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t),
-        a = clients(f)[0];
+        a = f.initialClient;
       await unlock(f);
       await f.page
         .getByRole("button", { name: `Rename ${a.id}`, exact: true })
@@ -999,17 +975,9 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
-    const b = JSON.parse(
-      f.cli(
-        "local-mcp.js",
-        "provision",
-        "--label",
-        a.label,
-        "--out",
-        path.join(f.root, "second.token"),
-      ).stdout,
-    ).result;
+      a = f.initialClient;
+    const b = f.provision(a.label, path.join(f.root, "second.token"));
+    assert.notEqual(b.id, a.id);
     const ids = ["A".repeat(14) + "SameId00", "B".repeat(14) + "SameId00"];
     const c = f.database.connect();
     try {
@@ -1055,7 +1023,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      a = clients(f)[0];
+      a = f.initialClient;
     await unlock(f);
     await f.page
       .getByRole("button", { name: `Rename ${a.id}`, exact: true })

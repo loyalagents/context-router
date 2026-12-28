@@ -249,30 +249,39 @@ startup failure. The fixture's CLI and UI children reuse a private Node compile
 cache within one test file, removed at file teardown. Coverage runs and
 `NODE_DISABLE_COMPILE_CACHE=1` disable this cache.
 
-Main Product CI runs the [web suite in three groups](../../scripts/local-migration/ci-test-partitions.mjs).
-All three jobs are required together and each uses the same two-file limit.
-`frontend-browser-tests` runs demo dashboard, Activity, MCP grant and OAuth tests.
-`frontend-demo-tests` runs demo launch and refresh tests alongside permissions,
-then the historical demo suite. `frontend-build` runs the session and history
-tests, all other web files and the generated-client check. The local umbrella
-still runs all web files.
+Main Product CI runs the [web suite in four groups](../../scripts/local-migration/ci-test-partitions.mjs).
+All four jobs are required together and each runs up to two files at once.
 
-Five UI cases (structured editing, connection details, access summaries,
-Review access and failed refresh) import one verified active record per category
-under a test-only seed identity. Three more (live Activity polling, Claude
-launch and isolated demo permission Save) add a verified non-sensitive work
-record under a separate seed identity so the reader has a real search result.
-Each still imports through MCP with fresh clients, the original policies and
-importer revocation. Historical demo imports otherwise remain complete,
-including all health, model and full-list scenarios.
+- `frontend-browser-tests` runs Activity, OAuth and permissions.
+- `frontend-dashboard-tests` runs the demo dashboard, launch and session tests.
+- `frontend-demo-tests` runs MCP grants and HCP source browsers, then the
+  historical demo files other than home and recovery, including new files.
+- `frontend-build` runs AI, client names and the remaining web files, then the
+  historical demo home and recovery tests, then the generated-client check.
 
-Optional timing uses `LOCAL_UI_TEST_TIMING=1 pnpm --filter web test:browser`.
+Both historical demo steps run separately from the web suites at the repository
+root. The local web umbrella still runs every web file. Browser setup uses the
+ID and original label returned by the real provisioning command. Assertions
+about subsequent client state read it again.
+
+Eight UI cases (structured editing, connection details, access summaries,
+Review access, failed refresh, client rename, focus refresh with drafts and
+sensitivity refresh) import one verified active record per category under a
+test-only seed identity. Three more (live Activity polling, Claude launch and
+isolated demo permission Save) add a verified non-sensitive work record under
+a separate seed identity so the reader has a real search result. Each still
+imports through MCP with fresh clients, the original policies and importer
+revocation. Historical demo imports otherwise remain complete, including all
+health, model and full-list scenarios.
+
+The four web test steps enable browser fixture timing in Product CI.
+To enable it locally, run `LOCAL_UI_TEST_TIMING=1 pnpm --filter web test:browser`.
 Each fixture emits one diagnostic with fixed mode and numeric setup, body and
-cleanup milliseconds. The body interval runs from fixture return to teardown;
-a setup failure has no body interval. Diagnostics contain no test names, paths,
+cleanup milliseconds. The body interval runs from fixture return to teardown.
+A setup failure has no body interval. Diagnostics contain no test names, paths,
 URLs, credentials or state. They do not change test verdicts, browser/process
-ownership or teardown. These measurements attribute time; they are not a speedup
-claim or qualification evidence.
+ownership or teardown. Use these measurements to attribute time.
+They provide no independent qualification evidence.
 
 Run the full local gate only when the
 [validation matrix](AGENT_WORKFLOW.md#default-and-exceptions) or a current scoped

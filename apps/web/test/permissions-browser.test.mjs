@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { browserFixture } from "./browser-fixture.mjs";
 const clients = (f) => JSON.parse(f.cli("local-mcp.js", "list").stdout).result;
-async function open(f, id = clients(f)[0].id) {
+async function open(f, id = f.initialClient.id) {
   f.page.setDefaultTimeout(10000);
   await f.page.goto(f.ready.origin + "/dashboard/permissions");
   await f.page.getByLabel("Unlock token").fill(f.bootstrap);
@@ -49,7 +49,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     f.cli(
       "local-mcp.js",
       "permissions",
@@ -122,7 +122,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     f.cli(
       "local-mcp.js",
       "permissions",
@@ -180,7 +180,7 @@ for (const mode of ["committed-lost", "unforwarded", "malformed"])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t),
-        client = clients(f)[0],
+        client = f.initialClient,
         panel = await open(f, client.id);
       let saves = 0,
         reads = 0;
@@ -231,7 +231,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0],
+      client = f.initialClient,
       panel = await open(f, client.id);
     let release, entered, settled;
     const waiting = new Promise((r) => (entered = r)),
@@ -371,7 +371,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0],
+      client = f.initialClient,
       panel = await open(f);
     await f.page.route("**/api/local/mcp/save", (route) =>
       route.fulfill({
@@ -449,7 +449,7 @@ test(
   async (t) => {
     const f = await browserFixture(t);
     await f.page.setViewportSize({ width: 390, height: 844 });
-    const client = clients(f)[0],
+    const client = f.initialClient,
       panel = await open(f, client.id);
     await panel.getByLabel("Maximum value access").selectOption("Write");
     await preview(panel);
@@ -488,7 +488,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0],
+      client = f.initialClient,
       panel = await open(f, client.id);
     let saves = 0,
       reads = 0;
@@ -650,7 +650,7 @@ test(
     );
     await f.page
       .getByRole("button", {
-        name: "Edit permissions " + clients(f)[0].id,
+        name: "Edit permissions " + f.initialClient.id,
         exact: true,
       })
       .click();
@@ -682,7 +682,7 @@ for (const mode of ["confirmed", "committed-lost"])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t),
-        client = clients(f)[0],
+        client = f.initialClient,
         first = await open(f, client.id);
       const second = await f.context.newPage();
       second.setDefaultTimeout(5000);
@@ -806,7 +806,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     f.cli(
       "local-mcp.js",
       "permissions",
@@ -881,7 +881,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     f.cli(
       "local-mcp.js",
       "permissions",
@@ -998,7 +998,7 @@ test(
 );
 
 test('personal inline access remains available during rename and closing scrolls its trigger into view', {timeout:60000},async t=>{
- const f=await browserFixture(t),id=clients(f)[0].id,panel=await open(f,id);
+ const f=await browserFixture(t),id=f.initialClient.id,panel=await open(f,id);
  await panel.getByRole('button',{name:'Cancel',exact:true}).click();
  await f.page.getByRole('button',{name:'Rename '+id,exact:true}).click();
  const trigger=f.page.getByRole('button',{name:'Edit permissions '+id,exact:true});assert.equal(await trigger.isDisabled(),false);await trigger.click();

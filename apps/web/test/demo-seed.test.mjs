@@ -32,6 +32,17 @@ test('compact UI seed keeps one verified entry per source and the same client po
   }
 });
 
+test('category seed supports sensitive work edits and leaves the two new demo fields undefined', async () => {
+  const { plan } = await loadBrowserDemoSeed({ sample: 'categories' });
+  const work = plan.entries.find(entry => entry.definition.slug.startsWith('work.demo001.'));
+  assert.equal(work.definition.isSensitive, true);
+  assert.equal(work.definition.valueType, 'STRING');
+  assert.equal(typeof work.preference.value, 'string');
+  for (const slug of ['home.demo001.renamed_note', 'work.demo001.polish_sensitive']) {
+    assert.ok(!plan.entries.some(entry => entry.definition.slug === slug));
+  }
+});
+
 test('readable work sample adds one verified non-sensitive work record without changing client policies', async () => {
   const full = await loadBrowserDemoSeed();
   const categories = await loadBrowserDemoSeed({ sample: 'categories' });

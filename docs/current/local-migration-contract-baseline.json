@@ -2551,13 +2551,15 @@
         {
           "path": "scripts/local-migration/ci-test-partitions.mjs",
           "fingerprints": [
-            "spawnSync(process.execPath, webArguments(process.argv[2])",
-            "'--unhandled-rejections=strict', '--test', '--test-concurrency=2'"
+            "spawnSync(process.execPath, args, { stdio: 'inherit' })",
+            "historicalArguments(lane) : webArguments(lane)",
+            "'--unhandled-rejections=strict', '--test', '--test-concurrency=2'",
+            "return ['--test', '--test-concurrency=2', ...partition(files, lane)]"
           ]
         }
       ],
       "destination": "The current Node executable on the web test runner",
-      "payload": "Strict Node test flags, selected web test paths and the inherited web test environment.",
+      "payload": "Node test flags with two-file concurrency, strict unhandled rejections for web suites, selected web or historical demo test paths and the inherited test environment.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
