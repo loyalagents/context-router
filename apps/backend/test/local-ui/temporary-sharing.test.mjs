@@ -148,6 +148,11 @@ test('logical removal withholds queued reads, redacts exact snapshots and blocks
       message:'This response format was removed. Start a fresh synthetic fixture to save it again.'});
     c.exec("UPDATE preference_definitions SET slug='renamed' WHERE id='mine'");
     assert.throws(() => save('mine'), {name:'StorageUnavailableError'});
+    // A slug lookup could now resolve to the existing system definition.
+    assert.throws(() => c.run("UPDATE user_preferences SET value=? WHERE id='other'", ['"Beacon 27"']),
+      {name:'StorageUnavailableError', message:'This response format was removed. Start a fresh synthetic fixture to save it again.'});
+    assert.equal(c.get("SELECT value FROM user_preferences WHERE id='other'").value, '"Blocked neighbor"');
+    assert.deepEqual(c.all('SELECT * FROM preference_audit_events'), audit);
     c.run(`INSERT INTO preference_definitions
       (id,namespace,slug,description,value_type,scope,owner_user_id,created_at,updated_at)
       VALUES ('new',?,'response.format','Fixture','STRING','GLOBAL',?,1,1)`, ['USER:' + user,user]);

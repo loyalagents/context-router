@@ -20,12 +20,7 @@ import {
 } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { insertFixtures } from "./seed";
-import {
-  removalTarget,
-  removeEntry,
-  removed,
-  removalEnabled,
-} from "./logical-removal";
+import { removalTarget, removeEntry, removed } from "./logical-removal";
 import { assertReadResult, ReadResultError, validCore } from "./core-contract";
 import * as conflicts from "./conflict-graph";
 import { contradicts } from "./conflicts";
@@ -2597,6 +2592,10 @@ export class AuthorizationRepository {
     allowCopyExpiry = false,
   ): boolean {
     const deadlines = this.kernel.read((db) => {
+      // Recheck after rendering, inside admission. No storage access may
+      // follow the final sample of the authority and copy deadlines.
+      if (this.kernel.logicalRemoval && removed(db, context.binding.entryId))
+        denied();
       const result = this.writeRepresentation(
         db,
         context.credential,
@@ -2722,10 +2721,6 @@ export class AuthorizationRepository {
         if (!committed.original) throw error;
         bytes = completion;
         status = 200;
-      }
-      if (withhold()) {
-        if (!committed.original) denied();
-        return handoff(200, completion);
       }
       handoff(status, bytes);
     } finally {
@@ -4829,19 +4824,18 @@ export class AuthorizationRepository {
     if (!context) denied();
     try {
       return this.kernel.snapshot((db) => {
-        const authorityUntil = this.management(db, context.credential),
-          now = this.kernel.now();
-        if (now >= authorityUntil) throw new AuthorityError("unauthenticated");
-        if (
-          removalEnabled(db) &&
+        const authorityUntil = this.management(db, context.credential);
+        const retired =
+          this.kernel.logicalRemoval &&
           !db
             .prepare(
               "SELECT 1 FROM management_reviews WHERE id=? AND consumed=1",
             )
-            .get(context.reviewId)
-        )
+            .get(context.reviewId);
+        const now = this.kernel.now();
+        if (now >= authorityUntil) throw new AuthorityError("unauthenticated");
+        if (retired || (!context.original && now >= context.reviewUntil))
           denied();
-        if (!context.original && now >= context.reviewUntil) denied();
         return true;
       });
     } catch (error) {

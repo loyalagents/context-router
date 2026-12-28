@@ -2558,6 +2558,83 @@ describe("C4 durable person writes and original completion", () => {
     }
     const completion =
       '{"outcome":"committed","representation":"not-included"}';
+    // Cross a deadline during a SQLite lookup without a wall-clock sleep.
+    // Scope the spy to one synchronous release.
+    function delayQuery(
+      matches: (sql: string) => boolean,
+      deadline: number,
+      work: () => void,
+    ) {
+      const prepare = DatabaseSync.prototype.prepare;
+      const spy = jest
+        .spyOn(DatabaseSync.prototype, "prepare")
+        .mockImplementation(function (this: DatabaseSync, sql: string) {
+          if (matches(sql)) now = deadline;
+          return prepare.call(this, sql);
+        });
+      try {
+        work();
+        expect(now).toBe(deadline);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+    it.each([false, true])(
+      "checks the copy deadline after the final removal lookup (retry=%s)",
+      (retry) => {
+        const { grant, token } = issue();
+        const body = input(grant);
+        let ticket = commit(token, body, "slow-lookup");
+        if (retry) {
+          expect(release(ticket).body.ref).toBeDefined();
+          ticket = commit(token, body, "slow-lookup");
+        }
+        const send = jest.fn();
+        // The first lookup precedes rendering. Only delay the final lookup.
+        let rendered = false;
+        delayQuery(
+          (sql) => rendered && /FROM erased_entries WHERE/.test(sql),
+          start + config.copyLifetimeMs,
+          () => {
+            authority.releaseWrite(ticket, send, (bytes: string) => {
+              rendered = true;
+              return bytes;
+            });
+            expect(send.mock.calls).toEqual([[200, completion]]);
+          },
+        );
+      },
+    );
+    it("samples import session and recovery deadlines after checking the consumed review", () => {
+      const anonymous = authority.beginBrowserSession();
+      const { token } = authority.loginBrowser(
+        anonymous.token,
+        anonymous.csrf,
+        human,
+      );
+      const review = authority.reviewImport(
+        token,
+        { export: authority.exportContext(human) },
+        "browser",
+      );
+      const apply = () =>
+        authority.applyImport(
+          token,
+          review.reviewId,
+          review.csrf,
+          "browser",
+          review.subjects,
+        );
+      const original = apply(),
+        retry = apply();
+      const query = (sql: string) => /FROM management_reviews WHERE/.test(sql);
+      delayQuery(query, Date.parse(review.expiresAt), () => {
+        expect(() => authority.releaseImport(retry)).toThrow(AuthorityError);
+      });
+      delayQuery(query, start + 12 * 3600_000, () => {
+        expect(authority.releaseImport(original)).toBe(false);
+      });
+    });
     it("rechecks logical removal during rendering of an original create", () => {
       const { grant, token } = issue();
       const body = input(grant);
