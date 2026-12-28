@@ -1,78 +1,97 @@
-# Prisma Commands
+# Prisma commands
 
-- Status: useful
-- Read when: working on schema, migrations, seeding, or local/test databases
-- Source of truth: `apps/backend/package.json`, `apps/backend/prisma/schema.prisma`, `apps/backend/prisma/seed.ts`
-- Last reviewed: 2026-04-18
+Run these commands from `apps/backend/` with the dependencies for the
+checked-out branch. For a shared environment, go directly to
+[shared or cloud databases](#shared-or-cloud-database).
 
-All commands below assume you are in `apps/backend/`.
+## Connection strings
 
-## Connection Strings
-
-Use placeholders or your local environment. Do not hardcode environment-specific secrets in repo docs.
+Use a fresh shell. These examples assume the default local Docker ports.
+Verify that the intended container owns the port and that the database is
+disposable. A loopback port can also forward to a remote database.
 
 ```bash
-# Local Docker Postgres
-LOCAL_DB="postgresql://postgres:postgres@localhost:5432/context_router?schema=public"
-
-# Test database
-TEST_DB="postgresql://postgres:postgres@localhost:5433/context_router_test?schema=public"
-
-# Cloud or shared database
-CLOUD_DB="postgresql://<user>:<password>@<host>:5432/<database>?schema=public"
+LOCAL_DB='postgresql://postgres:postgres@localhost:5432/context_router?schema=public'
+TEST_DB='postgresql://postgres:postgres@localhost:5433/context_router_test?schema=public'
 ```
 
-If your local `.env` points to the Docker hostname `postgres`, override `DATABASE_URL` when running Prisma commands from your host machine.
+[Prisma configuration](../../apps/backend/prisma.config.ts) reads `DATABASE_URL`
+through `dotenv/config`. The CLI does not load the backend's `.env.local`
+override by default. Pass the URL explicitly when running on the host.
+The `prisma:migrate` package script runs inside Docker, where the service
+hostname is `postgres`.
 
-## Local Development
+## Local development
+
+Start with a new development database or inspect the existing migration
+history and pending SQL before changing it. [Step 03](../current/DATA_RESET.md#not-the-step-03-schema-transition)
+deletes users and their preferences. Stop all old backend and admin writers
+before applying it to a disposable database. Decline unexpected reset prompts.
 
 ```bash
 pnpm prisma:generate
-pnpm prisma:migrate
-pnpm exec prisma db seed
-pnpm exec prisma studio
-pnpm exec prisma migrate reset --force
+DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma migrate status
 ```
 
-Use `pnpm exec prisma migrate dev --name <change_name>` when you need to create a new local migration interactively.
-
-## Test Database
+After reviewing the target and pending migrations, apply them locally.
 
 ```bash
-pnpm test:db:up
-pnpm test:db:migrate
-DATABASE_URL="$TEST_DB" pnpm test:e2e:tests-only
-pnpm test:db:down
+DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma migrate dev
 ```
 
-For one-off host commands:
+To create a migration while changing the schema, add `--name <change_name>`.
+Seeding writes data. Run it only when the local fixture needs it.
 
 ```bash
-DATABASE_URL="$TEST_DB" pnpm exec prisma migrate deploy
-DATABASE_URL="$TEST_DB" pnpm exec prisma studio
+DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma db seed
+DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma studio
 ```
 
-## Shared or Cloud Database
+## Test database
 
-Only do this when you intend to touch a shared environment.
+**Integration tests and end-to-end tests truncate tables.** Use the
+[isolated test service](../../apps/backend/docker-compose.test.yml) exclusively.
+Set `TEST_DB` from [Connection strings](#connection-strings). Run
+`pnpm test:db:up` and wait for the test container to be healthy.
+Verify that it owns port 5433 and that `TEST_DB` names `context_router_test`
+there. The migration script uses that fixed target.
+
+Generate the Prisma client for this checkout before running tests. Applying
+migrations alone leaves a fresh checkout without the generated module.
 
 ```bash
-DATABASE_URL="$CLOUD_DB" pnpm exec prisma migrate deploy
-DATABASE_URL="$CLOUD_DB" pnpm exec prisma db seed
-DATABASE_URL="$CLOUD_DB" pnpm exec prisma migrate status
-DATABASE_URL="$CLOUD_DB" pnpm exec prisma studio
+pnpm prisma:generate && pnpm test:db:migrate
 ```
 
-If the environment requires IP allowlisting, use your provider-specific tooling with placeholders:
+Once setup succeeds, run the needed suite. For end-to-end tests only, use
 
 ```bash
-curl ifconfig.me
-gcloud sql instances patch <instance-name> --authorized-networks="<your-ip>/32"
-gcloud sql instances patch <instance-name> --authorized-networks=""
+DATABASE_URL="${TEST_DB:?}" pnpm test:e2e:tests-only
 ```
 
-## Operational Notes
+Use the same explicit `DATABASE_URL="${TEST_DB:?}"` prefix for integration
+tests and full backend test runs. An exported URL takes precedence over
+`.env.test`. Run `pnpm test:db:down` after testing if you started the service.
 
-- `migrate dev` is for local development and may prompt or create migrations.
-- `migrate deploy` is for applying existing migrations non-interactively.
-- Seeding may create data that cannot be reconstructed later from the database alone. Save any one-time printed values outside the repo if the seed process emits them.
+## Shared or cloud database
+
+**Never use `main` to migrate hosted production.** Only
+[`hosted-v1-maintenance`](HOSTED_DEVELOPMENT.md#branch-and-deployment-ownership)
+owns that release. Follow the [Cloud Run checks](CLOUD_RUN_DEPLOY.md#review-migrations-separately)
+and its hosted runbook. Verify the target and every pending SQL file before
+any write. `migrate deploy` applies all pending migrations, including the
+destructive `step03_20260922_external_identity_issuer` if present. Stop if
+you see it. Never reset or seed production.
+
+Other shared environments require their owner's release procedure, target
+verification and an approved recovery plan. Keep connection strings private.
+
+## Reset a disposable local database
+
+Only for an intentionally disposable development database. Stop its writers
+and verify the local container, port and database name again. This drops data
+and reapplies all migrations. Leave the confirmation prompt enabled.
+
+```bash
+DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma migrate reset
+```

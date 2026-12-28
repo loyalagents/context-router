@@ -1,6 +1,8 @@
+# Keep local outputs, worktrees and generated files out of Cloud Build.
+#!include:.gitignore
+
+# These exclusions apply even if Git later allows a template or local override.
+.git
 .env
 .env.*
-node_modules
-.git
-dist
-
+cloudrun*.env

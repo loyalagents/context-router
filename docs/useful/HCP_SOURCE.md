@@ -1,8 +1,16 @@
 # Synthetic HCP Source Dashboard
 
-- Status: bounded C6/C7a source experiment; the [C7b subscription trial](../plans/active/hcp-alignment/c7b-host-brief.md) passed its separately authorized bounded live query/get, scope-denial and manual-revocation journey and merged in PR #217. Receipts and limitations are recorded in its brief; C7b CI qualification is recorded separately, and broader qualification remains outstanding.
-- This command uses synthetic data only. Do not paste personal information. A real host is permitted only within the separately reviewed and approved C7b trial.
-- This is separate from the installed Mac application, its documents, identities, models and client settings. It does not establish HCP conformance or complete the C6 roadmap.
+**C8d is paused after checkpoint 2A.** Follow the
+[alignment plan](../plans/active/hcp-alignment/README.md) for the product
+owner's next decision. Stop before 2B, further host or client setup, live
+use or personal data. Earlier trial approvals do not carry forward.
+
+Use this dashboard only with synthetic data. Keep it separate from the
+installed Mac app, its documents, identities, models and client settings.
+The [supervised Desktop trial](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+exercised local permissions. Claude Desktop received no HCP grant.
+The [offline HCP checks](../plans/active/hcp-alignment/c8d-offline-recovery.md)
+have separate evidence. HCP conformance and the full C6 roadmap remain open.
 
 The source targets [HCP Draft 4](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad)
 at the December 25 working revision. See the
@@ -11,7 +19,7 @@ and [remaining requirements](../plans/active/hcp-alignment/gap-analysis.md#draft
 [C8b](../plans/active/hcp-alignment/c8b-grants-and-permissions.md) requires a
 **new, empty synthetic sandbox**. Both lease and data files use version 5.
 Prior stores are refused without migration or reset. Preserve all previous
-stores and receipts, including earlier trial roots. C8d needs fresh evidence.
+stores and receipts, including earlier trial roots.
 
 Send `HCP-Version: 2.0-draft-4` on HTTP operations. The content entry schema is
 `https://hcp.example/spec/entry/2.0-draft-4`. General Context and export identifiers
@@ -193,16 +201,17 @@ installed delivery and full package/profile qualification remain outside this sl
 ## C7b Host Profile
 
 The default profile above remains the controlled `as.hcp.test` A/B experiment.
-The separately activated [C7b brief](../plans/active/hcp-alignment/c7b-host-brief.md)
+The historical [C7b trial](../plans/active/hcp-alignment/c7b-host-brief.md#completion-and-merge-2026-11-25)
+records the query, get, scope denial and manual revocation, including the
+earlier failed get and the final CI results. Its profile
 defines `initialize --profile claude-code --callback-port 19444 --port 19443` in a
 new empty sandbox. It creates a distinct immutable localhost provider, one Claude
 registration, an IP-host HTTPS callback and exactly two synthetic entries. Existing
 instances are not converted. The owned browser permits only the exact registered
 callback's POST beyond the provider origin; provider cookies must stay on localhost.
 
-That brief records the earlier private-terminal trial. C8b exercises the
-loopback helper under test. Any fresh real-host rehearsal requires separate
-C8d approval, an isolated source and a reviewed credential path.
+C8b exercises the loopback helper under test. Any fresh real-host rehearsal
+requires separate C8d approval, an isolated source and a reviewed credential path.
 The ordinary `serve`/`open` commands do not start a host or model. Offline probes
 are preparation evidence; they do not authorize or attest live subscription use.
 
