@@ -161,6 +161,7 @@ export async function start(
     page,
     channel,
     trial,
+    pendingRevoke,
     timer,
     heartbeat,
     lastAck,
@@ -196,6 +197,8 @@ export async function start(
       if (summary) {
         const { calls, replies, complete } = summary;
         const result = complete && clean ? "COMPLETE" : "STOP";
+        if (replies === 3 && !summary.revocationConfirmed)
+          report("REVOCATION UNCONFIRMED");
         report(`CLOSED ${calls} ${replies} ${result}`);
       }
       closed.resolve(clean && (!summary || summary.complete || !summary.calls));
@@ -304,13 +307,14 @@ export async function start(
         stop,
         view: () => access.view(),
         displayed: (v) => alive() && signature(v) === displayed,
+        verifyHistory: store.verifyHistory,
         verifying: () => channel.verifying(),
       });
       process.stdout.on("error", trial.abort);
     }
     channel = endpoint(
       access,
-      alive,
+      () => alive() && pendingRevoke?.revision !== access.revision,
       serve,
       parseRequestJson,
       pack.files,
@@ -341,10 +345,23 @@ export async function start(
           last === next ? null : view,
         );
         clearTimeout(heartbeat);
-        check(alive() && response === view.revision);
+        check(
+          alive() &&
+            response?.revision === view.revision &&
+            typeof response.revoking === "boolean",
+        );
         lastAck = performance.now();
+        // If the click reached the screen but its binding stalled, suspend
+        // transport on that revision and stop even if heartbeats continue.
+        if (response.revoking && access.revision === view.revision) {
+          check(view.state === "active");
+          if (pendingRevoke?.revision !== view.revision)
+            pendingRevoke = { revision: view.revision, since: lastAck };
+          check(lastAck - pendingRevoke.since < 3000);
+        } else pendingRevoke = undefined;
         last = next;
         displayed = signature(view);
+        trial?.rendered(view);
         timer = setTimeout(tick, 350);
       } catch {
         stop(true);

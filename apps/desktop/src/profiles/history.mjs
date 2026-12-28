@@ -411,6 +411,13 @@ export function openProfiles(root, mode, catalog) {
       history(id) {
         return structuredClone(slot(id).state.events);
       },
+      // Read through the existing owner. A second SQLite connection would
+      // conflict with the exclusive lock held for the whole session.
+      verifyHistory(id, expected) {
+        const s = slot(id);
+        check(!s.db.isTransaction && equal(history(s.db).events, expected));
+        slot(id);
+      },
       append(id, event) {
         const s = slot(id);
         record(s, event);

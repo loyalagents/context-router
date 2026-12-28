@@ -682,6 +682,8 @@
           busy = false,
           submittingEdit = false,
           switchTarget,
+          revoking,
+          supersededRevoke = false,
           revoked = false,
           ended,
           draftRevision,
@@ -875,8 +877,40 @@
           action({ action: "allow", code: get("code").value.toUpperCase() });
           get("code").value = "";
         };
-        for (const name of ["decline", "revoke"])
-          get(name).onclick = () => action({ action: name });
+        get("decline").onclick = () => action({ action: "decline" });
+
+        // An approval can be visible before its binding promise settles.
+        // Revoke immediately against the displayed revision, without taking
+        // or releasing the busy flag owned by another action.
+        const lastApproval = (v) =>
+          v.history.findLast((e) => e.type === "approved")?.permission;
+        get("revoke").onclick = async () => {
+          if (current.state !== "active" || revoking) return;
+          const request = {
+            revision: current.revision,
+            permission: lastApproval(current),
+          };
+          revoking = request;
+          get("feedback").textContent = "";
+          get("revoke").setAttribute("aria-busy", "true");
+          get("status").textContent = "Revoking…";
+          const warn = () => {
+            if (revoking !== request) return;
+            get("feedback").textContent =
+              "Revocation not confirmed. Close this window to end access.";
+          };
+          request.timer = setTimeout(warn, 1200);
+          try {
+            const ok = await window.profileAction(key, {
+              action: "revoke",
+              revision: request.revision,
+            });
+            if (!ok) warn();
+          } catch {
+            warn();
+          }
+          // Only the refreshed Activity can confirm a revocation.
+        };
         window.renderReview = (view) => {
           if (current?.revision !== view.revision) {
             if (current?.id !== view.id) finishEdit();
@@ -911,10 +945,34 @@
               view.state === "locked" &&
               view.history
                 .slice(current.history.length)
-                .some((e) => e.type === "revoked");
-            get("code").value = "";
-            if (view.id !== current?.id || view.state !== "locked")
+                .some(
+                  (e) =>
+                    e.type === "revoked" &&
+                    e.permission === revoking?.permission,
+                );
+            // Disconnect and a replacement pairing may arrive in one refresh
+            // or two. Keep the earlier outcome visible in both cases.
+            if (
+              view.id !== current?.id ||
+              view.state === "active" ||
+              (view.state === "pending" && !supersededRevoke)
+            )
               get("feedback").textContent = "";
+            supersededRevoke = !!revoking && !revoked;
+            if (revoking) {
+              const prior = current.profiles.find(
+                (p) => p.id === current.id,
+              ).label;
+              clearTimeout(revoking.timer);
+              revoking = undefined;
+              get("revoke").removeAttribute("aria-busy");
+              get("feedback").textContent = revoked
+                ? ""
+                : "The status changed before we could confirm revocation of " +
+                  prior +
+                  "’s previous permission. Check Activity for that profile.";
+            }
+            get("code").value = "";
             get("work").open = false;
           }
           current = view;
@@ -974,7 +1032,7 @@
           get("status").textContent = {
             pending: "Approval requested",
             locked: idleStatus,
-            active: "Access granted",
+            active: revoking ? "Revoking…" : "Access granted",
           }[view.state];
           get("status").dataset.state = view.state;
           get("status").classList.toggle("revoked", revoked);
@@ -1033,20 +1091,36 @@
               get("profile").value !== current.id ||
               get("preference").textContent !== current.preference ||
               get("status").dataset.state !== current.state ||
+              (current.history.some((e) => e.type === "revoked") &&
+                (get("status").textContent !== "Access revoked" ||
+                  get("accessMode").textContent !== "No access" ||
+                  get("duration").textContent !== "Ended" ||
+                  !get("duration").getClientRects().length ||
+                  !get("revoked").getClientRects().length ||
+                  !get("status").getClientRects().length ||
+                  !get("accessMode").getClientRects().length ||
+                  !get("active").hidden)) ||
               !get("editor").hidden ||
               !get("removal").hidden ||
               rows.length !== current.history.length ||
-              rows.some(
-                (row, i) =>
-                  row.querySelector("small").title !==
-                    current.history[i].permission ||
-                  row.querySelector("span").textContent !==
-                    labels[current.history[i].type],
-              )
+              rows.some((row, i) => {
+                const id = row.querySelector("small"),
+                  decision = row.querySelector("span");
+                const event = current.history[i];
+                return (
+                  !row.getClientRects().length ||
+                  !id?.getClientRects().length ||
+                  !decision?.getClientRects().length ||
+                  id.title !== event.permission ||
+                  id.textContent !==
+                    "Permission " + event.permission.slice(0, 8) ||
+                  decision.textContent !== labels[event.type]
+                );
+              })
             )
               return null;
           }
-          return current.revision;
+          return { revision: current.revision, revoking: !!revoking };
         };
         if (supervised) {
           get("profileHint").textContent =

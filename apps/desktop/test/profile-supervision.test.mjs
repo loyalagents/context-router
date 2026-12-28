@@ -31,6 +31,7 @@ function fixture(t) {
     history: [],
   };
   let stopped,
+    stored = true,
     verifying = false,
     displayed = true;
   const stop = (bad) => {
@@ -42,6 +43,11 @@ function fixture(t) {
     clock: () => ({ ...time }),
     view: () => view,
     displayed: () => displayed,
+    verifyHistory: (id, rows) => {
+      assert.equal(id, "marina");
+      assert.deepEqual(rows, view.history);
+      if (!stored) throw Error("history mismatch");
+    },
     verifying: () => verifying,
     stop,
   });
@@ -130,6 +136,9 @@ function fixture(t) {
     awaitingVerification() {
       verifying = true;
     },
+    damageHistory() {
+      stored = false;
+    },
     stale() {
       displayed = false;
     },
@@ -155,6 +164,9 @@ test("one four-call budget and one approved connection across independent discov
   f.command(3);
   selected.call(3);
   f.show(4);
+  f.monitor.rendered(f.view);
+  f.monitor.rendered(f.view);
+  assert.equal(f.output.filter((x) => x === "REVOCATION CONFIRMED").length, 1);
   f.command(4);
   selected.call(4);
   assert.equal(f.stopped, undefined);
@@ -302,6 +314,7 @@ for (const scenario of [
             f.command(3);
             a.call(3);
             f.show(4);
+            f.monitor.rendered(f.view);
             f.command(4);
             a.call(4);
             b.call(1);
@@ -378,4 +391,81 @@ test("approval requires the selected connection and its completed reply", (t) =>
   assert.equal(f.stopped, undefined);
   peer.end();
   assert.throws(() => f.monitor.checkApproval({ ...f.time }), /stopped/);
+});
+
+function throughWork(t, pendingReply = false) {
+  const f = fixture(t),
+    peer = f.connect();
+  f.command(1);
+  peer.call(1);
+  f.show(1);
+  f.command(2);
+  peer.call(2);
+  f.command(3);
+  if (pendingReply) peer.mode("pending");
+  peer.call(3);
+  return { f, peer };
+}
+
+test("the fourth command cannot self-confirm an unseen revocation", (t) => {
+  const { f } = throughWork(t);
+  f.show(4);
+  f.monitor.observe(f.view);
+  f.command(4);
+  assert.equal(f.stopped, true);
+  assert.ok(!f.output.includes("ARMED 4"));
+  assert.ok(!f.output.includes("REVOCATION CONFIRMED"));
+});
+
+test("confirmation waits for the work reply and an acknowledged refresh, never arms a call", (t) => {
+  const { f, peer } = throughWork(t, true);
+  f.show(4);
+  f.monitor.rendered(f.view);
+  assert.ok(!f.output.includes("REVOCATION CONFIRMED"));
+  peer.ack();
+  assert.ok(!f.output.includes("REVOCATION CONFIRMED"));
+  f.monitor.rendered(f.view);
+  assert.deepEqual(f.output.slice(-2), [
+    "REPLY 3 DENIED",
+    "REVOCATION CONFIRMED",
+  ]);
+  peer.call(4);
+  assert.equal(f.stopped, true);
+  assert.deepEqual(f.timeline, ["connect", "preference", "work"]);
+});
+
+for (const invalid of [
+  "stale display",
+  "other permission",
+  "wrong ending",
+  "storage",
+  "deadline",
+  "closed",
+]) {
+  test("no revocation confirmation on " + invalid, (t) => {
+    const { f, peer } = throughWork(t);
+    f.show(4);
+    if (invalid === "stale display") f.stale();
+    if (invalid === "other permission")
+      f.view.history[3].permission = "different";
+    if (invalid === "wrong ending") f.view.history[3].type = "closed";
+    if (invalid === "storage") f.damageHistory();
+    if (invalid === "deadline") f.time.elapsed += 720000;
+    if (invalid === "closed") peer.end();
+    assert.throws(
+      () => f.monitor.rendered(f.view),
+      invalid === "storage" ? /history mismatch/ : /stopped/,
+    );
+    assert.ok(!f.output.includes("REVOCATION CONFIRMED"));
+  });
+}
+
+test("the work denial alone cannot arm the final step", (t) => {
+  const { f } = throughWork(t);
+  f.monitor.rendered(f.view);
+  f.command(4);
+  assert.equal(f.stopped, true);
+  assert.equal(f.monitor.close().revocationConfirmed, false);
+  assert.ok(!f.output.includes("REVOCATION CONFIRMED"));
+  assert.ok(!f.output.includes("ARMED 4"));
 });

@@ -334,3 +334,42 @@ for (const end of ["revoke", "capacity", "pending"])
       reopened.close();
     },
   );
+
+test("the owner verifies all committed revocation events on the expected profile", (t) => {
+  const { open } = setup(t);
+  const store = open("create");
+  const app = new ProfileAccess(store, clock);
+  try {
+    const peer = grant(app);
+    assert.ok(peer.call("preference").text);
+    assert.equal(peer.call("work").error, "scope");
+    assert.equal(
+      app.manage({ action: "revoke", revision: app.revision }),
+      true,
+    );
+    const rows = app.view().history;
+    store.verifyHistory("marina", rows);
+    assert.throws(() => store.verifyHistory("rowan", rows));
+    assert.throws(() => store.verifyHistory("marina", rows.slice(0, 3)));
+    assert.throws(() =>
+      store.verifyHistory(
+        "marina",
+        rows.with(3, { ...rows[3], type: "closed" }),
+      ),
+    );
+    assert.throws(() =>
+      store.verifyHistory(
+        "marina",
+        rows.with(3, {
+          ...rows[3],
+          permission: rows[3].permission.slice(0, 8),
+        }),
+      ),
+    );
+    assert.equal(peer.call("preference").error, "revoked");
+    assert.throws(() => store.verifyHistory("marina", rows));
+    store.verifyHistory("marina", app.view().history);
+  } finally {
+    app.close();
+  }
+});

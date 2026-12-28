@@ -32,6 +32,7 @@ export function supervise({
   clock,
   view,
   displayed,
+  verifyHistory,
   verifying,
   stop,
 }) {
@@ -39,6 +40,7 @@ export function supervise({
   let owner,
     permission,
     eligible,
+    revocationConfirmed = false,
     armed = false,
     ended = false,
     complete = false;
@@ -85,6 +87,7 @@ export function supervise({
     try {
       check(
         !armed &&
+          (calls !== 3 || revocationConfirmed) &&
           replies === calls &&
           bytes.toString() === (calls === 4 ? "x" : String(calls + 1)) + "\n",
       );
@@ -121,6 +124,25 @@ export function supervise({
   return {
     observe,
     abort,
+    // Only a completed screen heartbeat can confirm the local decision.
+    // An operator command can neither create this evidence nor queue a call.
+    rendered(v) {
+      check(!ended);
+      if (
+        revocationConfirmed ||
+        calls !== 3 ||
+        replies !== 3 ||
+        v.history.length !== 4
+      )
+        return;
+      observe(v);
+      check(
+        !armed && peers.has(owner) && !owner.socket.destroyed && displayed(v),
+      );
+      verifyHistory(v.id, v.history);
+      revocationConfirmed = true;
+      report("REVOCATION CONFIRMED");
+    },
     checkApproval(now) {
       // ProfileAccess has already matched the pending code, peer and
       // revision. Check the same clock sample used for its durable event.
@@ -218,7 +240,7 @@ export function supervise({
       control.off("data", command);
       for (const event of ["end", "close", "error"]) control.off(event, abort);
       control.pause?.();
-      return { calls, replies, complete };
+      return { calls, replies, complete, revocationConfirmed };
     },
   };
 }

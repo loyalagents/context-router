@@ -804,9 +804,11 @@ async function journey(root, digest) {
     const now = Date.now;
     const clock = mock.method(Date, "now", () => now() + 900000);
     try {
+      // Allow the pending revocation fence to clear on the expired revision.
+      // A read during that fence is covered separately in profile-supervision.
+      await checkNoAccess("Access expired", "Ended");
       denied(await read(expiring), /expired/);
       denied(await pair(expiring), /expired/);
-      await checkNoAccess("Access expired", "Ended");
       assert.equal(
         await page.evaluate(() => window.sendDelayedAction()),
         false,

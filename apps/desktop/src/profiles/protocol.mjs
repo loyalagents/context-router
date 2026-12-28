@@ -177,6 +177,8 @@ export function serve(socket, access, parse, alive, fatal, trial) {
   }
   socket.on("data", (chunk) => {
     try {
+      // Local suspension (including a pending revoke) is not a parser error.
+      if (!alive()) return stop("unavailable");
       check(!tail.length || partialRevision === access.revision);
       let start = 0;
       for (;;) {
