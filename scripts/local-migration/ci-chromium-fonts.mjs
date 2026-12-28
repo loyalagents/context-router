@@ -31,8 +31,10 @@ export function syncFonts(mode, { cache, archives = aptArchives, metadata, publi
 
   // The runner's authenticated APT index is the only source of package
   // versions, names and checksums. Never use metadata from a restored cache.
+  // A cold index can take longer to read than a normal font download.
+  // Bound only this optional lookup. Playwright still updates APT normally.
   const index = metadata ?? execFileSync('apt-cache', ['--no-all-versions', 'show', ...packages],
-    { encoding: 'utf8', timeout: 10000, stdio: 'pipe' });
+    { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL', stdio: 'pipe' });
   let count = 0;
   for (const record of index.trim().split(/\n\n+/)) {
     const fields = Object.fromEntries([...record.matchAll(/^([A-Za-z0-9-]+): (.+)$/gm)]

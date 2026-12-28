@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdir,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {replace,journal} from '../fixtures/revision-fixture.mjs';
-import {maintenanceFixture,ended} from '../fixtures/supervisor-fixture.mjs';
+import {lifecycleFixture,ended} from '../fixtures/supervisor-fixture.mjs';
 
 const native=path.resolve(import.meta.dirname,'../../native');
 const fixtures=path.resolve(import.meta.dirname,'../fixtures');
@@ -19,7 +19,7 @@ function build(output,marker,entry) {
 }
 
 for (const command of ['quit','restart']) test(`sleep during ${command} preserves drain, quiescence and relaunch`,async t=>{
-  const f=await maintenanceFixture(t,'normal',async(runtime,f)=>{
+  const f=await lifecycleFixture(t,'normal',async(runtime,f)=>{
     const marker=path.join(f.top,'clock');
     build(f.executable,marker);
     await replace(path.join(runtime,'application.mjs'),"await control.stopped;await control.send('drained');",
@@ -38,7 +38,7 @@ for (const command of ['quit','restart']) test(`sleep during ${command} preserve
 });
 
 test('elapsed awake shutdown budget still forces uncertain state and denies relaunch',async t=>{
-  const f=await maintenanceFixture(t,'normal',async(runtime,f)=>{
+  const f=await lifecycleFixture(t,'normal',async(runtime,f)=>{
     const marker=path.join(f.top,'clock');build(f.executable,marker);
     await replace(path.join(runtime,'application.mjs'),"await control.stopped;await control.send('drained');",
       `await control.stopped;fs.writeFileSync(${JSON.stringify(marker)},'a');await new Promise(r=>setTimeout(r,250));await control.send('drained');`);
@@ -51,7 +51,7 @@ test('elapsed awake shutdown budget still forces uncertain state and denies rela
 });
 
 test('menu unlock expiry includes simulated sleep',async t=>{
-  const f=await maintenanceFixture(t,'normal',async()=>{}),marker=path.join(f.top,'clock'),driver=path.join(f.top,'menu-expiry');
+  const f=await lifecycleFixture(t,'normal',async()=>{}),marker=path.join(f.top,'clock'),driver=path.join(f.top,'menu-expiry');
   await mkdir(path.join(f.top,'exports','a'.repeat(32)),{recursive:true,mode:0o700});
   build(driver,marker,path.join(fixtures,'menu-sleep-expiry.m'));
   const result=spawnSync(driver,[f.top],{env:{},encoding:'utf8',timeout:5000});

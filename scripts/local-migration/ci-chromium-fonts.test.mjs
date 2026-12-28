@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -73,4 +75,15 @@ test('a symlinked archive or cache directory cannot redirect cache reads or writ
   assert.equal(sync('save'), 0);
   assert.deepEqual(published, []);
   assert.deepEqual(readFileSync(archive), data);
+});
+
+test('a stalled optional APT index query falls back to the mandatory installer', async t => {
+  const { root } = fixture(t);
+  mkdirSync(path.join(root, 'playwright-fonts'));
+  writeFileSync(path.join(root, 'apt-cache'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o700 });
+  const { stdout } = await promisify(execFile)(process.execPath,
+    [path.join(import.meta.dirname, 'ci-chromium-fonts.mjs'), 'restore'], {
+      env: { RUNNER_TEMP: root, PATH: root + ':/usr/bin:/bin' }, timeout: 8000,
+    });
+  assert.match(stdout, /Chromium font cache unavailable.*normal APT installation/);
 });

@@ -14,8 +14,8 @@ test('native groups cover every file once and keep port-sharing fixtures serial'
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url)));
   assert.equal(manifest.scripts['test:native'], 'node test/run-native.mjs');
   const future = 'future.test.mjs';
-  const [shared, maintenance, isolated] = nativeGroups([...files, future]);
-  assert.deepEqual([...shared, ...maintenance, ...isolated].sort(), [...files, future].sort());
+  const [shared, maintenance, isolated, lifecycle] = nativeGroups([...files, future]);
+  assert.deepEqual([...shared, ...maintenance, ...isolated, ...lifecycle].sort(), [...files, future].sort());
   assert.ok(shared.includes(future));
   for (const file of ['menu-restart-dashboard.test.mjs', 'menu-unlock.test.mjs', 'menu.test.mjs']) {
     assert.ok(shared.includes(file), file);
@@ -25,32 +25,37 @@ test('native groups cover every file once and keep port-sharing fixtures serial'
   assert.throws(() => nativeGroups(files.filter(file => file !== 'admission.test.mjs')));
   assert.deepEqual(maintenance.toSorted(), [
     'demo-preflight', 'maintenance-cancel', 'maintenance', 'managed-signals',
-    'model-cleanup', 'rotation-cancel', 'setup-recovery', 'sleep-clock',
+    'model-cleanup', 'rotation-cancel', 'setup-recovery',
   ].map(name => name + '.test.mjs').sort());
-  for (const file of [...maintenance, ...isolated]) {
+  assert.deepEqual(lifecycle.toSorted(), [
+    'demo-publication', 'model-process', 'sleep-clock',
+  ].map(name => name + '.test.mjs').sort());
+  for (const file of [...maintenance, ...isolated, ...lifecycle]) {
     assert.throws(() => nativeGroups(files.filter(name => name !== file)));
     const source = await readFile(path.join(directory, file), 'utf8');
     assert.doesNotMatch(source, /--(?:demo-)?mcp-port|--ui-port|\b321[0-3]\b/, file);
-    if (maintenance.includes(file)) {
-      assert.match(source, /await maintenanceFixture\(t[,)]/, file);
+    if (maintenance.includes(file) || (lifecycle.includes(file) && file !== 'demo-publication.test.mjs')) {
+      const maintenanceOnly = maintenance.includes(file);
+      assert.match(source, maintenanceOnly ? /await maintenanceFixture\(t[,)]/ : /await lifecycleFixture\(t[,)]/, file);
+      assert.doesNotMatch(source, maintenanceOnly ? /lifecycleFixture|\b323[0-3]\b/ : /maintenanceFixture|\b322[0-3]\b/, file);
       assert.doesNotMatch(source, /\b(?:fixture|editedFixture)\s*\(/, file);
     } else {
-      assert.doesNotMatch(source, /supervisor-fixture|revision-fixture|\b322[013]\b/, file);
+      assert.doesNotMatch(source, /supervisor-fixture|revision-fixture|\b32[23][013]\b/, file);
     }
   }
   for (const file of shared.filter(name => name !== future)) {
     const source = await readFile(path.join(directory, file), 'utf8');
-    assert.doesNotMatch(source, /maintenanceFixture|\b322[013]\b/, file);
+    assert.doesNotMatch(source, /maintenanceFixture|lifecycleFixture|\b32[23][013]\b/, file);
   }
 });
 
-test('a failure in any native group fails the command after all three groups run', async t => {
+test('a failure in any native group fails the command after all four groups run', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'native-groups-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, 'native'));
   await copyFile(new URL('./run-native.mjs', import.meta.url), path.join(root, 'run-native.mjs'));
   const run = promisify(execFile);
-  const representatives = ['admission.test.mjs', 'maintenance.test.mjs', 'supervisor.test.mjs'];
+  const representatives = ['admission.test.mjs', 'maintenance.test.mjs', 'supervisor.test.mjs', 'sleep-clock.test.mjs'];
   for (const fail of representatives) {
     // Use the same launcher with tiny fixtures, never run native binaries on Linux.
     for (const file of [...nativeGroups(files).slice(1).flat(), 'supervisor.test.mjs']) {
@@ -64,6 +69,7 @@ test('a failure in any native group fails the command after all three groups run
       assert.match(error.stdout, /ran admission\.test\.mjs/);
       assert.match(error.stdout, /ran maintenance\.test\.mjs/);
       assert.match(error.stdout, /ran supervisor\.test\.mjs/);
+      assert.match(error.stdout, /ran sleep-clock\.test\.mjs/);
       return true;
     });
   }
