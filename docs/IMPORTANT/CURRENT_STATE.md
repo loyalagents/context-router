@@ -1,6 +1,7 @@
 # Current State
 
-- Status: mandatory startup reference
+- Status: current reference
+- Read when: working on the local application or pilot
 - Source of truth: application code/tests; [Local Application](../current/LOCAL_APPLICATION.md)
 - Current priorities: [work portfolio](../plans/README.md)
 
@@ -57,17 +58,9 @@ disk budgets remain separate. Model quality/cancellation exceptions E/H and the
 remaining PDF/attribution disposition are unchanged. The bounded attribution
 correction merged in #177; it does not diagnose the unavailable original incident.
 
-Follow [AGENTS.md](../../AGENTS.md) and [the workflow](../useful/AGENT_WORKFLOW.md).
-One writer owns the main playground checkout; independent worktree tasks need
-isolated resources and an integration order. Keep backend tests first, targeted
-iteration and batch corrections; qualify a frozen candidate only at the agreed
-finalization milestone. Use the workflow's default of focused local checks and CI,
-with exceptions for full local runs. Product CI runs affected suites once;
-contract checks and the supported full local command remain available.
+Follow [AGENTS.md](../../AGENTS.md) for safety, validation and review requirements.
 No automatic merge, publication, reset, or weakening of safety/compatibility.
 
 Use runbooks on demand: [installed Mac](../useful/INSTALLED_MAC_APP.md),
 [local UI](../useful/LOCAL_UI.md), [MCP](../useful/MCP_LOCAL_SETUP.md),
 [identity](../useful/LOCAL_IDENTITY_ADMIN.md), [model](../useful/LOCAL_MODEL.md).
-Run `./print-repo-structure.sh` for the live layout; don't load historical plans
-or large evidence files merely for orientation.

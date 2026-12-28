@@ -32,9 +32,9 @@ general release. See
   the installed dashboard opens at its current loopback address.
 - [Work portfolio](docs/plans/README.md): colleague pilot, parallel stabilization,
   wanted future features. Active briefs are not blanket implementation approval.
-- [Contributor/hosted development](docs/useful/HOSTED_DEVELOPMENT.md): exact
-  toolchain, environment, commands and testing. **`pnpm dev` still starts the
-  retained hosted composition**, not the installed local application.
+- [Contributor/hosted development](docs/useful/HOSTED_DEVELOPMENT.md) covers
+  branch ownership, toolchain, setup and testing. Root **`pnpm dev` starts the
+  hosted backend and web dev servers**. The installed Mac app runs separately.
 
 ## Architecture
 
@@ -55,10 +55,10 @@ assistants operate offline.
 
 ## Contributor Start
 
-Read [AGENTS.md](AGENTS.md), run `./print-repo-structure.sh`, then read the short
-[Current State](docs/IMPORTANT/CURRENT_STATE.md) and [Docs Guide](docs/README.md).
-Use the task's current brief and [agent workflow](docs/useful/AGENT_WORKFLOW.md);
-obsolete numbered migration plans are historical, not current instructions.
+Start with [AGENTS.md](AGENTS.md) for the reading and checks your task requires.
+For a quick overview, run `./print-repo-structure.sh --depth 2` if needed.
+Read [Current State](docs/IMPORTANT/CURRENT_STATE.md) for local app or pilot
+work and the [Docs Guide](docs/README.md) for documentation changes.
 
 Use **Node 24.21.0 and pnpm 10.25.0 exactly**:
 
@@ -71,13 +71,11 @@ pnpm check:toolchain
 pnpm install --frozen-lockfile
 ```
 
-Backend behavior changes are tests first. Validate affected behavior during
-iteration, then qualify a frozen candidate under the
-[policy for focused local checks and CI](docs/useful/AGENT_WORKFLOW.md#default-and-exceptions).
-The full `pnpm migration:gate` command remains available for its stated exceptions;
-contract fixtures and [affected Product CI checks](docs/current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles)
-remain in force despite the completed program.
-See [scoped closeout/evidence](docs/current/LOCAL_MIGRATION_CLOSEOUT.md).
+Write tests first for backend behavior changes. Use the
+[validation matrix](docs/useful/AGENT_WORKFLOW.md#default-and-exceptions)
+for final PR checks, including [applicable Product CI](docs/current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles).
+The [migration closeout](docs/current/LOCAL_MIGRATION_CLOSEOUT.md) preserves
+supported interfaces and regression coverage.
 
 ## License
 
