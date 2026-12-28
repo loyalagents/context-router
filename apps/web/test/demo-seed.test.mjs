@@ -62,3 +62,27 @@ test('readable work sample adds one verified non-sensitive work record without c
   assert.deepEqual(work, full.plan.entries.find(e => e.definition.slug === work.definition.slug));
   await assert.rejects(loadBrowserDemoSeed({ sample: 'unknown' }), /Unknown browser demo sample/);
 });
+
+test('refresh sample keeps two reorderable categories and an editable project match with fallbacks', async () => {
+  const full = await loadBrowserDemoSeed();
+  const work = await loadBrowserDemoSeed({ sample: 'readable-work' });
+  const { plan, version, sha256 } = await loadBrowserDemoSeed({ sample: 'refresh' });
+  assert.notEqual(version, full.version);
+  assert.notEqual(version, work.version);
+  assert.equal(sha256, hash(JSON.stringify(plan)));
+  assert.deepEqual(baseline(plan), baseline(full.plan));
+  const career = plan.entries.at(-1);
+  assert.deepEqual(plan, { ...work.plan, entries: [...work.plan.entries, career], total: 13 });
+  assert.deepEqual(career, full.plan.entries.find(e => e.definition.slug === career.definition.slug));
+  assert.equal(career.definition.isSensitive, false);
+  assert.equal(career.definition.valueType, 'STRING');
+  assert.match(career.preference.value, /project/i);
+  assert.doesNotMatch(career.definition.description, /project/i);
+  for (const prefix of ['career.demo001.', 'work.demo001.']) {
+    const rows = plan.entries.filter(e => e.definition.slug.startsWith(prefix));
+    assert.equal(rows.length, 2);
+    assert.notEqual(rows[0].definition.slug, rows[1].definition.slug);
+    assert.notEqual(rows[0].preference.value, rows[1].preference.value);
+  }
+  assert.equal(plan.entries.filter(e => /project/i.test(e.preference.value)).length, 3);
+});

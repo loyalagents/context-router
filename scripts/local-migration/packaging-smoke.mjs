@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runSmokePair } from "./smoke-pair.mjs";
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
@@ -1330,51 +1331,11 @@ export function strictToolEnvironment(
 // Prisma is ready before the fork. Nest writes backend/dist, while Next and
 // codegen use the tracked SDL and write only to the web workspace.
 export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, web) {
-  return runPackagingPair(runtimeRoot, env, signal, "build", backend, web);
+  return runSmokePair(runtimeRoot, env, signal, "build", backend, web);
 }
 
 export async function deployPackagingOutputs(root, env, signal, backend, web) {
-  return runPackagingPair(root, env, signal, "deploy", backend, web);
-}
-
-async function runPackagingPair(root, env, signal, phase, backend, web) {
-  const failure = new AbortController();
-  const additional = [];
-  const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
-  async function launch(name, run) {
-    try {
-      stop.throwIfAborted();
-      const home = path.join(root, name + "-" + phase);
-      const tmp = path.join(home, "tmp");
-      await mkdir(tmp, { recursive: true, mode: 0o700 });
-      const child = {
-        ...env, HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"),
-        XDG_CACHE_HOME: path.join(home, ".cache"), TMPDIR: tmp, TMP: tmp, TEMP: tmp,
-      };
-      if (phase === "deploy" || name === "web") delete child.DATABASE_URL;
-      stop.throwIfAborted();
-      await run(child, stop);
-    } catch (error) {
-      if (!stop.aborted) {
-        failure.abort(error);
-      } else {
-        // runCommand wraps cancellation and may also report independent
-        // process-group or log failures. Drop only the repeated abort reason.
-        if (error === stop.reason) return;
-        const primary = error?.primaryError ?? error;
-        if (primary === stop.reason || primary?.cause === stop.reason) {
-          additional.push(...(error?.secondaryErrors ?? []));
-        } else {
-          additional.push(error);
-        }
-      }
-    }
-  }
-  // runCommand owns its process group. Do not snapshot or remove its inputs
-  // until both commands have settled, even after cancellation or a failed spawn.
-  await Promise.all([launch("backend", backend), launch("web", web)]);
-  if (additional.length) throw combineFailures(stop.reason, additional, "packaging " + phase + "s");
-  stop.throwIfAborted();
+  return runSmokePair(root, env, signal, "deploy", backend, web);
 }
 
 async function sha256File(filePath) {

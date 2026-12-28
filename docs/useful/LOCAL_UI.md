@@ -260,28 +260,39 @@ All four jobs are required together and each runs up to two files at once.
   historical demo home and recovery tests, then the generated-client check.
 
 Both historical demo steps run separately from the web suites at the repository
-root. The local web umbrella still runs every web file. Browser setup uses the
-ID and original label returned by the real provisioning command. Assertions
-about subsequent client state read it again.
+root. The local web umbrella still runs every web file.
+
+Each fixture runs the compiled identity initialization, MCP upgrade and initial
+provisioning commands in order in a fresh child process. Seeded demos import
+between upgrade and provisioning, so they provision the peer separately.
+Unseeded demo connections batch writer rename, writer permissions and reader
+provisioning in another child. Reader permissions use the returned reader ID.
+A failed command stops its batch. Tests read live client state for subsequent
+renames, permissions and revocation checks.
 
 Eight UI cases (structured editing, connection details, access summaries,
 Review access, failed refresh, client rename, focus refresh with drafts and
 sensitivity refresh) import one verified active record per category under a
 test-only seed identity. Three more (live Activity polling, Claude launch and
-isolated demo permission Save) add a verified non-sensitive work record under
-a separate seed identity so the reader has a real search result. Each still
-imports through MCP with fresh clients, the original policies and importer
-revocation. Historical demo imports otherwise remain complete, including all
-health, model and full-list scenarios.
+isolated demo permission Save) add a verified non-sensitive Work record so
+the reader has a real search result. The filtered edit and automatic selection
+tests add a second Career record as well. Reversing the list then moves the
+selected record within its category, and editing one project match leaves
+two alternatives. All three samples have separate identities, use real MCP
+imports with fresh clients and preserve the original policies and importer
+revocation. Health, model and full-list scenarios keep the complete seed.
 
 The four web test steps enable browser fixture timing in Product CI.
 To enable it locally, run `LOCAL_UI_TEST_TIMING=1 pnpm --filter web test:browser`.
-Each fixture emits one diagnostic with fixed mode and numeric setup, body and
-cleanup milliseconds. The body interval runs from fixture return to teardown.
-A setup failure has no body interval. Diagnostics contain no test names, paths,
-URLs, credentials or state. They do not change test verdicts, browser/process
-ownership or teardown. Use these measurements to attribute time.
-They provide no independent qualification evidence.
+Each fixture reports setup, body and cleanup milliseconds. The body runs from
+fixture return to teardown. Failed setup has no body interval. A separate
+startup record measures administration, demo import, separate provisioning,
+model setup, UI readiness, Chromium launch, page setup and final fixture reads.
+UI readiness and Chromium launch overlap. Demo role setup happens after the
+fixture returns and counts toward the body. Unused or unfinished phases are
+`null`. These records contain fixed fields and modes, with no test names,
+paths, URLs, credentials or state. Reporting does not affect test verdicts or
+resource cleanup.
 
 Run the full local gate only when the
 [validation matrix](AGENT_WORKFLOW.md#default-and-exceptions) or a current scoped

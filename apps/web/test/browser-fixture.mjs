@@ -9,6 +9,7 @@ import { after } from 'node:test';
 import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
+import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
 const cacheEnv = fixtureCacheEnv(after);
@@ -36,12 +37,12 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     LOCAL_IDENTITY_STATE_ROOT: path.join(root, 'identity'),
     NODE_OPTIONS: `--require=${path.join(import.meta.dirname, 'deny-egress.cjs')}`,
   };
-  const cli = (file, ...args) => {
+  const runNode = (entry, ...args) => {
     const result = spawnSync(
       process.execPath,
       [
         '--no-global-search-paths',
-        path.resolve(webRoot, '../backend/dist', file),
+        entry,
         ...args,
       ],
       { env, cwd: root, encoding: 'utf8', timeout: 15000 },
@@ -49,6 +50,16 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     assert.equal(result.status, 0, result.stderr);
     return result;
   };
+  const cli = (file, ...args) => runNode(path.resolve(webRoot, '../backend/dist', file), ...args);
+  function batch(mode, ...args) {
+    const commands = fixtureCommands(mode, root, ...args);
+    const { stdout } = runNode(path.join(import.meta.dirname, 'fixture-admin.mjs'), mode, ...args);
+    return readFixtureReceipts(stdout, commands);
+  }
+  function provision(label, output) {
+    const command = ['provision', '--label', label, '--out', output];
+    return readFixtureReceipts(cli('local-mcp.js', ...command).stdout, [command]);
+  }
   let child,
     session,
     closed,
@@ -84,9 +95,11 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
       }
     }
   });
-  cli('local-identity.js', 'initialize');
-  cli('local-mcp.js', 'upgrade');
+  const adminDone = timing.start('adminMs');
+  let initialClient = batch(demo ? 'before-seed' : 'manual');
+  adminDone();
   if (demo) {
+    const seedDone = timing.start('seedMs');
     const { seedDemo } = await import('../../backend/scripts/demo/domain.mjs');
     const { loadBrowserDemoSeed } = await import('./demo-seed.mjs');
     const { configuration } = await import('../../../examples/demo-10-2026/runtime.mjs');
@@ -98,20 +111,23 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
       storeId: 'b'.repeat(32),
       installationId: 'a'.repeat(32),
     });
+    seedDone();
+    // Seed importer and demo agents must still precede the synthetic peer.
+    const provisionDone = timing.start('provisionMs');
+    initialClient = provision(peerLabel, path.join(root, 'mcp.token'));
+    provisionDone();
   }
-  // Return only immutable setup identity. Read live policy, names and revocation via list.
-  function provision(label, output) {
-    const { stdout } = cli('local-mcp.js', 'provision', '--label', label, '--out', output);
-    const { type, version, operation, result } = JSON.parse(stdout);
-    assert.equal(type, 'context-router.local-mcp.admin');
-    assert.equal(version, 1);
-    assert.equal(operation, 'provision');
-    assert.ok(typeof result.id === 'string' && result.id.length > 0);
-    assert.equal(result.label, label);
-    return { id: result.id, label: result.label };
+  function setupDemoRoles() {
+    const rolesDone = timing.start('rolesMs');
+    const a = initialClient.id;
+    const { id: b } = batch('roles', a);
+    assert.notEqual(b, a);
+    cli('local-mcp.js', 'permissions', '--id', b, '--capabilities', 'preferences:read', '--targets', '*');
+    rolesDone();
+    return { a, b, readerToken: path.join(root, 'second.token') };
   }
-  const initialClient = provision('synthetic-browser-peer', path.join(root, 'mcp.token'));
   if (model) {
+    const modelDone = timing.start('modelMs');
     const { fixture } = await import(
       '../../backend/test/local-model/fixtures/session-fixture.mjs'
     );
@@ -122,8 +138,10 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     });
     env.LOCAL_MODEL_SESSION_ROOT = peer.config.root;
     env.LOCAL_MODEL_PORT = String(peer.config.port);
+    modelDone();
   }
   if (healthDemo) env.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
+  const uiReadyDone = timing.start('uiReadyMs');
   child = spawn(
     process.execPath,
     [
@@ -192,13 +210,22 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     clearTimeout(timer);
     clearInterval(tick);
   });
-  session = startBrowser(uiReady, () => chromium.launch({
-    headless: true,
-    ...(process.env.LOCAL_UI_BROWSER_EXECUTABLE
-      ? { executablePath: process.env.LOCAL_UI_BROWSER_EXECUTABLE }
-      : {}),
-  }), stopServer);
+  session = startBrowser(uiReady.then(ready => {
+    uiReadyDone();
+    return ready;
+  }), async () => {
+    const chromiumDone = timing.start('chromiumMs');
+    const browser = await chromium.launch({
+      headless: true,
+      ...(process.env.LOCAL_UI_BROWSER_EXECUTABLE
+        ? { executablePath: process.env.LOCAL_UI_BROWSER_EXECUTABLE }
+        : {}),
+    });
+    chromiumDone();
+    return browser;
+  }, stopServer);
   const [ready, browser] = await session.ready;
+  const pageDone = timing.start('pageMs');
   const context = await browser.newContext();
   await context.route('**/*', (route) => {
     if (new URL(route.request().url()).origin !== ready.origin) {
@@ -218,6 +245,8 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     });
   });
   const page = await context.newPage();
+  pageDone();
+  const finalizeDone = timing.start('finalizeMs');
   const bootstrap = fs.readFileSync(ready.unlockFile, 'utf8').trim();
   const identity = JSON.parse(
     fs.readFileSync(path.join(env.LOCAL_IDENTITY_STATE_ROOT, 'identity.json')),
@@ -252,6 +281,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     assert.equal(result.errors, undefined, JSON.stringify(result.errors));
     return result.data;
   }
+  finalizeDone();
   timing.setupComplete();
   return {
     root,
@@ -263,6 +293,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     identity,
     initialClient,
     provision,
+    setupDemoRoles,
     cli,
     child,
     database,

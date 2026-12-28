@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { browserFixture } from './browser-fixture.mjs';
 
 export async function openDemo(f) {
@@ -43,32 +42,7 @@ export async function demoClientsFixture(
       readerToken: f.root + '/demo/exports/agent-b.token',
     };
   }
-  const a = f.initialClient.id;
-  f.cli('local-mcp.js', 'rename', '--id', a, '--label', 'Codex — writer');
-  f.cli(
-    'local-mcp.js',
-    'permissions',
-    '--id',
-    a,
-    '--capabilities',
-    'preferences:write,preferences:define',
-    '--targets',
-    '*',
-  );
-  const readerToken = f.root + '/second.token';
-  const b = f.provision('Claude Code — reader', readerToken).id;
-  assert.notEqual(b, a);
-  f.cli(
-    'local-mcp.js',
-    'permissions',
-    '--id',
-    b,
-    '--capabilities',
-    'preferences:read',
-    '--targets',
-    '*',
-  );
-  return { ...f, a, b, readerToken };
+  return { ...f, ...f.setupDemoRoles() };
 }
 
 export async function demoConnectionsFixture(t, options) {
