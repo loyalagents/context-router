@@ -12,6 +12,7 @@ import './ci-prepare-web.test.mjs';
 import './ci-packaging-scratch.test.mjs';
 import './ci-chromium-fonts.test.mjs';
 import './ci-retry-macos.test.mjs';
+import './ci-mac-queue.test.mjs';
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const ciPath = path.join(repositoryRoot, ".github/workflows/ci.yml");
@@ -743,10 +744,67 @@ test('all six Chromium jobs use only a font archive cache and always run the ins
   }
 });
 
-test('contracts always execute actual documentation consumers and gate behavior tests', async () => {
+test('packaging and restart initialize all private caches before tool setup', async t => {
+  const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
+  const helper = 'scripts/local-migration/ci-private-caches.sh';
+  const run = 'bash ' + helper;
+  assert.deepEqual(Object.keys(jobs).flatMap(id => jobs[id].steps.flatMap((step, index) =>
+    step.run === run ? [[id, index, step.if, step['timeout-minutes']]] : [])),
+  [['packaging', 1, undefined, 1], ['restart', 1, undefined, 1]]);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'private caches-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'env');
+  const invoke = temp => execFileAsync('bash', [helper], {
+    cwd: repositoryRoot, env: { RUNNER_TEMP: temp, GITHUB_ENV: file },
+  });
+  await writeFile(file, 'EXISTING=1\n');
+  for (const bad of ['', 'relative', '/tmp\nEXTRA=value', '/tmp\r']) await assert.rejects(invoke(bad));
+  await invoke(root);
+  assert.equal(await readFile(file, 'utf8'), [
+    'EXISTING=1', 'COREPACK_HOME=' + root + '/corepack', 'npm_config_store_dir=' + root + '/pnpm-store',
+    'npm_config_cache=' + root + '/npm-cache', 'XDG_CACHE_HOME=' + root + '/xdg-cache',
+    'PLAYWRIGHT_BROWSERS_PATH=' + root + '/playwright', '',
+  ].join('\n'));
+});
+
+test('contracts always execute actual documentation consumers and gate behavior tests', async t => {
   const job = parse(await readFile(dedicatedPath, 'utf8')).jobs.contracts;
   assert.equal(job.if, undefined);
-  const commands = job.steps.map(step => step.run ?? '').join('\n');
+  const helper = 'scripts/local-migration/ci-contract-tests.sh';
+  const runners = job.steps.filter(step => step.run === 'bash ' + helper);
+  assert.equal(runners.length, 1);
+  assert.equal(runners[0].if, undefined);
+  assert.equal(runners[0]['timeout-minutes'], 5);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'contract-args-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, 'node'), '#!/bin/sh\nprintf "%s\\n" "$@"\nexit "$RESULT"\n', { mode: 0o755 });
+  const invoke = RESULT => execFileAsync('bash', [helper], {
+    cwd: repositoryRoot, env: { PATH: root + ':/usr/bin:/bin', RESULT },
+  });
+  const { stdout } = await invoke('0');
+  assert.deepEqual(stdout.trimEnd().split('\n'), ['--test',
+    'scripts/check-markdown-links.test.mjs',
+    'scripts/print-repo-structure.test.mjs',
+    'scripts/local-migration/check-contract-baseline.test.mjs',
+    'scripts/local-migration/gate-runner.test.mjs',
+    'scripts/local-migration/gate-phases.test.mjs',
+    'scripts/local-migration/restart-smoke.test.mjs',
+    'scripts/local-migration/test-database.test.mjs',
+    'scripts/local-migration/web-support-smoke.test.mjs',
+    'scripts/local-migration/eval-test-discovery.test.mjs',
+    'scripts/local-migration/toolchain-contract.test.mjs',
+    'scripts/local-migration/ci-path-filters.test.mjs',
+    'scripts/local-migration/runtime-process.test.mjs',
+    'scripts/local-migration/web-runtime-config.test.mjs',
+    'scripts/local-migration/runtime-resources.test.mjs',
+    'scripts/local-migration/packaging-smoke.test.mjs',
+    'scripts/local-migration/local-database-smoke.test.mjs',
+    'scripts/local-migration/local-model-smoke.test.mjs',
+    'scripts/local-migration/local-mcp-smoke.test.mjs',
+    'scripts/local-migration/local-ui-smoke.test.mjs',
+  ]);
+  await assert.rejects(invoke('37'), { code: 37 });
+  const commands = job.steps.map(step => step.run ?? '').join('\n') + '\n' + stdout;
   for (const target of ['scripts/check-markdown-links.test.mjs', 'scripts/print-repo-structure.test.mjs',
     'scripts/local-migration/ci-path-filters.test.mjs', 'scripts/local-migration/check-contract-baseline.test.mjs',
     'scripts/local-migration/gate-phases.test.mjs', 'scripts/local-migration/gate-runner.test.mjs',

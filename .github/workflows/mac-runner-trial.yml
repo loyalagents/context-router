@@ -1,0 +1,78 @@
+name: Mac runner trial
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Run both native jobs including the billed xlarge runner
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-xlarge]
+    name: trial-${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out ${{ github.sha }} for ${{ github.ref }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm --filter context-router-monorepo --filter 'backend...' --filter 'desktop...' install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Assert supported native architecture
+        run: node -e "if(process.platform!=='darwin'||process.arch!=='arm64')process.exit(1)"
+        timeout-minutes: 1
+      - name: Verify compiler and SDK
+        run: /usr/bin/clang --version && /usr/bin/xcrun --show-sdk-path
+        timeout-minutes: 1
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build native guardian and shell
+        run: node scripts/local-migration/ci-build-desktop.mjs
+        timeout-minutes: 6
+      - name: Headless native fixtures
+        run: pnpm --filter desktop test:native
+        timeout-minutes: 8
+  timings:
+    if: ${{ always() && github.ref == 'refs/heads/main' && inputs.confirm }}
+    needs: compare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Report Mac queue and execution times
+        run: node scripts/local-migration/ci-mac-queue.mjs || echo 'mac-queue status=unavailable'
+        timeout-minutes: 1
+        env:
+          CI_TIMING_TOKEN: ${{ github.token }}
