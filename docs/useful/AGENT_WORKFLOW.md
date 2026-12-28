@@ -2,7 +2,7 @@
 
 - Status: repository working preferences and validation policy
 - Read when: choosing models, coordinating agents, or selecting detailed checks under [AGENTS.md](../../AGENTS.md#changes-and-verification)
-- Last reviewed: 2026-12-27
+- Last reviewed: 2026-12-28
 
 Start with [AGENTS.md](../../AGENTS.md) and any applicable task brief. Preserve
 the plan's required reading, reviews and outstanding gates. This guide grants
@@ -296,6 +296,22 @@ The explanation is not a new permission gate; existing approval boundaries remai
 Run review and validation concurrently only against a stable snapshot with
 isolated resources. Stronger models cannot replace real database, crash/restart,
 browser, network, or supported-OS evidence. Report untested platforms honestly.
+
+### Mac Capacity And Release Checks
+
+If the only outstanding work is a queued Apple Silicon runner, finish reporting
+the other checks and stop polling. Include the PR head, tested merge, run link
+and attempt. Report required Mac coverage as pending. A cancellation without
+an assigned runner or any steps can mean a capacity failure. Check the Actions
+annotations. Leave the [single guarded retry](../../.github/workflows/retry-macos.yml)
+to Product CI. Do not manually requeue jobs, dispatch comparisons, or push
+commits to obtain another runner. If a build or test actually failed, diagnose
+that failure. A missing required pass still blocks qualification.
+
+Before publishing a release, verify the successful `native-qualification` job
+from a tag push or manual run on the exact release commit. Record the SHA
+and run link. Follow the [release procedure](../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#mac-capacity-and-releases)
+alongside the existing artifact and manual checks.
 
 ## Adjusting The Tradeoff
 
