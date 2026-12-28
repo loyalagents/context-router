@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {trackTestRun} from '../../../apps/desktop/test/test-retention.mjs';
 import {captureTrustedArtifact,verifyCapturedArtifact} from './artifact-preflight.mjs';
 import {mkdtemp,realpath,readFile,writeFile,mkdir,cp,rename,rm,lstat} from 'node:fs/promises';
 import {spawn,spawnSync} from 'node:child_process';import {once} from 'node:events';import {createHash} from 'node:crypto';
@@ -14,7 +16,9 @@ assert.equal(process.argv.length,3);assert.equal(process.platform,'darwin');asse
 // Explicit caller-selected local build is the trust anchor; capture it once before copying/execution.
 const sourceIdentity=await captureTrustedArtifact(sourceBundle),sourceIdentityBytes=JSON.stringify(sourceIdentity)+'\n';
 const root=await realpath(await mkdtemp(path.join(os.tmpdir(),'context-router-installed-'))),bundle=path.join(root,'Context Router.app'),envelope=path.join(root,'managed-v1'),exe=path.join(bundle,'Contents/MacOS/context-router'),node=path.join(bundle,'Contents/Resources/bin/node'),profile=path.join(root,'offline.sb');
+const retention=trackTestRun(root,'installed');
 await cp(sourceBundle,bundle,{recursive:true,verbatimSymlinks:true});await verifyCapturedArtifact(bundle,sourceIdentity);
+retention.pin('Context Router.app','previous.app');
 await writeFile(path.join(root,'source-payload.json'),sourceIdentityBytes,{mode:0o600});
 // Allow complete replacement/reinstall byte verification; per-operation deadlines remain separate.
 const signal=AbortSignal.timeout(360000),started=Date.now(),receipt={version:1,status:'running',bundle,root,manifestSha256:createHash('sha256').update(await readFile(path.join(bundle,'Contents/Resources/package-manifest.json'))).digest('hex'),sourcePayloadSha256:createHash('sha256').update(sourceIdentityBytes).digest('hex'),sourcePayloadPath:path.join(root,'source-payload.json'),phases:[],cleanup:[],limitations:['No live model, download, AppKit interaction, signing or human/platform acceptance in this smoke.']};
@@ -151,6 +155,7 @@ try{
   await rename(runtimeEntry,held);command(['mcp','list'],1);assert.deepEqual(await durable(),originalDurable);await rename(held,runtimeEntry);phase('interrupted-replacement-refuses-before-durable-state');
   const old=path.join(root,'previous.app');await rename(bundle,old);await cp(sourceBundle,bundle,{recursive:true,verbatimSymlinks:true});await verifyCapturedArtifact(bundle,sourceIdentity);command(['mcp','list']);assert.deepEqual(await durable(),originalDurable);phase('complete-compatible-replacement-preserves-pair-and-assets');
   await rm(bundle,{recursive:true});assert.deepEqual(await durable(),originalDurable);await cp(sourceBundle,bundle,{recursive:true,verbatimSymlinks:true});await verifyCapturedArtifact(bundle,sourceIdentity);command(['mcp','list']);assert.deepEqual(await durable(),originalDurable);
+  retention.pin('Context Router.app');
   const reinstalled=launch(),reinstalledReady=await reinstalled.event('ready');assert.equal(reinstalledReady.mcpOrigin,ready.mcpOrigin);await stop(reinstalled);phase('app-only-uninstall-reinstall-preserves-durable-state');
   for(const owner of owners)for(const secret of secrets){assert.equal(owner.diagnostic.includes(secret),false);assert.equal(JSON.stringify(owner.events).includes(secret),false);}
   receipt.status='passed';
@@ -161,5 +166,28 @@ finally{
   for(const owner of owners)if(owner.child.exitCode===null&&owner.child.signalCode===null)try{await stop(owner);}catch(error){receipt.cleanup.push(error.message);}
   receipt.owners=owners.map(owner=>({pid:owner.child.pid,exitCode:owner.child.exitCode,signal:owner.child.signalCode,events:owner.events}));receipt.elapsedMs=Date.now()-started;
   if(receipt.cleanup.length){receipt.status='failed';process.exitCode=1;}
-  await writeFile(path.join(root,'receipt.json'),JSON.stringify(receipt,null,2)+'\n',{mode:0o600});console.log(`Installed smoke: ${receipt.status}; ${path.join(root,'receipt.json')}`);
+  await writeFile(path.join(root,'receipt.json'),JSON.stringify(receipt,null,2)+'\n',{mode:0o600,flag:'wx',flush:true});
 }
+if(receipt.status==='passed'){
+  await verifyCapturedArtifact(sourceBundle,sourceIdentity);
+  retention.finish(sourceIdentity.files,()=>{
+    assert.equal(readFileSync(receipt.sourcePayloadPath,'utf8'),sourceIdentityBytes);
+    assert.equal(readFileSync(path.join(root,'receipt.json'),'utf8'),JSON.stringify(receipt,null,2)+'\n');
+    assert.ok(!browserHandle&&!browser&&!context);
+    for(const owner of owners){
+      assert.equal(owner.child.exitCode,0);
+      assert.equal(owner.child.signalCode,null);
+      assert.equal(owner.events.at(-1)?.type,'stopped');
+      assert.equal(owner.events.at(-1)?.outcome,'ok');
+    }
+    const journal=JSON.parse(readFileSync(path.join(envelope,'owner.json')));
+    assert.equal(journal.lifecycle,'quiescent');
+    assert.equal(journal.outcome,'ok');
+    assert.equal(journal.generation,owners.at(-1).events.at(-1).generation);
+    const state=JSON.parse(readFileSync(path.join(envelope,'installation.json')));
+    assert.equal(state.setup,'ready');
+    assert.equal(state.pendingRestore,null);
+    if(state.version===2)assert.equal(state.pendingDemo,null);
+  });
+}
+console.log(`Installed smoke: ${receipt.status}; ${path.join(root,'receipt.json')}`);

@@ -10,6 +10,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { stageHcp } from "../../../src/stage-hcp.mjs";
 import { reviewedPlan } from "../../../runtime/hcp/plan.mjs";
 import { rehearsePlanner } from "./fake-planner.mjs";
+import { trackTestRun } from "../../test-retention.mjs";
 import {
   inventoryPayload,
   sealedByteReceipt,
@@ -55,6 +56,7 @@ check(
   "private work directory",
 );
 const trial = fs.mkdtempSync(work + "/rehearsal-");
+const retention = trackTestRun(trial, "recovery");
 const root = "/private/tmp/cr-hcp-" + randomUUID();
 const bundle = trial + "/HCP Recovery Test.app";
 const app = bundle + "/Contents/MacOS/context-router";
@@ -131,6 +133,7 @@ const inputs = Object.fromEntries(
         .filter((f) => /\.(ts|mjs)$/.test(f))
         .map((f) => repo + "/" + dir + "/" + f),
     ),
+    repo + "/apps/desktop/test/test-retention.mjs",
     repo + "/apps/desktop/src/package-manifest.mjs",
   ].map((f) => [path.relative(repo, f), hash(f)]),
 );
@@ -261,6 +264,12 @@ const sealed = run("/usr/bin/codesign", [
 check(sealed.status === 0, "seal");
 const receipt = JSON.stringify(await sealedByteReceipt(bundle));
 fs.writeFileSync(trial + "/sealed.json", receipt, { flag: "wx" });
+retention.pin("HCP Recovery Test.app");
+const savedManifest = trial + "/package-manifest.json";
+fs.writeFileSync(savedManifest, fs.readFileSync(manifest), {
+  flag: "wx",
+  flush: true,
+});
 const evidence = {
   source: sha(record),
   manifest: hash(manifest),
@@ -275,6 +284,7 @@ async function verify() {
       hash(trial + "/inputs.json") === evidence.source &&
       read(hcp + "/plan.json") === JSON.stringify(plan) &&
       hash(manifest) === evidence.manifest &&
+      hash(savedManifest) === evidence.manifest &&
       equal(files, await inventoryPayload(bundle)) &&
       hash(trial + "/sealed.json") === evidence.sealed &&
       JSON.stringify(await sealedByteReceipt(bundle)) === receipt,
@@ -308,8 +318,11 @@ let fingerprint;
 function stopped(revoked) {
   free();
   check(
-    !fs.existsSync(root + "/supervisor.active") &&
-      !fs.existsSync(root + "/instance/running"),
+    !fs
+      .readdirSync(root)
+      .some(
+        (n) => n.startsWith("supervisor.active") || n.startsWith("displaced"),
+      ) && !fs.readdirSync(root + "/instance").includes("running"),
     "active marker",
   );
   check(
@@ -493,11 +506,22 @@ for (const [step, expected] of review
   stopped(review || step > 0);
   results.push({ step, observed });
 }
+await verify();
 fs.writeFileSync(
   trial + "/result.json",
   JSON.stringify({ evidence, results }),
-  { flag: "wx" },
+  { flag: "wx", flush: true },
 );
+retention.finish(JSON.parse(receipt), () => {
+  stopped(true);
+  check(
+    hash(savedManifest) === evidence.manifest &&
+      hash(trial + "/sealed.json") === evidence.sealed &&
+      hash(trial + "/inputs.json") === evidence.source &&
+      read(trial + "/result.json") === JSON.stringify({ evidence, results }),
+    "saved evidence",
+  );
+});
 console.log(
   "Verified shutdown and durable history across",
   results.length,

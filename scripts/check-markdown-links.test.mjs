@@ -21,8 +21,17 @@ const LINK_SCRIPT = fileURLToPath(
   new URL('./check-markdown-links.mjs', import.meta.url),
 );
 
-function makeDirectory() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'context-router-links-'));
+function makeDirectory(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'context-router-links-')));
+  const created = fs.lstatSync(root);
+  t.after(() => {
+    const current = fs.lstatSync(root);
+    assert.ok(current.isDirectory() && fs.realpathSync(root) === root);
+    assert.equal(current.dev, created.dev);
+    assert.equal(current.ino, created.ino);
+    fs.rmSync(root, { recursive: true });
+  });
+  return root;
 }
 
 function write(root, relativePath, contents = '') {
@@ -516,8 +525,8 @@ test('does not let multiline code spans cross whitespace-only paragraphs', () =>
   );
 });
 
-test('accepts in-repository files and directories', () => {
-  const root = makeDirectory();
+test('accepts in-repository files and directories', (t) => {
+  const root = makeDirectory(t);
   write(
     root,
     'README.md',
@@ -537,8 +546,8 @@ test('accepts in-repository files and directories', () => {
   assert.deepEqual(findLinkViolations({ repoRoot: root, files: ['README.md'] }), []);
 });
 
-test('reports missing, malformed, escaping, and absolute targets without leaking them', () => {
-  const root = makeDirectory();
+test('reports missing, malformed, escaping, and absolute targets without leaking them', (t) => {
+  const root = makeDirectory(t);
   write(
     root,
     'docs/source.md',
@@ -618,8 +627,8 @@ test('reports missing, malformed, escaping, and absolute targets without leaking
   assert.equal(diagnostics.split('\n').length, findings.length);
 });
 
-test('escapes control characters in diagnostic source paths', () => {
-  const root = makeDirectory();
+test('escapes control characters in diagnostic source paths', (t) => {
+  const root = makeDirectory(t);
   const source = 'docs/source\nforged.md';
   write(root, source, '[missing](missing.md)\n');
   const diagnostic = formatFinding(
@@ -640,8 +649,8 @@ test('escapes control characters in diagnostic source paths', () => {
 });
 
 test('rejects case mismatches and symlinks that leave the repository', (t) => {
-  const root = makeDirectory();
-  const outside = makeDirectory();
+  const root = makeDirectory(t);
+  const outside = makeDirectory(t);
   write(root, 'README.md', '[case](Case.md)\n[outside](external.md)\n');
   write(root, 'case.md', '# lower case\n');
   write(outside, 'external.md', '# external\n');
@@ -660,8 +669,8 @@ test('rejects case mismatches and symlinks that leave the repository', (t) => {
   );
 });
 
-test('discovers existing tracked and untracked Markdown with NUL-safe Git output', () => {
-  const root = makeDirectory();
+test('discovers existing tracked and untracked Markdown with NUL-safe Git output', (t) => {
+  const root = makeDirectory(t);
   initializeGit(root);
   write(root, '.gitignore', 'ignored.md\n');
   write(root, 'tracked.md', '# tracked\n');
@@ -682,8 +691,8 @@ test('discovers existing tracked and untracked Markdown with NUL-safe Git output
   ]);
 });
 
-test('skips deletion races but does not suppress other discovery errors', () => {
-  const root = makeDirectory();
+test('skips deletion races but does not suppress other discovery errors', (t) => {
+  const root = makeDirectory(t);
   initializeGit(root);
   write(root, 'tracked.md', '# tracked\n');
   write(root, 'deleted.md', '# deleted\n');
@@ -761,8 +770,8 @@ test('baseline contains redacted hashes and rejects only unexpected findings', (
   }
 });
 
-test('binds baseline entries to a pinned commit and legacy source findings', () => {
-  const root = makeDirectory();
+test('binds baseline entries to a pinned commit and legacy source findings', (t) => {
+  const root = makeDirectory(t);
   initializeGit(root);
   write(
     root,
@@ -825,8 +834,8 @@ test('binds baseline entries to a pinned commit and legacy source findings', () 
   );
 });
 
-test('does not baseline filesystem-dependent findings against current target state', () => {
-  const existingAtBase = makeDirectory();
+test('does not baseline filesystem-dependent findings against current target state', (t) => {
+  const existingAtBase = makeDirectory(t);
   initializeGit(existingAtBase);
   write(
     existingAtBase,
@@ -856,7 +865,7 @@ test('does not baseline filesystem-dependent findings against current target sta
     /Malformed link baseline/,
   );
 
-  const missingAtBase = makeDirectory();
+  const missingAtBase = makeDirectory(t);
   initializeGit(missingAtBase);
   write(
     missingAtBase,
@@ -885,7 +894,7 @@ test('does not baseline filesystem-dependent findings against current target sta
   );
 });
 
-test('unknown CLI flags and operational discovery failures remain errors', () => {
+test('unknown CLI flags and operational discovery failures remain errors', (t) => {
   assert.throws(() => parseCliArgs(['--unknown']), /Unknown option/);
   assert.throws(
     () => parseCliArgs(['--baseline', 'baseline.json']),
@@ -905,9 +914,9 @@ test('unknown CLI flags and operational discovery failures remain errors', () =>
       help: false,
     },
   );
-  assert.throws(() => discoverMarkdownFiles(makeDirectory()), /Git discovery failed/);
+  assert.throws(() => discoverMarkdownFiles(makeDirectory(t)), /Git discovery failed/);
 
-  const root = makeDirectory();
+  const root = makeDirectory(t);
   initializeGit(root);
   write(root, 'README.md', '# Test\n');
   execFileSync('git', ['add', '.'], { cwd: root });
