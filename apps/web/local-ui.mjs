@@ -45,7 +45,7 @@ export function parseLocalUiArgs(argv) {
   };
 }
 
-export async function runLocalUi(argv = process.argv.slice(2), waitForStore) {
+export async function runLocalUi(argv = process.argv.slice(2), waitForStore, observeStartup) {
   let parsed;
   try {
     parsed = parseLocalUiArgs(argv);
@@ -105,6 +105,7 @@ export async function runLocalUi(argv = process.argv.slice(2), waitForStore) {
         parsed.command === 'serve-model'
           ? require('backend/dist/config/local-model.config.js').createLocalModelSelection()
           : undefined;
+      const preparing = observeStartup && performance.now();
       const next = (await import('next')).default;
       web = next({
         dev: false,
@@ -114,15 +115,18 @@ export async function runLocalUi(argv = process.argv.slice(2), waitForStore) {
       });
       await web.prepare();
       if (receivedSignal) return;
+      const loading = observeStartup && performance.now();
       const {
         createLocalUiApplication,
       } = require('backend/dist/bootstrap/local-ui.js');
+      const waiting = observeStartup && performance.now();
       // A caller preparing a fresh store can overlap module loading, but
       // must finish before any application opens the database or listens.
       if (waitForStore) {
         await Promise.race([waitForStore(), received]);
         if (receivedSignal) return;
       }
+      const initializing = observeStartup && performance.now();
       runtime = await createLocalUiApplication(configuration, {
         port: parsed.port,
         mcpPort: parsed.mcpPort,
@@ -130,6 +134,16 @@ export async function runLocalUi(argv = process.argv.slice(2), waitForStore) {
         model,
         webHandler: web.getRequestHandler(),
       });
+      if (observeStartup) {
+        try {
+          observeStartup({
+            nextPrepareMs: Math.round(loading - preparing),
+            backendLoadMs: Math.round(waiting - loading),
+            storeWaitMs: Math.round(initializing - waiting),
+            backendInitMs: Math.round(performance.now() - initializing),
+          });
+        } catch { /* Optional observation cannot prevent readiness. */ }
+      }
     })();
     await Promise.race([startup, received]);
     if (!receivedSignal && runtime) {

@@ -41,6 +41,7 @@ test('startup diagnostics measure overlapping launches independently and include
   const browser = timer.start('chromiumMs');
   clock = 21; browser();
   clock = 50; server();
+  timer.recordStartup('{"nextPrepareMs":14,"backendLoadMs":12,"storeWaitMs":0,"backendInitMs":8,"other":"private"}');
   timer.start('private data')();
   timer.setupComplete();
   const roles = timer.start('rolesMs');
@@ -51,8 +52,22 @@ test('startup diagnostics measure overlapping launches independently and include
     { type: 'context-router.browser-fixture-timing', version: 1, mode: 'manual', setupMs: 50, bodyMs: 10, cleanupMs: 5 },
     { type: 'context-router.browser-fixture-startup', version: 1, mode: 'manual',
       adminMs: 10, seedMs: null, provisionMs: null, modelMs: null, uiReadyMs: 40, chromiumMs: 10,
+      nextPrepareMs: 14, backendLoadMs: 12, storeWaitMs: 0, backendInitMs: 8,
       pageMs: null, finalizeMs: null, rolesMs: 5 },
   ]);
+});
+
+test('invalid or partial server records cannot leak output or overwrite parent timings', () => {
+  for (const raw of ['bad', 'null', '{"nextPrepareMs":1}',
+    '{"nextPrepareMs":14,"backendLoadMs":-1,"storeWaitMs":"private","backendInitMs":8,"uiReadyMs":88}']) {
+    const rows = [];
+    const timer = createFixtureTiming({ enabled: true, now: () => 1, report: row => rows.push(row) });
+    timer.start('uiReadyMs')();
+    timer.recordStartup(raw);
+    timer.finish();
+    assert.equal(rows[1].uiReadyMs, 0);
+    for (const key of ['nextPrepareMs', 'backendLoadMs', 'storeWaitMs', 'backendInitMs']) assert.equal(rows[1][key], null);
+  }
 });
 
 test('uncompleted phases remain unknown and timing failures cannot fail startup', () => {

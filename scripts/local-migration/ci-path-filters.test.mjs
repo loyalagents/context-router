@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { parse } from "yaml";
 import './ci-test-partitions.test.mjs';
 import './ci-frontend-pair.test.mjs';
+import './ci-frontend-overlap.test.mjs';
 import './ci-prepare-web.test.mjs';
 import './ci-packaging-scratch.test.mjs';
 import './ci-chromium-fonts.test.mjs';
@@ -800,7 +801,9 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     env: { ...process.env, ...scenario.env },
   });
   const browsers = '${{ runner.temp }}/playwright';
-  const web = lane => ['web', 'demo'].includes(lane) ? 'node scripts/local-migration/ci-frontend-pair.mjs ' + lane :
+  const overlap = lane => ['browser', 'demo'].includes(lane);
+  const web = lane => overlap(lane) ? 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane :
+    lane === 'web' ? 'node scripts/local-migration/ci-frontend-pair.mjs ' + lane :
     `pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs ${lane}`;
   const prepareWeb = 'bash scripts/local-migration/ci-prepare-web.sh';
   const installBrowserDeps = prepareWeb + ' dependencies';
@@ -808,35 +811,38 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const steps = jobs[lane].steps;
     assert.ok(steps.every(step => !step.if));
     const builds = [installBrowserDeps, 'pnpm --filter backend prisma:generate',
-      prepareWeb, web(lane)];
+      ...(overlap(lane) ? [] : [prepareWeb]), web(lane)];
     assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
-    assert.equal(steps.find(step => step.run === prepareWeb)['timeout-minutes'], 11);
+    if (overlap(lane)) {
+      assert.ok(!commands(lane).includes(prepareWeb));
+      assert.equal(steps.at(-2)['timeout-minutes'], lane === 'browser' ? 21 : 22);
+      assert.equal(steps.at(-2).run, web(lane));
+    } else {
+      assert.equal(steps.find(step => step.run === prepareWeb)['timeout-minutes'], 11);
+    }
     assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(web(lane))), [lane]);
     assert.deepEqual(steps.find(step => step.run === web(lane)).env, {
       PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1',
     });
   }
-  assert.deepEqual(jobs.browser.steps.slice(0, -1), jobs.web.steps.filter(step =>
+  assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.web.steps.filter(step =>
     step.name !== 'Bind tracked schema before generation').slice(0, -2));
-  assert.equal(jobs.web.steps.at(-2).run, web('web'));
-  assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.browser.steps.slice(0, -1));
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
-  assert.deepEqual(jobs.demo.steps.slice(0, -1), jobs.browser.steps.slice(0, -1));
-  assert.equal(jobs.demo.steps.at(-1).run, web('demo'));
-  assert.equal(jobs.browser.steps.at(-1).run, web('browser'));
-  for (const [lane, offset] of [['web', -2], ['demo', -1]]) {
-    const step = jobs[lane].steps.at(offset);
-    assert.equal(step.run, web(lane));
-    assert.equal(step['working-directory'], undefined);
-    assert.equal(step['timeout-minutes'], lane === 'web' ? 16 : 11);
+  for (const lane of ['browser', 'demo']) {
+    assert.deepEqual(jobs[lane].steps.slice(0, -2), jobs.dashboard.steps.slice(0, -3));
+    assert.deepEqual(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
+  assert.equal(jobs.web.steps.at(-2).run, web('web'));
+  assert.equal(jobs.web.steps.at(-2)['timeout-minutes'], 16);
+  for (const lane of ['web', 'demo', 'browser']) assert.equal(jobs[lane].steps.at(-2)['working-directory'], undefined);
   const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
   const historicalCommands = Object.keys(jobs).flatMap(commands).filter(cmd =>
     cmd.startsWith('node scripts/local-migration/ci-test-partitions.mjs ') ||
+    cmd.startsWith('node scripts/local-migration/ci-frontend-overlap.mjs demo') ||
     cmd.startsWith('node scripts/local-migration/ci-frontend-pair.mjs ') || cmd.includes('examples/demo-10-2026/'));
-  assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web')]);
+  assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web')].sort());
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   const demo = maintenance.jobs['frontend-build'].steps.filter(step => step.run?.includes('examples/demo-10-2026/'));
   assert.deepEqual(demo.map(step => step.run), [demoCommand]);
@@ -900,7 +906,12 @@ test('all six Chromium jobs use only a font archive cache and always run the ins
     assert.equal(steps[i].with.path, '${{ runner.temp }}/playwright-fonts');
     assert.match(steps[i].with.key, /runner.arch.*steps.fonts.outputs.image.*hashFiles.*pnpm-lock.yaml/);
     const prepare = 'bash scripts/local-migration/ci-prepare-web.sh';
-    const install = ['restart', 'packaging'].includes(lane) ? 'pnpm migration:smoke:' + lane : prepare;
+    assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
+    assert.equal(steps[i - 1].id, 'fonts');
+    assert.ok(steps[i - 1].run.includes('Acquire::Languages "none";'));
+    assert.ok(steps[i - 1].run.includes('Acquire::IndexTargets::deb::Translations::DefaultEnabled "false";'));
+    const install = ['restart', 'packaging'].includes(lane) ? 'pnpm migration:smoke:' + lane :
+      ['browser', 'demo'].includes(lane) ? 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane : prepare;
     const save = 'node scripts/local-migration/ci-chromium-fonts.mjs save';
     const required = [prepare + ' dependencies', install, save];
     assert.deepEqual(steps.flatMap(step => step.run?.split('\n') ?? []).filter(cmd => required.includes(cmd)), required);

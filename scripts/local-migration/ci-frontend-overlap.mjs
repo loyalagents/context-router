@@ -1,0 +1,79 @@
+import { writeSync } from 'node:fs';
+import path from 'node:path';
+import { runFrontendPair, withFrontendSuites } from './ci-frontend-pair.mjs';
+import { createSignalAbortController, runCommand } from './gate-runner.mjs';
+
+const cwd = path.resolve(import.meta.dirname, '../..');
+
+export async function runFrontendOverlap(lane, signal, run = runCommand, now = () => performance.now()) {
+  if (lane !== 'browser' && lane !== 'demo') throw new Error('Unknown frontend overlap');
+  return withFrontendSuites(signal, run, now, async execute => {
+    const errors = [];
+    // Observe rejections immediately, even while waiting on another prerequisite.
+    async function required(task) {
+      try {
+        signal.throwIfAborted();
+        await task();
+        return true;
+      } catch (error) {
+        errors.push(error);
+        return false;
+      }
+    }
+    const env = { ...process.env };
+    delete env.LOCAL_UI_TEST_TIMING;
+    delete env.PLAYWRIGHT_BROWSERS_PATH;
+    const options = { cwd, signal, echo: true, env };
+    function prepare(name, argv, extra, timeoutMs) {
+      return required(async () => {
+        const start = now();
+        try {
+          await run(argv, { ...options, env: { ...env, ...extra }, timeoutMs });
+        } finally {
+          try {
+            writeSync(1, 'frontend-timing: setup=' + name + ' elapsedMs=' + Math.round(now() - start) + '\n');
+          } catch { /* Diagnostics are optional. */ }
+        }
+      });
+    }
+    const build = app => prepare(app, ['pnpm', '--filter', app, 'build'], { NODE_ENV: 'production' }, 300_000);
+    const next = build('web');
+    const backend = build('backend');
+    const chrome = prepare('chromium', ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'],
+      { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, 600_000);
+
+    // Only HCP talks directly to the backend without consuming .next.
+    await Promise.all([backend, chrome]);
+    const deadline = now() + 600_000;
+    const suite = (name, dir) => required(() => execute(name, dir, Math.floor(deadline - now())));
+    const early = errors.length ? undefined : suite(lane === 'browser' ? 'oauth' : 'source', 'e');
+    if (await next && early && !signal.aborted) {
+      const diagnostics = reportBuildDiagnostics(run, options);
+      if (lane === 'browser') {
+        const activity = suite('browser', 'a');
+        // Preserve the two-file limit no matter which one finishes first.
+        await Promise.race([early, activity]);
+        await Promise.all([early, activity, suite('permissions', 'p')]);
+      } else {
+        await Promise.all([early, required(() => runFrontendPair('demo', signal, run, now, deadline))]);
+      }
+      await diagnostics;
+    } else {
+      await early;
+    }
+    signal.throwIfAborted();
+    if (errors.length) throw new AggregateError(errors, 'Frontend preparation or checks failed');
+  });
+}
+
+async function reportBuildDiagnostics(run, options) {
+  try {
+    await run(['node', 'scripts/local-migration/build-diagnostics.mjs'], { ...options, timeoutMs: 30_000 });
+  } catch { /* Build diagnostics are best effort. */ }
+}
+
+if (import.meta.main) {
+  const controller = createSignalAbortController();
+  try { await runFrontendOverlap(process.argv[2], controller.signal); }
+  finally { controller.dispose(); }
+}

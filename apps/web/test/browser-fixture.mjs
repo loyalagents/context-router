@@ -18,8 +18,9 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
   if (demoSample !== 'full' && (!demo || model || healthDemo)) throw new Error('Compact seed is only for basic demo UI fixtures');
+  const timed = process.env.LOCAL_UI_TEST_TIMING === '1';
   const timing = createFixtureTiming({
-    enabled: process.env.LOCAL_UI_TEST_TIMING === '1', model, demo,
+    enabled: timed, model, demo,
     report: row => t.diagnostic(JSON.stringify(row)),
   });
   const root = fs.realpathSync(
@@ -127,7 +128,6 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     const a = initialClient.id;
     const { id: b } = batch('roles', a);
     assert.notEqual(b, a);
-    cli('local-mcp.js', 'permissions', '--id', b, '--capabilities', 'preferences:read', '--targets', '*');
     rolesDone();
     return { a, b, readerToken: path.join(root, 'second.token') };
   }
@@ -148,6 +148,7 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   }
   if (healthDemo) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
   if (sharing) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'sharing-preload.cjs')}`;
+  if (timed) uiEnv.LOCAL_UI_TEST_TIMING = '1';
   const uiReadyDone = timing.start('uiReadyMs');
   const launched = spawn(
     process.execPath,
@@ -162,7 +163,9 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
       '--mcp-port',
       '0',
     ],
-    { cwd: root, env: uiEnv, stdio: ['pipe', 'pipe', 'pipe', 'pipe', ...(sharing ? ['ipc'] : [])] },
+    { cwd: root, env: uiEnv, stdio: [
+      'pipe', 'pipe', 'pipe', 'pipe', ...(timed ? ['pipe'] : []), ...(sharing ? ['ipc'] : []),
+    ] },
   );
   // Resource exhaustion can fail before Node creates any stdio pipes.
   if (!launched.pid) {
@@ -170,6 +173,13 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
     throw new Error('Local UI spawn failed: ' + error.code);
   }
   child = launched;
+  if (timed) {
+    // Separate from readiness, unlock, captured stderr and sharing IPC.
+    let record = '';
+    child.stdio[4].on('error', () => {}).on('data', chunk => {
+      if (record.length <= 512) record += chunk;
+    }).once('end', () => timing.recordStartup(record));
+  }
   closed = new Promise(resolve => child.once('close', resolve));
   child.stdout.on('data', (chunk) => {
     stdout += chunk;

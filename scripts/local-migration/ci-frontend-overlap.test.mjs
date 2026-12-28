@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import test from 'node:test';
+import { runFrontendOverlap } from './ci-frontend-overlap.mjs';
+
+function launch(lane) {
+  const controller = new AbortController();
+  const started = new Map(), finish = new Map(), calls = new Map();
+  let time = 0;
+  for (const name of ['backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'source', 'demo', 'historical']) {
+    started.set(name, Promise.withResolvers());
+    finish.set(name, Promise.withResolvers());
+  }
+  const run = async (argv, options) => {
+    if (argv[1]?.endsWith('/build-diagnostics.mjs')) throw new Error('optional');
+    const name = argv.at(-1) === 'build' ? argv[2] :
+      argv[1]?.endsWith('/ci-install-chromium.mjs') ? 'chromium' : argv.at(-1);
+    assert.equal(calls.has(name), false);
+    calls.set(name, { argv, ...options });
+    started.get(name).resolve();
+    await finish.get(name).promise;
+  };
+  const done = runFrontendOverlap(lane, controller.signal, run, () => time);
+  return {
+    controller, calls, done,
+    wait: (...names) => Promise.all(names.map(name => started.get(name).promise)),
+    pass: (...names) => names.forEach(name => finish.get(name).resolve()),
+    fail: name => finish.get(name).reject(new Error(name)),
+    advance: ms => { time += ms; },
+  };
+}
+
+for (const [lane, early, first] of [
+  ['browser', 'oauth', 'oauth'], ['browser', 'oauth', 'browser'], ['demo', 'source', 'source'],
+]) {
+  test(lane + ' waits for both HCP dependencies and drains all suites when ' + first + ' finishes first', async () => {
+    const { calls, done, wait, pass, advance, controller } = launch(lane);
+    await wait('backend', 'web', 'chromium');
+    for (const app of ['backend', 'web']) {
+      const build = calls.get(app);
+      assert.deepEqual(build.argv, ['pnpm', '--filter', app, 'build']);
+      assert.equal(build.timeoutMs, 300_000);
+      assert.equal(build.env.NODE_ENV, 'production');
+      assert.equal(build.env.LOCAL_UI_TEST_TIMING, undefined);
+      assert.equal(build.env.PLAYWRIGHT_BROWSERS_PATH, undefined);
+    }
+    const install = calls.get('chromium');
+    assert.deepEqual(install.argv, ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web']);
+    assert.equal(install.timeoutMs, 600_000);
+    assert.equal(install.env.PLAYWRIGHT_BROWSERS_PATH, process.env.PLAYWRIGHT_BROWSERS_PATH);
+    pass(lane === 'browser' ? 'backend' : 'chromium');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.size, 3);
+    pass(lane === 'browser' ? 'chromium' : 'backend');
+    await wait(early);
+    assert.equal(calls.size, 4);
+    assert.equal(calls.get(early).timeoutMs, 600_000);
+    if (first === early) pass(early);
+    advance(12_000);
+    pass('web');
+    await wait(lane);
+    assert.equal(calls.get(lane).timeoutMs, 588_000);
+    if (lane === 'demo') {
+      await wait('historical');
+      assert.equal(calls.get('historical').timeoutMs, 300_000);
+      assert.deepEqual(calls.get('historical').argv, ['node', 'scripts/local-migration/ci-test-partitions.mjs', 'historical']);
+      pass('historical', 'demo');
+    } else {
+      if (first === 'browser') {
+        assert.equal(calls.has('permissions'), false);
+        advance(30_000);
+        pass('browser');
+      }
+      await wait('permissions');
+      assert.equal(calls.get('permissions').timeoutMs, first === 'browser' ? 558_000 : 588_000);
+      pass('permissions', first === 'browser' ? 'oauth' : 'browser');
+    }
+    await done;
+    assert.equal(calls.size, 6);
+    const dirs = new Set();
+    for (const [name, { env, argv, signal, echo }] of calls) {
+      assert.equal(signal, controller.signal);
+      assert.equal(echo, true);
+      if (['backend', 'web', 'chromium'].includes(name)) continue;
+      if (name !== 'historical') {
+        assert.deepEqual(argv, ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/ci-test-partitions.mjs', name]);
+        assert.equal(env.LOCAL_UI_TEST_TIMING, process.env.LOCAL_UI_TEST_TIMING);
+      }
+      assert.equal(env.DATABASE_URL, undefined);
+      assert.equal(env.MIGRATION_TEST_ADMIN_URL, undefined);
+      assert.equal(existsSync(env.TMPDIR), false);
+      dirs.add(env.TMPDIR);
+    }
+    assert.equal(dirs.size, 3);
+  });
+}
+
+for (const failed of ['backend', 'chromium', 'web', 'interrupt']) {
+  test('failed ' + failed + ' prevents dependent launches and drains running children', async () => {
+    const { controller, calls, done, wait, pass, fail } = launch('demo');
+    let settled = false;
+    const rejected = assert.rejects(done.finally(() => { settled = true; }), error =>
+      failed === 'interrupt' ? error === controller.signal.reason : error.errors.some(e => e.message === failed));
+    await wait('backend', 'web', 'chromium');
+    const late = failed === 'web' || failed === 'interrupt';
+    if (late) {
+      pass('backend', 'chromium');
+      await wait('source');
+      if (failed === 'interrupt') { controller.abort(); pass('web'); }
+      else fail('web');
+    } else {
+      pass('web');
+      fail(failed);
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    pass(late ? 'source' : failed === 'backend' ? 'chromium' : 'backend');
+    await rejected;
+    assert.equal(calls.size, late ? 4 : 3);
+  });
+}
+
+test('an early test rejection cannot go green or suppress independent tests when Next finishes first', async () => {
+  const { done, wait, pass, fail } = launch('browser');
+  await wait('backend', 'web', 'chromium');
+  pass('web', 'backend', 'chromium');
+  await wait('browser', 'oauth');
+  fail('oauth');
+  await wait('permissions');
+  pass('browser');
+  fail('permissions');
+  await assert.rejects(done, error => {
+    assert.deepEqual(error.errors.map(e => e.message).sort(), ['oauth', 'permissions']);
+    return true;
+  });
+});
+
+test('source, grant and historical failures are all retained after early source failure', async () => {
+  const { done, wait, pass, fail } = launch('demo');
+  await wait('backend', 'web', 'chromium');
+  pass('backend', 'chromium');
+  await wait('source');
+  fail('source');
+  await new Promise(resolve => setImmediate(resolve));
+  pass('web');
+  await wait('demo', 'historical');
+  fail('historical');
+  fail('demo');
+  await assert.rejects(done, error => {
+    assert.equal(error.errors[0].message, 'source');
+    assert.deepEqual(error.errors[1].errors.map(e => e.message), ['demo', 'historical']);
+    return true;
+  });
+});
+
+test('elapsed web budget cannot be reset by starting a later partition', async () => {
+  const { calls, done, wait, pass, advance } = launch('browser');
+  await wait('backend', 'web', 'chromium');
+  pass('backend', 'chromium');
+  await wait('oauth');
+  advance(600_000);
+  pass('oauth', 'web');
+  await assert.rejects(done, error => error.errors.some(e => /deadline expired/.test(e.message)));
+  assert.equal(calls.size, 4);
+});
