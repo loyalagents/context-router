@@ -6,7 +6,8 @@ The hosted root uses NestJS, PostgreSQL/Prisma, Auth0 and Vertex AI. The command
 below intentionally select it. For the local product use the [installed runbook](INSTALLED_MAC_APP.md)
 or explicit [local UI](LOCAL_UI.md), [MCP](MCP_LOCAL_SETUP.md) and [identity](LOCAL_IDENTITY_ADMIN.md)
 commands. Hosted credentials are not local-product prerequisites. Run shell examples
-from the repository root. Check [the workflow](AGENT_WORKFLOW.md) before validation.
+from the repository root. Use [AGENTS.md](../../AGENTS.md#changes-and-verification)
+to choose checks and identify when to consult the validation matrix.
 
 ## Prerequisites
 

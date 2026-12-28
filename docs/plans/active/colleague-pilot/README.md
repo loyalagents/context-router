@@ -146,12 +146,11 @@ On the exact supported client/version/account mode and installed artifact, verif
 
 ## Execution And Handoff
 
-Use the [sensitive/quality-first workflow](../../../useful/AGENT_WORKFLOW.md):
-Astra Ultra is the starting coordinator preference for this cross-cutting pilot;
-Extra High for trust/persistence/client-boundary decisions and sensitive writing
-or review, High for routine inventory/docs/bounded fixes. Record requested versus
-observable settings. Final review is risk-matched, not automatically Ultra for
-every reviewer; use independent specialists and as many waves as findings justify.
+Follow the [model selection and delegation guidance](../../../useful/AGENT_WORKFLOW.md#model-selection-and-delegation).
+This pilot specifically prefers Astra Ultra for coordination, Extra High for
+trust, persistence, client boundaries and sensitive writing or review, and
+High for routine inventory, docs and bounded fixes. Match independent reviewers
+to the risks and repeat review as findings warrant.
 
 Work in a new `codex/` branch in the existing main checkout unless the user
 requests otherwise. Read-only investigation can run in parallel; worktree writers
