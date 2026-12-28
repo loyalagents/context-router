@@ -123,8 +123,10 @@ export async function retryMac({ repository, trustedSha, run, github, onReject }
     tested = selectedMerge(attempt.jobs, pr.number);
     if (!tested) return reject('checkout');
     const commit = await github('git/commits/' + tested);
+    // The recorded PR base can predate the tested merge. Check it for consistency
+    // across reads and use workflow_run's pinned main to verify the first parent.
     if (commit.sha !== tested || !Array.isArray(commit.parents) || commit.parents.length !== 2 ||
-        commit.parents[0]?.sha !== pr.base.sha || commit.parents[1]?.sha !== run.head_sha) {
+        commit.parents[0]?.sha !== trustedSha || commit.parents[1]?.sha !== run.head_sha) {
       return reject('merge-parents');
     }
   }
@@ -145,6 +147,12 @@ export async function retryMac({ repository, trustedSha, run, github, onReject }
       (pr && (latest.pull_requests[0].number !== pr.number ||
         latest.pull_requests[0].base?.sha !== pr.base.sha))) return reject('superseded');
   if (!await currentTarget(github, repository, run, tested)) return reject('target-changed');
+  if (pr) {
+    // The PR's merge pointer can lag a main push while this workflow is running.
+    const main = await github('git/ref/heads/main');
+    if (main?.ref !== 'refs/heads/main' || main.object?.type !== 'commit' ||
+        main.object.sha !== trustedSha) return reject('target-changed');
+  }
 
   await github(`actions/jobs/${mac.id}/rerun`, 'POST');
   return true;

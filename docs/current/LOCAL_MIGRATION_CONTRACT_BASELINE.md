@@ -368,10 +368,16 @@ default branch. It can request one rerun of `desktop-native` and its dependent
 aggregate when the first attempt never acquired a runner and GitHub recorded
 both hosted acquisition failure and macOS capacity constraints. For PRs the
 successful selection checkout identifies the tested merge even when no Mac
-started. Its ordered parents must match the original base and head, and the
-current same-repository PR must still have that base, head and merge. Pushes
-must still be the main tip. The workflow at the tested commit must match the
-trusted default-branch workflow. The retry checks other job outcomes and never
+started. The PR's recorded base can predate that merge. It must agree across
+the triggering event, the refreshed run and the current PR. The merge's
+ordered parents must match the retry workflow's pinned `main` commit and
+the PR head. The PR must remain open, ready for review and in the same
+repository with that head and merge. Because the PR can lag a push, the
+workflow checks `refs/heads/main` against the first parent immediately before
+requesting a retry. Push runs must still be at the tip of `main`.
+
+The workflow at the tested commit must match the trusted default-branch
+workflow. The retry checks other job outcomes and never
 executes PR code. A rejection logs a fixed reason code without including
 triggering payloads, step names or annotation text. A started job, another failed
 suite or ambiguous evidence requires manual investigation. The aggregate
