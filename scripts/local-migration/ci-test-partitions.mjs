@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { globSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 const apps = path.resolve(import.meta.dirname, '../../apps');
@@ -20,11 +20,18 @@ const webGroups = {
   demo: webFiles('grant-browser', 'hcp-source-browser'),
 };
 
+const historicalRoot = path.resolve(apps, '../examples/demo-10-2026');
+const historicalGroups = {
+  recovery: ['home.test.mjs', 'recovery.integration.test.mjs'].map(name => path.join(historicalRoot, name)),
+};
+
 // Pin only the time-consuming files. New suites run in the remainder by
 // default. A moved or removed pinned file must be reclassified explicitly.
 export function partition(files, lane) {
-  const project = [['sqlite', databaseGroups], ['postgres', postgresGroups], ['web', webGroups]]
-    .find(([rest, groups]) => lane === rest || Object.hasOwn(groups, lane));
+  const project = [
+    ['sqlite', databaseGroups], ['postgres', postgresGroups],
+    ['web', webGroups], ['historical', historicalGroups],
+  ].find(([rest, groups]) => lane === rest || Object.hasOwn(groups, lane));
   assert.ok(project, 'Unknown test partition');
   const [remainder, groups] = project;
   const heavy = Object.values(groups).flat();
@@ -42,8 +49,17 @@ export function webArguments(lane) {
   return ['--unhandled-rejections=strict', '--test', '--test-concurrency=2', ...partition(files, lane)];
 }
 
+export function historicalArguments(lane) {
+  assert.ok(lane === 'historical' || Object.hasOwn(historicalGroups, lane));
+  const files = globSync('*.test.mjs', { cwd: historicalRoot }).sort().map(name => path.join(historicalRoot, name));
+  return ['--test', '--test-concurrency=2', ...partition(files, lane)];
+}
+
 if (import.meta.main) {
-  const result = spawnSync(process.execPath, webArguments(process.argv[2]), { stdio: 'inherit' });
+  const lane = process.argv[2];
+  const args = lane === 'historical' || Object.hasOwn(historicalGroups, lane)
+    ? historicalArguments(lane) : webArguments(lane);
+  const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 }

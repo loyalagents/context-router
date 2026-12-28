@@ -9,8 +9,7 @@ for (const kind of ['grant', 'revoke'])
       { timeout: 60000 },
       async (t) => {
         const f = await browserFixture(t);
-        const client = JSON.parse(f.cli('local-mcp.js', 'list').stdout)
-          .result[0];
+        const client = f.initialClient;
         await f.page.goto(f.ready.origin + '/dashboard/permissions');
         await f.page.getByLabel('Unlock token').fill(f.bootstrap);
         await f.page
@@ -234,7 +233,7 @@ for (const submission of ['Save grant', 'Remove grant', 'Revoke this instance', 
     async (t) => {
       const f = await browserFixture(t);
       await f.page.setViewportSize({ width: 390, height: 844 });
-      const client = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result[0];
+      const client = f.initialClient;
       if (submission === 'Remove grant')
         f.cli('local-mcp.js', 'grant', '--id', client.id,
           '--target', '*', '--action', 'READ', '--effect', 'DENY');
@@ -279,7 +278,7 @@ for (const phase of ['mutation', 'refresh'])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t);
-      const client = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result[0];
+      const client = f.initialClient;
       await f.page.goto(f.ready.origin + '/dashboard/permissions');
       await f.page.getByLabel('Unlock token').fill(f.bootstrap);
       await f.page.getByRole('button', { name: 'Unlock local dashboard' }).click();
@@ -332,7 +331,7 @@ for (const focusTarget of ['slugs input', 'dashboard link'])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t);
-      const client = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result[0];
+      const client = f.initialClient;
       await f.page.goto(f.ready.origin + '/dashboard/permissions');
       await f.page.getByLabel('Unlock token').fill(f.bootstrap);
       await f.page.getByRole('button', { name: 'Unlock local dashboard' }).click();
@@ -410,11 +409,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     async (t) => {
       const f = await browserFixture(t);
       await f.page.setViewportSize(viewport);
-      const first = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result[0];
-      f.cli('local-mcp.js', 'provision', '--label', first.label,
-        '--out', f.root + '/second.token');
-      const second = JSON.parse(f.cli('local-mcp.js', 'list').stdout)
-        .result.find((client) => client.id !== first.id);
+      const first = f.initialClient;
+      const second = f.provision(first.label, f.root + '/second.token');
+      assert.notEqual(second.id, first.id);
       f.cli('local-mcp.js', 'grant', '--id', first.id,
         '--target', 'profile.first_name', '--action', 'READ', '--effect', 'DENY');
       const storedGrants = () => {
@@ -499,15 +496,9 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t);
-    const first = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result[0];
-    f.cli(
-      'local-mcp.js',
-      'provision',
-      '--label',
-      first.label,
-      '--out',
-      f.root + '/second.token',
-    );
+    const first = f.initialClient;
+    const second = f.provision(first.label, f.root + '/second.token');
+    assert.notEqual(second.id, first.id);
     f.cli(
       'local-mcp.js',
       'permissions',
@@ -604,6 +595,7 @@ test(
       .getByText('Client instance revoked.', { exact: false })
       .waitFor();
     const final = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result;
+    assert.deepEqual(final.map(client => client.id).sort(), [first.id, second.id].sort());
     assert.equal(final.find((client) => client.id === first.id).revoked, true);
     assert.equal(final.find((client) => client.id !== first.id).revoked, false);
     assert.deepEqual(f.outbound, []);
@@ -617,7 +609,7 @@ for (const kind of ['grant', 'revoke'])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t);
-      const first = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result[0];
+      const first = f.initialClient;
       await f.page.goto(f.ready.origin + '/dashboard/permissions');
       await f.page.getByLabel('Unlock token').fill(f.bootstrap);
       await f.page

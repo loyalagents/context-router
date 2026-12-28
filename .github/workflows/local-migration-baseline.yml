@@ -122,9 +122,6 @@ jobs:
       - name: Local browser boundary
         run: pnpm --filter backend test:local-ui
         timeout-minutes: 5
-      - name: Portable desktop contracts
-        run: pnpm --filter desktop test
-        timeout-minutes: 8
     name: backend-tests
   sqlite:
     needs: validation-selection
@@ -236,6 +233,9 @@ jobs:
       - name: SQLite governance and source suites
         run: CI_SQLITE_PARTITION=governance pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs
         timeout-minutes: 10
+      - name: Portable desktop contracts
+        run: pnpm --filter desktop test
+        timeout-minutes: 8
     name: sqlite-governance-tests
   postgres:
     needs: validation-selection
@@ -395,6 +395,12 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_TIMING: "1"
+      - name: Historical demo home and recovery without provider sessions
+        run: node scripts/local-migration/ci-test-partitions.mjs recovery
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - name: Verify generated clients and tracked SDL
         run: node scripts/local-migration/check-generated-integrity.mjs
         timeout-minutes: 5
@@ -436,6 +442,7 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_TIMING: "1"
     name: frontend-browser-tests
   dashboard:
     needs: validation-selection
@@ -474,6 +481,7 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_TIMING: "1"
     name: frontend-dashboard-tests
   demo:
     needs: validation-selection
@@ -512,8 +520,9 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - name: Historical demo without provider sessions
-        run: node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs
+          LOCAL_UI_TEST_TIMING: "1"
+      - name: Historical demo remainder without provider sessions
+        run: node scripts/local-migration/ci-test-partitions.mjs historical
         timeout-minutes: 5
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright

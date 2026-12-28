@@ -24,7 +24,7 @@ export const CI_LANES = Object.freeze(['backend', 'sqlite', 'hcp', 'governance',
 const PRODUCT_LANES = ['backend', 'postgres', 'web', 'packaging', 'desktop', 'eval'];
 const DESKTOP_LANES = ['backend', 'web', 'packaging', 'desktop'];
 // Only remove Mac coverage for inputs outside the installed app and its
-// native fixtures. Keep the Linux backend job (including portable desktop).
+// native fixtures. Keep the Linux backend jobs, including portable desktop on governance.
 function portableOnly(file) {
   if (file.startsWith('apps/backend/src/infrastructure/hcp-experiment/') ||
       /^apps\/backend\/src\/(?:hcp-source|composition\/hcp-(?:authorization|experiment)|config\/hcp-source-tools)\.ts$/.test(file) ||

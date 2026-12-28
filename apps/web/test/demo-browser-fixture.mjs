@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { browserFixture } from './browser-fixture.mjs';
 
 export async function openDemo(f) {
@@ -42,7 +43,7 @@ export async function demoClientsFixture(
       readerToken: f.root + '/demo/exports/agent-b.token',
     };
   }
-  const a = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result[0].id;
+  const a = f.initialClient.id;
   f.cli('local-mcp.js', 'rename', '--id', a, '--label', 'Codex — writer');
   f.cli(
     'local-mcp.js',
@@ -55,17 +56,8 @@ export async function demoClientsFixture(
     '*',
   );
   const readerToken = f.root + '/second.token';
-  f.cli(
-    'local-mcp.js',
-    'provision',
-    '--label',
-    'Claude Code — reader',
-    '--out',
-    readerToken,
-  );
-  const b = JSON.parse(f.cli('local-mcp.js', 'list').stdout).result.find(
-    (client) => client.id !== a,
-  ).id;
+  const b = f.provision('Claude Code — reader', readerToken).id;
+  assert.notEqual(b, a);
   f.cli(
     'local-mcp.js',
     'permissions',

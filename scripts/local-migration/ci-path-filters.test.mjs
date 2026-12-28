@@ -532,7 +532,7 @@ test('parallel file runners keep all cases and SQLite stays serial', async () =>
 test('runtime jobs retain finite real suites, prepared builds and local-only environment', async () => {
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const commands = lane => jobs[lane].steps.flatMap(step => step.run?.trim().split('\n') ?? []);
-  const backend = commands('backend');
+  const portable = 'pnpm --filter desktop test';
   const sqlite = lane => `CI_SQLITE_PARTITION=${lane} pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs`;
   const build = 'pnpm --filter backend build';
   for (const lane of ['backend', 'sqlite', 'hcp', 'governance']) {
@@ -544,17 +544,22 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.ok(steps.every(step => !step.if));
     const prepared = ['pnpm install --frozen-lockfile', 'pnpm --filter backend prisma:generate', build];
     assert.deepEqual(commands(lane).filter(cmd => prepared.includes(cmd)), prepared);
-    assert.deepEqual(commands(lane).slice(commands(lane).indexOf(build) + 1), lane !== 'backend'
-      ? [sqlite(lane)]
-      : ['pnpm --filter backend test:unit', 'pnpm --filter backend test:local-model',
-        'pnpm --filter backend test:local-mcp', 'pnpm --filter backend test:local-ui', 'pnpm --filter desktop test']);
+    const suites = lane === 'backend'
+      ? ['pnpm --filter backend test:unit', 'pnpm --filter backend test:local-model',
+        'pnpm --filter backend test:local-mcp', 'pnpm --filter backend test:local-ui']
+      : [sqlite(lane)];
+    if (lane === 'governance') suites.push(portable);
+    assert.deepEqual(commands(lane).slice(commands(lane).indexOf(build) + 1), suites);
   }
   for (const lane of ['sqlite', 'hcp', 'governance']) {
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(sqlite(lane))), [lane]);
   }
-  for (const lane of ['hcp', 'governance']) {
-    assert.deepEqual(jobs[lane].steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
-  }
+  assert.deepEqual(jobs.hcp.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
+  assert.deepEqual(jobs.governance.steps.slice(0, -2), jobs.sqlite.steps.slice(0, -1));
+  assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(portable)), ['governance']);
+  assert.deepEqual(jobs.governance.steps.at(-1), {
+    name: 'Portable desktop contracts', run: portable, 'timeout-minutes': 8,
+  });
   for (const lane of ['postgres', 'identity']) {
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
     assert.deepEqual(jobs[lane].services, jobs.postgres.services);
@@ -579,6 +584,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     cwd: path.join(repositoryRoot, 'apps/backend'), timeout: 30000,
     env: { ...process.env, ...scenario.env },
   });
+  const browsers = '${{ runner.temp }}/playwright';
   const web = lane => `pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs ${lane}`;
   const prepareWeb = 'bash scripts/local-migration/ci-prepare-web.sh';
   const installBrowserDeps = prepareWeb + ' dependencies';
@@ -592,28 +598,34 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.equal(steps.find(step => step.run === prepareWeb)['timeout-minutes'], 11);
     assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(web(lane))), [lane]);
-    assert.equal(steps.find(step => step.run === web(lane)).env.PLAYWRIGHT_BROWSERS_PATH, '${{ runner.temp }}/playwright');
+    assert.deepEqual(steps.find(step => step.run === web(lane)).env, {
+      PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1',
+    });
   }
   assert.deepEqual(jobs.browser.steps.slice(0, -1), jobs.web.steps.filter(step =>
-    step.name !== 'Bind tracked schema before generation').slice(0, -2));
+    step.name !== 'Bind tracked schema before generation').slice(0, -3));
+  assert.equal(jobs.web.steps.at(-3).run, web('web'));
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.browser.steps.slice(0, -1));
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   assert.deepEqual(jobs.demo.steps.slice(0, -2), jobs.browser.steps.slice(0, -1));
   assert.equal(jobs.demo.steps.at(-2).run, web('demo'));
   assert.equal(jobs.browser.steps.at(-1).run, web('browser'));
-  const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
-  const maintenance = parse(await readFile(ciPath, 'utf8'));
-  assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(demoCommand)), ['demo']);
-  assert.equal(jobs.demo.steps.at(-1).env.PLAYWRIGHT_BROWSERS_PATH, '${{ runner.temp }}/playwright');
-  for (const job of [jobs.demo, maintenance.jobs['frontend-build']]) {
-    const demo = job.steps.filter(step => step.run?.includes('examples/demo-10-2026/'));
-    assert.deepEqual(demo.map(step => step.run), [demoCommand]);
-    assert.equal(demo[0].if, undefined);
+  const historical = partition => 'node scripts/local-migration/ci-test-partitions.mjs ' + partition;
+  for (const [lane, partition, offset] of [['web', 'recovery', -2], ['demo', 'historical', -1]]) {
+    const step = jobs[lane].steps.at(offset);
+    assert.equal(step.run, historical(partition));
+    assert.equal(step['working-directory'], undefined);
+    assert.equal(step['timeout-minutes'], 5);
+    assert.deepEqual(step.env, { PLAYWRIGHT_BROWSERS_PATH: browsers });
   }
-  const portable = 'pnpm --filter desktop test';
-  assert.equal(jobs.backend['runs-on'], 'ubuntu-latest');
-  assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(portable)), ['backend']);
-  assert.ok(backend.indexOf(portable) > backend.indexOf('pnpm --filter backend build'));
+  const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
+  const historicalCommands = Object.keys(jobs).flatMap(commands).filter(cmd =>
+    cmd.startsWith('node scripts/local-migration/ci-test-partitions.mjs ') || cmd.includes('examples/demo-10-2026/'));
+  assert.deepEqual(historicalCommands.sort(), [historical('historical'), historical('recovery')]);
+  const maintenance = parse(await readFile(ciPath, 'utf8'));
+  const demo = maintenance.jobs['frontend-build'].steps.filter(step => step.run?.includes('examples/demo-10-2026/'));
+  assert.deepEqual(demo.map(step => step.run), [demoCommand]);
+  assert.equal(demo[0].if, undefined);
   const nativeInstall = "pnpm --filter context-router-monorepo --filter 'backend...' --filter 'desktop...' install --frozen-lockfile";
   assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(nativeInstall)), ['desktop']);
   assert.deepEqual(commands('desktop').filter(cmd => cmd.includes('install --frozen-lockfile')), [nativeInstall]);

@@ -4,7 +4,7 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { partition, webArguments } from './ci-test-partitions.mjs';
+import { historicalArguments, partition, webArguments } from './ci-test-partitions.mjs';
 
 const apps = path.resolve(import.meta.dirname, '../../apps');
 const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts');
@@ -74,8 +74,27 @@ test('all four CI web commands retain strict settings and cover the full web umb
   assert.throws(() => webArguments('sqlite'));
 });
 
+const historicalRoot = path.resolve(apps, '../examples/demo-10-2026');
+const recovery = ['home.test.mjs', 'recovery.integration.test.mjs'].map(file => path.join(historicalRoot, file));
+
+test('historical demo commands cover the original top-level glob once with the same concurrency', async () => {
+  const all = (await readdir(historicalRoot)).filter(name => !name.startsWith('.') && name.endsWith('.test.mjs'))
+    .map(name => path.join(historicalRoot, name)).sort();
+  const flags = ['--test', '--test-concurrency=2'];
+  const moved = historicalArguments('recovery');
+  const rest = historicalArguments('historical');
+  assert.deepEqual(moved, [...flags, ...recovery]);
+  assert.deepEqual(rest.slice(0, flags.length), flags);
+  assert.deepEqual([...rest.slice(flags.length), ...moved.slice(flags.length)].sort(), all);
+  for (const invalid of ['web', 'demo', 'other']) assert.throws(() => historicalArguments(invalid));
+  for (const lane of ['historical', 'recovery']) assert.throws(() => webArguments(lane));
+});
+
 test('partitioning defaults new files to the remainder and rejects ambiguous or empty inventories', () => {
-  for (const [files, lane] of [[identity, 'postgres'], [sqlite, 'sqlite'], [[...browser, ...dashboard, ...demo], 'web']]) {
+  for (const [files, lane] of [
+    [identity, 'postgres'], [sqlite, 'sqlite'], [recovery, 'historical'],
+    [[...browser, ...dashboard, ...demo], 'web'],
+  ]) {
     const future = path.join(apps, 'future', path.basename(files[0]));
     assert.deepEqual(partition([...files, future], lane), [future]);
     for (const invalid of [[], files, [...files.slice(1), future], [...files.slice(0, -1), future], [...files, future, future], [...files, files[0], future]]) {
