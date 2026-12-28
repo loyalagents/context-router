@@ -54,7 +54,8 @@ DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma studio
 
 ## Test database
 
-**Integration tests and end-to-end tests truncate tables.** Use the
+**Integration tests, end-to-end tests and the eval harness truncate tables.**
+Use the
 [isolated test service](../../apps/backend/docker-compose.test.yml) exclusively.
 Set `TEST_DB` from [Connection strings](#connection-strings). Run
 `pnpm test:db:up` and wait for the test container to be healthy.
@@ -76,7 +77,10 @@ DATABASE_URL="${TEST_DB:?}" pnpm test:e2e:tests-only
 
 Use the same explicit `DATABASE_URL="${TEST_DB:?}"` prefix for integration
 tests and full backend test runs. An exported URL takes precedence over
-`.env.test`. Run `pnpm test:db:down` after testing if you started the service.
+`.env.test`. For the [standalone eval harness](../../examples/eval/README.md#automated-smoke-check),
+return to the repository root in this shell and set both `NODE_ENV=test`
+and the verified `DATABASE_URL` on each invocation. When finished, run
+`pnpm test:db:down` from `apps/backend/` if you started the service.
 
 ## Shared or cloud database
 

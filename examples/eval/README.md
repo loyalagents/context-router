@@ -107,7 +107,8 @@ scenarios/<scenarioId>/expected/*.json
 
 Scaffold may create a scenario skeleton the first time, but it refuses to
 overwrite an existing scenario even with `--force`. Once a scenario has expected
-snapshots, update it through `pnpm eval:run --update-snapshots`, not scaffold.
+snapshots, use the [isolated snapshot procedure](#automated-smoke-check)
+to update them.
 
 Form field maps live beside forms:
 
@@ -188,24 +189,9 @@ Run the local non-DB gate:
 pnpm eval:verify
 ```
 
-Run the deterministic local eval runner:
-
-```bash
-pnpm eval:run --scenario elena-marquez-i9-template-smoke
-pnpm eval:run --scenario samir-desai-i9-template-smoke
-```
-
-Show runner-internal stacks for unexpected failures:
-
-```bash
-pnpm eval:run --scenario elena-marquez-i9-template-smoke --verbose
-```
-
-Update expected snapshots deliberately:
-
-```bash
-pnpm eval:run --scenario elena-marquez-i9-template-smoke --update-snapshots
-```
+For deterministic scenarios and snapshot updates, use the
+[automated smoke check](#automated-smoke-check). **`eval:run` truncates
+tables** in the selected database, even when comparing existing snapshots.
 
 Run the live backend-memory form-fill runner after preparing backend memory:
 
@@ -495,11 +481,25 @@ from `profile.yaml`, injects deterministic AI fill actions, posts
 Samir's covers a lawful permanent resident profile with non-null USCIS/A-number
 fields.
 
-The backend test database must be running and migrated:
+**Every `eval:run` resets database tables.** First follow the
+[isolated test database setup](../../docs/useful/PRISMA_COMMANDS.md#test-database)
+through Prisma client generation and migration. Confirm that the disposable
+Compose service owns port 5433, no proxy is forwarding it and `TEST_DB`
+points to `context_router_test` there. The migration command uses a fixed
+URL, but the harness inherits `DATABASE_URL`. `${TEST_DB:?}` only checks
+that the value is nonempty.
+
+Return to the repository root in the same shell. Set test mode and override
+any inherited URL for each command.
 
 ```bash
-pnpm --filter backend test:db:up
-pnpm --filter backend test:db:migrate
-pnpm eval:run --scenario elena-marquez-i9-template-smoke
-pnpm eval:run --scenario samir-desai-i9-template-smoke
+NODE_ENV=test DATABASE_URL="${TEST_DB:?}" pnpm eval:run --scenario elena-marquez-i9-template-smoke
+NODE_ENV=test DATABASE_URL="${TEST_DB:?}" pnpm eval:run --scenario samir-desai-i9-template-smoke
+```
+
+For diagnostic stacks, append `--verbose`. To replace the expected snapshot
+deliberately, run the following command and review the resulting diff.
+
+```bash
+NODE_ENV=test DATABASE_URL="${TEST_DB:?}" pnpm eval:run --scenario elena-marquez-i9-template-smoke --update-snapshots
 ```

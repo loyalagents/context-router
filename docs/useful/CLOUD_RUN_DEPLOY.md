@@ -2,12 +2,11 @@
 
 **Stop if this checkout is on `main`.** Only
 [`hosted-v1-maintenance`](HOSTED_DEVELOPMENT.md#branch-and-deployment-ownership)
-owns hosted production. First confirm [PR #265](https://github.com/loyalagents/context-router/pull/265)
-has merged and the approved hosted revision includes its safeguards.
-Open the [hosted release runbook](https://github.com/loyalagents/context-router/blob/hosted-v1-maintenance/docs/useful/CLOUD_RUN_DEPLOY.md)
-and check for the private commit export, build digest verification and
-migration review. If any are missing or the procedure suggests resetting a
-cloud database, stop. Use that runbook from the approved hosted revision.
+owns hosted production. Open the [hosted release runbook](https://github.com/loyalagents/context-router/blob/hosted-v1-maintenance/docs/useful/CLOUD_RUN_DEPLOY.md)
+and verify that the approved hosted revision includes the private commit
+export, build digest verification and migration review. If any are missing
+or the procedure suggests resetting a cloud database, stop. Follow the
+runbook from the approved hosted revision.
 
 ## Protect the build source
 

@@ -1,14 +1,13 @@
 # Synthetic HCP Source Dashboard
 
 Follow the [alignment plan](../plans/active/hcp-alignment/README.md) for the
-current C8d checkpoint and the product owner's next decision.
-[Checkpoint 2B](https://github.com/loyalagents/context-router/pull/264)
-covers offline synthetic sharing only. **Stop before phase 4, further host
-or client setup, live use or personal data.** Earlier trial approvals do
-not carry forward.
+current checkpoint, stopping points and product owner's next decision.
+**Use this dashboard only for offline work with synthetic data.** Stop before
+further host or client setup, live use or personal data. Earlier trial
+approvals do not carry forward.
 
-Use this dashboard only with synthetic data. Keep it separate from the
-installed Mac app, its documents, identities, models and client settings.
+Keep the dashboard separate from the installed Mac app, its documents,
+identities, models and client settings.
 The [supervised Desktop trial](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
 exercised local permissions. Claude Desktop received no HCP grant.
 The [offline HCP checks](../plans/active/hcp-alignment/c8d-offline-recovery.md)
