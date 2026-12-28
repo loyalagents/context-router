@@ -106,7 +106,7 @@ switch (operation) {
       (key, ms) => { if (times) times[sealFields.indexOf(key)] = ms; }));
     break;
   case "verify":
-    parentPort.postMessage(await parallelStageDigest(root, undefined, scan, times));
+    parentPort.postMessage(await parallelStageDigest(root, undefined, scan, times, workerData.parallelism));
     break;
   case "scan":
     parentPort.postMessage(await scan(root, [name], workerData.store));

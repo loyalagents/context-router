@@ -1794,6 +1794,37 @@ test("stage verification refuses escaping, dangling and cyclic links added after
   });
 });
 
+test("fourth verification scanner takes web only with a full store and drains on failure", async () => {
+  const { parallelStageDigest } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("four-scanners-", async root => {
+    const store = path.join(root, "local-ui/node_modules/.pnpm");
+    for (const dir of [store, path.join(root, "backend"), path.join(root, "web")]) await mkdir(dir, { recursive: true });
+    await writeFile(path.join(root, "manifest.json"), "manifest");
+    for (const size of [0, 9]) {
+      for (let i = 0; i < size; i++) await writeFile(path.join(store, String(i)), "file");
+      for (const cores of [3, 4, 8]) {
+        const extra = cores >= 4 && size === 9;
+        const seen = [];
+        let finished = false;
+        const check = parallelStageDigest(root, (_, name) => {
+          seen.push(name);
+          if (extra && name === "web") throw new Error("web failure");
+          return [];
+        }, async (_, entries) => {
+          assert.deepEqual(entries, extra ? ["manifest.json"] : ["manifest.json", "web"]);
+          await new Promise(resolve => setImmediate(resolve));
+          finished = true;
+          return [];
+        }, undefined, cores);
+        if (extra) await assert.rejects(check, /web failure/);
+        else await check;
+        assert.deepEqual(seen, extra ? ["backend", "local-ui", "web"] : ["backend", "local-ui"]);
+        assert.ok(finished);
+      }
+    }
+  });
+});
+
 test("balanced stage workers recheck every store partition, metadata and new entries", async () => {
   const { verifyTreeInWorker, stageTreeDigest } = await import("./packaging-tree.mjs");
   await temporaryDirectory("balanced-stage-", async root => {
@@ -1811,12 +1842,20 @@ test("balanced stage workers recheck every store partition, metadata and new ent
     await symlink("../../../backend", path.join(store, "payload"));
     const timings = new Map();
     const digest = await stageTreeDigest(root);
-    assert.equal(await verifyTreeInWorker(root, (name, ms) => timings.set(name, ms)), digest);
+    assert.equal(await verifyTreeInWorker(root, (name, ms) => timings.set(name, ms), 4), digest);
     assert.deepEqual([...timings.keys()].sort(), [
-      "finalDigestMs", "hashMs", "readMs", "sortMs", "stageBackendMs", "stageLocalUiMs", "stageWebMs", "transferMs",
+      "finalDigestMs", "hashMs", "readMs", "sortMs", "stageBackendMs", "stageLocalUiMs", "stageRootMs", "stageWebMs", "transferMs",
     ]);
     assert.ok([...timings.values()].every(ms => Number.isFinite(ms) && ms > 0));
     assert.equal(await verifyTreeInWorker(root, () => { throw new Error("output failed"); }), digest);
+    const fallback = new Map();
+    assert.equal(await verifyTreeInWorker(root, (key, ms) => fallback.set(key, ms), 3), digest);
+    assert.equal(fallback.get("stageWebMs"), 0);
+    assert.ok(fallback.get("stageRootMs") > 0);
+    await writeFile(path.join(root, "web/late"), "changed");
+    assert.notEqual(await verifyTreeInWorker(root, undefined, 4), digest);
+    assert.equal(await verifyTreeInWorker(root, undefined, 4), await stageTreeDigest(root));
+    await rm(path.join(root, "web/late"));
     for (const name of ["a", "d"]) {
       const file = path.join(store, name, "file");
       await writeFile(file, "replaced");
@@ -1948,6 +1987,7 @@ test("filesystem worker timings are bounded, additive, optional and independent 
   timer.recordWorker("stageLocalUiMs", 15);
   timer.recordWorker("stageLocalUiMs", 26);
   timer.recordWorker("clone4Ms", 8);
+  timer.recordWorker("stageRootMs", 17);
   timer.recordWorker("private/root", 123);
   timer.finish();
   const row = lines.pop();
@@ -1956,6 +1996,8 @@ test("filesystem worker timings are bounded, additive, optional and independent 
   assert.doesNotMatch(row, /private/);
   assert.equal(parse(row).workerTimings.stageLocalUiMs, 41);
   assert.equal(parse(row).workerTimings.clone4Ms, 8);
+  assert.equal(parse(row).workerTimings.stageRootMs, 17);
+  assert.equal(parse(row.replace(" stageRootMs=17", "")).workerTimings.clone4Ms, 8);
   for (const bad of [row + row, row.trimEnd(), row.replace("=41", "=-1"), row.replace("=41", "=9007199254740992")]) {
     assert.deepEqual(parse(bad), parse(""));
   }

@@ -2,8 +2,14 @@ name: Mac runner trial
 on:
   workflow_dispatch:
     inputs:
+      comparison:
+        description: Compare against macos-15 (xlarge is billed and main-only)
+        type: choice
+        required: true
+        default: macos-26
+        options: [macos-26, macos-15-xlarge]
       confirm:
-        description: Run both native jobs including the billed xlarge runner
+        description: Run both native jobs on the selected branch
         type: boolean
         required: true
         default: false
@@ -11,13 +17,16 @@ permissions:
   contents: read
 jobs:
   compare:
-    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm }}
+    if: ${{ inputs.confirm && github.ref_type == 'branch' && (inputs.comparison == 'macos-26' || (inputs.comparison == 'macos-15-xlarge' && github.ref == 'refs/heads/main')) }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-xlarge]
+        runner: [macos-15, "${{ inputs.comparison }}"]
     name: trial-${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
+    # Match the app's LSMinimumSystemVersion for both builds and fixture compiles.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '15.1.1'
     timeout-minutes: 25
     steps:
       - name: Check out ${{ github.sha }} for ${{ github.ref }}
@@ -56,7 +65,7 @@ jobs:
         run: pnpm --filter desktop test:native
         timeout-minutes: 8
   timings:
-    if: ${{ always() && github.ref == 'refs/heads/main' && inputs.confirm }}
+    if: ${{ always() && inputs.confirm && github.ref_type == 'branch' && (inputs.comparison == 'macos-26' || (inputs.comparison == 'macos-15-xlarge' && github.ref == 'refs/heads/main')) }}
     needs: compare
     runs-on: ubuntu-latest
     permissions:
@@ -75,4 +84,5 @@ jobs:
         run: node scripts/local-migration/ci-mac-queue.mjs || echo 'mac-queue status=unavailable'
         timeout-minutes: 1
         env:
+          CI_TRIAL_RUNNER: ${{ inputs.comparison }}
           CI_TIMING_TOKEN: ${{ github.token }}

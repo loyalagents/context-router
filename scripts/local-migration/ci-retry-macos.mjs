@@ -1,3 +1,4 @@
+import { qualificationRun } from './ci-qualification-run.mjs';
 import { readFile } from 'node:fs/promises';
 
 const workflow = 'local-migration-baseline.yml';
@@ -98,7 +99,7 @@ async function currentTarget(github, repository, run, tested) {
   if (run.event === 'push') return (await github('commits/main')).sha === run.head_sha;
   const [original] = run.pull_requests;
   const pr = await github('pulls/' + original.number);
-  return pr.number === original.number && pr.state === 'open' && pr.base?.ref === 'main' &&
+  return pr.number === original.number && pr.state === 'open' && pr.draft === false && pr.base?.ref === 'main' &&
     pr.base.repo?.full_name === repository && pr.head?.repo?.full_name === repository &&
     pr.head.sha === run.head_sha && original.head?.sha === run.head_sha &&
     sha(pr.base.sha) && pr.base.sha === original.base?.sha && pr.merge_commit_sha === tested;
@@ -136,7 +137,8 @@ export async function retryMac({ repository, trustedSha, run, github, onReject }
 
   // A stale PR retry could cancel a newer run in the same concurrency group.
   const runs = await github(`actions/workflows/${workflow}/runs?event=${run.event}&head_sha=${run.head_sha}&per_page=2`);
-  if (runs.total_count !== 1 || runs.workflow_runs?.length !== 1 || runs.workflow_runs[0].id !== run.id) return reject('ambiguous-run');
+  const qualified = await qualificationRun(runs, github, repository, run.head_sha, pr?.number);
+  if (qualified?.id !== run.id) return reject('ambiguous-run');
   const latest = await github('actions/runs/' + run.id);
   if (runRejection(latest, repository) || latest.id !== run.id || latest.workflow_id !== run.workflow_id ||
       latest.check_suite_id !== run.check_suite_id || latest.event !== run.event || latest.head_sha !== run.head_sha ||

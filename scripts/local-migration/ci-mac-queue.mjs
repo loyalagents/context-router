@@ -30,12 +30,14 @@ function timing(jobs, run, attempt, name, label) {
 export async function macQueueLines(env, read = githubReader(env.GITHUB_REPOSITORY, env.CI_TIMING_TOKEN)) {
   const run = Number(env.GITHUB_RUN_ID), attempt = Number(env.GITHUB_RUN_ATTEMPT);
   const trial = env.GITHUB_WORKFLOW === 'Mac runner trial';
+  const comparison = env.CI_TRIAL_RUNNER;
+  if (trial && !['macos-26', 'macos-15-xlarge'].includes(comparison)) return ['mac-queue status=unavailable'];
   if (!read || (!trial && env.GITHUB_WORKFLOW !== 'Product CI') ||
       ![run, attempt].every(id => Number.isSafeInteger(id) && id > 0)) return ['mac-queue status=unavailable'];
   try {
     const { total_count, jobs } = await read(`actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`);
     if (!Array.isArray(jobs) || total_count !== jobs.length) return ['mac-queue status=unavailable'];
-    return (trial ? ['macos-15', 'macos-15-xlarge'] : ['macos-15']).map(label => {
+    return (trial ? ['macos-15', comparison] : ['macos-15']).map(label => {
       const name = trial ? 'trial-' + label : 'desktop-native';
       return `mac-queue attempt=${attempt} runner=${label} ` + timing(jobs, run, attempt, name, label);
     });

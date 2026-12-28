@@ -26,7 +26,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/local-migration/ci-retry-macos.mjs
+          sparse-checkout: |-
+            scripts/local-migration/ci-retry-macos.mjs
+            scripts/local-migration/ci-qualification-run.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:

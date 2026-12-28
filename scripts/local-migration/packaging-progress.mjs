@@ -45,7 +45,7 @@ const sealPrefix = 'packaging-smoke: seal ';
 const workerFields = [
   'stageBackendMs', 'stageLocalUiMs', 'stageWebMs',
   'clone1Ms', 'clone2Ms', 'clone3Ms', 'clone4Ms',
-  'caller1Ms', 'caller2Ms', 'auditMs',
+  'caller1Ms', 'caller2Ms', 'auditMs', 'stageRootMs',
 ];
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
 
@@ -160,7 +160,9 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     (truncated || invalid || milestones.length) ? 'partial' : 'unavailable';
   const operationTimings = parseOperationTimings(lines, unfinished, truncated);
   const filesystem = !truncated && parseNumericRecord(lines, filesystemPrefix, filesystemFields);
-  const workerTimings = !truncated && parseNumericRecord(lines, workerPrefix, workerFields);
+  // Older captures included the coordinator in stageWebMs.
+  const workerTimings = !truncated && (parseNumericRecord(lines, workerPrefix, workerFields) ??
+    parseNumericRecord(lines, workerPrefix, workerFields.slice(0, -1)));
   const verifyTimings = !truncated && parseNumericRecord(lines, verifyPrefix, verifyFields);
   const models = lines.filter(line => line.startsWith(modelPrefix));
   const cpuModel = !truncated && models.length === 1 && models[0].slice(modelPrefix.length);

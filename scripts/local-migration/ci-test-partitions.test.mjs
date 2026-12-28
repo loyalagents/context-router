@@ -81,13 +81,15 @@ test('historical demo commands cover the original top-level glob once with the s
   const all = (await readdir(historicalRoot)).filter(name => !name.startsWith('.') && name.endsWith('.test.mjs'))
     .map(name => path.join(historicalRoot, name)).sort();
   const flags = ['--test', '--test-concurrency=2'];
+  const home = historicalArguments('home');
   const moved = historicalArguments('recovery');
   const rest = historicalArguments('historical');
-  assert.deepEqual(moved, [...flags, ...recovery]);
+  assert.deepEqual(home, [...flags, recovery[0]]);
+  assert.deepEqual(moved, [...flags, recovery[1]]);
   assert.deepEqual(rest.slice(0, flags.length), flags);
-  assert.deepEqual([...rest.slice(flags.length), ...moved.slice(flags.length)].sort(), all);
+  assert.deepEqual([...rest.slice(flags.length), ...home.slice(flags.length), ...moved.slice(flags.length)].sort(), all);
   for (const invalid of ['web', 'demo', 'other']) assert.throws(() => historicalArguments(invalid));
-  for (const lane of ['historical', 'recovery']) assert.throws(() => webArguments(lane));
+  for (const lane of ['historical', 'home', 'recovery']) assert.throws(() => webArguments(lane));
 });
 
 test('partitioning defaults new files to the remainder and rejects ambiguous or empty inventories', () => {

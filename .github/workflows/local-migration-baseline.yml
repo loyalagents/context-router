@@ -1,11 +1,13 @@
 # Main product checks run once, in isolated jobs. The legacy aggregate name
 # remains the final required verdict; ci.yml covers only hosted maintenance.
 name: Product CI
+run-name: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true && format('Draft preview {0}', github.ref) || 'Product CI' }}
 on:
   push:
     branches:
       - main
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
 permissions:
@@ -389,17 +391,12 @@ jobs:
         name: Collect verified Ubuntu font archives
         run: node scripts/local-migration/ci-chromium-fonts.mjs save
         timeout-minutes: 1
-      - name: AI, client names and browser helpers
-        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web
-        timeout-minutes: 10
+      - name: AI, client names, browser helpers and historical home and recovery
+        run: node scripts/local-migration/ci-frontend-pair.mjs web
+        timeout-minutes: 16
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
-      - name: Historical demo home and recovery without provider sessions
-        run: node scripts/local-migration/ci-test-partitions.mjs recovery
-        timeout-minutes: 5
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - name: Verify generated clients and tracked SDL
         run: node scripts/local-migration/check-generated-integrity.mjs
         timeout-minutes: 5
@@ -514,17 +511,12 @@ jobs:
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
       - *font-save
-      - name: MCP grants and HCP source browsers
-        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs demo
-        timeout-minutes: 10
+      - name: MCP grants, HCP source browsers and remaining historical demos
+        run: node scripts/local-migration/ci-frontend-pair.mjs demo
+        timeout-minutes: 11
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
-      - name: Historical demo remainder without provider sessions
-        run: node scripts/local-migration/ci-test-partitions.mjs historical
-        timeout-minutes: 5
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
     name: frontend-demo-tests
   desktop:
     needs: validation-selection
@@ -761,6 +753,7 @@ jobs:
           - 5433:5432
         options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test" --health-interval 2s --health-timeout 5s --health-retries 25
   local-migration-baseline:
+    name: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true && 'draft-linux-preview' || 'local-migration-baseline' }}
     permissions:
       contents: read
       actions: read

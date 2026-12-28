@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 
 import { parse } from "yaml";
 import './ci-test-partitions.test.mjs';
+import './ci-frontend-pair.test.mjs';
 import './ci-prepare-web.test.mjs';
 import './ci-packaging-scratch.test.mjs';
 import './ci-chromium-fonts.test.mjs';
@@ -164,6 +165,42 @@ test('maintained documentation additions, deletion and both move endpoints need 
   });
 });
 
+test('draft previews defer only native work and cannot qualify a review-ready revision', async () => {
+  await policyFixture(async f => {
+    await f.git('switch', '-qc', 'feature');
+    await f.put('.github/workflows/local-migration-baseline.yml');
+    const head = await f.commit();
+    await f.git('switch', '-q', 'main');
+    await f.git('merge', '--no-ff', '-qm', 'test merge', 'feature');
+    Object.assign(f.environment, { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/1/merge' });
+    const pr = f.event.pull_request = { draft: true, base: { sha: f.base, ref: 'main' }, head: { sha: head } };
+    for (const action of ['opened', 'synchronize', 'reopened']) {
+      f.event.action = action;
+      const preview = await f.detect();
+      assert.equal(preview.reason, 'draft-preview');
+      assert.deepEqual(preview.lanes, Object.fromEntries(CI_LANES.map(name => [name, name !== 'desktop'])));
+      const exported = { profile: preview.profile, binding: preview.binding, lanes: preview.lanes };
+      const results = { selection: 'success', contracts: 'success',
+        ...Object.fromEntries(CI_LANES.map(name => [name, name === 'desktop' ? 'skipped' : 'success'])) };
+      validateSelectionResults(preview, exported, results);
+      assert.throws(() => validateSelectionResults(preview, exported, { ...results, demo: 'skipped' }));
+      f.event.action = 'ready_for_review';
+      const ready = await f.detect();
+      assert.equal(ready.profile, 'full');
+      assert.equal(ready.lanes.desktop, true);
+      assert.throws(() => validateSelectionResults(ready, exported, results));
+      assert.throws(() => validateSelectionResults(ready, {
+        profile: ready.profile, binding: ready.binding, lanes: ready.lanes,
+      }, results));
+    }
+    f.event.action = 'synchronize';
+    for (const draft of [undefined, null, false, 'true', 1]) {
+      pr.draft = draft;
+      assert.equal((await f.detect()).profile, 'full');
+    }
+  });
+});
+
 test('PR comparison includes both branch changes and the actual test merge', async () => {
   await policyFixture(async f => {
     await f.git('switch', '-qc', 'feature'); await f.put('AGENTS.md', 'branch\n'); const head = await f.commit();
@@ -222,6 +259,37 @@ function githubFixture({ pr, run, job, commit }) {
     ['git/commits/' + commit.sha]: commit,
   };
 }
+
+test('only a proven earlier draft may accompany a single qualifying Mac run', async () => {
+  const { verifiedNativePass } = await import('./ci-native-reuse.mjs');
+  const ids = Object.fromEntries(['base', 'head', 'merge', 'tree', 'checkout'].map((key, i) => [key, String(i + 1).repeat(40)]));
+  const check = records => verifiedNativePass({ ...ids, repository: 'owner/product', github: async key => records[key] });
+  const valid = nativeHistory(ids);
+  Object.assign(valid.run, { display_title: 'Product CI', run_number: 10 });
+  const preview = { ...valid.run, id: 60, run_number: 9, display_title: 'Draft preview refs/pull/42/merge' };
+  const mac = { ...valid.job, run_id: 60, conclusion: 'skipped', steps: [] };
+  const verdict = { ...mac, name: 'draft-linux-preview', conclusion: 'success' };
+  const build = (run = preview, native = mac, aggregate = verdict) => {
+    const records = githubFixture(valid);
+    const list = Object.values(records).find(entry => entry.workflow_runs);
+    list.workflow_runs.push(run);
+    list.total_count++;
+    records['actions/runs/60/jobs?filter=latest&per_page=100'] = { total_count: 2, jobs: [native, aggregate] };
+    return records;
+  };
+  assert.equal((await check(build())).job, 80);
+  const stale = structuredClone(build());
+  Object.values(stale).find(entry => entry.workflow_runs).workflow_runs[0].display_title = 'Product CI refs/pull/42/merge';
+  assert.equal(await check(stale), null);
+  for (const bad of [{ run_number: 11 }, { display_title: 'Draft preview refs/pull/1/merge' },
+    { status: 'in_progress' }, { head_sha: ids.merge }, { event: 'push' }, { head_repository: null }]) {
+    assert.equal(await check(build({ ...preview, ...bad })), null);
+  }
+  for (const bad of [{ conclusion: 'success' }, { run_id: 70 }, { run_attempt: 1 }]) {
+    assert.equal(await check(build(preview, { ...mac, ...bad })), null);
+  }
+  assert.equal(await check(build(preview, mac, { ...verdict, name: 'local-migration-baseline' })), null);
+});
 
 test('only an independently verified PR test merge can replace native work on a main push', async () => {
   const { selectValidation } = await import('./ci-validation-policy.mjs');
@@ -477,7 +545,7 @@ for (const scenario of ['backend', 'desktop', 'both', 'interrupt']) {
 
 test('main workflow routes every lane, binds immutable checkout and aggregates all outcomes', async () => {
   const workflow = parse(await readFile(dedicatedPath, 'utf8'));
-  assert.deepEqual(workflow.on, { push: { branches: ['main'] }, pull_request: { branches: ['main'] } });
+  assert.deepEqual(workflow.on, { push: { branches: ['main'] }, pull_request: { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'], branches: ['main'] } });
   assert.deepEqual(Object.keys(workflow.jobs).sort(), ['validation-selection', 'contracts', ...CI_LANES, 'local-migration-baseline'].sort());
   for (const lane of CI_LANES) {
     const job = workflow.jobs[lane];
@@ -493,6 +561,9 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
     assert.ok(job.steps.every(step => !step['continue-on-error']));
   }
   const aggregate = workflow.jobs['local-migration-baseline'];
+  const draft = "github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true";
+  assert.equal(workflow['run-name'], "${{ " + draft + " && format('Draft preview {0}', github.ref) || 'Product CI' }}");
+  assert.equal(aggregate.name, "${{ " + draft + " && 'draft-linux-preview' || 'local-migration-baseline' }}");
   assert.equal(aggregate.if, 'always()');
   assert.deepEqual(aggregate.needs, ['validation-selection', 'contracts', ...CI_LANES]);
   const verdict = aggregate.steps.find(step => step.run === 'node scripts/local-migration/ci-validation-policy.mjs --aggregate');
@@ -632,7 +703,8 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     env: { ...process.env, ...scenario.env },
   });
   const browsers = '${{ runner.temp }}/playwright';
-  const web = lane => `pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs ${lane}`;
+  const web = lane => ['web', 'demo'].includes(lane) ? 'node scripts/local-migration/ci-frontend-pair.mjs ' + lane :
+    `pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs ${lane}`;
   const prepareWeb = 'bash scripts/local-migration/ci-prepare-web.sh';
   const installBrowserDeps = prepareWeb + ' dependencies';
   for (const lane of ['web', 'browser', 'dashboard', 'demo']) {
@@ -650,25 +722,24 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     });
   }
   assert.deepEqual(jobs.browser.steps.slice(0, -1), jobs.web.steps.filter(step =>
-    step.name !== 'Bind tracked schema before generation').slice(0, -3));
-  assert.equal(jobs.web.steps.at(-3).run, web('web'));
+    step.name !== 'Bind tracked schema before generation').slice(0, -2));
+  assert.equal(jobs.web.steps.at(-2).run, web('web'));
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.browser.steps.slice(0, -1));
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
-  assert.deepEqual(jobs.demo.steps.slice(0, -2), jobs.browser.steps.slice(0, -1));
-  assert.equal(jobs.demo.steps.at(-2).run, web('demo'));
+  assert.deepEqual(jobs.demo.steps.slice(0, -1), jobs.browser.steps.slice(0, -1));
+  assert.equal(jobs.demo.steps.at(-1).run, web('demo'));
   assert.equal(jobs.browser.steps.at(-1).run, web('browser'));
-  const historical = partition => 'node scripts/local-migration/ci-test-partitions.mjs ' + partition;
-  for (const [lane, partition, offset] of [['web', 'recovery', -2], ['demo', 'historical', -1]]) {
+  for (const [lane, offset] of [['web', -2], ['demo', -1]]) {
     const step = jobs[lane].steps.at(offset);
-    assert.equal(step.run, historical(partition));
+    assert.equal(step.run, web(lane));
     assert.equal(step['working-directory'], undefined);
-    assert.equal(step['timeout-minutes'], 5);
-    assert.deepEqual(step.env, { PLAYWRIGHT_BROWSERS_PATH: browsers });
+    assert.equal(step['timeout-minutes'], lane === 'web' ? 16 : 11);
   }
   const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
   const historicalCommands = Object.keys(jobs).flatMap(commands).filter(cmd =>
-    cmd.startsWith('node scripts/local-migration/ci-test-partitions.mjs ') || cmd.includes('examples/demo-10-2026/'));
-  assert.deepEqual(historicalCommands.sort(), [historical('historical'), historical('recovery')]);
+    cmd.startsWith('node scripts/local-migration/ci-test-partitions.mjs ') ||
+    cmd.startsWith('node scripts/local-migration/ci-frontend-pair.mjs ') || cmd.includes('examples/demo-10-2026/'));
+  assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web')]);
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   const demo = maintenance.jobs['frontend-build'].steps.filter(step => step.run?.includes('examples/demo-10-2026/'));
   assert.deepEqual(demo.map(step => step.run), [demoCommand]);
@@ -896,7 +967,7 @@ test('nonruntime checker actually compares the base and rejects changed document
   const checkout = path.join(scratch, 'repository');
   try {
     await execFileAsync('git', ['-c', 'core.hooksPath=/dev/null', 'clone', '--shared', '--no-hardlinks', '--quiet', repositoryRoot, checkout], { timeout: 30000 });
-    for (const file of ['ci-validation-policy.mjs', 'ci-native-reuse.mjs', 'check-nonruntime.mjs']) {
+    for (const file of ['ci-validation-policy.mjs', 'ci-native-reuse.mjs', 'ci-qualification-run.mjs', 'check-nonruntime.mjs']) {
       await cp(path.join(repositoryRoot, 'scripts/local-migration', file), path.join(checkout, 'scripts/local-migration', file));
     }
     // The checker only reads dependencies; builds and package installs never run.
