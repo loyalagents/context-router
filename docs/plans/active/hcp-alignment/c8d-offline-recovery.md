@@ -11,6 +11,10 @@ both HCP pins on
 the two reads and fresh denial with the pinned CLI and a fake service in a
 different artifact. There is no live approval or conformance claim.
 
+For the final local review, callback loss and Desktop SDK receipts, see
+[PR #248](https://github.com/loyalagents/context-router/pull/248). The
+digests below identify earlier builds and remain evidence for those runs only.
+
 ## Desktop MCP rehearsal
 
 The goal is to see whether a Desktop-style tool call can retrieve the

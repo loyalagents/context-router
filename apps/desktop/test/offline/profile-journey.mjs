@@ -262,6 +262,12 @@ async function journey(root, digest) {
     page.setDefaultTimeout(4500);
     await checkLocked();
     await checkConsent(samples[0]);
+    const footer = (await page.locator("footer").innerText()).replace(
+      /\s+/g,
+      " ",
+    );
+    assert.match(footer, /Activity starts with approval\./);
+    assert.match(footer, /An allowed read does not confirm delivery\./);
     await wait("request_demo_access");
     await capture("locked");
     const a = await connect(),
@@ -280,6 +286,7 @@ async function journey(root, digest) {
     await page.setViewportSize({ width: 390, height: 780 });
     await checkWidth("#allow");
     await checkWidth("#decline");
+    await checkWidth("footer");
     await capture("pending-narrow");
     await page.fill("#code", code.slice(0, 7));
     await allowButton().click();
@@ -302,6 +309,9 @@ async function journey(root, digest) {
       .getByText(/no longer valid/)
       .waitFor({ timeout: 3000 });
     denied(await read(a), /No permission/);
+    // Decline, stale code and locked reads all precede the first approval.
+    assert.ok(await page.locator("#empty").isVisible());
+    assert.equal(await page.locator("#activity li").count(), 0);
     await allow(a);
     denied(await read(other), /No permission/);
     assert.equal(text(await read(a)), samples[0].preference);
