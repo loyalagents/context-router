@@ -18,14 +18,34 @@ export const NONRUNTIME_PATHS = Object.freeze([
   'docs/useful/AGENT_WORKFLOW.md', 'print-repo-structure.sh',
   'scripts/print-repo-structure.test.mjs',
 ]);
-const POLICY_VERSION = 11;
+const POLICY_VERSION = 12;
 // Fixed job coverage, not commands or a general dependency scheduler.
 export const CI_LANES = Object.freeze(['backend', 'sqlite', 'hcp', 'governance', 'postgres', 'identity', 'web', 'browser', 'dashboard', 'demo', 'packaging', 'desktop', 'orchestrator', 'eval', 'harbor', 'restart']);
 const PRODUCT_LANES = ['backend', 'postgres', 'web', 'packaging', 'desktop', 'eval'];
 const DESKTOP_LANES = ['backend', 'web', 'packaging', 'desktop'];
-// Only remove Mac coverage for inputs outside the installed app and its
-// native fixtures. Keep the Linux backend jobs, including portable desktop on governance.
+// These inputs have no consumers in the native build or fixtures. Keep this
+// list exact: e.g. native package tests load a backend loss-proxy fixture,
+// and the desktop peer imports the offline recovery review helper.
+const linuxOnlyInputs = new Set([
+  '.dockerignore', '.gcloudignore', 'cloudbuild.yaml', 'cloudrun.env.example',
+  'docker-compose.env.example', 'docker-compose.yml', 'test-auth.sh',
+  'test-document-upload.sh', 'test-graphql.sh', 'test-vertex-ai.sh',
+  'apps/backend/.env.example', 'apps/backend/Dockerfile', 'apps/backend/docker-compose.test.yml',
+  'apps/backend/jest.config.js', 'apps/backend/tsconfig.seed.json',
+  'apps/backend/test/setup/env.ts', 'apps/backend/test/setup/jest.after-env.ts',
+  'apps/backend/test/setup/test-app.ts', 'apps/backend/test/setup/test-database-target.ts',
+  'apps/backend/test/setup/test-db.ts', 'apps/backend/test/eval-runner/harness.ts',
+  'apps/backend/test/local-ui/synthetic-peer.cjs',
+  'apps/backend/test/integration/storage-contracts/local-coordination.contract.ts',
+  'apps/backend/test/integration/storage-contracts/postgres-storage.fixture.ts',
+  'apps/backend/test/integration/storage-contracts/storage.contract.ts',
+  'apps/web/.env.example', 'apps/web/.eslintrc.json', 'apps/web/codegen.ts',
+  'apps/web/postcss.config.mjs', 'apps/web/tailwind.config.ts',
+  'apps/desktop/test/offline/profile-journey.mjs', 'apps/desktop/test/offline/profile-supervision.mjs',
+]);
+// Filter only the Mac job. All Linux checks, including portable desktop, stay selected.
 function portableOnly(file) {
+  if (linuxOnlyInputs.has(file) || /^examples\/demo-10-2026\/[^/]+\.test\.mjs$/.test(file)) return true;
   if (file.startsWith('apps/backend/src/infrastructure/hcp-experiment/') ||
       /^apps\/backend\/src\/(?:hcp-source|composition\/hcp-(?:authorization|experiment)|config\/hcp-source-tools)\.ts$/.test(file) ||
       file === 'apps/web/hcp-source-browser.mjs') return true;

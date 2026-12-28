@@ -275,8 +275,13 @@ and model fixtures select restart. Edits confined to web `test/*.test.mjs`
 entrypoints run the complete web suite without the unrelated packaged smoke.
 Top-level portable desktop tests, backend test entries outside fixture directories,
 isolated HCP experiment sources and browser, and the workshop-only `002_user_002`
-dataset keep their Linux checks without requesting a Mac. Shared HCP helpers and
+dataset keep their Linux checks without requesting a Mac. The same applies to
+historical demo test entries and the selector's explicit list of hosted deployment
+files, Docker and web build tools, standalone backend test helpers and offline
+profile drivers. These exclusions affect only the native job. Shared fixtures
+such as the pilot loss proxy, the desktop peer's recovery helper, HCP helpers and
 the shipped `001_user_001` demo retain native coverage. Mixed changes take the union.
+Review these exclusions when adding a native dependency.
 
 Each job checks out the same immutable `github.sha` and owns separate runner
 resources. Node jobs use pinned Node 24.21.0; jobs using packages select pnpm
@@ -414,6 +419,24 @@ concurrency groups so GitHub cannot coalesce pending pushes. Cancellation cannot
 qualify a candidate; fixture cleanup remains bounded and hosted ephemeral runners
 are disposed even if cancellation interrupts cleanup. No personal state or
 persistent self-hosted runner is part of these jobs.
+
+### Mac Capacity And Releases
+
+The [Mac native qualification workflow](../../.github/workflows/native-qualification.yml)
+runs daily at 09:17 UTC against the default branch, on tag pushes other than
+deletions, and on manual dispatch for a selected branch or tag. Each run checks
+out the event commit and executes the full Product CI Apple Silicon build and
+headless suite without path filters. The routing tests compare the runner,
+timeouts and every step against Product CI. The workflow has read-only access.
+
+Push the candidate tag **before** publication, or manually run **Mac native
+qualification** on the candidate ref before creating a release. Verify that the
+run's commit matches the exact release commit and that the `native-qualification`
+job completed successfully. Record the SHA and run URL in the release evidence.
+If the tag moves or the candidate changes, qualify the new commit. If no tag
+run was created, use manual dispatch. A skipped, cancelled or missing job leaves
+release qualification pending. Publication is a separate manual decision.
+Nightly, trial and release jobs cannot substitute for required PR checks.
 
 ### Nonruntime CI Selection
 

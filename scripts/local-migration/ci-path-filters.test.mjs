@@ -130,6 +130,87 @@ test('portable changes keep Linux coverage, and a single native input still requ
   }
 });
 
+test('non-native inputs retain every previously selected Linux job', () => {
+  const withoutMac = lanes => lanes.filter(lane => lane !== 'desktop').sort();
+  const cases = [
+    [CI_LANES, [
+      '.dockerignore', '.gcloudignore', 'cloudbuild.yaml', 'cloudrun.env.example',
+      'docker-compose.env.example', 'docker-compose.yml', 'test-auth.sh',
+      'test-document-upload.sh', 'test-graphql.sh', 'test-vertex-ai.sh',
+    ]],
+    [[...product, 'restart'], [
+      'apps/backend/.env.example', 'apps/backend/Dockerfile', 'apps/backend/docker-compose.test.yml',
+      'apps/backend/jest.config.js', 'apps/backend/tsconfig.seed.json',
+    ]],
+    [product, [
+      'apps/backend/test/setup/env.ts', 'apps/backend/test/setup/jest.after-env.ts',
+      'apps/backend/test/setup/test-app.ts', 'apps/backend/test/setup/test-database-target.ts',
+      'apps/backend/test/setup/test-db.ts',
+      'apps/backend/test/eval-runner/harness.ts', 'apps/backend/test/local-ui/synthetic-peer.cjs',
+      'apps/backend/test/integration/storage-contracts/local-coordination.contract.ts',
+      'apps/backend/test/integration/storage-contracts/postgres-storage.fixture.ts',
+      'apps/backend/test/integration/storage-contracts/storage.contract.ts',
+    ]],
+    [['backend', 'browser', 'dashboard', 'demo', 'governance', 'hcp', 'packaging', 'sqlite', 'web'], [
+      'apps/web/.env.example', 'apps/web/.eslintrc.json', 'apps/web/codegen.ts',
+      'apps/web/postcss.config.mjs', 'apps/web/tailwind.config.ts',
+      'examples/demo-10-2026/recovery.integration.test.mjs', 'examples/demo-10-2026/new.test.mjs',
+      'apps/desktop/test/offline/profile-journey.mjs', 'apps/desktop/test/offline/profile-supervision.mjs',
+    ]],
+  ];
+  for (const [lanes, paths] of cases) for (const file of paths) {
+    for (const extra of [{}, { status: 'A', oldMode: '000000' }, { status: 'D', newMode: '000000' }]) {
+      assert.deepEqual(selected([changed(file, extra)]), withoutMac(lanes), file);
+    }
+    assert.deepEqual(selected([changed(file, { newMode: '120000' })]), [...CI_LANES].sort(), file);
+  }
+  const deployment = ['cloudbuild.yaml', 'cloudrun.env.example', '.gcloudignore', 'docs/useful/LOCAL_UI.md'].map(file => changed(file));
+  assert.deepEqual(selected(deployment), withoutMac(CI_LANES));
+  for (const file of [
+    'cloudbuild-other.yaml', 'apps/backend/test/setup/unknown.ts', 'apps/backend/src/main.ts',
+    'apps/backend/test/local-mcp/fixtures/pilot-loss-proxy.mjs', 'apps/backend/scripts/demo/clients.mjs',
+    'apps/backend/prisma/schema.prisma', 'apps/backend/tsconfig.json', 'apps/web/next.config.mjs',
+    'apps/desktop/test/offline/recovery/review.mjs', 'apps/desktop/test/run-native.mjs',
+    'apps/desktop/test/native/guardian.test.mjs', 'examples/demo-10-2026/runtime.mjs',
+    '.github/workflows/native-qualification.yml', 'scripts/local-migration/ci-build-desktop.mjs',
+  ]) assert.deepEqual(selected([...deployment, changed(file)]), [...CI_LANES].sort(), file);
+});
+
+test('a ready deployment PR skips only Mac and moving a native input still requires it', async () => {
+  await policyFixture(async f => {
+    await f.put('cloudbuild.yaml'); await f.put('apps/desktop/native/menu.m');
+    const base = await f.commit();
+    await f.git('switch', '-qc', 'feature');
+    await f.put('cloudbuild.yaml', 'updated'); await f.put('docs/useful/LOCAL_UI.md');
+    const head = await f.commit();
+    Object.assign(f.environment, { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/1/merge' });
+    f.event.action = 'ready_for_review';
+    const pr = f.event.pull_request = { draft: false, base: { sha: base, ref: 'main' }, head: { sha: head } };
+    const merge = async () => {
+      await f.git('switch', '-q', 'main');
+      await f.git('merge', '--no-ff', '-qm', 'test merge', 'feature');
+      return f.detect();
+    };
+    const ready = await merge();
+    assert.equal(ready.preview, false);
+    assert.deepEqual(ready.lanes, Object.fromEntries(CI_LANES.map(name => [name, name !== 'desktop'])));
+    const exported = { profile: ready.profile, binding: ready.binding, lanes: ready.lanes };
+    const results = { selection: 'success', contracts: 'success',
+      ...Object.fromEntries(CI_LANES.map(name => [name, name === 'desktop' ? 'skipped' : 'success'])) };
+    validateSelectionResults(ready, exported, results);
+    assert.throws(() => validateSelectionResults(ready, exported, { ...results, packaging: 'skipped' }));
+    await f.git('switch', '-q', 'feature');
+    await f.git('mv', 'apps/desktop/native/menu.m', '.gcloudignore');
+    pr.head.sha = await f.commit();
+    pr.base.sha = await f.git('rev-parse', 'main');
+    const mixed = await merge();
+    assert.equal(mixed.lanes.desktop, true);
+    assert.throws(() => validateSelectionResults(mixed, {
+      profile: mixed.profile, binding: mixed.binding, lanes: mixed.lanes,
+    }, results));
+  });
+});
+
 test('unknown/shared/mechanism inputs and unsafe path/type/mode changes run every lane', () => {
   for (const file of ['.github/workflows/ci.yml', '.github/workflows/local-migration-baseline.yml', '.nvmrc', '.npmrc',
     'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'scripts/check-toolchain.mjs',
@@ -585,6 +666,22 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   assert.deepEqual(maintenance.on.push.branches, ['hosted-v1-maintenance']);
   assert.deepEqual(maintenance.on.pull_request.branches, ['hosted-v1-maintenance']);
+});
+
+test('nightly and release checks run the entire required Mac job on the event commit', async () => {
+  const product = parse(await readFile(dedicatedPath, 'utf8')).jobs.desktop;
+  const workflow = parse(await readFile(path.join(path.dirname(dedicatedPath), 'native-qualification.yml'), 'utf8'));
+  assert.deepEqual(Object.keys(workflow).sort(), ['jobs', 'name', 'on', 'permissions']);
+  assert.equal(workflow.name, 'Mac native qualification');
+  assert.deepEqual(workflow.on, {
+    schedule: [{ cron: '17 9 * * *' }], push: { tags: ['**'] }, workflow_dispatch: {},
+  });
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  assert.deepEqual(workflow.jobs, { native: {
+    name: 'native-qualification',
+    if: "${{ github.event_name != 'push' || github.event.deleted == false }}",
+    'runs-on': product['runs-on'], 'timeout-minutes': product['timeout-minutes'], steps: product.steps,
+  } });
 });
 
 test('concurrency cancels only superseded PRs and cannot coalesce pending pushes', async () => {
