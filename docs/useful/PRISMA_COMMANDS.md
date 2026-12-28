@@ -9,10 +9,12 @@ checked-out branch. For a shared environment, go directly to
 Use a fresh shell. These examples assume the default local Docker ports.
 Verify that the intended container owns the port and that the database is
 disposable. A loopback port can also forward to a remote database.
+Use the same numeric address for inspection and writes. On some hosts,
+`localhost` can reach different servers over IPv4 and IPv6.
 
 ```bash
-LOCAL_DB='postgresql://postgres:postgres@localhost:5432/context_router?schema=public'
-TEST_DB='postgresql://postgres:postgres@localhost:5433/context_router_test?schema=public'
+LOCAL_DB='postgresql://postgres:postgres@127.0.0.1:5432/context_router?schema=public'
+TEST_DB='postgresql://postgres:postgres@127.0.0.1:5433/context_router_test?schema=public'
 ```
 
 [Prisma configuration](../../apps/backend/prisma.config.ts) reads `DATABASE_URL`

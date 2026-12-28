@@ -87,22 +87,20 @@ Important frontend env notes:
 
 ### Hosted Development Database Hostname Rule
 
-Use different `DATABASE_URL` hostnames depending on where the backend runs:
-
-- Backend in Docker: use `postgres` as the hostname
-- Backend on your host machine: use `localhost` as the hostname
+Set the host in `DATABASE_URL` to `postgres` when the backend runs in Docker.
+On your host machine, use `127.0.0.1` for both the backend and Prisma commands.
 
 Example override file for running the hosted backend composition on the host:
 
 ```bash
 cat > apps/backend/.env.local <<'EOF'
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/context_router?schema=public
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/context_router?schema=public
 PORT=3000
 EOF
 ```
 
-The `localhost` hostname and `?schema=public` query above are for hosted
-development only. The explicit PostgreSQL reference preview requires literal
+The `?schema=public` query above is for hosted development only.
+The explicit PostgreSQL reference preview requires literal
 `127.0.0.1`, an explicit port, no URL query, and a verified TLS CA. The default SQLite local command ignores hosted database configuration and requires its two explicit private roots.
 
 ### Hosted Vertex AI Note
@@ -134,7 +132,7 @@ This is the best workflow if you are actively changing backend code and want hot
    this from the repo root. Prisma 7 requires explicit client generation.
    ```bash
    pnpm --filter backend prisma:generate
-   DATABASE_URL='postgresql://postgres:postgres@localhost:5432/context_router?schema=public' \
+   DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/context_router?schema=public' \
      pnpm --filter backend exec prisma migrate dev
    ```
 4. Start the backend:
@@ -364,7 +362,7 @@ the migration gate do not enable this reporter.
 
 Test database details:
 
-- `apps/backend/docker-compose.test.yml` starts PostgreSQL on `localhost:5433`
+- `apps/backend/docker-compose.test.yml` publishes PostgreSQL on host port 5433
 - `pnpm --filter backend test:db:migrate` runs migrations against `context_router_test`
 - `pnpm test:backend:e2e` starts the test DB, migrates it, and then runs the e2e suite
 
