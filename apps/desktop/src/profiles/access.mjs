@@ -81,6 +81,9 @@ export class ProfileAccess {
       const now = this.#now();
       if (this.#grant && !valid(now, this.#grant.start, lifetime))
         this.#finish("expired");
+      // An older connection can record a denial while a new request waits.
+      if (this.#pending && this.#store.remaining(this.#current) < 3)
+        this.#finish("capacity");
       if (this.#pending && !valid(now, this.#pending.start, 60_000))
         this.#finish("timeout");
     });

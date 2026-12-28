@@ -138,6 +138,20 @@ async function journey(root, digest) {
   const denied = (r, reason) => {
     assert.equal(r.isError, true);
     assert.match(text(r), reason);
+    assert.deepEqual(r, {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: [
+            "No permission for this connection.",
+            "Work context is outside the approved scope.",
+            "Access was revoked in Context Router.",
+            "The preference or its policy changed. Request fresh approval.",
+          ].find((message) => reason.test(message)),
+        },
+      ],
+    });
     for (const p of samples)
       assert.ok(
         !JSON.stringify(r).includes(p.work) &&
@@ -520,9 +534,62 @@ async function journey(root, digest) {
     page.setDefaultTimeout(4500);
     await checkLocked();
     const original = await connect();
+    // Pause one real Save at the renderer boundary until an MCP pairing
+    // request invalidates it. Neither the poll nor the refusal may erase it.
+    await page.click("#edit");
+    await page.fill("#draft", edited.preference);
+    await page.selectOption("#policy", "blocked");
+    assert.equal(
+      await page.innerText("#preview"),
+      "This rule blocks all preference reads.",
+    );
+    await page.evaluate(() => {
+      const submit = window.profileAction;
+      window.profileAction = (...args) =>
+        new Promise((resolve) => {
+          window.profileAction = submit;
+          window.sendDelayedSave = async () => {
+            delete window.sendDelayedSave;
+            const ok = await submit(...args);
+            resolve(ok);
+            return ok;
+          };
+        });
+    });
+    await page.click("#save");
+    assert.match(text(await pair(original)), /^[A-F0-9]{8}$/);
+    await wait("Approval requested");
+    assert.equal(await page.evaluate(() => window.sendDelayedSave()), false);
+    async function checkDraft() {
+      assert.equal(await page.inputValue("#draft"), edited.preference);
+      assert.equal(await page.inputValue("#policy"), "blocked");
+      assert.ok(await page.isVisible("#editor"));
+      assert.ok(await page.isDisabled("#save"));
+      assert.ok(await page.isDisabled("#profile"));
+      assert.ok(await page.isVisible("#reviewEdit"));
+      assert.equal(
+        await page.textContent("#preference"),
+        samples[0].preference,
+      );
+    }
+    await checkDraft();
+    assert.ok(await allowButton().isDisabled());
+    denied(await read(original), /No permission/);
+    await page.click("#reviewEdit");
+    assert.ok(await page.isEnabled("#save"));
+    assert.ok(await allowButton().isDisabled());
+    await page.click("#decline");
+    await checkLocked();
+    await checkDraft();
+    await page.click("#cancelEdit");
+    assert.ok(await page.isEnabled("#profile"));
     await allow(original);
     await page.click("#edit");
     await page.fill("#draft", edited.preference);
+    assert.equal(
+      await page.innerText("#preview"),
+      "A new approval allows only this preference to be read.",
+    );
     assert.equal(text(await read(original)), samples[0].preference);
     await page.click("#save");
     await wait(edited.preference);
@@ -537,6 +604,10 @@ async function journey(root, digest) {
     await page.setViewportSize({ width: 390, height: 780 });
     await page.click("#edit");
     await page.selectOption("#policy", "sensitive");
+    assert.equal(
+      await page.innerText("#preview"),
+      "Sensitive preferences cannot be shared in this demo.",
+    );
     await checkWidth("#save");
     await checkWidth("#draft");
     await capture("editor-narrow");
@@ -597,6 +668,10 @@ async function journey(root, digest) {
     ],
   );
   assert.ok(!JSON.stringify(after).includes(edited.preference));
+  const changes = after.slice(first.length);
+  assert.notEqual(changes[0].permission, changes[4].permission);
+  for (const group of [changes.slice(0, 4), changes.slice(4)])
+    assert.ok(group.every((event) => event.permission === group[0].permission));
   assert.ok(!fs.existsSync(path.join(root, "endpoint")));
   assert.ok(!fs.existsSync(path.join(root, "profiles", "running")));
   console.log(

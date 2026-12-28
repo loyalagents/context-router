@@ -272,7 +272,27 @@ export function openProfiles(root, mode, catalog) {
     const prior = recovery ? read(lock) : null;
     const priorId = recovery ? privatePath(lock) : null;
     if (recovery) {
-      check(prior.instance === registry.instance && uuid(prior.generation));
+      // A crash before bind or after close may leave no socket to compare.
+      // Validate the entire marker even then, before SQLite can recover a journal.
+      check(
+        prior &&
+          uuid(prior.generation) &&
+          equal(prior, {
+            pid: prior.pid,
+            generation: prior.generation,
+            endpoint: prior.endpoint,
+            instance: registry.instance,
+          }),
+      );
+      const identity = prior.endpoint;
+      check(
+        identity === null ||
+          (Array.isArray(identity) &&
+            identity.length === 2 &&
+            identity.every(Number.isSafeInteger) &&
+            identity[0] >= 0 &&
+            identity[1] > 0),
+      );
       stopped(prior.pid);
     }
     function pinned(s) {

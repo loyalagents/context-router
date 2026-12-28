@@ -451,6 +451,14 @@
             <button id="edit">Edit preference</button>
             <button id="delete">Delete</button>
           </div>
+          <div id="changedDuringEdit" hidden>
+            <p role="alert">
+              The profile or access status changed. Check the saved preference
+              and current access before continuing. Approval stays disabled
+              until you finish or cancel.
+            </p>
+            <button id="reviewEdit">Continue after review</button>
+          </div>
           <section id="editor" hidden aria-label="Edit demo preference">
             <p>
               Use fictional examples only. Never enter personal information.
@@ -541,10 +549,16 @@
           <div class="box" id="revoked" hidden>
             <b>New reads are blocked on this connection.</b>
             <p>
-              Claude may still remember earlier results. To share again,
-              reconnect and approve a new request.
+              Claude may still remember earlier results.
+              <span id="reconnect"
+                >To share again, reconnect and approve a new request.</span
+              >
             </p>
           </div>
+          <p id="capacity" class="notice" hidden>
+            Activity has too little space for a new permission. Keep this
+            instance and use a fresh demo to approve another request.
+          </p>
           <div class="box" id="pending" hidden>
             <div class="row">
               <label for="code"><b>Pairing code</b></label
@@ -634,22 +648,37 @@
           busy = false,
           revoked = false,
           ended,
-          draftRevision;
+          draftRevision,
+          committed = false;
         const rules = {
           shareable: "A new approval allows only this preference to be read.",
           blocked: "This rule blocks all preference reads.",
           sensitive: "Sensitive preferences cannot be shared in this demo.",
         };
+        function requireReview(required) {
+          get("changedDuringEdit").hidden = !required;
+          get("save").disabled = get("confirmDelete").disabled = required;
+        }
         function finishEdit() {
+          committed = false;
+          setSubmitting(false);
+          requireReview(false);
           draftRevision = undefined;
           get("draft").value = "";
           get("editor").hidden = get("removal").hidden = true;
           get("memoryActions").hidden = false;
-          get("allow").disabled = false;
+          get("profile").disabled =
+            get("code").disabled =
+            get("allow").disabled =
+              false;
         }
         function beginEdit(remove) {
+          if (busy) return;
           draftRevision = current.revision;
-          get("allow").disabled = true;
+          get("profile").disabled =
+            get("code").disabled =
+            get("allow").disabled =
+              true;
           get("code").value = "";
           get("memoryActions").hidden = true;
           get("removal").hidden = !remove;
@@ -669,6 +698,12 @@
         };
         get("edit").onclick = () => beginEdit(false);
         get("delete").onclick = () => beginEdit(true);
+        get("reviewEdit").onclick = () => {
+          if (busy || committed) return;
+          draftRevision = current.revision;
+          requireReview(false);
+          get("policy").onchange();
+        };
         get("cancelEdit").onclick = get("cancelDelete").onclick = finishEdit;
         get("save").onclick = () => {
           const preference = get("draft").value.trim();
@@ -695,18 +730,36 @@
         async function action(change, revision = current.revision) {
           if (busy) return;
           busy = true;
+          const editing = ["save", "delete"].includes(change.action);
+          if (editing) setSubmitting(true);
           const ok = await window.profileAction(key, {
             ...change,
             revision,
           });
           busy = false;
-          if (!ok && ["save", "delete"].includes(change.action)) {
-            finishEdit();
-            get("feedback").textContent =
-              "The profile changed. Review the saved preference before editing again.";
+          if (editing) {
+            // An acknowledgement and the corresponding refresh can arrive
+            // in either order. Never re-enable approval against a stale view.
+            committed = ok;
+            if (!ok) {
+              setSubmitting(false);
+              requireReview(true);
+            } else if (revision !== current.revision) finishEdit();
           } else if (!ok)
             get("feedback").textContent =
               "This request is no longer valid. Check the profile and request a new code.";
+        }
+        function setSubmitting(value) {
+          for (const id of [
+            "draft",
+            "policy",
+            "reviewEdit",
+            "cancelEdit",
+            "cancelDelete",
+            "save",
+            "confirmDelete",
+          ])
+            get(id).disabled = value;
         }
         for (const p of initial.profiles)
           get("profile").add(new Option(p.label, p.id));
@@ -725,7 +778,9 @@
           get(name).onclick = () => action({ action: name });
         window.renderReview = (view) => {
           if (current?.revision !== view.revision) {
-            finishEdit();
+            if (current?.id !== view.id || committed) {
+              finishEdit();
+            } else if (draftRevision) requireReview(true);
             ended =
               current?.id === view.id &&
               view.state === "locked" &&
@@ -766,23 +821,23 @@
             view.preference === null
               ? "Add a fictional preference to continue."
               : rules[view.policy];
-          const unavailable =
-            !view.allowed || (view.full && view.state === "locked");
+          get("capacity").hidden = !view.full;
+          get("reconnect").hidden = view.full;
           const showEnd =
-            view.state === "locked" && !revoked && !!(ended || unavailable);
+            view.state === "locked" && !revoked && !!(ended || !view.allowed);
           get("ended").hidden = !showEnd;
           get("endedTitle").textContent =
-            labels[ended] ??
-            (view.full ? "Activity is at capacity" : "Preference unavailable");
+            labels[ended] ?? "Preference unavailable";
           get("endedText").textContent = view.full
-            ? "No new permissions. Retain this instance and use a fresh demo."
+            ? "No new permissions."
             : !view.allowed
               ? "Reading is blocked. Check the preference and its sharing rule."
               : "Reconnect and approve the updated preference to share it.";
           get("lastClose").textContent = view.lastClose
             ? "Last connection closed (" + view.lastClose + ")."
             : "";
-          const noAccess = revoked || showEnd;
+          const noAccess =
+            revoked || showEnd || (view.full && view.state === "locked");
           get("workText").textContent = view.work;
           get("scope").textContent = label + "’s preference";
           get("accessMode").textContent = noAccess ? "No access" : "Read only";

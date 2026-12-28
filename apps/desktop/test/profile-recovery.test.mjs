@@ -125,6 +125,43 @@ test("forced exit with a live socket requires explicit recovery, preserving hist
   );
   final.close();
 });
+test("recovery without a socket refuses damaged markers before changing Activity", (t) => {
+  const { open, child, root, file } = setup(t);
+  const result = child(`
+ const app=new ProfileAccess(open("create"),()=>({wall:20,elapsed:1}));
+ const peer=app.join(()=>{});
+ const code=peer.call("connect").text;
+ assert.ok(app.manage({action:"allow",code,revision:app.revision}));
+ process.exit(0);`);
+  assert.equal(result.status, 0, result.stderr);
+  const lock = path.join(root, "running");
+  const prior = JSON.parse(fs.readFileSync(lock));
+  const bytes = fs.readFileSync(file);
+  assert.equal(prior.endpoint, null);
+  for (const patch of [
+    { endpoint: undefined },
+    { endpoint: {} },
+    { endpoint: [1] },
+    { endpoint: [1, 2, 3] },
+    { endpoint: ["1", 2] },
+    { endpoint: [1, -1] },
+    { endpoint: [1, 1.5] },
+    { extra: true },
+  ]) {
+    const damaged = JSON.stringify({ ...prior, ...patch });
+    fs.writeFileSync(lock, damaged);
+    assert.throws(() => open("recover"));
+    assert.equal(fs.readFileSync(lock, "utf8"), damaged);
+    assert.ok(fs.readFileSync(file).equals(bytes));
+  }
+  fs.writeFileSync(lock, JSON.stringify(prior));
+  const recovered = open("recover");
+  assert.deepEqual(
+    recovered.history("marina").map((e) => e.type),
+    ["approved", "interrupted"],
+  );
+  recovered.close();
+});
 test("stale markers never authorize replacing an unrelated endpoint", (t) => {
   const { child, open, home } = setup(t);
   assert.equal(child('open("create");process.exit(0)').status, 0);
@@ -149,7 +186,7 @@ test("reject unexpected SQLite sidecars and linked journals before opening", (t)
   assert.throws(() => open());
   assert.equal(fs.readFileSync(outside, "utf8"), "untouched");
 });
-for (const end of ["revoke", "capacity"])
+for (const end of ["revoke", "capacity", "pending"])
   test(
     "reserve a durable ending with an older revoked peer at capacity: " + end,
     (t) => {
@@ -165,6 +202,27 @@ for (const end of ["revoke", "capacity"])
       const app = new ProfileAccess(open(), clock);
       const old = grant(app);
       assert.ok(app.manage({ action: "revoke", revision: app.revision }));
+      if (end === "pending") {
+        assert.equal(old.call("preference").error, "revoked");
+        const waiting = app.join(() => {});
+        const code = waiting.call("connect").text;
+        assert.ok(code);
+        const pending = app.view();
+        assert.equal(pending.state, "pending");
+        assert.equal(pending.full, false);
+        assert.equal(old.call("work").error, "revoked");
+        const blocked = app.view();
+        assert.equal(blocked.full, true);
+        assert.equal(blocked.state, "locked");
+        assert.equal(blocked.pendingUntil, null);
+        assert.notEqual(blocked.revision, pending.revision);
+        for (const revision of [pending.revision, blocked.revision])
+          assert.equal(app.manage({ action: "allow", code, revision }), false);
+        assert.deepEqual(waiting.call("connect"), { error: "locked" });
+        assert.deepEqual(waiting.call("preference"), { error: "locked" });
+        app.close();
+        return;
+      }
       const current = grant(app);
       assert.equal(current.call("preference").text, samples[0].preference);
       for (let n = 0; n < 4; n++)
@@ -173,6 +231,8 @@ for (const end of ["revoke", "capacity"])
         assert.ok(app.manage({ action: end, revision: app.revision }));
       else assert.deepEqual(current.call("preference"), { error: "capacity" });
       assert.deepEqual(app.join(() => {}).call("connect"), { error: "locked" });
+      assert.equal(app.view().full, true);
+      assert.equal(app.view().state, "locked");
       app.close();
       const reopened = open(),
         history = reopened.history("marina");
