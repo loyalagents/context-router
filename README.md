@@ -239,8 +239,8 @@ Test database details:
 - `pnpm --filter backend test:db:migrate` runs migrations against `context_router_test`
 - Follow the [isolated test procedure](docs/useful/PRISMA_COMMANDS.md#test-database)
   before running any database suite. Jest and the [eval harness](examples/eval/README.md#automated-smoke-check)
-  can truncate tables in an inherited `DATABASE_URL` even when migrations ran
-  against the correct test database.
+  verify the local test target and truncate tables. Confirm the test container
+  owns port 5433 and that no proxy is forwarding it.
 
 CI currently validates:
 

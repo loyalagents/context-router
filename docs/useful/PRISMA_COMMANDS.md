@@ -61,11 +61,18 @@ Use the
 Set `TEST_DB` from [Connection strings](#connection-strings). Run
 `pnpm test:db:up` and wait for the test container to be healthy.
 Verify that it owns port 5433 and that `TEST_DB` names `context_router_test`
-there. The migration script uses that fixed target, but Jest and the eval
-harness inherit `DATABASE_URL`. If the URL is missing, local configuration
-can supply the development database. The [hosted test reset](../../apps/backend/test/setup/test-db.ts)
-doesn't check the target before truncating tables. `${TEST_DB:?}` catches an
-empty variable only. Verify the actual value and rule out port forwarding.
+there. The migration script uses that fixed target. Jest and the standalone
+eval harness inherit `DATABASE_URL` and [check the target](../../apps/backend/test/setup/test-database-target.ts)
+before loading application settings. They require `NODE_ENV=test` and a
+PostgreSQL URL for `context_router_test` on `localhost:5433` or
+`127.0.0.1:5433`. Only the optional `?schema=public` query is supported.
+
+The [reset helper](../../apps/backend/test/setup/test-db.ts) pins the client
+to that URL and checks the connected database name in the same transaction
+as the reset. Disconnect a cached client before changing URLs. If you see
+`Unsafe test database target`, check the shell and `.env.test`. Neither the
+URL nor the database name can rule out forwarding to another server with
+the same database name. Confirm the port belongs to your disposable service.
 
 Generate the Prisma client for this checkout before running tests. Applying
 migrations alone leaves a fresh checkout without the generated module.
