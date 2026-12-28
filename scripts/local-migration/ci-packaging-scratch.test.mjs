@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -21,7 +21,8 @@ async function fixture(t) {
 test('packaging storage checks available host and cgroup memory before reserving scratch', async t => {
   const { root, run } = await fixture(t);
   const write = (file, value) => writeFile(path.join(root, file), value + '\n');
-  const fits = () => run('packaging_has_room meminfo .');
+  await write('cgroup', '0::/');
+  const fits = () => run('packaging_has_room meminfo . cgroup');
   await write('meminfo', 'MemAvailable: 12000000 kB');
   await assert.rejects(fits());
   await write('meminfo', 'MemAvailable: 14000000 kB');
@@ -35,6 +36,29 @@ test('packaging storage checks available host and cgroup memory before reserving
   await fits();
   await write('memory.max', 'invalid');
   await assert.rejects(fits());
+  await write('memory.max', 'max');
+  await mkdir(path.join(root, 'slice/job'), { recursive: true });
+  await write('cgroup', '0::/slice/job');
+  await write('slice/job/memory.max', 'max');
+  await write('slice/memory.max', 14 * 1024 ** 3);
+  await write('slice/memory.current', 3 * 1024 ** 3);
+  await assert.rejects(fits());
+  await write('slice/memory.current', 1024 ** 3);
+  await fits();
+  await write('slice/job/memory.max', 8 * 1024 ** 3);
+  await write('slice/job/memory.current', 0);
+  await assert.rejects(fits());
+  await write('cgroup', '0::/missing');
+  await assert.rejects(fits());
+  await write('cgroup', '0::/../escape');
+  await assert.rejects(fits());
+  await mkdir(path.join(root, 'memory/job'), { recursive: true });
+  await write('cgroup', '7:memory:/job\n0::/');
+  await write('memory/memory.limit_in_bytes', 12 * 1024 ** 3);
+  await write('memory/memory.usage_in_bytes', 1);
+  await assert.rejects(fits());
+  await write('memory/memory.usage_in_bytes', 0);
+  await fits();
 });
 
 test('packaging mount falls back before the smoke, preserves exit status and refuses retained files', async t => {
