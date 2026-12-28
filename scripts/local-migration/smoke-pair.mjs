@@ -16,12 +16,13 @@ export async function runPairedTasks(signal, label, first, second) {
       if (!stop.aborted) {
         failure.abort(error);
       } else {
-        // runCommand wraps cancellation and may also report independent
-        // process-group or log failures. Drop only the repeated abort reason.
+        // Drop only the repeated abort reason. runCommand reports secondary
+        // failures as a list, while the database client reports a close error.
         if (error === stop.reason) return;
         const primary = error?.primaryError ?? error;
         if (primary === stop.reason || primary?.cause === stop.reason) {
           additional.push(...(error?.secondaryErrors ?? []));
+          if (error?.cleanupError) additional.push(error.cleanupError);
         } else {
           additional.push(error);
         }

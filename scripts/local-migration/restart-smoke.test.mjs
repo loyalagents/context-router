@@ -39,6 +39,7 @@ import {
 } from "./restart-smoke.mjs";
 import { WEB_SUPPORT_BOUNDED_TERMINATION_BUDGET_MS } from "./web-support-smoke.mjs";
 import { hasLiveProcessGroupMembers, isProcessLive } from "./gate-runner.mjs";
+import { queryDatabase } from "./test-database.mjs";
 import {
   activateJournaledNodeChild,
   assertStateBytesUnchanged,
@@ -258,6 +259,36 @@ test("a failed second restart seed cancels and drains web before cleanup", { tim
     }
   }, () => assert.fail("unexpected catalog snapshot")), /seed failure/);
   assert.ok(drained);
+});
+
+test("web failure during the catalog snapshot retains PostgreSQL cleanup errors", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-snapshot-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  const primary = new Error("web build failed"), cleanup = new Error("client close failed");
+  const toolEnvironment = { DATABASE_URL: "postgresql://fixture@127.0.0.1/context_router_fixture_test" };
+  const builds = buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment },
+    async argv => {
+      if (argv[2] === "web") {
+        await started.promise;
+        throw primary;
+      }
+      assert.equal(argv[3], "exec");
+    },
+    (root, url, signal) => queryDatabase(root, url, "SELECT 1", [], {
+      signal,
+      createClient: () => ({
+        connection: { stream: { remoteAddress: "127.0.0.1", destroy() {} } },
+        async connect() {},
+        query() { started.resolve(); return new Promise(() => {}); },
+        async end() { throw cleanup; },
+      }),
+    }));
+  await assert.rejects(builds, error => {
+    assert.equal(error.primaryError, primary);
+    assert.deepEqual(error.secondaryErrors, [cleanup]);
+    return true;
+  });
 });
 
 test("web failure during migration drains the database command without seeding", { timeout: 5000 }, async t => {
