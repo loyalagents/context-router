@@ -12,15 +12,14 @@ import { LocalMcpAuthGuard } from "../mcp/local/local-mcp-auth.guard";
 import { PermissionGrantService } from "../modules/permission-grant/permission-grant.service";
 import type { SqliteMcpCredentials } from "../infrastructure/storage/sqlite/sqlite-mcp-credentials";
 
+import { matchesGrantTarget as targetContains } from "../modules/permission-grant/grant-decision";
+
 export type EditableAuthority = Extract<
   LocalMcpEditorSnapshot,
   { status: "AVAILABLE"; catalogStatus: "AVAILABLE" }
 >;
 const actions = ["read", "suggest", "write", "define"] as const;
-export const targetContains = (range: string, target: string) =>
-  range === "*" ||
-  range === target ||
-  (range.endsWith(".*") && target.startsWith(range.slice(0, -1)));
+export { targetContains };
 export function requireEditable(
   snapshot: LocalMcpEditorSnapshot,
 ): asserts snapshot is EditableAuthority {
