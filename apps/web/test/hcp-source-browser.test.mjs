@@ -1042,25 +1042,54 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
           assert.equal(callbacks, 1);
           return;
         }
-        const failed = page.waitForEvent("requestfailed", {
-          predicate: (r) => r.url() === callback && r.method() === "POST",
+        const button = page.getByRole("button", {
+          name: decision === "approve" ? "Approve access" : "Decline",
+          exact: true,
         });
+        await button.waitFor({ state: "visible", timeout: 5000 });
+        const cdp = await page.context().newCDPSession(page);
+        const history = () => cdp.send("Page.getNavigationHistory");
+        const { currentIndex, entries } = await history();
+        const target = entries[currentIndex];
+        const method = decision === "approve" ? "POST" : "GET";
+        assert.ok(
+          target.url === page.url() &&
+            target.url.startsWith(issuer + "/interaction/"),
+        );
+
+        // A frame commit precedes the error document's load. Issuing Back
+        // during that transition can race Chromium's history navigation.
+        // Observe both under the same deadline, excluding the auto-submit page.
         const errorDocument = () =>
-          page.waitForEvent("framenavigated", {
-            predicate: (frame) =>
-              frame === page.mainFrame() &&
-              frame.url().startsWith("chrome-error:"),
+          Promise.all([
+            page.waitForEvent("framenavigated", {
+              predicate: (frame) =>
+                frame === page.mainFrame() &&
+                frame.url().startsWith("chrome-error:"),
+              timeout: 5000,
+            }),
+            page.waitForEvent("load", {
+              predicate: () => page.url().startsWith("chrome-error:"),
+              timeout: 5000,
+            }),
+          ]);
+        const failedNavigation = (predicate) =>
+          page.waitForEvent("requestfailed", {
+            predicate: (r) =>
+              r.isNavigationRequest() &&
+              r.frame() === page.mainFrame() &&
+              predicate(r),
             timeout: 5000,
           });
-        const loaded = errorDocument();
+        const callbackPost = (r) =>
+          r.url() === callback && r.method() === "POST";
         await page.route(callback, (r) => r.abort(), { times: 1 });
-        await page
-          .getByRole("button", {
-            name: decision === "approve" ? "Approve access" : "Decline",
-            exact: true,
-          })
-          .click({ noWaitAfter: true });
-        await Promise.all([failed, loaded]);
+        const [lost] = await Promise.all([
+          failedNavigation(callbackPost),
+          errorDocument(),
+          button.click({ noWaitAfter: true }),
+        ]);
+        assert.equal(lost.failure()?.errorText, "net::ERR_FAILED");
         assert.ok(arrivals > 0);
         const before = arrivals;
         // The callback was lost. The controller is still waiting for its deadline.
@@ -1069,16 +1098,33 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
           predicate = (r) => r.url().startsWith(issuer + "/"),
         ) => {
           const [failure] = await Promise.all([
-            page.waitForEvent("requestfailed", {
-              predicate: (r) => r.isNavigationRequest() && predicate(r),
-              timeout: 5000,
-            }),
+            failedNavigation(predicate),
             errorDocument(),
-            navigate().catch(() => undefined),
+            navigate().catch((error) => {
+              assert.ok(
+                error.message.includes("net::ERR_FAILED"),
+                "Unexpected navigation error",
+              );
+            }),
           ]);
           assert.equal(failure.failure()?.errorText, "net::ERR_FAILED");
         };
-        await blocked(() => page.goBack({ timeout: 5000 }));
+
+        // Require a real traversal to the review POST or consent GET. Never
+        // print the history entries, which contain private interaction URLs.
+        const dropped = await history();
+        assert.equal(dropped.currentIndex, currentIndex + 1);
+        assert.ok(dropped.entries[dropped.currentIndex].url === callback);
+        assert.equal(dropped.entries[currentIndex].id, target.id);
+        await blocked(
+          () => page.goBack({ timeout: 5000 }),
+          (r) => r.url() === target.url && r.method() === method,
+        );
+        const back = await history();
+        await cdp.detach();
+        assert.equal(back.currentIndex, currentIndex);
+        assert.equal(back.entries[currentIndex].id, target.id);
+        assert.equal(callbacks, 0);
         assert.equal(arrivals, before);
         await blocked(() => page.goto(issuer + "/auth/stale"));
         // The listener never saw the lost POST. The browser must block a
@@ -1093,7 +1139,7 @@ for (const decision of ["approve", "decline", "deliver decline"]) {
               document.body.append(form);
               form.submit();
             }, callback),
-          (r) => r.url() === callback && r.method() === "POST",
+          callbackPost,
         );
         assert.equal(callbacks, 0);
         pending = false;
