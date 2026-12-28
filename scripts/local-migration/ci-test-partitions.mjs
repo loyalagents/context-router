@@ -7,7 +7,7 @@ const apps = path.resolve(import.meta.dirname, '../../apps');
 const webRoot = path.join(apps, 'web/test');
 const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts');
 const databaseGroups = {
-  hcp: ['mcp', 'oauth', 'read', 'write-http'].map(wrapper),
+  hcp: ['mcp', 'oauth', 'read', 'write-http', 'writes'].map(wrapper),
   governance: ['governance-http', 'source'].map(wrapper),
 };
 const postgresGroups = {

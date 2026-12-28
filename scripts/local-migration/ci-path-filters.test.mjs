@@ -532,11 +532,54 @@ test('parallel file runners keep all cases and SQLite stays serial', async () =>
   assert.equal((await scripts('desktop')).test, 'node --test --test-concurrency=2 test/*.test.mjs');
 });
 
+const governanceRunner = 'node scripts/local-migration/ci-governance.mjs';
+const portable = 'pnpm --filter desktop test';
+const sqlite = lane => `CI_SQLITE_PARTITION=${lane} pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs`;
+
+for (const failure of ['none', 'backend', 'desktop', 'both', 'interrupt']) {
+  test('governance and portable tests overlap and settle on ' + failure, { timeout: 5000 }, async () => {
+    const { runGovernance } = await import('./ci-governance.mjs');
+    const controller = new AbortController();
+    const calls = [], release = Promise.withResolvers(), started = Promise.withResolvers();
+    let done = false;
+    const result = runGovernance(controller.signal, async (argv, options) => {
+      calls.push({ argv, ...options });
+      if (calls.length === 2) started.resolve();
+      if (argv[2] !== failure) await release.promise;
+      options.signal.throwIfAborted();
+      if ([argv[2], 'both'].includes(failure)) throw new Error(argv[2]);
+    }).finally(() => { done = true; });
+    await started.promise;
+    if (failure === 'interrupt') controller.abort(new Error('stop'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(done, false);
+    const [backend, desktop] = calls;
+    assert.equal('CI_SQLITE_PARTITION=' + backend.env.CI_SQLITE_PARTITION + ' ' + backend.argv.join(' '), sqlite('governance'));
+    assert.equal(desktop.argv.join(' '), portable);
+    assert.equal(desktop.env.CI_SQLITE_PARTITION, undefined);
+    assert.deepEqual(calls.map(c => c.timeoutMs), [600000, 480000]);
+    assert.notEqual(backend.env.TMPDIR, desktop.env.TMPDIR);
+    for (const { env, signal, echo } of calls) {
+      assert.equal(signal, controller.signal);
+      assert.equal(echo, true);
+      assert.equal(env.DATABASE_URL, undefined);
+      assert.equal(env.MIGRATION_TEST_ADMIN_URL, undefined);
+      assert.equal((await lstat(env.TMPDIR)).mode & 0o777, 0o700);
+    }
+    release.resolve();
+    if (failure === 'none') await result;
+    else await assert.rejects(result, error => {
+      if (failure === 'interrupt') return error === controller.signal.reason;
+      assert.deepEqual(error.errors.map(e => e.message), failure === 'both' ? ['backend', 'desktop'] : [failure]);
+      return true;
+    });
+    for (const { env } of calls) await assert.rejects(lstat(env.TMPDIR), { code: 'ENOENT' });
+  });
+}
+
 test('runtime jobs retain finite real suites, prepared builds and local-only environment', async () => {
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const commands = lane => jobs[lane].steps.flatMap(step => step.run?.trim().split('\n') ?? []);
-  const portable = 'pnpm --filter desktop test';
-  const sqlite = lane => `CI_SQLITE_PARTITION=${lane} pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs`;
   const build = 'pnpm --filter backend build';
   for (const lane of ['backend', 'sqlite', 'hcp', 'governance']) {
     const steps = jobs[lane].steps;
@@ -550,18 +593,18 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const suites = lane === 'backend'
       ? ['pnpm --filter backend test:unit', 'pnpm --filter backend test:local-model',
         'pnpm --filter backend test:local-mcp', 'pnpm --filter backend test:local-ui']
-      : [sqlite(lane)];
-    if (lane === 'governance') suites.push(portable);
+      : [lane === 'governance' ? governanceRunner : sqlite(lane)];
     assert.deepEqual(commands(lane).slice(commands(lane).indexOf(build) + 1), suites);
   }
   for (const lane of ['sqlite', 'hcp', 'governance']) {
-    assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(sqlite(lane))), [lane]);
+    const command = lane === 'governance' ? governanceRunner : sqlite(lane);
+    assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(command)), [lane]);
   }
   assert.deepEqual(jobs.hcp.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
-  assert.deepEqual(jobs.governance.steps.slice(0, -2), jobs.sqlite.steps.slice(0, -1));
-  assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(portable)), ['governance']);
+  assert.deepEqual(jobs.governance.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
+  assert.deepEqual(Object.keys(jobs).flatMap(commands).filter(c => c === portable || c === sqlite('governance')), []);
   assert.deepEqual(jobs.governance.steps.at(-1), {
-    name: 'Portable desktop contracts', run: portable, 'timeout-minutes': 8,
+    name: 'SQLite governance, source and portable desktop contracts', run: governanceRunner, 'timeout-minutes': 11,
   });
   for (const lane of ['postgres', 'identity']) {
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
@@ -643,25 +686,22 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.desktop.steps.at(-2).name, 'Build native guardian and shell');
   assert.equal(jobs.desktop.steps.at(-2)['timeout-minutes'], 6);
   assert.equal(jobs.desktop['runs-on'], 'macos-15');
-  assert.deepEqual(commands('packaging').slice(-3), [
+  assert.deepEqual(commands('packaging').slice(-4, -1), [
     'source scripts/local-migration/ci-packaging-scratch.sh', 'prepare_packaging_mount', 'pnpm migration:smoke:packaging',
   ]);
-  assert.equal(jobs.packaging.steps.at(-1).env.PACKAGING_RUNNER, '${{ runner.environment }}');
   assert.ok(commands('restart').includes('pnpm migration:smoke:restart'));
   for (const lane of ['packaging', 'restart']) {
     const install = prepareWeb + ' smoke';
     const restart = lane === 'restart';
-    const step = jobs[lane].steps.find(step => step.run === (restart ? 'pnpm migration:smoke:restart' : install));
+    const step = jobs[lane].steps.find(step => step.run?.split('\n').includes('pnpm migration:smoke:' + lane));
     assert.equal(step.env.PLAYWRIGHT_BROWSERS_PATH, '${{ runner.temp }}/playwright');
-    assert.equal(step['timeout-minutes'], restart ? 31 : 11);
+    assert.equal(step['timeout-minutes'], restart ? 31 : 35);
     assert.equal(step.if, undefined);
-    if (restart) {
-      assert.equal(step.env.CI_RESTART_INSTALL_CHROMIUM, '${{ runner.environment }}');
-      assert.ok(!commands(lane).includes(install));
-      const seed = jobs[lane].steps.find(s => s.run === 'pnpm --filter backend exec prisma --version');
-      assert.equal(seed['timeout-minutes'], 5);
-      assert.equal(seed.if, undefined);
-    }
+    assert.equal(step.env[restart ? 'CI_RESTART_INSTALL_CHROMIUM' : 'PACKAGING_RUNNER'], '${{ runner.environment }}');
+    assert.ok(!commands(lane).includes(install));
+    const seed = jobs[lane].steps.find(s => s.run === 'pnpm --filter backend exec prisma --version');
+    assert.equal(seed['timeout-minutes'], 5);
+    assert.equal(seed.if, undefined);
   }
   for (const lane of ['backend', 'sqlite', 'hcp', 'governance', 'web', 'browser', 'dashboard', 'demo', 'desktop', 'packaging', 'restart']) {
     assert.ok(commands(lane).includes('bash scripts/local-migration/ci-private-node.sh'));
@@ -669,7 +709,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   for (const lane of ['packaging', 'restart']) {
     const all = commands(lane);
     const prerequisites = [installBrowserDeps, 'corepack prepare pnpm@10.25.0 --activate',
-      lane === 'restart' ? 'pnpm --filter backend exec prisma --version' : prepareWeb + ' smoke',
+      'pnpm --filter backend exec prisma --version',
       'pnpm migration:smoke:' + lane];
     assert.deepEqual(all.filter(command => prerequisites.includes(command)), prerequisites);
     assert.equal(jobs[lane].services.postgres.image, 'postgres:15-alpine');
@@ -691,13 +731,13 @@ test('all six Chromium jobs use only a font archive cache and always run the ins
     assert.equal(steps[i].with.path, '${{ runner.temp }}/playwright-fonts');
     assert.match(steps[i].with.key, /runner.arch.*steps.fonts.outputs.image.*hashFiles.*pnpm-lock.yaml/);
     const prepare = 'bash scripts/local-migration/ci-prepare-web.sh';
-    const install = lane === 'restart' ? 'pnpm migration:smoke:restart' : lane === 'packaging' ? prepare + ' smoke' : prepare;
+    const install = ['restart', 'packaging'].includes(lane) ? 'pnpm migration:smoke:' + lane : prepare;
     const save = 'node scripts/local-migration/ci-chromium-fonts.mjs save';
     const required = [prepare + ' dependencies', install, save];
-    assert.deepEqual(steps.map(step => step.run).filter(cmd => required.includes(cmd)), required);
+    assert.deepEqual(steps.flatMap(step => step.run?.split('\n') ?? []).filter(cmd => required.includes(cmd)), required);
     assert.equal(steps[i + 1].run, required[0]);
     assert.equal(steps[i + 1]['timeout-minutes'], 11);
-    const j = steps.findIndex(step => step.run === install);
+    const j = steps.findIndex(step => step.run?.split('\n').includes(install));
     assert.equal(steps[j + 1].run, save);
     for (const step of steps.slice(i, j + 2)) assert.equal(step.if, undefined);
   }

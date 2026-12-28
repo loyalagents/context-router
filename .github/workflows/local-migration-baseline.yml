@@ -232,12 +232,9 @@ jobs:
         timeout-minutes: 5
         env:
           NODE_ENV: production
-      - name: SQLite governance and source suites
-        run: CI_SQLITE_PARTITION=governance pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs
-        timeout-minutes: 10
-      - name: Portable desktop contracts
-        run: pnpm --filter desktop test
-        timeout-minutes: 8
+      - name: SQLite governance, source and portable desktop contracts
+        run: node scripts/local-migration/ci-governance.mjs
+        timeout-minutes: 11
     name: sqlite-governance-tests
   postgres:
     needs: validation-selection
@@ -685,12 +682,9 @@ jobs:
       - name: Seed offline package manager
         run: corepack prepare pnpm@10.25.0 --activate
         timeout-minutes: 5
-      - name: Seed Prisma engine and install pinned Chromium
-        run: bash scripts/local-migration/ci-prepare-web.sh smoke
-        timeout-minutes: 11
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - *font-save
+      - name: Seed Prisma engine before packaging
+        run: pnpm --filter backend exec prisma --version
+        timeout-minutes: 5
       - name: Sealed package lifecycle and dependency closure
         run: |-
           source scripts/local-migration/ci-packaging-scratch.sh
@@ -699,9 +693,11 @@ jobs:
         timeout-minutes: 35
         env:
           PACKAGING_RUNNER: ${{ runner.environment }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           MIGRATION_GATE_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           MIGRATION_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5433/postgres
           MIGRATION_GATE_PYTHON_BIN: python3
+      - *font-save
     name: packaging-qualification
     services:
       postgres:

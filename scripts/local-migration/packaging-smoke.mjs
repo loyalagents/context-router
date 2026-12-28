@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { runSmokePair } from "./smoke-pair.mjs";
+import { runPairedTasks, runSmokePair } from "./smoke-pair.mjs";
+import { localUiBrowserPrerequisite } from "./local-ui-browser.mjs";
+import { forwardRestartTimings } from "./restart-timings.mjs";
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
@@ -138,6 +140,7 @@ export const PACKAGING_CHILD_COMMAND_IDS = Object.freeze([
   "source-clone",
   "source-read-tree",
   "prisma-generate",
+  "chromium-install",
   "backend-build",
   "web-build",
   "backend-deploy",
@@ -168,6 +171,8 @@ export function approvedPackagingChildArgv(
       return ["git", "read-tree", "HEAD"];
     case "prisma-generate":
       return ["pnpm", "--filter", "backend", "prisma:generate"];
+    case "chromium-install":
+      return [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"];
     case "backend-build":
       return ["pnpm", "--filter", "backend", "build"];
     case "web-build":
@@ -258,8 +263,8 @@ export async function assertNoStageAncestorNodeModules(
   assert.equal(foundPrivateRoot, true, "private root must be a stage ancestor");
 }
 
-export async function sealAndDescribeStage(stageRoot, metadata) {
-  return sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata);
+export async function sealAndDescribeStage(stageRoot, metadata, recordWorker) {
+  return sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata, recordWorker);
 }
 
 export async function verifySealedStage(stageRoot, expected, recordWorker) {
@@ -1328,6 +1333,36 @@ export function strictToolEnvironment(
   };
 }
 
+// Only the hosted packaging job installs a browser. Run from the checkout,
+// outside the offline source copy, with no database or build credentials.
+export async function preparePackagingBuild(environment, diagnostics, signal, build, {
+  install = (argv, options) => runCommand(argv, options), probe = localUiBrowserPrerequisite,
+} = {}) {
+  const { GITHUB_ACTIONS, GITHUB_JOB, RUNNER_OS, RUNNER_TEMP, PACKAGING_RUNNER,
+    PLAYWRIGHT_BROWSERS_PATH, LOCAL_UI_BROWSER_EXECUTABLE, PATH, HOME, LANG } = environment;
+  if (PACKAGING_RUNNER === undefined && !(GITHUB_ACTIONS === "true" && GITHUB_JOB === "packaging")) {
+    await build(signal);
+    return environment;
+  }
+  if (PACKAGING_RUNNER !== "github-hosted" || GITHUB_ACTIONS !== "true" || GITHUB_JOB !== "packaging" ||
+      RUNNER_OS !== "Linux" || !path.isAbsolute(RUNNER_TEMP ?? "") ||
+      PLAYWRIGHT_BROWSERS_PATH !== path.join(RUNNER_TEMP, "playwright") || LOCAL_UI_BROWSER_EXECUTABLE) {
+    throw new Error("Invalid CI packaging browser configuration");
+  }
+  await runPairedTasks(signal, "packaging build and Chromium", build, async stop => {
+    const result = await install(assertApprovedPackagingChildCommand(
+      "chromium-install", [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"],
+    ), {
+      cwd: defaultRepositoryRoot, signal: stop, timeoutMs: 600_000, terminationGraceMs: 10_000,
+      env: { CI: "true", PATH, HOME, LANG, PLAYWRIGHT_BROWSERS_PATH },
+      logPath: path.join(diagnostics, "chromium-install.log"),
+    });
+    forwardRestartTimings(result.outputTail);
+  });
+  const { executable } = probe(defaultRepositoryRoot, environment, PLAYWRIGHT_BROWSERS_PATH);
+  return { ...environment, LOCAL_UI_BROWSER_EXECUTABLE: executable };
+}
+
 // Prisma is ready before the fork. Nest writes backend/dist, while Next and
 // codegen use the tracked SDL and write only to the web workspace.
 export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, web) {
@@ -1770,7 +1805,7 @@ async function assembleAndSealStage({
     schemaSha256: await sha256File(sourceSchemaPath),
     catalogSha256: sourceCatalogHash,
     native,
-  }));
+  }, recordWorker));
   await writeSanitizedJson(
     path.join(diagnostics, "stage-integrity.json"),
     {
@@ -3745,25 +3780,27 @@ async function runPackagingSmokeWithPrivateUmask({
       canaries: commandCanaries,
       signal,
     }));
-    const finishBuild = cpu.begin('build');
-    await buildPackagingOutputs(runtimeRoot, toolEnvironment, signal,
-      (env, childSignal) => measure('backend-build', () => runCommand(assertApprovedPackagingChildCommand(
-        "backend-build", ["pnpm", "--filter", "backend", "build"],
-      ), {
-        cwd: context.sourceRoot, env, timeoutMs: 300_000,
-        logPath: path.join(diagnostics, "backend-build.log"),
-        canaries: commandCanaries, signal: childSignal,
-      })),
-      (env, childSignal) => measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
-        "web-build", ["pnpm", "--filter", "web", "build"],
-      ), {
-        cwd: context.sourceRoot, env, timeoutMs: 600_000,
-        logPath: path.join(diagnostics, "web-build.log"),
-        canaries: commandCanaries, signal: childSignal,
-      })),
-    );
-
-    finishBuild();
+    const build = async stop => {
+      const finishBuild = cpu.begin('build');
+      await buildPackagingOutputs(runtimeRoot, toolEnvironment, stop,
+        (env, childSignal) => measure('backend-build', () => runCommand(assertApprovedPackagingChildCommand(
+          "backend-build", ["pnpm", "--filter", "backend", "build"],
+        ), {
+          cwd: context.sourceRoot, env, timeoutMs: 300_000,
+          logPath: path.join(diagnostics, "backend-build.log"),
+          canaries: commandCanaries, signal: childSignal,
+        })),
+        (env, childSignal) => measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
+          "web-build", ["pnpm", "--filter", "web", "build"],
+        ), {
+          cwd: context.sourceRoot, env, timeoutMs: 600_000,
+          logPath: path.join(diagnostics, "web-build.log"),
+          canaries: commandCanaries, signal: childSignal,
+        })),
+      );
+      finishBuild();
+    };
+    const browserEnvironment = await preparePackagingBuild(environment, diagnostics, signal, build);
     await reportNextBuild(path.join(context.sourceRoot, "apps/web/.next"));
     sourceSnapshot = await measure('source-snapshot', () => captureCallerIntegrity(
       [context.sourceRoot, context.corepackHome],
@@ -4084,7 +4121,7 @@ async function runPackagingSmokeWithPrivateUmask({
       // Chromium appends its singleton socket path to TMPDIR. Keep this short
       // enough for Linux's 108-byte sockaddr_un, inside the same owned tree.
       home: path.join(runtimeRoot, 'local-ui-home'), temporaryDirectory: path.join(runtimeRoot, 'ui'),
-      stateParent: secretDirectory, journal, environment, signal,
+      stateParent: secretDirectory, journal, environment: browserEnvironment, signal,
       verifyArtifact,
     });
     progress('local-ui-complete');

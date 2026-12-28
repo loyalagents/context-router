@@ -1,5 +1,6 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { sealFields } from './packaging-tree.mjs';
 import { cpuFields, nextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
@@ -38,6 +39,7 @@ const filesystemFields = [
 ];
 const filesystemPrefix = 'packaging-smoke: filesystem ';
 const workerPrefix = 'packaging-smoke: workers ';
+const sealPrefix = 'packaging-smoke: seal ';
 const workerFields = [
   'stageBackendMs', 'stageLocalUiMs', 'stageWebMs',
   'clone1Ms', 'clone2Ms', 'clone3Ms', 'clone4Ms',
@@ -157,6 +159,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const operationTimings = parseOperationTimings(lines, unfinished, truncated);
   const filesystem = !truncated && parseNumericRecord(lines, filesystemPrefix, filesystemFields);
   const workerTimings = !truncated && parseNumericRecord(lines, workerPrefix, workerFields);
+  const sealTimings = !truncated && parseNumericRecord(lines, sealPrefix, sealFields);
   const cpu = !truncated && parseNumericRecord(lines, 'packaging-smoke: cpu ', cpuFields);
   const throttle = !truncated && parseNumericRecord(lines, 'packaging-smoke: throttle ', throttleFields);
   const writes = {};
@@ -174,6 +177,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(operationTimings && { operationTimings }),
     ...(filesystem && { filesystem }),
     ...(workerTimings && { workerTimings }),
+    ...(sealTimings && { sealTimings }),
     ...(cpu && cpu.availableCpus > 0 && cpu.buildBusyPermille <= 1000 &&
       cpu.verifyBusyPermille <= 1000 && { cpu }),
     ...(throttle && { throttle }),
@@ -190,6 +194,7 @@ export function createPackagingOperationTimer({
   const totals = new Map(PACKAGING_OPERATIONS.map((name) => [name, { count: 0, elapsedMs: 0 }]));
   const removal = { count: 0, elapsedMs: 0 };
   const workers = new Map(workerFields.map(name => [name, 0]));
+  const seal = new Map();
   let failed = false;
   let finished = false;
   let active = 0;
@@ -208,7 +213,9 @@ export function createPackagingOperationTimer({
   readClock();
   return {
     recordWorker(name, ms) {
-      if (finished || !workers.has(name) || !Number.isFinite(ms) || ms < 0) return;
+      if (finished || !Number.isFinite(ms) || ms < 0) return;
+      if (sealFields.includes(name) && validCount(Math.round(ms))) seal.set(name, Math.round(ms));
+      if (!workers.has(name)) return;
       const total = workers.get(name) + ms;
       if (validCount(Math.round(total))) workers.set(name, total);
     },
@@ -247,6 +254,11 @@ export function createPackagingOperationTimer({
         try {
           write(workerPrefix + workerFields.map(name => `${name}=${Math.round(workers.get(name))}`).join(' ') + '\n');
         } catch { /* Optional worker details do not affect the filesystem record. */ }
+      }
+      if (!failed && seal.size === sealFields.length) {
+        try {
+          write(sealPrefix + sealFields.map(name => `${name}=${seal.get(name)}`).join(' ') + '\n');
+        } catch { /* Optional seal detail. */ }
       }
       if (!failed && inventory && removal.count === 1) {
         try {
