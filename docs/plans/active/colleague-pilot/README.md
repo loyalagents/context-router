@@ -1,23 +1,28 @@
-# Assisted Colleague Pilot
+# Assisted colleague pilot
 
-- Status: kit implementation merged; artifact checks, demo setup and bounded personal rehearsal passed; [current acceptance and remaining actions](assisted-alpha.md#personal-acceptance-and-remaining-actions-2026-11-01)
-- Priority: current primary outcome; [current record](assisted-alpha.md) and [historical evidence](plan.md)
-- Owner: product owner; earlier implementation and seal-repair assignments are historical
-- Audience: a few Git-capable colleagues, initially Apple Silicon Macs
+**First priority · awaiting owner decisions.** The product owner holds
+delivery and invitation authority. The assisted kit at `674750a` includes
+#194 and #195. Automated artifact checks, demo setup and the bounded
+November 1 personal rehearsal passed on the measured M1 Max, 64 GiB,
+macOS 15.1.1. The [current acceptance record](assisted-alpha.md#personal-acceptance-and-remaining-actions-2026-11-01)
+identifies which client and build each observation covers.
 
-Current qualification is limited to the measured M1 Max / 64 GiB / macOS 15.1.1
-Mac, per the user's decision. Other Macs remain later compatibility trials.
-PR #194's kit milestone is complete. The delivered `674750a` app also contains
-PR #195's guidance; October 27 artifact checks passed and the user confirmed
-full demo setup with all three assistants on October 29. On November 1, personal
-synthetic document review/save, narrow Claude reads, normal Quit/reopen and
-idle/explicit recovery passed on the unchanged app. A labeled mixed-person
-preview-only spot-check also passed. One helper-led synthetic read-only colleague
-trial is recommended after explicit owner disposition of the existing invitation
-dependencies and approval of participant/helper, exact artifact and delivery.
-Broader own-document use and distribution remain separate. The
-[older delivery record](plan.md) retains source/artifact-bound evidence and
-outstanding historical observations, not current implementation assignments.
+## Next decision
+
+1. Pilot and attribution owners must resolve the [rejected PDF and original
+   attribution report](../../backlog/stabilization/README.md) or explicitly
+   accept a narrower trial exception.
+2. The product owner must choose a participant and helper and approve the
+   exact artifact, scope and trusted delivery route for one synthetic-text,
+   read-only compatibility trial. No invitation or distribution is authorized.
+
+Use the [operator procedure](../../../../scripts/local-migration/installation/ASSISTED_ALPHA_OPERATOR.md)
+and [reset policy](#pilot-reset-policy) for any approved trial. Own-document
+use, another Mac and wider distribution require separate decisions.
+[Historical trials](plan.md) retain earlier build-specific results, including
+the incomplete downloaded-menu cleanup and Ready/dashboard checks.
+See [support limits](../../../current/LOCAL_APPLICATION.md#qualification-and-known-limits)
+for remaining recovery, acquisition, disk and model issues.
 
 ## Outcome And Agreed Choices
 
@@ -63,7 +68,7 @@ user data must not lower rollback protection or recreate the entire envelope.
 The reviewed reset plan must explicitly disposition backups, pending stores and
 credential export files, including the authority they could restore or expose.
 
-## Plan The Smallest Delivery
+## Requirements for broader delivery
 
 These are internal checkpoints, not a required PR count. Prefer one cohesive PR
 for a bounded outcome; split only when each merge is independently useful and
@@ -75,17 +80,14 @@ keeps a supported runtime. Do not create separate planning or closeout PRs.
    [known limits](../../../current/LOCAL_APPLICATION.md#qualification-and-known-limits).
    Treat new hardware as compatibility testing until measured. Review the plan
    across implementation, packaging/trust, persistence/recovery and client security.
-2. **Prove Claude Desktop on the installed app.** Own the minimum setup and
-   reconnect implementation in this active pilot's `plan.md`, following the shared
-   boundaries in the [MCP onboarding brief](../../backlog/mcp-onboarding/README.md).
-   Broader C/C+ onboarding remains backlog unless separately activated.
-   Investigate current first-party client documentation and an actual client.
-   Keep loopback HTTP as the server contract. A thin local stdio adapter is a
-   candidate if required by the client, not a second backend or credential system.
-   Prefer the simplest documented local connection over public tunnelling.
-   Do not introduce public/LAN listeners, OAuth infrastructure or automatic
-   third-party configuration edits without a separately reviewed trust boundary
-   and explicit consent. CLI support remains additive and tested.
+2. **Verify Claude Desktop on the selected pair.** Retain the
+   [source bridge](../../../useful/MCP_LOCAL_SETUP.md#claude-desktop-assisted-source-bridge-trial)
+   and loopback HTTP. Check current first-party guidance and the actual client
+   against the [checklist](#claude-desktop-acceptance). Broader
+   [onboarding](../../backlog/mcp-onboarding/README.md) remains backlog.
+   Preserve CLI coverage. Do not add a second backend, public or LAN listeners,
+   OAuth infrastructure or automatic third-party configuration edits without
+   separate trust review and explicit consent.
 3. **Make install/replacement/reset tolerable.** Identify source/artifact/checksum
    and publisher trust; qualify the actual download/quarantine/launch route on the
    measured Mac and record prior security decisions that limit first-launch evidence.
@@ -109,6 +111,9 @@ keeps a supported runtime. Do not create separate planning or closeout PRs.
    other capabilities from evidence, not as an automatic expansion of checkpoint 2.
 
 ## Minimum Pilot Rehearsal
+
+This checklist covers the broader own-document pilot. The proposed synthetic
+read-only trial cannot establish these wider results or authorize writes.
 
 - Exact artifact and supported Mac: obtain/open, unlock, download with consent,
   cancel/fail safely, restart with retained weights, show non-AI behavior without

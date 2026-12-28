@@ -1,6 +1,9 @@
 # HCP Draft 3 Adoption Questions
 
-Current reconciliation and owned dispositions are in the [C8 resolution brief](c8-resolution-brief.md).
+Use the [C8 resolution brief](c8-resolution-brief.md) and the
+[Draft 4 matrix](gap-analysis.md#draft-4-adoption) for current decisions.
+These question IDs preserve the original Draft 3 assessments and later
+dispositions. See the [alignment plan](README.md) for active work.
 
 **C8b local decisions.** [C8b](c8b-grants-and-permissions.md) treats
 relinquishment as idempotent after authentication. A revoked bearer fails
@@ -78,16 +81,13 @@ These notes stay in Context Router while we test how well the existing HCP
 specification, schemas, and guides support adoption. They record source-review
 findings, synthetic cases, and possible resolution directions; they are not
 observations from a qualified HCP integration. C1–C5 and the bounded C6 source slice
-are merged in PRs #204–#209. The [current status and routing](README.md#demo-first-continuation-2026-11-19)
-records source CI and the accepted bounded November 19 human correction journey,
-including deferred human Ctrl-C/full stop-reopen checks. Historical candidate and
-writer records below retain their original scope. No full C6 or conformance claim
-is made. C6's bounded UI continuation subsequently merged in PR #211; the
-[current merge/planning record](README.md#c6-demo-ui-merge-and-c7a-planning-2026-11-21)
-supersedes historical pending prose. [C7a implementation](c7-read-brief.md) and bounded C7b are merged; C7c Activity
-is activated, while C8–C9 remain unactivated. This work leaves
-`hcp-spec` unchanged and neither pin changes. Prior publication permissions do not
-carry forward. Normative text continues to govern examples and schemas.
+merged in #204–#209. The [November 19 record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#demo-first-continuation-2026-11-19)
+covers CI and the bounded human correction journey. The [November 21 handoff](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c6-demo-ui-merge-and-c7a-planning-2026-11-21)
+records the C6 UI merge in #211. By November 25, [C7a](c7-read-brief.md)
+and C7b had merged and C7c Activity was active. [C7c later merged and C8 began](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c8-activation-and-c7c-merge-2026-11-25).
+See the [alignment plan](README.md) for current scope and deferred checks.
+Earlier assignments and publication permissions do not carry forward.
+Normative text governs examples and schemas.
 
 Use the existing materials first; distinguish application adaptation from a
 specification/guidance gap. Record a safe provisional contract and evidence limits
@@ -104,7 +104,7 @@ event families, participants, person-facing filters and append-only durability.
 The existing producers cover this slice. C7c maps them to readable management
 Activity without new recording or retention semantics. Focused tests exercise
 exact grant joins, old/new classification, retained pagination and interrupted
-read attempts; see the [C7c implementation contract](README.md#c7c-activation-and-reviewed-implementation-contract-2026-11-25).
+read attempts; see the [C7c implementation contract](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c7c-activation-and-reviewed-implementation-contract-2026-11-25).
 
 **Guidance opportunity for C8:** a standing rule identifies operator/category/claim
 selectors rather than one affected client. CR presents historical grant-selector
@@ -712,7 +712,7 @@ decision nor package installation adopts a protocol amendment.
 C0 source inspection used the original normative and adoption-material pins above,
 plus the existing [pilot/authorization guides](https://github.com/loyalagents/hcp-spec/blob/b764a058eac15a4cd843892e60473089b2e835bb/spec/2.0-draft-3/guides.md)
 (G1, G4, G5). No HCP runtime was run. CR's C0 base is
-`cb9d3f9fc36a6c90dcc5bcf96dbdd33e9bf70fa2`; [D1–D8 and the bounded contracts](README.md#c0-decisions-d1d8)
+`cb9d3f9fc36a6c90dcc5bcf96dbdd33e9bf70fa2`; [D1–D8 and the bounded contracts](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c0-decisions-d1d8)
 record the resulting application decisions. D8 was explicitly selected by the
 product owner: local SQLite only; hosted/PostgreSQL HCP support is out of scope.
 
@@ -997,7 +997,7 @@ pin, authorizes implementation, or establishes conformance.
 ## C3 Adoption Review Scope (2026-11-09)
 
 C3 owns the deeper completed-journey adoption review against the unchanged pins.
-The [concrete plan](README.md#c3-concrete-implementation-plan) requires evidence
+The [concrete plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c3-concrete-implementation-plan) requires evidence
 for release ordering (#2), dormant expiry limitations (#3), startup/recovery guidance
 (#14), honest authenticated versus simulated fixture provenance, and preservation
 versus allowlisted disclosure. Current instruction: leave hcp-spec unchanged both
@@ -1053,7 +1053,7 @@ The 48-hour stopped-provider experiment remains atomic recovery evidence, not
 compliance with the pinned deadline conflict in #3. No recipient-copy compliance,
 unaided newcomer onboarding, installed-artifact qualification or full conformance
 is established. C3 reproducible commands and exact candidate results belong in the
-[canonical brief](README.md#c3-implementation-checkpoints-2026-11-09). CR-Q2/Q5
+[canonical brief](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c3-implementation-checkpoints-2026-11-09). CR-Q2/Q5
 remain C4 prerequisites; portability #19/#21/#24/#25 remains C5. The orchestrator
 owns all proposal follow-through; hcp-spec is unchanged locally and remotely.
 
@@ -1208,7 +1208,7 @@ must distinguish copied payloads, required event facts and independently authore
 text. Shared events also require treatment that preserves unrelated history.
 
 C4 retains optional graph/proposal snapshots and content-derived bootstrap/review
-fingerprints. Its [copy inventory](README.md#retained-copies-erasure-and-recovery-design)
+fingerprints. Its [copy inventory](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#retained-copies-erasure-and-recovery-design)
 is an inventory only, not authority to add a generic erasure system.
 
 **Selected disposition:** defer runtime erasure and keep the missing mandatory
@@ -1400,7 +1400,7 @@ renews affected validation and exact-candidate CI before merge.
 
 ## C5 Implementation Evidence (2026-11-15 UTC)
 
-The [implementation checkpoint](README.md#c5-implementation-checkpoint-2026-11-15-utc)
+The [implementation checkpoint](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-implementation-checkpoint-2026-11-15-utc)
 records the selected D1/D2/D4/D5/D6 contracts, focused failure/restart/browser
 evidence; final review/CI passed in [PR #208](https://github.com/loyalagents/context-router/pull/208),
 with local aggregate-crash limitations preserved in the merge record. Same-token strict-age rejection and an explicit

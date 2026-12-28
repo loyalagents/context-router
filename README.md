@@ -11,16 +11,10 @@ HCP conformance has not been established. See the
 [HCP integration reference](docs/useful/HCP_INTEGRATION.md) for the relationship,
 draft baseline, source gap analysis, proposed alignment plan, and open spec questions.
 
-The migration foundation and assisted install kit are delivered.
-**Assisted pilot acceptance is active.** The integrated `674750a` app passed its
-automated artifact checks. On October 29 the user confirmed full demo setup,
-including Claude Code 2.1.299, Claude Desktop and Codex connections in demo mode.
-On November 1, the bounded personal document/Claude read-only journey passed,
-including normal Quit/reopen and idle/explicit recovery on that unchanged app.
-See the [current acceptance and remaining actions](docs/plans/active/colleague-pilot/assisted-alpha.md#personal-acceptance-and-remaining-actions-2026-11-01).
-An approved colleague compatibility trial is next; this is not a qualified
-general release. See
-[current support and limitations](docs/current/LOCAL_APPLICATION.md).
+The assisted Mac kit is available for a bounded pilot. See
+[current support and safety limits](docs/IMPORTANT/CURRENT_STATE.md) and
+[remaining pilot decisions](docs/plans/active/colleague-pilot/README.md)
+before planning a trial. General distribution remains unqualified.
 
 ## Use Or Work On The App
 

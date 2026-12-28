@@ -77,7 +77,7 @@ sample on first entry, then reopens that store on later entries. Current source
 builds also include the [fictional I-9 supplement](../../examples/demo-10-2026/README.md#richards-fictional-i-9-demo-details);
 older installed bundles keep their old seed until updated. The menu-bar
 title stays compact as **CR** in both modes. Its tooltip and accessibility label,
-the menu's status line and the authenticated dashboard banner identify demo mode;
+the menu's status line and the authenticated dashboard identify demo mode. The
 startup descriptions stay neutral until the mode is admitted. Verified model weights
 already installed in the same envelope enable local AI, including smart search,
 with fresh inference credentials. Missing or invalid weights keep demo usable
@@ -101,12 +101,12 @@ Choosing a different envelope can require a separate download; the helper should
 first establish which installation the user intends to use. No reset is needed
 merely to diagnose a missing model.
 
-Demo uses the same dashboard and navigation as personal mode, including Account
-Information, Profile Memory, Edit Profile, Preferences, Form Fill, Audit History,
-Preference Schema and Permission Grants. The historical banner and demo data
-identify the mode. **Demo walkthrough (optional)** below the dashboard is closed
-by default; expand it for the five-step script and copyable prompts. It does not
-replace the homepage or add a second navigation menu.
+Look for **Synthetic demo** in the sidebar. Use **Context** for memories,
+**Connections** for assistant access and **Activity** for requests and changes.
+Expand **Demo walkthrough (optional)** on Connections for the five-step script
+and copyable prompts. **More tools** opens Profile, Memory fields and Form Fill.
+In earlier builds with personal-mode navigation, look for the demo banner and
+the walkthrough below the dashboard.
 
 **Reset sample data…** confirms creation of a new store/principal with the
 bundled sample (192 active memories in current source), definitions/import history

@@ -7,14 +7,10 @@
 - Target: HCP `2.0-draft-3` at `2e2939c9bebcefb3bed7bb3522231c0e4d65a315`; adoption baseline `b764a058eac15a4cd843892e60473089b2e835bb`, not sibling HEAD
 - Parent: [current alignment status](README.md), [gap analysis](gap-analysis.md), [local questions](spec-questions.md)
 
-Current routing is [C7a → C7b → C7c](README.md#c7-sequence-and-activity-visibility-2026-11-22).
-PR #212 merged at `7381ba9d70a9d3597543ae033451920631fab028`; [C7b's bounded host work](c7b-host-brief.md#completion-and-merge-2026-11-25)
-is complete and merged in PR #217, with separate evidence and CI-qualification status.
-Activated C7c adapts the demo Activity patterns
-to durable HCP permission/access history and closes remaining event-mapping/coverage
-gaps without expanding the completed trial's scope. Pending/publication and
-no-C7b-activation wording below retains its original C7a scope and evidence; this
-routing note does not assert additional CI, host or conformance qualification.
+[C7a through C7c](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c7-sequence-and-activity-visibility-2026-11-22)
+merged in #212, #217 and #218. The [C7b host evidence](c7b-host-brief.md#completion-and-merge-2026-11-25)
+remains scoped to that trial. The rest of this brief records C7a's original
+contracts, evidence and limits. See [current routing](README.md) for C8 and C9.
 
 ## Selected Outcome And Limits
 

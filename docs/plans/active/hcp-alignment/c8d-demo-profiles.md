@@ -162,7 +162,11 @@ The branch incorporated main through [#247 at `466c0576`](https://github.com/loy
 
 ## Checkpoint 2A review and handoff
 
-The coordinator is the sole writer. Independent plan review covered exact-value binding, profile ownership, stale sockets, permission preview parity, Activity capacity and transport behavior. Run the focused backend preview and grant tests, existing UI management tests, portable profile suite, native relay and fresh staged Mac journey. Review the complete diff and check Product CI on the frozen revision. Record results and remaining limits in the PR. The separate sealed HCP exercises, protocol pins, client setup and installed app are unchanged.
+[PR #252](https://github.com/loyalagents/context-router/pull/252) merged
+at `2005d809`. Its handoff records independent review and checks of the
+editable fictional examples, including the staged Mac journey. This was
+offline work. The supervised trial in #248 remains bound to its earlier
+build. Neither the HCP pin nor the ordinary installed app changed.
 
 Stop before checkpoint 2B or any new external session. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 

@@ -26,9 +26,8 @@ while [source qualification](https://github.com/loyalagents/context-router/actio
 was still in progress. This completion record does not recheck or assert all-green
 final CI. Earlier pending-publication/execution statements are historical;
 implementation and live acceptance are complete, while broader HCP, installed-app
-and personal-data qualification remain outside this result. The next planned
-checkpoint is [C7c](README.md#c7c-activity-and-permission-visibility), with separate
-activation and ownership; C8/C9 obligations remain unchanged.
+and personal-data qualification remain outside this result. [C7c](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c7c-activity-and-permission-visibility)
+later merged in #218. See [current obligations](README.md#work-still-owned).
 
 ## Outcome And Isolation
 
