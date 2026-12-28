@@ -1,6 +1,16 @@
 # Document attribution investigation
 
-- Status: bounded correction and historical validation recorded below; [draft PR #177](https://github.com/loyalagents/context-router/pull/177) is the source for the latest candidate and checks. This is not installed-app or invitation qualification.
+[PR #177](https://github.com/loyalagents/context-router/pull/177) merged at
+`93d4ad7a`. The correction improved the two ambiguous-directory trials. The
+original private incident remains undiagnosed. The pilot and attribution
+owners must [record a disposition or narrow exception](../../active/colleague-pilot/assisted-alpha.md#personal-acceptance-and-remaining-actions-2026-11-01)
+before invitation. The later synthetic spot-check leaves the [coverage gaps](#remaining-evidence-limits) open.
+
+## Historical experiment
+
+The following assignments, approvals and candidate results refer to the
+completed experiment. Further data access or live runs need separate approval.
+
 - Original experiment base: `f31021234fe3eac347261466b9c708231f0f2841`. The review-follow-up round integrates approved main `583277a7b08f11084ea63cb879225543c348ea85` without rebasing the measured commits.
 - Branch: `codex/document-attribution-stability`, isolated worktree
 - Ownership: coordinator `/root` and reviewers are read-only; `/root/writer` owns all files, fixtures, documentation, staging and commits in this worktree. The pilot owner remains the main-checkout integrator.

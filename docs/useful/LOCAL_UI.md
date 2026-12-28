@@ -243,9 +243,14 @@ changed file census until every new suite is explicitly classified.
 The umbrella runs at most two isolated test files concurrently; tests within each
 file and the focused commands remain serial. Fixtures own separate temporary
 state, browser instances and ephemeral ports. Application builds are read-only.
-Each dashboard fixture launches Chromium while waiting for its own UI server.
-It waits for both before opening a page and closes even a late browser on
-startup failure. The fixture's CLI and UI children reuse a private Node compile
+Each dashboard fixture starts its own UI process before preparing its private
+store. Next.js prepares first, then the backend modules load. An independent
+pipe signals that identity, any demo import and client provisioning succeeded.
+Only then may the application open the database, listen or issue an unlock.
+Ordinary CLI launches have no such pipe. The test waits for a complete ready
+line on stdout and Chromium launch before opening a page. It keeps stdin
+available for unlock and closes even a late browser on startup failure.
+The fixture's CLI and UI children reuse a private Node compile
 cache within one test file, removed at file teardown. Coverage runs and
 `NODE_DISABLE_COMPILE_CACHE=1` disable this cache.
 
@@ -288,7 +293,9 @@ Each fixture reports setup, body and cleanup milliseconds. The body runs from
 fixture return to teardown. Failed setup has no body interval. A separate
 startup record measures administration, demo import, separate provisioning,
 model setup, UI readiness, Chromium launch, page setup and final fixture reads.
-UI readiness and Chromium launch overlap. Demo role setup happens after the
+UI readiness runs from process launch through the ready line. It overlaps
+store setup and Chromium launch. Use total setup time for comparisons across
+that change and avoid adding overlapping intervals. Demo role setup happens after the
 fixture returns and counts toward the body. Unused or unfinished phases are
 `null`. These records contain fixed fields and modes, with no test names,
 paths, URLs, credentials or state. Reporting does not affect test verdicts or

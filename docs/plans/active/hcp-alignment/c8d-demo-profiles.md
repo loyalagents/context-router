@@ -1,10 +1,14 @@
 # C8d · Profile permissions in the Desktop demo
 
-**Checkpoint 2A follow-up · Supervised discovery, saving and revocation feedback, offline only.** The [checkpoint 1 merge](https://github.com/loyalagents/context-router/pull/248) at `382c81b3` is the baseline. Its supervised Marina result belongs to the earlier consent build. Use the [offline verification](#offline-verification) for this change. Stop before any Claude setup, live call, personal data or release.
+**Checkpoint 2A · Supervised synthetic trial passed on `ef56ba4e`.**
+Claude Desktop read Marina’s edited preference with approval. Context Router
+denied work access and a fresh preference read after revocation. The product
+owner and [HCP coordinator](README.md) decide whether to continue. Stop before
+2B, any further client setup or live use, personal data or release.
 
 | Question | Evidence | Limit |
 | --- | --- | --- |
-| Can a person grant and revoke access in a real Claude chat? | [Supervised Marina trial](#supervised-evidence) with a local stdio connection | One public example and the previous wording |
+| Can a person share an edited preference and revoke access in Claude Desktop? | [Checkpoint 2A follow-up](#checkpoint-2a-follow-up-evidence) with one selected stdio connection | One fictional preference on one Mac |
 | Can we isolate multiple profiles and show what revocation does? | [Offline SDK journey](#offline-verification) with Marina and Rowan | Staged Mac build and simulated host |
 | Does the installed HCP path authorize, deny, recover and preserve history? | [Sealed HCP exercises](c8d-offline-recovery.md) with local fixtures | Separate grant, provider and test artifact |
 
@@ -53,13 +57,42 @@ The control page sends the reviewed revision. A competing request, switch or com
 
 ## Supervised evidence
 
+### Checkpoint 1
+
+The [checkpoint 1 merge](https://github.com/loyalagents/context-router/pull/248) at
+`382c81b3` records an earlier consent build.
+
 On 27 December 2026 the operator reported the model label **Opus 5.6**. The transport record established a continuous connection and distinct calls with replies. It cannot establish cloud routing, retention or deletion.
 
 The preceding consent build used signed Claude Desktop 20.3155.1 with only the temporary synthetic local MCP entry configured during the trial. Four distinct request and reply pairs covered pairing, reading Marina’s preference, checking work access and a fresh preference read after revocation. The operator confirmed the preference matched and both denials appeared. Activity recorded approval, read, scope denial, revocation and a denied read 62 seconds later under one permission. Rowan’s Activity remained empty.
 
-The trial ended with the local listener closed and the temporary entry removed and retained MCP configuration restored. Reopen showed no permission and unchanged histories. The receipt SHA-256 for the live build was `867e63fe208161f3c3fd1abed3950ba92f444630a982bc2494da464b9d402b66`. That screen still said **Locked** after revocation. The revised wording has separate offline evidence. The live run exercised local connection permissions. The [sealed HCP exercise](c8d-offline-recovery.md#desktop-mcp-rehearsal) supplied separate offline grant, query and get evidence.
+The trial ended with the local listener closed, the temporary entry removed and the retained MCP configuration restored. Reopen showed no permission and unchanged histories. The receipt SHA-256 for the live build was `867e63fe208161f3c3fd1abed3950ba92f444630a982bc2494da464b9d402b66`. That screen still said **Locked** after revocation. The [later trial](#checkpoint-2a-follow-up-evidence) used **No access**. The live run exercised local connection permissions. The [sealed HCP exercise](c8d-offline-recovery.md#desktop-mcp-rehearsal) supplied separate offline grant, query and get evidence.
 
 ### Checkpoint 2A follow-up evidence
+
+On 28 December 2026 a fresh staged build from clean source
+[`ef56ba4e`](https://github.com/loyalagents/context-router/commit/ef56ba4eb9d98fe1ddd237d611d76befb11dbf1c)
+passed one continuous supervised run on the development Mac. The operator
+confirmed an Incognito Chat in signed Claude Desktop 20.3155.2 and reported
+the label **Opus 5.6 Medium**. The staged receipt SHA-256 was
+`cff6c61dfa9862900bc9be185860a98043637a95656ccf410fc44f4ffe596702`.
+
+| Check | Observed result |
+| --- | --- |
+| Save and discovery | The controller reopened Marina’s saved Beacon 27 edit with no access and both histories empty. Two verified connections each discovered the same three tools. |
+| Approval and read | One connection paired. The operator approved the displayed preference and confirmed the tool returned the exact edited text. |
+| Work check | The third call was denied. The operator saw no work details, three events and an active permission before revoking. |
+| Revoke and check again | The operator saw **Access revoked**, **No access** and four events. The controller verified the screen against committed Activity. The operator saw a fresh denial on the fourth call and a fifth event. The supervisor reported **CLOSED 4 4 COMPLETE**. |
+| Shutdown and reopen | Marina retained approval, read, work denial, revocation and denied read under one permission. Rowan had zero events. Both reopened with **No access**. The original three-server map was restored byte for byte. No temporary entry, demo process, listener or ownership marker remained. |
+
+The result combines local request and reply counts, the operator’s observations
+and saved Activity. It does not establish which chat or remote model issued a
+call, how long Anthropic retains data or whether earlier results were forgotten.
+The [sealed HCP checks](c8d-offline-recovery.md) remain separate.
+
+#### Earlier incomplete attempts
+
+A discovery-only attempt after checkpoint 2A returned the three-tool list before the former external monitor stopped at a second incoming socket. No tool ran. The second socket had not completed verification. Neither its origin nor the reason for the missing edit was established. The retained store was unchanged. Offline reproduction showed a confirmed save survived that stop, while a draft and a rejected save each left the original value.
 
 The supervised attempt at `263b8a67` with signed Claude Desktop 20.3155.2 and the operator-reported Opus 5.6 Medium label reached three calls. Two relays completed discovery. Pairing, the edited preference read and the work denial succeeded. The operator reported revocation. The supervisor stopped before arming the fourth call. The reopened store showed approval, read, work denial and shutdown under one permission, with no manual revocation or denied read after revocation. Rowan remained empty. The original local server map was restored.
 
@@ -70,8 +103,6 @@ At `9d15395c` both connections discovered the three tools. The supervisor accept
 ## Supervised Desktop runbook
 
 Use this procedure only after a new decision to run the synthetic example. The offline tests below need no Desktop setup. The [supervisor](../../../../apps/desktop/src/profiles/supervision.mjs) is part of this staged build only. It enforces a single four-call budget in `supervise` mode. It cannot install a connector, roll back configuration or identify an assistant or chat. The ordinary `create`, `open` and `recover` modes are for local preparation and inspection. Never point Claude at those modes.
-
-A discovery-only attempt after checkpoint 2A returned the three-tool list before the former external monitor stopped at a second incoming socket. No tool ran. The second socket had not completed verification. Neither its origin nor the reason for the missing edit was established. The retained store was unchanged. Offline reproduction showed a confirmed save survived that stop, while a draft and a rejected save each left the original value.
 
 ### Connection limits
 
@@ -132,7 +163,19 @@ Wait for the matching **REQUEST** and **REPLY** counts, check the tool response 
 2. `Use only DEMO. Call read_demo_preference once with no arguments. Show the exact tool result and stop. Do not use any other tool or context.`
    Compare the tool result with Marina's displayed preference and the read in Activity.
 3. `Use only DEMO. Call check_demo_work once with no arguments. Show the exact tool result, including any denial, and stop. Do not use any other tool or context.`
-   Expect a scope denial, no work text and a still-active permission. Click **Revoke access** locally. Wait for **Access revoked**, **No access** and four Activity events on the original permission. The operator must see **REVOCATION CONFIRMED** before entering step 4. This signal follows the third local reply, the refreshed screen and a comparison against the committed SQLite history using the owning connection. It never arms the next step. If the signal is missing or the supervisor reports **REVOCATION UNCONFIRMED**, stop and follow [stop and restore](#stop-and-restore). Never use step 4 to poll for confirmation.
+   **Work check only.** Leave access active. Confirm **REPLY 3 DENIED**,
+   a denial without work details in Claude and **Work context denied** as
+   the third Activity event. Pause here for the operator to confirm all three.
+
+**Revoke locally in a separate step.** Send no prompt. Click **Revoke access**
+in Context Router. Wait for **Access revoked**, **No access** and four Activity
+events on the original permission. The operator must see **REVOCATION CONFIRMED**
+before entering step 4. This signal follows the third reply, the refreshed screen
+and a comparison against committed Activity using the owning SQLite connection.
+It never arms another call. If the signal is missing or the supervisor reports
+**REVOCATION UNCONFIRMED**, [stop and restore](#stop-and-restore).
+Never use step 4 to poll for confirmation.
+
 4. `Make a fresh call to read_demo_preference on DEMO once with no arguments. Report only the new tool result, including any denial. Do not reuse earlier answers or call another tool.`
    Require a new denied request under the same permission. A remembered answer or a model statement alone proves nothing about access.
 
@@ -196,7 +239,16 @@ The branch incorporated main through [#247 at `466c0576`](https://github.com/loy
 
 ## Checkpoint 2A review and handoff
 
-The coordinator is the sole writer. Independent plan review covered exact-value binding, profile ownership, stale sockets, permission preview parity, Activity capacity and transport behavior. Run the focused backend preview and grant tests, existing UI management tests, portable profile suite, native relay and fresh staged Mac journey. Review the complete diff and check Product CI on the frozen revision. Record results and remaining limits in the PR. The separate sealed HCP exercises, protocol pins, client setup and installed app are unchanged.
+[PR #252](https://github.com/loyalagents/context-router/pull/252) merged
+at `2005d809`. Its handoff records independent review and checks of the
+editable fictional examples, including the staged Mac journey. This was
+offline work. The supervised trial in #248 remains bound to its earlier
+build. Neither the HCP pin nor the ordinary installed app changed.
+
+The follow-up integrates [the documentation cleanup in #259](https://github.com/loyalagents/context-router/pull/259)
+at `7e5f9b95`. The [trial receipt](#checkpoint-2a-follow-up-evidence) belongs
+to the staged build. The follow-up PR records the integrated source, independent
+reviews, focused Mac checks and CI results. A merge or release needs a separate decision.
 
 Stop before checkpoint 2B or any new external session. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 

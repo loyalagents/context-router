@@ -1,6 +1,6 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { cpuFields, nextFields, writeFields, writePhases } from './build-diagnostics.mjs';
+import { cpuFields, nextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
   'context-prepared',
@@ -158,6 +158,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const filesystem = !truncated && parseNumericRecord(lines, filesystemPrefix, filesystemFields);
   const workerTimings = !truncated && parseNumericRecord(lines, workerPrefix, workerFields);
   const cpu = !truncated && parseNumericRecord(lines, 'packaging-smoke: cpu ', cpuFields);
+  const throttle = !truncated && parseNumericRecord(lines, 'packaging-smoke: throttle ', throttleFields);
   const writes = {};
   if (!truncated) {
     for (const phase of writePhases) {
@@ -175,6 +176,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(workerTimings && { workerTimings }),
     ...(cpu && cpu.availableCpus > 0 && cpu.buildBusyPermille <= 1000 &&
       cpu.verifyBusyPermille <= 1000 && { cpu }),
+    ...(throttle && { throttle }),
     ...(Object.keys(writes).length && { writes }),
     ...(nextBuild && { nextBuild }),
   };

@@ -30,3 +30,60 @@ export function startBrowser(uiReady, launch, stopServer) {
     },
   };
 }
+
+// One short, private pipe per fixture. An empty or truncated pipe (including
+// a lost parent) never authorizes opening the store.
+export async function waitForStore(gate) {
+  let message = '';
+  for await (const chunk of gate) {
+    message += chunk;
+    if (message.length > 5) throw new Error('Invalid fixture setup signal');
+  }
+  if (message !== 'ready') throw new Error('Fixture setup incomplete');
+}
+
+// Register errors before setup starts. Let the parent finish its store work
+// before returning a failed readiness promise, even on a very early exit.
+export async function prepareUi(child, prepare, stderr, timeoutMs = 20000) {
+  const gate = child.stdio[3];
+  const { promise, resolve, reject } = Promise.withResolvers();
+  let timer, pending = '', earlyFailure;
+  function fail(error) {
+    if (timer) reject(error);
+    else earlyFailure ??= error;
+  }
+  const failed = () => fail(new Error('Local UI startup pipe failed'));
+  const exited = code => fail(new Error('Local UI exited before ready: ' + code + ' ' + stderr()));
+  function read(chunk) {
+    pending += chunk;
+    const lines = pending.split('\n');
+    pending = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('{"type":"context-router.local-ui.ready"')) continue;
+      try { resolve(JSON.parse(line)); }
+      catch { reject(new Error('Invalid local UI readiness record')); }
+      return;
+    }
+  }
+  child.once('error', failed);
+  gate.once('error', failed);
+  child.once('close', exited);
+  function detach() {
+    clearTimeout(timer);
+    child.stdout.off('data', read);
+    child.off('close', exited);
+  }
+  try {
+    await prepare();
+    if (earlyFailure) throw earlyFailure;
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', read);
+    timer = setTimeout(() => reject(new Error('Local UI readiness timed out: ' + stderr())), timeoutMs);
+    gate.end('ready');
+    return { ready: promise.finally(detach) };
+  } catch (error) {
+    gate.destroy();
+    detach();
+    throw error;
+  }
+}

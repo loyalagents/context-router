@@ -2546,6 +2546,32 @@
       ]
     },
     {
+      "id": "product-ci-chromium-install",
+      "sources": [
+        {
+          "path": "scripts/local-migration/migration-gate.mjs",
+          "fingerprints": [
+            "commandRunner([process.execPath, \"scripts/local-migration/ci-install-chromium.mjs\", \"smoke\"]"
+          ]
+        },
+        {
+          "path": "scripts/local-migration/ci-install-chromium.mjs",
+          "fingerprints": [
+            "spawn(process.execPath, [cli, ...args], { env, stdio: 'inherit' })",
+            "run(['install-deps', 'chromium'])",
+            "const validationMs = await run(install)"
+          ]
+        }
+      ],
+      "destination": "Workspace Playwright CLI, Ubuntu package repositories and Playwright browser distribution on disposable Ubuntu Product CI runners",
+      "payload": "Pinned Chromium installation and dependency commands, runner environment and private browser directory. Prefetch defers host validation until both installation tasks settle.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
       "id": "product-ci-web-tests",
       "sources": [
         {
@@ -2613,6 +2639,7 @@
           "path": "scripts/local-migration/restart-smoke.mjs",
           "fingerprints": [
             "net.connect({ host, port })",
+            "commandRunner([\"pnpm\", \"--filter\", ...args]",
             "spawn(process.execPath, [BACKEND_PRODUCTION_ENTRYPOINT]",
             "const response = await fetch(url, { ...options, signal })"
           ]
@@ -6231,6 +6258,12 @@
       }
     },
     {
+      "path": "scripts/local-migration/ci-install-chromium.mjs",
+      "sinks": {
+        "spawn": 1
+      }
+    },
+    {
       "path": "scripts/local-migration/ci-native-reuse.mjs",
       "sinks": {
         "fetch": 1
@@ -6491,7 +6524,7 @@
       "path": "scripts/local-migration/migration-gate.mjs",
       "sinks": {
         "exec-file": 1,
-        "subprocess-wrapper": 6
+        "subprocess-wrapper": 7
       }
     },
     {
@@ -6513,7 +6546,7 @@
         "net-connect": 1,
         "node-http-import": 1,
         "spawn": 1,
-        "subprocess-wrapper": 10
+        "subprocess-wrapper": 7
       }
     },
     {

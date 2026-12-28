@@ -484,8 +484,11 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
     assert.equal(job.if, "${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes)." + lane + ") }}");
     assert.ok(job['timeout-minutes'] > 0);
   }
-  for (const job of Object.values(workflow.jobs)) {
-    assert.equal(job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref, '${{ github.sha }}');
+  for (const [lane, job] of Object.entries(workflow.jobs)) {
+    const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with;
+    assert.equal(checkout.ref, '${{ github.sha }}');
+    const shallow = ['web', 'browser', 'dashboard', 'demo', 'desktop', 'packaging'];
+    assert.equal(checkout['fetch-depth'], shallow.includes(lane) ? 1 : 0, lane);
     assert.ok(job.steps.every(step => !step['continue-on-error']));
   }
   const aggregate = workflow.jobs['local-migration-baseline'];
@@ -647,11 +650,18 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.ok(commands('restart').includes('pnpm migration:smoke:restart'));
   for (const lane of ['packaging', 'restart']) {
     const install = prepareWeb + ' smoke';
-    assert.ok(commands(lane).includes(install));
-    const step = jobs[lane].steps.find(step => step.run === install);
+    const restart = lane === 'restart';
+    const step = jobs[lane].steps.find(step => step.run === (restart ? 'pnpm migration:smoke:restart' : install));
     assert.equal(step.env.PLAYWRIGHT_BROWSERS_PATH, '${{ runner.temp }}/playwright');
-    assert.equal(step['timeout-minutes'], 11);
+    assert.equal(step['timeout-minutes'], restart ? 31 : 11);
     assert.equal(step.if, undefined);
+    if (restart) {
+      assert.equal(step.env.CI_RESTART_INSTALL_CHROMIUM, '${{ runner.environment }}');
+      assert.ok(!commands(lane).includes(install));
+      const seed = jobs[lane].steps.find(s => s.run === 'pnpm --filter backend exec prisma --version');
+      assert.equal(seed['timeout-minutes'], 5);
+      assert.equal(seed.if, undefined);
+    }
   }
   for (const lane of ['backend', 'sqlite', 'hcp', 'governance', 'web', 'browser', 'dashboard', 'demo', 'desktop', 'packaging', 'restart']) {
     assert.ok(commands(lane).includes('bash scripts/local-migration/ci-private-node.sh'));
@@ -659,7 +669,8 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   for (const lane of ['packaging', 'restart']) {
     const all = commands(lane);
     const prerequisites = [installBrowserDeps, 'corepack prepare pnpm@10.25.0 --activate',
-      prepareWeb + ' smoke', 'pnpm migration:smoke:' + lane];
+      lane === 'restart' ? 'pnpm --filter backend exec prisma --version' : prepareWeb + ' smoke',
+      'pnpm migration:smoke:' + lane];
     assert.deepEqual(all.filter(command => prerequisites.includes(command)), prerequisites);
     assert.equal(jobs[lane].services.postgres.image, 'postgres:15-alpine');
   }
@@ -680,7 +691,7 @@ test('all six Chromium jobs use only a font archive cache and always run the ins
     assert.equal(steps[i].with.path, '${{ runner.temp }}/playwright-fonts');
     assert.match(steps[i].with.key, /runner.arch.*steps.fonts.outputs.image.*hashFiles.*pnpm-lock.yaml/);
     const prepare = 'bash scripts/local-migration/ci-prepare-web.sh';
-    const install = ['packaging', 'restart'].includes(lane) ? prepare + ' smoke' : prepare;
+    const install = lane === 'restart' ? 'pnpm migration:smoke:restart' : lane === 'packaging' ? prepare + ' smoke' : prepare;
     const save = 'node scripts/local-migration/ci-chromium-fonts.mjs save';
     const required = [prepare + ' dependencies', install, save];
     assert.deepEqual(steps.map(step => step.run).filter(cmd => required.includes(cmd)), required);

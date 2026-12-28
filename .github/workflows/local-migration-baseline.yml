@@ -26,7 +26,9 @@ jobs:
       binding: ${{ steps.selection.outputs.binding }}
       lanes: ${{ steps.selection.outputs.lanes }}
     steps:
-      - uses: actions/checkout@v4
+      # A Mac that never acquires a runner has no checkout step of its own.
+      - name: Check out ${{ github.sha }} for ${{ github.ref }}
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -344,7 +346,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -414,7 +416,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -453,7 +455,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -492,7 +494,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -538,7 +540,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -651,7 +653,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Initialize private runner caches
         run: |-
           {
@@ -752,19 +754,19 @@ jobs:
       - name: Seed offline package manager
         run: corepack prepare pnpm@10.25.0 --activate
         timeout-minutes: 5
-      - name: Seed Prisma engine and install pinned Chromium
-        run: bash scripts/local-migration/ci-prepare-web.sh smoke
-        timeout-minutes: 11
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - *font-save
+      - name: Seed Prisma engine before workspace preparation
+        run: pnpm --filter backend exec prisma --version
+        timeout-minutes: 5
       - name: Source hosted OAuth and restart contracts
         run: pnpm migration:smoke:restart
-        timeout-minutes: 20
+        timeout-minutes: 31
         env:
+          CI_RESTART_INSTALL_CHROMIUM: ${{ runner.environment }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           MIGRATION_GATE_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           MIGRATION_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5433/postgres
           MIGRATION_GATE_PYTHON_BIN: python3
+      - *font-save
     name: restart-smoke
     services:
       postgres:

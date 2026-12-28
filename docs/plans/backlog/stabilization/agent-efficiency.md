@@ -31,7 +31,7 @@ Repository observations at `071b329`:
 - Original structure script: `tree` limits depth
   to four; fallback `find` has no depth bound and filters excluded paths rather
   than pruning traversal. The observed fallback output was about 3,200 lines.
-- The [demo plan](../../active/in-app-demo-mode/plan.md) was 1,199 lines / about
+- The [demo plan](https://github.com/loyalagents/context-router/blob/071b329731103ef3be5113ff79faf12b856aa68e/docs/plans/active/in-app-demo-mode/plan.md) was 1,199 lines / about
   90 KB, mixing current design with successive correction and acceptance rounds.
 
 Recent chat observations: “Set up native demo assistant” used six subagents;
@@ -71,6 +71,15 @@ the added test file, explaining the difference from the earlier observation.
 Output bytes fell about 83%; billed-token and elapsed-task savings remain unproved.
 
 ## CI execution follow-up
+
+[Packaging #175](https://github.com/loyalagents/context-router/pull/175),
+[split checks #179](https://github.com/loyalagents/context-router/pull/179) and
+[focused commands #192](https://github.com/loyalagents/context-router/pull/192)
+merged. The [earlier implementation plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/packaging-efficiency/README.md)
+records historical measurements and review decisions. The unexplained browser
+shutdown failure from #179 remains a reliability limit. An unchanged rerun
+passed. The timing comparison in #192 cannot establish a guaranteed speedup.
+The product owner selects any further investigation.
 
 The earlier maintained-document exception has been superseded by the reviewed
 [Product CI policy](../../../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles).

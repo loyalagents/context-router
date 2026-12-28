@@ -142,6 +142,46 @@ test("CPU diagnostics aggregate stage samples and never expose host details or a
   }
 });
 
+test("cgroup v2 throttling measures build and repeated verify windows without exposing membership", async () => {
+  const { createCpuMonitor, readCpuThrottle } = await import("./build-diagnostics.mjs");
+  const sample = (periods, throttled, usec, group = "/private/secret") => readCpuThrottle(file => {
+    if (file === "/proc/self/cgroup") return "0::" + group + "\n";
+    assert.equal(file, "/sys/fs/cgroup/private/secret/cpu.stat");
+    return `usage_usec 10\nnr_periods ${periods}\nnr_throttled ${throttled}\nthrottled_usec ${usec}\n`;
+  });
+  const render = values => {
+    const lines = [];
+    let total = 0;
+    const monitor = createCpuMonitor(() => ({ total: ++total, idle: 0, cpu: total, throttle: values.shift() }));
+    monitor.begin('build')();
+    monitor.begin('verify')();
+    monitor.begin('verify')();
+    monitor.report(line => lines.push(line));
+    return lines.join("");
+  };
+  const good = [sample(1, 0, 5), sample(10, 2, 3005), sample(20, 4, 5000), sample(30, 5, 6000),
+    sample(40, 6, 7000), sample(42, 7, 9550)];
+  const parse = text => packagingProgress.parsePackagingTimings(Buffer.from(text));
+  const text = render([...good]);
+  assert.doesNotMatch(text, /private|secret/);
+  assert.deepEqual(parse(text).throttle, { buildPeriods: 9, buildThrottled: 2, buildThrottledUs: 3000,
+    verifyPeriods: 12, verifyThrottled: 2, verifyThrottledUs: 3550 });
+  for (const invalid of [text + text, text.trimEnd(), text.replace("=3000", "=-1"), text.replace("=3000", "=NaN")]) {
+    assert.equal(parse(invalid).throttle, undefined);
+  }
+  for (const last of [undefined, sample(1, 0, 1), { ...good[5], group: "/other" }, sample(42, 7, "bad")]) {
+    const parsed = parse(render([...good.slice(0, -1), last]));
+    assert.equal(parsed.throttle, undefined);
+    assert.equal(parsed.cpu.verifyBusyPermille, 1000);
+  }
+  for (const membership of ['1:cpu:/legacy', '0::/../../host', '0::/x\n0::/y']) {
+    const calls = [];
+    assert.equal(readCpuThrottle(file => { calls.push(file); return membership; }), undefined);
+    assert.deepEqual(calls, ['/proc/self/cgroup']);
+  }
+  assert.equal(readCpuThrottle(() => { throw new Error('unavailable'); }), undefined);
+});
+
 test("Next trace build diagnostics select only bounded phase numbers from the current build", async () => {
   const { reportNextBuild } = await import("./build-diagnostics.mjs");
   await temporaryDirectory("build-trace-", async root => {
@@ -646,6 +686,7 @@ test("Next standalone configuration is module-relative and derives apps/web", as
   assert.match(source, /output:\s*["']standalone["']/);
   const { default: config } = await import("../../apps/web/next.config.mjs");
   assert.equal(config.experimental.parallelServerBuildTraces, true);
+  assert.equal(config.experimental.parallelServerCompiles, true);
   assert.equal(config.outputFileTracingRoot, repositoryRoot);
   assert.equal(config.outputFileTracingExcludes, undefined);
   assert.match(source, /fileURLToPath\(import\.meta\.url\)/);
@@ -2088,6 +2129,30 @@ async function withTraversalProbe(t, operation) {
 }
 
 const probeEvent = (promise) => waitWithTimeout(promise, 2000, "traversal probe event");
+
+test("synchronous seal walks re-list every entry and match the independent reference inventory", async () => {
+  const { scanSealInventory, walkTree } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  const io = { realpath: fs.realpathSync.native, lstat: fs.lstatSync, readFile: fs.readFileSync,
+    readdir: fs.readdirSync, readlink: fs.readlinkSync };
+  await temporaryDirectory("seal-scan-", async root => {
+    const stage = path.join(root, "stage");
+    await mkdir(path.join(stage, "backend", "inner"), { recursive: true });
+    await writeFile(path.join(stage, "backend", "inner", "entry"), "one");
+    await symlink("backend/inner/entry", path.join(stage, "alias"));
+    await symlink("stage", path.join(root, "stage-alias"));
+    const scan = () => scanSealInventory(path.join(root, "stage-alias"), io);
+    const first = await scan();
+    assert.deepEqual(first, await walkTree(stage));
+    await writeFile(path.join(stage, "backend.txt"), "sibling sorts before backend/inner");
+    await writeFile(path.join(stage, "backend", "inner", "entry"), "two");
+    const second = await scan();
+    assert.deepEqual(second, await walkTree(stage));
+    assert.notDeepEqual(first.at(-1), second.at(-1));
+    await symlink("../outside", path.join(stage, "escape"));
+    await assert.rejects(scan(), /escapes the stage/);
+  });
+});
 
 test("traversal overlaps only one next metadata entry with one serial content read", { concurrency: false }, async (t) => {
   await withTraversalProbe(t, async (probe) => {

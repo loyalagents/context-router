@@ -1,7 +1,12 @@
 # C8 Protocol Resolution And Context Router Adoption
 
+**C8d paused after 2A.** [#252](https://github.com/loyalagents/context-router/pull/252)
+merged at `2005d809`. See [current scope and prerequisites](README.md).
+This record tracks adoption decisions. Dated implementation instructions
+and earlier assignments apply only to their original checkpoints.
+
 - [CR #226](https://github.com/loyalagents/context-router/pull/226) adopts Draft 4 for the bounded synthetic source. C8 continues. C9 owns qualification.
-- Owner: C8 step chat is sole writer in each isolated checkout; the original
+- Coordination: the original
   orchestrator `01a1b827-ae7c-7b23-9160-d7b69d0ee2b0` retains sequencing
 - Initial C8 source base: CR `98fe60ffb21c678b0d955a042ccd034db49299dd` (merged C7c #218)
 - Initial C8 upstream spec base: `b790561830702c067cd7810c96ee78dd3d84741c`
@@ -31,6 +36,8 @@ Keep #75 and Provider Interop separate. D3 remains required before personal
 data and CR-Q9 before sensitive real data.
 
 ## Draft 4 adoption (2026-12-18)
+
+This earlier target was superseded by the [December 25 pin](#c8a-working-revision-2026-12-25).
 
 Lucas authorized the final pin change in #226. [Spec #93](https://github.com/loyalagents/hcp-spec/pull/93)
 merged at `ae20d35c95ebbd53c5b29956b11cdebcf80475c5` on December 18.

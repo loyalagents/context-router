@@ -12,7 +12,6 @@ const maintenance = [
   'managed-signals.test.mjs',
   'model-cleanup.test.mjs',
   'rotation-cancel.test.mjs',
-  'setup-recovery.test.mjs',
 ];
 
 // Keep real shutdown budgets, simulated clock jumps and publication faults
@@ -20,6 +19,7 @@ const maintenance = [
 const lifecycle = [
   'demo-publication.test.mjs',
   'model-process.test.mjs',
+  'setup-recovery.test.mjs',
   'sleep-clock.test.mjs',
 ];
 

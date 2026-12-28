@@ -43,12 +43,19 @@ not a new command or a waiver of filesystem/process safety.
 - Preferences, definitions/schema, profile, grants, history and AI-assisted
   document proposals/search use the existing dashboard. Mutations retain domain
   validation and propose-before-apply behavior; no UI redesign is required.
-- The UI lists and renames MCP client instances, opens their exact activity,
-  edits maximum policy and grants atomically after a server preview, reconciles
-  concurrent changes with explicit choices for conflicting draft edits, and revokes authority. Current names appear on history and
-  live preference attribution while stable actor keys and credentials remain unchanged. Provisioning,
-  rotation remain installed/manual CLI work.
-  See [MCP setup](../useful/MCP_LOCAL_SETUP.md). Claude Code and Codex CLI have
+- The authenticated dashboard shows each MCP client's maximum policy and,
+  when available, a summary of effective access across active fields in scope.
+  Specific rules can create exceptions. The user can inspect activity, rename
+  the instance, edit access or revoke it. History and live attribution show
+  current names. Renaming preserves the stable client ID and credentials.
+- The [combined permissions editor](../useful/MCP_LOCAL_SETUP.md#shared-dashboard-composition)
+  requires a server preview. One Save commits the maximum and grant edits
+  together. The editor preserves unrelated concurrent changes and asks the
+  user to resolve conflicts. Individual grant changes under **Inspect authority**
+  use separate Save and Remove actions without this preview. See the
+  [authorization rules](MCP_AUTHORIZATION.md#local-human-permissions-administration).
+  Provisioning and rotation use the CLI.
+- Claude Code and Codex CLI have
   scoped user-run evidence. Claude Desktop 2.31226.1 Pro ordinary chat passed
   discovery, permitted/denied operations, shared dashboard checks, restart,
   credential independence and over 35 minutes idle with explicit recovery using
@@ -86,20 +93,25 @@ retaining old stores and stable isolated provider profiles. Demo reuses verified
 installed model weights with a fresh owned inference session. Missing or invalid
 weights keep the no-model path; demo downloads remain disabled. Assets are retained.
 
-Demo uses the same dashboard and navigation as personal mode, with historical
-data and an authenticated demo banner. The optional five-step walkthrough is
-collapsed below the dashboard; normal profile, preferences, schema, permissions
-and history views remain available. **Demo setup…** offers native Sign in/Open,
+The original demo shared personal-mode navigation. Current source uses a
+**Synthetic demo** sidebar with Context, Connections and Activity. The
+optional walkthrough is on Connections. **Demo setup…** offers native Sign in/Open,
 qualified executable selection and exact reviewed Desktop apply, with packaged
-Terminal commands as a secondary fallback. Codex A writes; Claude Code
-subscription B and Desktop C read with health/finance restrictions. Later grants
-are shown from actual state. Provider sessions are explicit user actions. The
-menu owns only bounded inspect/prepare/apply helpers; external assistants remain
-independent. See the
+Terminal commands as a secondary fallback. Codex (A) starts with write access.
+Claude Code (B) and Desktop (C) start as readers with health and finance
+restrictions. Check the current rules in Connections. The user starts provider
+sessions explicitly. The menu owns only bounded inspect, prepare and apply
+helpers. External assistants remain independent. See the
 [installed helper workflow](../useful/INSTALLED_MAC_APP.md#historical-demo-mode).
-Manual source UI does not advertise native menu controls. The user confirmed
-Codex/Claude Code/Desktop connectivity, permission restrictions, Quit/reopen
-persistence, reset and return to personal mode for merged PR #183. On October 29
+In builds containing the later Connections changes, Claude Code and Codex
+can open independent chats for a chosen project. Access review selects the
+specific assistant. Activity can show session permission changes alongside
+requests. See [trial coverage and outstanding checks](../plans/active/demo-sidebar-redesign/README.md).
+Manual source UI does not advertise native menu controls.
+
+For [PR #183](https://github.com/loyalagents/context-router/pull/183), the user
+confirmed Codex, Claude Code and Desktop connectivity, permission restrictions,
+Quit/reopen persistence, reset and return to personal mode. On October 29
 the user also confirmed full demo setup on the delivered `674750a` app, including
 Claude Code 2.1.299, Claude Desktop and Codex connections. See the
 [current acceptance record](../plans/active/colleague-pilot/assisted-alpha.md#current-delivery-and-demo-acceptance-2026-10-29).
@@ -110,6 +122,16 @@ idle/restart or reset matrix, or qualify personal-mode onboarding/distribution.
 
 Do not turn merged code or automated checks into a broader support/release claim.
 
+**MCP permissions.** [PR #187](https://github.com/loyalagents/context-router/pull/187)
+merged as `b6664e0d`. The PR records the final results after the
+[integration checkpoint](https://github.com/loyalagents/context-router/blob/1550579395806a810950846280847a1da8e2c794/docs/plans/active/mcp-client-permissions/README.md#subsequent-main-integration-native-demo-and-local-search).
+Source `1550579` passed the local gate and CI. A fresh sealed Mac package
+from that revision passed installed smoke, demo and all five offline assistant
+setup phases with synthetic state. Native UI and Terminal interaction, provider login,
+live inference and human client acceptance need separate evidence for the
+build in use. See the [pilot record](../plans/active/colleague-pilot/README.md)
+for later observations and open decisions.
+
 | Area | Current evidence or limitation |
 | --- | --- |
 | Installed platform | Measured MacBookPro18,2, M1 Max, 64 GiB, macOS 15.1.1 (24B91). Other Apple Silicon configurations need compatibility evidence; Windows/Linux installers are not qualified. |
@@ -119,7 +141,7 @@ Do not turn merged code or automated checks into a broader support/release claim
 | Recovery exception H | A repeat production cancellation failed the five-second settlement requirement and latched AI unavailable. Later recovery observations do not erase that failure. Whole-generation owned-process shutdown and fresh inference credentials are required; retain data and compatible weights. |
 | Lifecycle | Normal restart/Quit and scoped sleep/wake observations exist. Candidate 14 fixes sleep consuming the shutdown budget; real sleep during shutdown, forced owner loss and cross-boot recovery remain unqualified. Fail closed on uncertain ownership. |
 | MCP | Credentials remain until revoked/rotated; sessions expire after 30 minutes idle and have bounded IDs/capacity. The November 1 `674750a`/Desktop 4.4212.0 read-only exercise observed expiry after 37.17 minutes, no automatic replay, then one separate explicit recovery read. This is a bounded observation, not general replay proof. Never repeat an uncertain mutation before inspecting state/history. The earlier controlled lost-reply check passed on retained B and its bridge; writes/revoke/rotate/uncertain mutations were not retested on the current pair. |
-| Upload/UI findings | Stale post-apply display was addressed in merged [PR #173](https://github.com/loyalagents/context-router/pull/173); D's packaged UI evidence and C's earlier failures retain their scope. [PR #195](https://github.com/loyalagents/context-router/pull/195) adds installed-app AI setup/recovery guidance. The reported model-root and Claude executable-version confusion are tracked in [UI usability](../plans/backlog/ui-usability/README.md). November 1 synthetic extraction/review/save and a preview-only labeled mixed-person spot-check passed. Rejected PDF and remaining attribution disposition stay separate: neither that spot-check nor the merged bounded [PR #177](https://github.com/loyalagents/context-router/pull/177) correction diagnoses the unavailable original incident or broader cases. |
+| Upload/UI findings | Stale post-apply display was addressed in merged [PR #173](https://github.com/loyalagents/context-router/pull/173); D's packaged UI evidence and C's earlier failures retain their scope. [PR #195](https://github.com/loyalagents/context-router/pull/195) adds installed-app AI setup/recovery guidance. [PR #198](https://github.com/loyalagents/context-router/pull/198) added native guidance on model location and executable versions. Installed acceptance is tracked in [UI usability](../plans/backlog/ui-usability/README.md). November 1 synthetic extraction/review/save and a preview-only labeled mixed-person spot-check passed. Rejected PDF and remaining attribution disposition stay separate: neither that spot-check nor the merged bounded [PR #177](https://github.com/loyalagents/context-router/pull/177) correction diagnoses the unavailable original incident or broader cases. |
 | Replacement/storage | `674750a` passed 15 installed, 4 prior-artifact replacement and 11 synthetic demo phases, including isolated persistence/authority checks. November 1 local extraction reused the verified model in the selected default root without downloading; normal Quit/reopen retained facts and access. Same-envelope model reuse remains the contract; weights in an older trial envelope are not automatically used by the default installation. Earlier transition evidence retains its scope; complete colleague disk budgets remain open. See [current acceptance](../plans/active/colleague-pilot/assisted-alpha.md#personal-acceptance-and-remaining-actions-2026-11-01). |
 
 Exact receipts and negative evidence remain in the

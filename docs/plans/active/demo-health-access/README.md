@@ -1,4 +1,24 @@
-# Demo Request And Response Details
+# Demo sensitive reads and call details
+
+**Merged. Full documentation remains deferred by the demo owner.**
+[Classification #222](https://github.com/loyalagents/context-router/pull/222) and [temporary access and details #223](https://github.com/loyalagents/context-router/pull/223)
+landed at `ababac58` and `6dba6497`. [Product CI](https://github.com/loyalagents/context-router/actions/runs/47777112979)
+passed on PR head `b73f0df8`. The owner reported that #222 demo testing
+worked. The [earlier installed trial](#local-installed-trial--2026-12-06)
+covered the sample with two Standard health memories. Before integration,
+#223 recorded 15 installed smoke phases and six demo and request-detail
+phases passing on source digest `d8447edb`, package manifest `fbaf5e00`.
+Two earlier test attempts failed on a restart origin assertion and a retry
+directory name. The corrected harness retained the strict origin check.
+Live Claude, AppKit, real Mac sleep and clock behavior, and release
+qualification of the combined change remain open.
+
+The demo owner decides when to resume the deferred documentation and
+rehearsal. The following historical records retain the registered contract
+and evidence. Their writer assignments, trial directions and pending CI
+statements describe the original checkpoints.
+
+## Demo Request And Response Details
 
 The next bounded human trial adds two copyable JSON panels to demo Activity
 details. Only the managed demo composition retains original parsed JSON-RPC
@@ -19,7 +39,7 @@ pending; full documentation cleanup remains deferred. Root is sole writer.
 Plan and complete-diff reviewers reuse requested GPT-6 Astra / High settings
 accepted by the agent tool; runtime internals are not independently observable.
 
-# Current Trial Scope — Sensitive Reads Per Agent
+## Revised trial scope — sensitive reads per agent
 
 The user revised this demo on 2026-12-06. This section supersedes the mixed-health,
 Claude-only direction below; the earlier implementation history is retained.
@@ -50,7 +70,7 @@ Full runbook/documentation updates remain deferred at the user's request.
 
 ---
 
-# Mixed Health Sample And Temporary Claude Access
+## Mixed Health Sample And Temporary Claude Access
 
 - Status: implemented and independently reviewed in the main checkout; targeted checks passed; final validation pending
 - Requested: 2026-12-06, by Lucas; keep the change small and in the main checkout

@@ -23,7 +23,12 @@ function publishArchive(name, bytes, digest) {
   `, 'publish-font', name, digest], { input: bytes, timeout: 5000, stdio: 'pipe' });
 }
 
-export function syncFonts(mode, { cache, archives = aptArchives, metadata, publish = publishArchive }) {
+function aptIndex(timeout) {
+  return execFileSync('apt-cache', ['--no-all-versions', 'show', ...packages],
+    { encoding: 'utf8', timeout, killSignal: 'SIGKILL', stdio: 'pipe' });
+}
+
+export function syncFonts(mode, { cache, archives = aptArchives, metadata, publish = publishArchive, lookup = aptIndex }) {
   const save = mode === 'save';
   if (!save && mode !== 'restore') throw new Error('Unexpected Chromium font cache operation');
   const directory = fs.lstatSync(cache, { throwIfNoEntry: false });
@@ -31,10 +36,8 @@ export function syncFonts(mode, { cache, archives = aptArchives, metadata, publi
 
   // The runner's authenticated APT index is the only source of package
   // versions, names and checksums. Never use metadata from a restored cache.
-  // A cold index can take longer to read than a normal font download.
-  // Bound only this optional lookup. Playwright still updates APT normally.
-  const index = metadata ?? execFileSync('apt-cache', ['--no-all-versions', 'show', ...packages],
-    { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL', stdio: 'pipe' });
+  // Only restore overlaps the frozen install. Save is on the critical path.
+  const index = metadata ?? lookup(save ? 2000 : 5000);
   let count = 0;
   for (const record of index.trim().split(/\n\n+/)) {
     const fields = Object.fromEntries([...record.matchAll(/^([A-Za-z0-9-]+): (.+)$/gm)]
