@@ -111,6 +111,69 @@ test("no replay or buffered reads across a consent transition", () => {
   }
 });
 
+test("an edited connection cannot pair again or interfere with another approval", (t) => {
+  const dir = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "cr-repair-")),
+  );
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const app = new ProfileAccess(
+    openProfiles(path.join(dir, "profiles"), "create", samples),
+    () => ({ wall: 20, elapsed: 1 }),
+  );
+  const old = fixture(app),
+    fresh = fixture(app);
+  const pair = (client, id) => {
+    const before = client.replies.length;
+    client.send(id, "tools/call", { name: "request_demo_access" });
+    assert.equal(client.replies.length, before + 1);
+    assert.equal(client.replies.at(-1).id, id);
+    return client.replies.at(-1).result;
+  };
+  const approve = (result) => {
+    assert.equal(result.isError, false);
+    assert.ok(
+      app.manage({
+        action: "allow",
+        code: result.content[0].text,
+        revision: app.revision,
+      }),
+    );
+  };
+  approve(pair(old, 2));
+  const preference = "Use the fictional example.";
+  assert.ok(
+    app.manage({
+      action: "save",
+      preference,
+      policy: "shareable",
+      revision: app.revision,
+    }),
+  );
+  const deniedAgain = (id) => {
+    const before = app.view();
+    assert.deepEqual(pair(old, id), {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "The preference or its policy changed. This connection cannot request access again. Stop here. Sharing requires a new connection and fresh approval in Context Router.",
+        },
+      ],
+    });
+    assert.deepEqual(app.view(), before);
+  };
+  deniedAgain(3);
+  assert.equal(app.view().state, "locked");
+  const request = pair(fresh, 2);
+  deniedAgain(4);
+  approve(request);
+  deniedAgain(5);
+  fresh.send(3, "tools/call", { name: "read_demo_preference" });
+  assert.equal(fresh.replies.at(-1).result.content[0].text, preference);
+  assert.equal(old.socket.destroyed, undefined);
+  app.close();
+});
+
 test("failed disconnect audit signals a fatal owner error exactly once", () => {
   const socket = new EventEmitter();
   socket.destroy = () => {

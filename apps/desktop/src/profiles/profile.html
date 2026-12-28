@@ -538,8 +538,9 @@
             <b>Pair a connection</b>
             <p>
               For an approved demo, ask Claude Desktop to run
-              <code>request_demo_access</code> in a fresh chat. Reconnect after
-              access expires, you revoke it or you switch profiles.
+              <code>request_demo_access</code> once. After access ends or you
+              switch profiles, use a new connection. A new chat can reuse the
+              old connection.
             </p>
           </div>
           <div class="box" id="ended" hidden>
@@ -548,13 +549,13 @@
           </div>
           <div class="box" id="revoked" hidden>
             <b>New reads are blocked on this connection.</b>
-            <p>
-              Claude may still remember earlier results.
-              <span id="reconnect"
-                >To share again, reconnect and approve a new request.</span
-              >
-            </p>
+            <p>Claude may still remember earlier results.</p>
           </div>
+          <p class="notice" id="reconnect" hidden>
+            For a later approved demo, quit and reopen Claude Desktop to start a
+            new connection. Verify it and approve a fresh request here. A new
+            chat can reuse the old connection.
+          </p>
           <p id="capacity" class="notice" hidden>
             Activity has too little space for a new permission. Keep this
             instance and use a fresh demo to approve another request.
@@ -637,6 +638,16 @@
           "work-deleted": "Work denied after deletion",
           capacity: "Access ended because Activity is full",
           interrupted: "Access ended after interruption",
+        };
+        const closeReasons = {
+          transport: "The connection closed or lost contact.",
+          frame: "A message was invalid or incomplete.",
+          duplicate: "A request ID was reused.",
+          limit: "The connection reached its message limit.",
+          order: "A request arrived out of order.",
+          unavailable: "Context Router could not complete a request.",
+          idle: "The connection was idle for too long.",
+          shutdown: "The demo shut down.",
         };
         const time = (ms) =>
           new Date(ms).toLocaleTimeString([], {
@@ -787,7 +798,9 @@
               view.history
                 .slice(current.history.length)
                 .find((e) =>
-                  ["changed", "deleted", "capacity"].includes(e.type),
+                  ["changed", "deleted", "expired", "capacity"].includes(
+                    e.type,
+                  ),
                 )?.type;
             if (
               current?.preference !== view.preference ||
@@ -822,36 +835,54 @@
               ? "Add a fictional preference to continue."
               : rules[view.policy];
           get("capacity").hidden = !view.full;
-          get("reconnect").hidden = view.full;
+          get("reconnect").hidden =
+            view.full || !view.allowed || !(revoked || ended);
+          const unavailable =
+            view.preference === null
+              ? "Preference unavailable"
+              : "Sharing blocked";
           const showEnd =
             view.state === "locked" && !revoked && !!(ended || !view.allowed);
           get("ended").hidden = !showEnd;
-          get("endedTitle").textContent =
-            labels[ended] ?? "Preference unavailable";
+          get("endedTitle").textContent = labels[ended] ?? unavailable;
           get("endedText").textContent = view.full
             ? "No new permissions."
-            : !view.allowed
-              ? "Reading is blocked. Check the preference and its sharing rule."
-              : "Reconnect and approve the updated preference to share it.";
+            : view.preference === null
+              ? "Add a fictional preference before sharing."
+              : !view.allowed
+                ? "Reading is blocked. Check the preference and its sharing rule."
+                : "New reads are blocked on this connection.";
           get("lastClose").textContent = view.lastClose
-            ? "Last connection closed (" + view.lastClose + ")."
+            ? "Most recent disconnect — " +
+              closeReasons[view.lastClose] +
+              (view.state === "active" ? " Current access remains active." : "")
             : "";
-          const noAccess =
-            revoked || showEnd || (view.full && view.state === "locked");
+          const locked = view.state === "locked";
           get("workText").textContent = view.work;
           get("scope").textContent = label + "’s preference";
-          get("accessMode").textContent = noAccess ? "No access" : "Read only";
-          get("duration").textContent = noAccess ? "Ended" : "Up to 15 minutes";
+          get("accessMode").textContent = locked ? "No access" : "Read only";
+          get("duration").textContent = !locked
+            ? "Up to 15 minutes"
+            : revoked || ended
+              ? "Ended"
+              : "None";
+          let idleStatus = "Awaiting request";
+          if (revoked) idleStatus = labels.revoked;
+          else if (!view.allowed) idleStatus = unavailable;
+          else if (ended === "expired") idleStatus = labels.expired;
+          else if (view.full) idleStatus = "Activity at capacity";
+          else if (ended) idleStatus = "Access ended";
           get("status").textContent = {
             pending: "Approval requested",
-            locked: revoked ? labels.revoked : "Locked",
+            locked: idleStatus,
             active: "Access granted",
           }[view.state];
           get("status").dataset.state = view.state;
           get("status").classList.toggle("revoked", revoked);
           get("revoked").hidden = !revoked;
-          for (const s of ["pending", "locked", "active"])
-            get(s).hidden = noAccess || s !== view.state;
+          get("locked").hidden = !locked || revoked || showEnd || view.full;
+          get("active").hidden = view.state !== "active";
+          get("pending").hidden = view.state !== "pending";
           get("until").textContent = view.expires
             ? "Access ends by " + time(view.expires) + " or on disconnect."
             : "";
@@ -871,6 +902,7 @@
               const decision = document.createElement("span");
               decision.textContent = labels[e.type];
               text.append(decision);
+              if (e.reason) text.append(" · " + closeReasons[e.reason]);
               text.className =
                 e.type.includes("-") || e.type === "scope"
                   ? "negative"

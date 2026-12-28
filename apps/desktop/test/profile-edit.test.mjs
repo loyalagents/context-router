@@ -62,6 +62,8 @@ test("approval cannot follow a changed record, an ABA edit or a deleted and recr
   assert.equal(peer(app).call("connect").error, "locked");
   assert.ok(edit(app, original));
   assert.equal(b.call("preference").error, "deleted");
+  assert.deepEqual(b.call("connect"), { error: "deleted" });
+  assert.equal(app.view().pendingUntil, null);
   assert.deepEqual(
     app.view().history.map((e) => e.type),
     [
@@ -143,16 +145,69 @@ test("edits persist per profile with isolated policy, work stays blocked and acc
   assert.equal(last.view().preference, null);
   last.close();
 });
-test("store binds the precise definition and grant, refusing malformed files without reseeding", (t) => {
-  const { app, open, root } = fixture(t);
-  app.close();
-  const db = new DatabaseSync(path.join(root, "marina", "profile.sqlite"));
-  db.exec(
+for (const [problem, sql] of [
+  [
+    "archived definition",
     "UPDATE preference_definitions SET archived_at=1 WHERE slug='response.format'",
+  ],
+  [
+    "wrong definition scope",
+    "UPDATE preference_definitions SET scope='LOCATION' WHERE slug='response.format'",
+  ],
+  [
+    "wrong client",
+    "UPDATE permission_grants SET client_key='other' WHERE target='response.format'",
+  ],
+  [
+    "wrong target",
+    "UPDATE permission_grants SET target='*' WHERE target='response.format'",
+  ],
+  [
+    "wrong action",
+    "UPDATE permission_grants SET action='WRITE' WHERE target='response.format'",
+  ],
+  [
+    "work allowed",
+    "UPDATE permission_grants SET effect='ALLOW' WHERE target='work.project'",
+  ],
+  ["sequence gap", "DELETE FROM demo_activity WHERE seq=2"],
+  ["read after ending", "UPDATE demo_activity SET type='read' WHERE seq=4"],
+  [
+    "two active permissions",
+    "UPDATE demo_activity SET type='approved',permission='00000000-0000-0000-0000-000000000001' WHERE seq=2",
+  ],
+])
+  test(
+    "refuse damaged store without reseeding or rewriting: " + problem,
+    (t) => {
+      const { app, open, root } = fixture(t);
+      const a = peer(app);
+      allow(app, a);
+      assert.equal(a.call("preference").text, samples[0].preference);
+      assert.ok(manage(app, "revoke"));
+      assert.equal(a.call("preference").error, "revoked");
+      app.close();
+      const db = new DatabaseSync(path.join(root, "marina", "profile.sqlite"));
+      assert.equal(db.prepare(sql).run().changes, 1);
+      db.close();
+      function contents() {
+        return fs
+          .readdirSync(root, { recursive: true })
+          .sort()
+          .map((name) => {
+            const file = path.join(root, name);
+            return [
+              name,
+              fs.statSync(file).isFile() ? fs.readFileSync(file) : null,
+            ];
+          });
+      }
+      const before = contents();
+      assert.ok(!fs.existsSync(path.join(root, "running")));
+      assert.throws(() => open(), /^Error: Profile store unavailable$/);
+      assert.deepEqual(contents(), before);
+    },
   );
-  db.close();
-  assert.throws(() => open());
-});
 
 test("a failed Activity write rolls back an edit and the old permission stays ended", (t) => {
   const { root, app, open } = fixture(t);

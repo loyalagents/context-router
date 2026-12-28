@@ -128,7 +128,8 @@ test("revoked remains deny-only on same connection and reason is durable before 
   app.manage({ action: "revoke", revision: app.view().revision });
   assert.deepEqual(a.call("work"), { error: "revoked" });
   assert.deepEqual(a.call("preference"), { error: "revoked" });
-  assert.equal(a.call("connect").error, "locked");
+  assert.deepEqual(a.call("connect"), { error: "revoked" });
+  assert.equal(app.view().pendingUntil, null);
   assert.equal(app.join(() => {}).call("preference").error, "locked");
   app.close();
   const verify = open();
@@ -160,6 +161,7 @@ test("decline and stale requests, elapsed and wall time including rollback fail 
     approve(app, peer);
     clock[k] += amount;
     assert.equal(peer.call("preference").error, "expired");
+    assert.deepEqual(peer.call("connect"), { error: "expired" });
     assert.equal(app.view().state, "locked");
   }
   app.close();

@@ -32,14 +32,17 @@ const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const validId = (id) =>
   Number.isSafeInteger(id) ||
   (typeof id === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(id));
+const ended = (reason) =>
+  reason +
+  " This connection cannot request access again. Stop here. Sharing requires a new connection and fresh approval in Context Router.";
 const reasons = {
-  changed: "The preference or its policy changed. Request fresh approval.",
-  deleted: "The preference was deleted. Access ended.",
+  changed: ended("The preference or its policy changed."),
+  deleted: ended("The preference was deleted."),
   capacity: "Activity is full. Access ended.",
   locked: "No permission for this connection.",
   scope: "Work context is outside the approved scope.",
-  expired: "The temporary permission expired.",
-  revoked: "Access was revoked in Context Router.",
+  expired: ended("The temporary permission expired."),
+  revoked: ended("Access was revoked in Context Router."),
 };
 
 // Parse only bounded lines on the already verified socket. One synchronous

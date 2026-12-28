@@ -125,6 +125,94 @@ test("forced exit with a live socket requires explicit recovery, preserving hist
   );
   final.close();
 });
+// Observe only the isolated child's own connection. The real controller,
+// save transaction and SQLite journal run without a production fault switch.
+const editingChild = `
+ import { mock } from "node:test";
+ const spy = mock.method(DatabaseSync.prototype, "exec");
+ const store=open("create");
+ const db=spy.mock.calls.find(call=>call.this.location()===file).this;
+ spy.mock.restore();
+ const app=new ProfileAccess(store,()=>({wall:20,elapsed:1}));
+ const peer=app.join(()=>{});
+ const code=peer.call("connect").text;
+ assert.ok(app.manage({action:"allow",code,revision:app.revision}));
+ assert.equal(peer.call("preference").text,samples[0].preference);
+ const edit=()=>app.manage({action:"save",policy:"sensitive",
+     preference:"A fictional interrupted edit.",revision:app.revision});
+`;
+for (const fault of ["interrupted save", "Activity INSERT rejected"]) {
+  test("atomic edit with " + fault, (t) => {
+    const { child, open, file, root } = setup(t);
+    const crash = fault === "interrupted save";
+    const result = child(
+      editingChild +
+        (crash
+          ? `
+      // Spill dirty pages before the COMMIT boundary. Confirm both changes
+      // are visible in this transaction before killing only this child.
+      db.exec("PRAGMA cache_size=1; PRAGMA cache_spill=1");
+      const exec=db.exec;
+      mock.method(db, "exec", function(sql) {
+        if (sql==="COMMIT") {
+          assert.ok(db.isTransaction);
+          assert.equal(db.prepare("SELECT type FROM demo_activity WHERE seq=3").get().type,"changed");
+          assert.equal(db.prepare("SELECT generation FROM demo_profile").get().generation,2);
+          process.kill(process.pid,"SIGKILL");
+        }
+        return exec.call(this,sql);
+      });
+      edit();
+      assert.fail("Expected interruption before commit");
+    `
+          : `
+      db.exec("CREATE TEMP TRIGGER reject_ending BEFORE INSERT ON main.demo_activity WHEN NEW.type='changed' BEGIN SELECT RAISE(ABORT, 'ending rejected'); END;");
+      assert.throws(edit, {code:"ERR_SQLITE_ERROR",message:"ending rejected"});
+      assert.equal(peer.call("preference").error,"locked");
+      assert.equal(db.isTransaction,false);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM demo_activity").get().n,2);
+      app.close();
+    `),
+    );
+    if (crash) {
+      assert.equal(result.signal, "SIGKILL", result.stderr);
+      // A kill with only cached writes would not test hot-journal recovery.
+      const journal = fs.readFileSync(file + "-journal");
+      assert.ok(journal.length > 512);
+      assert.equal(journal.subarray(0, 8).toString("hex"), "d9d505f920a163d7");
+      assert.ok(
+        fs.readFileSync(file).includes("A fictional interrupted edit."),
+      );
+      assert.throws(() => open(), /Profile store unavailable/);
+    } else assert.equal(result.status, 0, result.stderr);
+    const sibling = path.join(root, "rowan", "profile.sqlite");
+    const bytes = fs.readFileSync(sibling);
+    for (const mode of [crash ? "recover" : "open", "open"]) {
+      const app = new ProfileAccess(open(mode), clock);
+      const view = app.view();
+      assert.equal(view.state, "locked");
+      assert.equal(view.preference, samples[0].preference);
+      assert.equal(view.policy, "shareable");
+      assert.equal(view.allowed, true);
+      assert.deepEqual(
+        view.history.map((e) => e.type),
+        ["approved", "read", "interrupted"],
+      );
+      assert.equal(new Set(view.history.map((e) => e.permission)).size, 1);
+      assert.deepEqual(app.join(() => {}).call("preference"), {
+        error: "locked",
+      });
+      app.close();
+      assert.ok(fs.readFileSync(sibling).equals(bytes));
+      const db = new DatabaseSync(file, { readOnly: true });
+      assert.equal(
+        db.prepare("SELECT generation FROM demo_profile").get().generation,
+        1,
+      );
+      db.close();
+    }
+  });
+}
 test("recovery without a socket refuses damaged markers before changing Activity", (t) => {
   const { open, child, root, file } = setup(t);
   const result = child(`

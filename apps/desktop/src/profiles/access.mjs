@@ -215,7 +215,9 @@ export class ProfileAccess {
   #call(peer, kind) {
     this.tick();
     if (kind === "connect") {
-      if (this.#grant || this.#pending || peer.ended) return locked();
+      // Only describe this peer's own ending, even during a later approval.
+      if (peer.ended) return deny(peer.ended.reason);
+      if (this.#grant || this.#pending) return locked();
       const sample = this.#store.sample(this.#current);
       if (!sample.allowed || this.#store.remaining(this.#current) < 3)
         return locked();

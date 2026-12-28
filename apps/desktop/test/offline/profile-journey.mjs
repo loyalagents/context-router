@@ -1,6 +1,7 @@
 // Mac-only. A fresh installed pair, a private management page and a real SDK
 // host. No Desktop setup, inherited MCP config, model, or credential path.
 import { DatabaseSync } from "node:sqlite";
+import { mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import fs from "node:fs";
@@ -146,8 +147,15 @@ async function journey(root, digest) {
           text: [
             "No permission for this connection.",
             "Work context is outside the approved scope.",
-            "Access was revoked in Context Router.",
-            "The preference or its policy changed. Request fresh approval.",
+            ...[
+              "Access was revoked in Context Router.",
+              "The preference or its policy changed.",
+              "The temporary permission expired.",
+            ].map(
+              (prefix) =>
+                prefix +
+                " This connection cannot request access again. Stop here. Sharing requires a new connection and fresh approval in Context Router.",
+            ),
           ].find((message) => reason.test(message)),
         },
       ],
@@ -166,15 +174,19 @@ async function journey(root, digest) {
     page.getByText(txt, { exact: true }).first().waitFor({ timeout: 4000 });
   const allowButton = () =>
     page.getByRole("button", { name: "Allow preference reads", exact: true });
-  async function checkConsent(sample, { revoked = false } = {}) {
+  async function checkConsent(sample, { revoked = false, idle = false } = {}) {
     const panel = page.locator("#permission");
     const copy = (await panel.innerText()).replace(/\s+/g, " ");
     assert.match(copy, /Intended app Claude Desktop/i);
     for (const expected of [
       sample.label + "’s preference",
-      revoked ? "No access" : "Read only",
+      revoked || idle ? "No access" : "Read only",
       "Work context and edits Blocked",
-      revoked ? "Access duration Ended" : "Access duration Up to 15 minutes",
+      revoked
+        ? "Access duration Ended"
+        : idle
+          ? "Access duration None"
+          : "Access duration Up to 15 minutes",
       "only the local relay",
       "can’t verify the app, account or chat",
       "Chat, Cowork and Code",
@@ -210,15 +222,35 @@ async function journey(root, digest) {
       }),
     );
   }
-  async function checkLocked() {
+  async function checkNoAccess(status, duration) {
     await page
       .getByRole("status")
-      .filter({ hasText: /^Locked$/ })
+      .filter({ hasText: status })
       .waitFor({ timeout: 4000 });
+    assert.equal(await page.innerText("#status"), status);
+    assert.equal(await page.getAttribute("#status", "data-state"), "locked");
+    assert.equal(await page.innerText("#accessMode"), "No access");
+    assert.equal(await page.innerText("#duration"), duration);
+    assert.ok(await page.isHidden("#allow"));
+    assert.ok(await page.isHidden("#revoke"));
+    await checkWidth("#status");
+  }
+  async function checkReconnect() {
+    await checkWidth("#reconnect");
+    const message = (await page.innerText("#reconnect")).replace(/\s+/g, " ");
+    assert.match(message, /later approved demo/);
+    assert.match(message, /new connection/);
+    assert.match(message, /new chat can reuse the old connection/);
+  }
+  async function checkLocked() {
+    await checkNoAccess("Awaiting request", "None");
     assert.ok(await page.locator("#locked").isVisible());
+    assert.match(await page.innerText("#locked"), /new connection/);
+    assert.ok(await page.isHidden("#reconnect"));
     assert.ok(!(await page.locator("#revoked").isVisible()));
   }
   async function checkRevoked() {
+    await checkReconnect();
     const badge = page.getByRole("status");
     assert.equal(await badge.innerText(), "Access revoked");
     assert.equal(await badge.getAttribute("data-state"), "locked");
@@ -281,7 +313,7 @@ async function journey(root, digest) {
   try {
     page.setDefaultTimeout(4500);
     await checkLocked();
-    await checkConsent(samples[0]);
+    await checkConsent(samples[0], { idle: true });
     const footer = (await page.locator("footer").innerText()).replace(
       /\s+/g,
       " ",
@@ -290,6 +322,20 @@ async function journey(root, digest) {
     assert.match(footer, /An allowed read does not confirm delivery\./);
     await wait("request_demo_access");
     await capture("locked");
+    // A rule can block a profile before it has ever granted access.
+    for (const policy of ["blocked", "shareable"]) {
+      await page.click("#edit");
+      await page.selectOption("#policy", policy);
+      await page.click("#save");
+      await page.locator("#editor").waitFor({ state: "hidden" });
+      if (policy === "blocked") {
+        await checkNoAccess("Sharing blocked", "None");
+        assert.ok(await page.isHidden("#locked"));
+        assert.ok(await page.isHidden("#reconnect"));
+        assert.doesNotMatch(await page.innerText("#permission"), /Ended/);
+      } else await checkLocked();
+      assert.equal(await page.locator("#activity li").count(), 0);
+    }
     const a = await connect(),
       other = await connect();
     denied(await read(a), /No permission/);
@@ -341,6 +387,7 @@ async function journey(root, digest) {
     await capture("approved");
     await revoke();
     await capture("revoked-immediate");
+    denied(await pair(a), /revoked/);
     denied(await request(a, "check_demo_work"), /revoked/);
     await wait("Work denied after revocation");
     denied(await read(a), /revoked/);
@@ -375,8 +422,20 @@ async function journey(root, digest) {
     hostClients.delete(departing);
     await wait("Connection closed");
     await checkLocked();
+    assert.match(
+      await page.innerText("#lastClose"),
+      /The connection closed or lost contact/,
+    );
+    assert.match(
+      await page.innerText("#activity"),
+      /The connection closed or lost contact/,
+    );
     const switching = await connect();
     await allow(switching);
+    assert.match(
+      await page.innerText("#lastClose"),
+      /Current access remains active/,
+    );
     await switchTo(samples[1]);
     await assert.rejects(read(switching), /Disconnected/);
     await wait("No activity in this profile yet.");
@@ -438,7 +497,7 @@ async function journey(root, digest) {
     await switchTo(samples[1]);
     await wait("Preference denied after revocation");
     await checkLocked();
-    await checkConsent(samples[1]);
+    await checkConsent(samples[1], { idle: true });
     await page.setViewportSize({ width: 1080, height: 790 });
     const last = await connect();
     await allow(last, samples[1]);
@@ -516,9 +575,11 @@ async function journey(root, digest) {
     ...samples[0],
     preference: "Give two steps for the <fictional> lighthouse & stop.",
   };
-  async function checkEditEnded() {
+  async function checkEditEnded(blocked = false) {
     await page.locator("#editor").waitFor({ state: "hidden" });
-    assert.equal(await page.getByRole("status").innerText(), "Locked");
+    await checkNoAccess(blocked ? "Sharing blocked" : "Access ended", "Ended");
+    if (blocked) assert.ok(await page.isHidden("#reconnect"));
+    else await checkReconnect();
     assert.equal(
       await page.locator("#endedTitle").innerText(),
       "Access ended after an edit",
@@ -596,7 +657,9 @@ async function journey(root, digest) {
     await checkEditEnded();
     await wait("Access ended after an edit");
     denied(await read(original), /changed/);
+    denied(await pair(original), /changed/);
     await wait("Preference denied after an edit");
+    await checkEditEnded();
     await capture("edited");
     const again = await connect();
     await allow(again, edited);
@@ -613,7 +676,7 @@ async function journey(root, digest) {
     await capture("editor-narrow");
     await page.click("#save");
     await wait("Sensitive preferences cannot be shared in this demo.");
-    await checkEditEnded();
+    await checkEditEnded(true);
     denied(await read(again), /changed/);
     const blocked = await connect();
     denied(await pair(blocked), /No permission/);
@@ -626,6 +689,9 @@ async function journey(root, digest) {
     await page.click("#delete");
     await page.click("#confirmDelete");
     await wait("No response preference saved.");
+    await checkNoAccess("Preference unavailable", "None");
+    assert.ok(await page.isHidden("#reconnect"));
+    assert.ok(await page.isHidden("#locked"));
     await page.click("#edit");
     await page.fill("#draft", edited.preference);
     await page.selectOption("#policy", "shareable");
@@ -642,11 +708,30 @@ async function journey(root, digest) {
   const confirm = await start("open", digest, { headless: true });
   page = confirm.page;
   try {
+    page.setDefaultTimeout(4500);
     await checkLocked();
     await wait(edited.preference);
-    denied(await read(await connect()), /No permission/);
+    const expiring = await connect();
+    denied(await read(expiring), /No permission/);
+    await allow(expiring, edited);
+    // Advance only the isolated controller process's wall clock. Exercise
+    // its real expiry, relay denial, rendered state and durable Activity.
+    const now = Date.now;
+    const clock = mock.method(Date, "now", () => now() + 900000);
+    try {
+      denied(await read(expiring), /expired/);
+      denied(await pair(expiring), /expired/);
+      await checkNoAccess("Access expired", "Ended");
+      await checkReconnect();
+      assert.ok(await page.isHidden("#locked"));
+      await capture("expired");
+    } finally {
+      clock.mock.restore();
+    }
     await switchTo(samples[1]);
     assert.equal(await page.locator("#activity li").count(), second.length);
+    await switchTo(edited);
+    await wait("Access expired");
   } finally {
     await confirm.stop();
     await Promise.all([...hostClients].map((c) => c.close()));
@@ -665,16 +750,25 @@ async function journey(root, digest) {
       "changed",
       "preference-changed",
       "preference-changed",
+      "approved",
+      "expired",
     ],
   );
   assert.ok(!JSON.stringify(after).includes(edited.preference));
   const changes = after.slice(first.length);
-  assert.notEqual(changes[0].permission, changes[4].permission);
-  for (const group of [changes.slice(0, 4), changes.slice(4)])
+  assert.equal(
+    new Set([changes[0], changes[4], changes[9]].map((e) => e.permission)).size,
+    3,
+  );
+  for (const group of [
+    changes.slice(0, 4),
+    changes.slice(4, 9),
+    changes.slice(9),
+  ])
     assert.ok(group.every((event) => event.permission === group[0].permission));
   assert.ok(!fs.existsSync(path.join(root, "endpoint")));
   assert.ok(!fs.existsSync(path.join(root, "profiles", "running")));
   console.log(
-    "Edited, blocked, deleted and recreated one example. Fresh consent, isolation, narrow editor and locked reopen verified.",
+    "Edited, blocked, deleted and recreated one example. Fresh consent, expired and ended peer denials, isolation, narrow editor and locked reopen verified.",
   );
 }
