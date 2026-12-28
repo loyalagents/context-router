@@ -75,6 +75,9 @@ corepack enable
 pnpm install
 ```
 
+For hosted production, use the [Cloud Run release procedure](docs/useful/CLOUD_RUN_DEPLOY.md)
+on `hosted-v1-maintenance`. The development setup below is for local databases.
+
 ## Environment Setup
 
 Create the env files the apps expect:
@@ -132,10 +135,17 @@ This is the best workflow if you are actively changing backend code and want hot
    ```bash
    docker compose up -d postgres
    ```
-2. Make sure `apps/backend/.env.local` points `DATABASE_URL` at `localhost`.
-3. Run Prisma migrations from the repo root:
+2. Point `apps/backend/.env.local` at the local PostgreSQL database. Check
+   that no exported `DATABASE_URL` overrides it when the backend starts.
+3. Verify that the local container owns the port and the database is disposable.
+   Use the [host Prisma instructions](docs/useful/PRISMA_COMMANDS.md#local-development)
+   to inspect pending changes first. The CLI reads `.env` by default and misses
+   the backend's `.env.local` override. For the default local settings, run
+   this from the repo root. Prisma 7 requires explicit client generation.
    ```bash
-   pnpm --filter backend exec prisma migrate dev
+   pnpm --filter backend prisma:generate
+   DATABASE_URL='postgresql://postgres:postgres@localhost:5432/context_router?schema=public' \
+     pnpm --filter backend exec prisma migrate dev
    ```
 4. Start the backend:
    ```bash
@@ -159,14 +169,10 @@ That still assumes your backend is using a host-based `DATABASE_URL`, not the Do
 Use this if you want the backend to run inside Docker instead of on the host:
 
 1. Keep `apps/backend/.env` using `postgres` as the database hostname.
-2. Start the backend and database:
-   ```bash
-   docker compose up -d postgres app
-   ```
-3. Run migrations inside the container:
-   ```bash
-   docker compose exec app npx prisma migrate dev
-   ```
+2. Start the database with `docker compose up -d postgres`. Follow the
+   [development loop](#recommended-local-development-loop) to check the local
+   target and run Prisma from the host before starting the app.
+3. Run `docker compose up -d app` to start the backend.
 4. Start the frontend locally:
    ```bash
    pnpm dev:web
@@ -197,20 +203,24 @@ pnpm dev:web
 pnpm build
 pnpm build:backend
 pnpm build:web
-pnpm test:backend
 pnpm test:backend:unit
-pnpm test:backend:integration
-pnpm test:backend:e2e
 ```
 
 Backend-specific commands:
 
 ```bash
 pnpm --filter backend prisma:generate
-pnpm --filter backend test:db:up
-pnpm --filter backend test:db:down
-pnpm --filter backend test:db:migrate
-pnpm --filter backend test:e2e:tests-only
+```
+
+For integration, end-to-end or full backend tests, follow the
+[isolated test database procedure](docs/useful/PRISMA_COMMANDS.md#test-database)
+first. These suites truncate tables. After verifying the target and setting
+`TEST_DB`, choose the command you need from the repository root.
+
+```bash
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend:integration
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend:e2e
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend
 ```
 
 More targeted operational commands live in [`docs/useful/PRISMA_COMMANDS.md`](docs/useful/PRISMA_COMMANDS.md).
@@ -227,7 +237,10 @@ Test database details:
 
 - `apps/backend/docker-compose.test.yml` starts PostgreSQL on `localhost:5433`
 - `pnpm --filter backend test:db:migrate` runs migrations against `context_router_test`
-- `pnpm test:backend:e2e` starts the test DB, migrates it, and then runs the e2e suite
+- Follow the [isolated test procedure](docs/useful/PRISMA_COMMANDS.md#test-database)
+  before running any database suite. Jest and the [eval harness](examples/eval/README.md#automated-smoke-check)
+  can truncate tables in an inherited `DATABASE_URL` even when migrations ran
+  against the correct test database.
 
 CI currently validates:
 

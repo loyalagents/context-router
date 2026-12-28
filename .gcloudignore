@@ -1,6 +1,33 @@
+# Cloud Build reads the root Git exclusions only.
+#!include:.gitignore
+
+# Also exclude local configuration, backups and common credential files.
+.git
 .env
 .env.*
-node_modules
-.git
-dist
-
+*.env
+.envrc
+cloudrun*.env*
+cloudrun*.yaml
+cloudrun*.yml
+.vercel
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+.netrc
+env.production
+dump.sql
+key.json
+gcp-key*.json
+client_secret*.json
+*credentials*.json
+*service-account*.json
+*service_account*.json
+sa-key*.json
+.npmrc
