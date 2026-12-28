@@ -5035,6 +5035,12 @@
       "reference": "/api/local/mcp/changes/clear"
     },
     {
+      "path": "apps/web/components/local/TemporarySharingPanel.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/temporary"
+    },
+    {
       "path": "apps/web/lib/authenticated-fetch.ts",
       "contract": "http",
       "kind": "route",
@@ -5159,6 +5165,12 @@
       "contract": "http",
       "kind": "route",
       "reference": "/api/local/mcp/targets"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/temporary"
     },
     {
       "path": "apps/web/lib/local-transport.ts",
