@@ -322,17 +322,6 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        timeout-minutes: 10
-      - name: Bind tracked schema before generation
-        run: |-
-          echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
-          echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-        timeout-minutes: 1
-      - name: Generate backend Prisma client
-        run: pnpm --filter backend prisma:generate
-        timeout-minutes: 5
       - &font-image
         name: Identify Ubuntu runner image
         id: fonts
@@ -347,10 +336,18 @@ jobs:
           path: ${{ runner.temp }}/playwright-fonts
           key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
         timeout-minutes: 2
-      - &font-restore
-        name: Verify cached Ubuntu font archives
-        run: node scripts/local-migration/ci-chromium-fonts.mjs restore
+      - &browser-dependencies
+        name: Install dependencies and verify cached Ubuntu font archives
+        run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+        timeout-minutes: 11
+      - name: Bind tracked schema before generation
+        run: |-
+          echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+          echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
         timeout-minutes: 1
+      - name: Generate backend Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
       - name: Build both apps and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
@@ -358,7 +355,7 @@ jobs:
         name: Collect verified Ubuntu font archives
         run: node scripts/local-migration/ci-chromium-fonts.mjs save
         timeout-minutes: 1
-      - name: Authenticated dashboard and browser helpers
+      - name: AI, client names and browser helpers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web
         timeout-minutes: 10
         env:
@@ -389,25 +386,60 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        timeout-minutes: 10
+      - *font-image
+      - *font-cache
+      - *browser-dependencies
       - name: Generate backend Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
-      - *font-image
-      - *font-cache
-      - *font-restore
       - name: Build both apps and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
       - *font-save
-      - name: Demo dashboard, Activity, MCP grants and OAuth browsers
+      - name: Activity, OAuth and permissions browsers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs browser
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
     name: frontend-browser-tests
+  dashboard:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).dashboard) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - *font-image
+      - *font-cache
+      - *browser-dependencies
+      - name: Generate backend Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build both apps and install pinned Chromium
+        run: bash scripts/local-migration/ci-prepare-web.sh
+        timeout-minutes: 11
+      - *font-save
+      - name: Demo dashboard, launch and session browsers
+        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs dashboard
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+    name: frontend-dashboard-tests
   demo:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).demo) }}
@@ -430,20 +462,17 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        timeout-minutes: 10
+      - *font-image
+      - *font-cache
+      - *browser-dependencies
       - name: Generate backend Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
-      - *font-image
-      - *font-cache
-      - *font-restore
       - name: Build both apps and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
       - *font-save
-      - name: Demo launch, refresh and permissions browsers
+      - name: MCP grants and HCP source browsers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs demo
         timeout-minutes: 10
         env:
@@ -601,23 +630,18 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        timeout-minutes: 10
+      - *font-image
+      - *font-cache
+      - *browser-dependencies
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Seed offline package manager and native engine
-        run: |-
-          corepack prepare pnpm@10.25.0 --activate
-          pnpm --filter backend exec prisma --version
+      - name: Seed offline package manager
+        run: corepack prepare pnpm@10.25.0 --activate
         timeout-minutes: 5
-      - *font-image
-      - *font-cache
-      - *font-restore
-      - name: Install pinned Chromium
-        run: pnpm --filter web exec playwright install --with-deps --no-shell chromium
-        timeout-minutes: 10
+      - name: Seed Prisma engine and install pinned Chromium
+        run: bash scripts/local-migration/ci-prepare-web.sh smoke
+        timeout-minutes: 11
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - *font-save
@@ -671,23 +695,18 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        timeout-minutes: 10
+      - *font-image
+      - *font-cache
+      - *browser-dependencies
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Seed offline package manager and native engine
-        run: |-
-          corepack prepare pnpm@10.25.0 --activate
-          pnpm --filter backend exec prisma --version
+      - name: Seed offline package manager
+        run: corepack prepare pnpm@10.25.0 --activate
         timeout-minutes: 5
-      - *font-image
-      - *font-cache
-      - *font-restore
-      - name: Install pinned Chromium
-        run: pnpm --filter web exec playwright install --with-deps --no-shell chromium
-        timeout-minutes: 10
+      - name: Seed Prisma engine and install pinned Chromium
+        run: bash scripts/local-migration/ci-prepare-web.sh smoke
+        timeout-minutes: 11
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - *font-save
@@ -724,6 +743,7 @@ jobs:
       - postgres
       - web
       - browser
+      - dashboard
       - demo
       - packaging
       - desktop

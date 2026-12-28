@@ -247,9 +247,9 @@ mechanism tests. Independent jobs run affected suites once:
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP, browser-boundary and portable desktop suites. Each Node suite runs up to two files at once. |
 | SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read and write HTTP. Another runs governance HTTP and source. The third runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
-| Web | After Prisma generation, three Linux jobs each run both production builds and the pinned Chromium installation concurrently. All three commands must succeed before tests. One job runs the demo dashboard, Activity, MCP grant and OAuth suites. Another runs demo launch, refresh and permissions tests followed by the bounded historical demo. The remaining browser and helper files run with one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
+| Web | After Prisma generation, four Linux jobs each run both production builds and the pinned Chromium installation concurrently. All three commands must succeed before tests. One job runs Activity, OAuth and permissions. Another runs the demo dashboard, launch and session suites. A third runs MCP grants and HCP source browsers followed by the bounded historical demo. The remaining browser and helper files run with one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts three concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Eight suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses neither guardian port range. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
+| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Seven suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
 
@@ -279,13 +279,17 @@ Browser/client fixtures retain pinned
 Chromium/private Node; smoke jobs retain private caches, offline Corepack and
 Prisma engine prerequisites. macOS and Linux remain distinct evidence.
 
-The five Product CI jobs that install Chromium can reuse downloaded Ubuntu font
-archives. Each runner checks the package name, version, architecture, size and
+The six Product CI jobs that install Chromium can reuse downloaded Ubuntu font
+archives. Verification runs alongside the frozen workspace install. Each runner
+checks the package name, version, architecture, size and
 SHA-256 against its APT index before copying the archive into APT's cache.
-Playwright always installs its system dependencies. A missing or invalid archive
-falls back to a normal download. Web jobs install both Chromium executables.
-Packaging and source restart use the pinned full Chromium executable and omit
-the separate headless shell.
+The optional APT index lookup has a two-second deadline. A timeout, missing file
+or invalid archive falls back to normal installation. Playwright always installs
+its system dependencies after both setup commands finish. Web jobs install both
+Chromium executables. After Corepack preparation, packaging and source restart
+seed the Prisma engine concurrently with installing pinned full Chromium without
+the separate headless shell. Both commands must succeed before either smoke
+takes a snapshot of its inputs.
 
 The aggregate independently recomputes selection from Git and requires success
 from selection, contracts and every selected job; every unselected job must be

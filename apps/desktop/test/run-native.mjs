@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 
-// The two guardian groups have disjoint ports. New files stay in the default
+// The three guardian groups have disjoint ports. New files stay in the default
 // group (3210–3213) until their fixtures have been reviewed.
 const maintenance = [
   'demo-preflight.test.mjs',
@@ -13,10 +13,17 @@ const maintenance = [
   'model-cleanup.test.mjs',
   'rotation-cancel.test.mjs',
   'setup-recovery.test.mjs',
+];
+
+// Keep real shutdown budgets, simulated clock jumps and publication faults
+// serial here while the other groups run on the same Mac.
+const lifecycle = [
+  'demo-publication.test.mjs',
+  'model-process.test.mjs',
   'sleep-clock.test.mjs',
 ];
 
-// These tests do not use either guardian port range.
+// These tests do not use any guardian port range.
 const isolated = [
   'admission.test.mjs',
   'control.test.mjs',
@@ -24,7 +31,6 @@ const isolated = [
   'demo-launch-request.test.mjs',
   'demo-mode.test.mjs',
   'demo-operation.test.mjs',
-  'demo-publication.test.mjs',
   'diagnostics.test.mjs',
   'download-transport.test.mjs',
   'lock-contender.test.mjs',
@@ -36,8 +42,9 @@ const isolated = [
 ];
 
 export function nativeGroups(files) {
-  const shared = files.filter(file => !maintenance.includes(file) && !isolated.includes(file));
-  const groups = [shared, maintenance, isolated];
+  const pinned = [maintenance, isolated, lifecycle];
+  const shared = files.filter(file => !pinned.some(group => group.includes(file)));
+  const groups = [shared, ...pinned];
   assert.ok(groups.every(group => group.length), 'All native groups must run');
   assert.equal(new Set(files).size, files.length, 'Duplicate native file');
   assert.deepEqual(groups.flat().sort(), [...files].sort(), 'Invalid native test partition');
@@ -58,7 +65,7 @@ if (import.meta.main) {
       }
     });
   }
-  // Let all three children close on failure.
+  // Let every child close on failure.
   for (const child of children) {
     child.on('error', error => {
       console.error(error);

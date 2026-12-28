@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Ubuntu only. Prisma is ready and web codegen reads the tracked SDL.
-# All three commands write independent outputs. Join them before testing.
+# Ubuntu only. Complete each phase before any consumer uses its outputs.
 set -euo pipefail
 : "${RUNNER_TEMP:?missing runner temp directory}"
 
@@ -17,6 +16,37 @@ cancel() {
 }
 trap cancel INT TERM
 
+wait_pair() {
+  local first=0 second=0
+  wait "$1" || first=$?
+  wait "$2" || second=$?
+  printf '%s exit %d, %s exit %d\n' "$3" "$first" "$4" "$second"
+  if (( first || second )); then exit 1; fi
+}
+
+case "${1:-web}" in
+  dependencies)
+    # The font verifier uses only Node built-ins and the runner's APT index.
+    # It handles cache misses internally. Join before starting any APT install.
+    timeout --kill-after=10s 10m pnpm install --frozen-lockfile &
+    packages_pid=$!
+    timeout --kill-after=10s 1m node scripts/local-migration/ci-chromium-fonts.mjs restore &
+    wait_pair "$packages_pid" "$!" "Frozen install" "Font restore"
+    exit 0 ;;
+  smoke)
+    # Corepack is already seeded. Both private prerequisites must settle
+    # before the smoke takes its caller and dependency integrity snapshots.
+    timeout --kill-after=10s 5m pnpm --filter backend exec prisma --version &
+    engine_pid=$!
+    PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright" \
+      timeout --kill-after=10s 10m pnpm --filter web exec playwright install --with-deps --no-shell chromium &
+    wait_pair "$engine_pid" "$!" "Prisma engine" "Chromium install"
+    exit 0 ;;
+  web) ;;
+  *) echo "Unknown browser setup phase" >&2; exit 1 ;;
+esac
+
+# Prisma is ready and web codegen reads the tracked SDL.
 PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright" \
   timeout --kill-after=10s 10m pnpm --filter web exec playwright install --with-deps chromium &
 install_pid=$!

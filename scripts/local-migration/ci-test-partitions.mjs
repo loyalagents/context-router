@@ -10,11 +10,12 @@ const databaseGroups = {
   hcp: ['mcp', 'oauth', 'read', 'write-http'].map(wrapper),
   governance: ['governance-http', 'source'].map(wrapper),
 };
-const browser = ['demo-activity-browser', 'demo-browser', 'grant-browser', 'hcp-oauth-browser']
-  .map(name => path.join(webRoot, name + '.test.mjs'));
-const demo = ['demo-launch-browser', 'permissions-browser']
-  .map(name => path.join(webRoot, name + '.test.mjs'));
-const webGroups = { browser, demo };
+const webFiles = (...names) => names.map(name => path.join(webRoot, name + '.test.mjs'));
+const webGroups = {
+  browser: webFiles('demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser'),
+  dashboard: webFiles('demo-browser', 'demo-launch-browser', 'session-browser'),
+  demo: webFiles('grant-browser', 'hcp-source-browser'),
+};
 
 // Pin only the time-consuming files. New suites run in the remainder by
 // default. A moved or removed pinned file must be reclassified explicitly.

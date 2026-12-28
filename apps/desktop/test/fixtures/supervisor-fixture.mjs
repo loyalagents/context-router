@@ -7,7 +7,7 @@ import path from 'node:path';import os from 'node:os';
 import {writeSignedFixture} from './signed-package.mjs';
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function ended(child){let timer;try{return await Promise.race([child.ended,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('exact guardian exit deadline')),6000);})]);}finally{clearTimeout(timer);}}
-// The two serial test processes can run guardians concurrently. The default
+// Three serial test processes can run guardians concurrently. The default
 // group keeps the ports used by occupied-port and invalid-origin scenarios.
 export function fixture(t, variant = 'normal', edit) {
   return buildFixture(t, variant, edit, { ui: '3210', mcp: '3211', demo: '3213' });
@@ -15,6 +15,10 @@ export function fixture(t, variant = 'normal', edit) {
 
 export function maintenanceFixture(t, variant = 'normal', edit) {
   return buildFixture(t, variant, edit, { ui: '3220', mcp: '3221', demo: '3223' });
+}
+
+export function lifecycleFixture(t, variant = 'normal', edit) {
+  return buildFixture(t, variant, edit, { ui: '3230', mcp: '3231', demo: '3233' });
 }
 
 async function buildFixture(t, variant, edit, ports) {
