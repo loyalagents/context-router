@@ -23,10 +23,10 @@ case "$*" in
     name=fonts code=$FONTS ;;
   '--kill-after=10s 5m pnpm --filter backend exec prisma --version')
     name=engine code=$ENGINE ;;
-  '--kill-after=10s 10m pnpm --filter web exec playwright install --with-deps --no-shell chromium')
+  '--kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs smoke')
     [[ "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" && -z "\${NODE_ENV:-}" ]]
     name=chromium code=$CHROMIUM ;;
-  '--kill-after=10s 10m pnpm --filter web exec playwright install --with-deps chromium')
+  '--kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs web')
     [[ "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" && -z "\${NODE_ENV:-}" ]]
     name=install code=$INSTALL ;;
   '--kill-after=10s 5m pnpm --filter web build')
@@ -119,3 +119,88 @@ for (const [phase, first, second] of [['dependencies', 'packages', 'fonts'], ['s
     assert.equal(await done(second), 'stopped');
   });
 }
+
+// Exercise the real child-process orchestration with a synthetic Playwright CLI.
+// The two downloads must rendezvous. Neither can finish if run sequentially.
+async function installer(t, mode, scenario = '') {
+  const { installChromium } = await import('./ci-install-chromium.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ci-chromium-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cli = path.join(root, 'cli.mjs');
+  const browsers = path.join(root, 'browsers');
+  const controller = new AbortController();
+  const lines = [];
+  await writeFile(cli, `
+    import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+    import { setTimeout as sleep } from 'node:timers/promises';
+    import assert from 'node:assert/strict';
+    process.chdir(process.env.PLAYWRIGHT_BROWSERS_PATH);
+    const args = process.argv.slice(2).join(' ');
+    const skip = process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS;
+    const scenario = ${JSON.stringify(scenario)};
+    const phase = args === 'install-deps chromium' ? 'deps' : skip === '1' ? 'download' : 'validate';
+    if (phase !== 'deps') assert.equal(args, '${mode === 'web' ? 'install chromium' : 'install --no-shell chromium'}');
+    if (phase !== 'download') assert.equal(skip, '0');
+    process.on('SIGTERM', () => { writeFileSync(phase + '.stopped', ''); process.exit(1); });
+    writeFileSync(phase + '.ready', '');
+    if (phase !== 'validate') {
+      for (let i = 0; i < 200 && !(existsSync('deps.ready') && existsSync('download.ready')); i++) await sleep(10);
+      assert.ok(existsSync('deps.ready') && existsSync('download.ready'));
+    } else {
+      assert.ok(existsSync('deps.done') && existsSync('download.done'));
+      for (const name of ['chromium', 'chromium_headless_shell']) {
+        if (scenario === 'warning' && name === 'chromium') continue;
+        if (scenario === 'shell' && name === 'chromium_headless_shell') continue;
+        const dir = name + (scenario === 'wrong' ? '-1234' : '-1243');
+        mkdirSync(dir);
+        writeFileSync(dir + '/DEPENDENCIES_VALIDATED', '');
+      }
+    }
+    if (scenario === 'abort-' + (phase === 'validate' ? 'final' : 'first')) await sleep(5000);
+    writeFileSync(phase + '.done', 'finished');
+    if (scenario === phase || scenario === 'both' && phase !== 'validate') process.exit(7);
+  `);
+  const start = () => installChromium(mode, browsers, controller.signal, { cli, write: line => lines.push(line) });
+  const file = name => readFile(path.join(browsers, name), 'utf8');
+  return { start, file, lines, controller };
+}
+
+test('Chromium phases overlap, join before host validation and reject reused directories', async t => {
+  for (const mode of ['web', 'smoke']) {
+    const { start, lines } = await installer(t, mode, mode === 'smoke' ? 'shell' : '');
+    await start();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^chromium-install: depsMs=\d+ downloadMs=\d+ validationMs=\d+ wallMs=\d+\n$/);
+    await assert.rejects(start(), { code: 'EEXIST' });
+  }
+});
+
+test('Chromium installation drains failures, rejects warnings and checks the exact pinned markers', async t => {
+  for (const failure of ['deps', 'download', 'both', 'validate', 'warning', 'wrong', 'shell']) {
+    const { start, file, lines } = await installer(t, 'web', failure);
+    await assert.rejects(start(), /Playwright|validation/);
+    assert.equal(await file('deps.done'), 'finished');
+    assert.equal(await file('download.done'), 'finished');
+    if (['deps', 'download', 'both'].includes(failure)) await assert.rejects(file('validate.ready'), { code: 'ENOENT' });
+    else assert.equal(await file('validate.done'), 'finished');
+    assert.equal(lines.length, 0);
+  }
+});
+
+test('Chromium cancellation stops and drains both initial children or the final validator', async t => {
+  for (const phase of ['first', 'final']) {
+    const { start, file, controller } = await installer(t, 'smoke', 'abort-' + phase);
+    const result = assert.rejects(start(), { name: 'AbortError' });
+    const active = phase === 'first' ? ['deps', 'download'] : ['validate'];
+    for (const name of active) {
+      for (let i = 0; i < 200; i++) {
+        if (await file(name + '.ready').then(() => true, () => false)) break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    }
+    controller.abort();
+    await result;
+    for (const name of active) assert.equal(await file(name + '.stopped'), '');
+    if (phase === 'first') await assert.rejects(file('validate.ready'), { code: 'ENOENT' });
+  }
+});

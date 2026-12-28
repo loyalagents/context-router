@@ -2546,6 +2546,26 @@
       ]
     },
     {
+      "id": "product-ci-chromium-install",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-install-chromium.mjs",
+          "fingerprints": [
+            "spawn(process.execPath, [cli, ...args], { env, stdio: 'inherit' })",
+            "run(['install-deps', 'chromium'])",
+            "const validationMs = await run(install)"
+          ]
+        }
+      ],
+      "destination": "Workspace Playwright CLI, Ubuntu package repositories and Playwright browser distribution on disposable Ubuntu Product CI runners",
+      "payload": "Pinned Chromium installation and dependency commands, runner environment and private browser directory. Prefetch defers host validation until both installation tasks settle.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
       "id": "product-ci-web-tests",
       "sources": [
         {
@@ -6228,6 +6248,12 @@
       "path": "scripts/local-migration/ci-chromium-fonts.mjs",
       "sinks": {
         "exec-file": 2
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-install-chromium.mjs",
+      "sinks": {
+        "spawn": 1
       }
     },
     {

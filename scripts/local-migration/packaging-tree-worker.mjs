@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { sealStage } from "./packaging-seal.mjs";
-import { normalizedRelative, parallelStageDigest, scanStageEntries } from "./packaging-tree.mjs";
+import { normalizedRelative, parallelStageDigest, scanSealInventory, scanStageEntries } from "./packaging-tree.mjs";
 
 // Avoid thread-pool round trips for each small file without blocking the
 // smoke runner's event loop. The coordinator returns only a digest on rechecks.
@@ -101,7 +101,7 @@ switch (operation) {
     parentPort.postMessage("prepared");
     break;
   case "seal":
-    parentPort.postMessage(await sealStage(root, metadata, io));
+    parentPort.postMessage(await sealStage(root, metadata, io, stage => scanSealInventory(stage, io)));
     break;
   case "verify":
     parentPort.postMessage(await parallelStageDigest(root, undefined, scan, times));

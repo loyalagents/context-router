@@ -39,7 +39,7 @@ async function atomicWriteReadonlyJson(filePath, value) {
   }
 }
 
-export async function sealStage(stage, metadata, io) {
+export async function sealStage(stage, metadata, io, inventoryScan = root => walkTree(root, { io })) {
   const manifestPath = path.join(stage, "manifest.json");
   const existingManifest = await lstat(manifestPath).catch((error) => {
     if (error.code === "ENOENT") return null;
@@ -60,13 +60,13 @@ export async function sealStage(stage, metadata, io) {
   }
 
   // Validate the complete unsealed payload before changing its modes.
-  await walkTree(stage, { io });
+  await inventoryScan(stage);
   for (const required of payloads) {
     const directory = path.join(stage, required);
     await sealPayloadDirectory(directory, io);
     await chmod(directory, 0o555);
   }
-  const inventory = (await walkTree(stage, { io })).filter(
+  const inventory = (await inventoryScan(stage)).filter(
     ({ path: entry }) => entry !== "manifest.json",
   );
   const manifest = {

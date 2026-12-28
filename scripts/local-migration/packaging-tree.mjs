@@ -136,6 +136,14 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
   return rows;
 }
 
+// The seal worker has synchronous I/O. Each full pass gets a new canonical
+// listing, with no shared store queue. Match the reference's global ordering.
+export async function scanSealInventory(root, io) {
+  const stage = io.realpath(root);
+  const rows = await scanStageEntries(stage, io.readdir(stage).sort(), false, io);
+  return rows.sort(compareRows);
+}
+
 export async function walkTree(root, { includeRoot = false, io = fs, rootEntries } = {}) {
   const { realpath, lstat, readdir, readFile } = io;
   const rootReal = await realpath(root);
