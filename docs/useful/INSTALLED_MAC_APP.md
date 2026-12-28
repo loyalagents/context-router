@@ -627,6 +627,27 @@ Quit/reopen/reset. It never opens actual Terminal, accesses provider login or ed
 personal Desktop configuration. The full installed demo and replacement checks
 remain separate; this narrower check does not replace them or human acceptance.
 
+### Installed smoke deadlines
+
+The [installed smoke](../../scripts/local-migration/installation/installed-smoke.mjs)
+uses a trusted local test build and fresh synthetic state. It checks four
+stages in order. Finishing early never extends the next stage's time limit.
+
+| Stage | Limit | Work covered |
+| --- | --- | --- |
+| Staging | 3 minutes | Verify the source, save its inventory and verify the first copy |
+| Functional | 6 minutes | Exercise the browser, CLI, MCP, permissions, backup and restore |
+| Replacement | 3 minutes | Refuse an interrupted replacement, then install and verify a compatible copy |
+| Reinstall | 3 minutes | Remove the temporary app, verify durable state, reinstall, reopen and stop |
+
+Shorter operation limits still apply. The runner waits for an in-flight
+filesystem operation to settle, then rejects a late result before proceeding.
+It never starts a new stage to recover from a timeout. Shutdown and evidence
+preservation still run on failure. Inspect `timings` in `receipt.json` for
+each stage's limit and elapsed milliseconds. On a test error, `failure.stage`
+identifies the stage. The existing `elapsedMs` starts after staging.
+Successful [retention](#synthetic-test-retention) runs after the receipt is saved.
+
 ## Isolated HCP demo verification
 
 The [C8d plan](../plans/active/hcp-alignment/c8d-offline-recovery.md)
