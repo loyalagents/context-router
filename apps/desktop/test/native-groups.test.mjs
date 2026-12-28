@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { nativeGroups } from './run-native.mjs';
+import { suiteDriver } from './fixtures/suite-driver.mjs';
 
 const directory = path.join(import.meta.dirname, 'native');
 const files = (await readdir(directory)).filter(file => file.endsWith('.test.mjs'));
@@ -25,10 +26,10 @@ test('native groups cover every file once and keep port-sharing fixtures serial'
   assert.throws(() => nativeGroups(files.filter(file => file !== 'admission.test.mjs')));
   assert.deepEqual(maintenance.toSorted(), [
     'demo-preflight', 'maintenance-cancel', 'maintenance', 'managed-signals',
-    'model-cleanup', 'rotation-cancel', 'setup-recovery',
+    'model-cleanup', 'rotation-cancel',
   ].map(name => name + '.test.mjs').sort());
   assert.deepEqual(lifecycle.toSorted(), [
-    'demo-publication', 'model-process', 'sleep-clock',
+    'demo-publication', 'model-process', 'setup-recovery', 'sleep-clock',
   ].map(name => name + '.test.mjs').sort());
   for (const file of [...maintenance, ...isolated, ...lifecycle]) {
     assert.throws(() => nativeGroups(files.filter(name => name !== file)));
@@ -47,6 +48,28 @@ test('native groups cover every file once and keep port-sharing fixtures serial'
     const source = await readFile(path.join(directory, file), 'utf8');
     assert.doesNotMatch(source, /maintenanceFixture|lifecycleFixture|\b32[23][013]\b/, file);
   }
+});
+
+test.describe('native drivers compile once per suite with private executable copies', () => {
+  let builds = 0, output;
+  const copy = suiteDriver(async file => {
+    builds++;
+    output = file;
+    await writeFile(file, 'original', { mode: 0o700 });
+  });
+  test.after(async () => assert.rejects(lstat(output), { code: 'ENOENT' }));
+  for (const name of ['first', 'second']) test(name, async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'native-driver-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const file = path.join(root, 'driver');
+    copy(file);
+    assert.equal(builds, 1);
+    assert.equal(await readFile(file, 'utf8'), 'original');
+    assert.ok((await lstat(file)).mode & 0o100);
+    await writeFile(file, 'changed');
+    assert.equal(await readFile(output, 'utf8'), 'original');
+    assert.throws(() => copy(file), { code: 'EEXIST' });
+  });
 });
 
 test('a failure in any native group fails the command after all four groups run', async t => {
