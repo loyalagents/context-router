@@ -7,7 +7,7 @@ const labels = {
   approved: 'Access approved',
   revoked: 'Access revoked',
   admitted: 'Read admitted',
-  denied: 'Read denied',
+  denied: 'Request denied',
   withheld: 'Reply withheld',
   declined: 'Request declined',
   changed: 'Saved data changed',
@@ -92,7 +92,7 @@ export default function TemporarySharingPanel() {
       </header>
       <div className="grid gap-6 p-5 text-sm md:grid-cols-2">
         <div className="space-y-3">
-          <p>Only the simulated connection can read your saved response format. No other fields or edits are allowed.</p>
+          <p>This permission lets the simulated connection read only your saved response format. It cannot edit anything. Other connections keep their own permissions.</p>
           {view?.stage === 'idle' && <p>Waiting for a request. Save a fictional text preference named <code>response.format</code> first.</p>}
           {view?.expires && !unknown && <p className="font-medium">
             {active ? 'Access ends' : 'Request expires'} at {new Date(view.expires).toLocaleTimeString()} · {view.id?.slice(0, 8)}

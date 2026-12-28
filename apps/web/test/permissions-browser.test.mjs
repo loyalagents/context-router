@@ -1055,6 +1055,7 @@ test("temporary sharing from a dashboard edit through a simulated MCP connection
   assert.equal(denied.isError, true);
   assert.doesNotMatch(JSON.stringify(denied), /Beacon|Never shown/);
   await panel.getByText("Read admitted", { exact: true }).waitFor();
+  await panel.getByText("Request denied", { exact: true }).first().waitFor();
   await button("Revoke access").click();
   await panel.getByText("Access revoked", { exact: true }).waitFor();
   assert.equal((await read()).isError, true);
