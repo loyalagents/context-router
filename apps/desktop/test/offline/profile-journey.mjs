@@ -589,6 +589,22 @@ async function journey(root, digest) {
     assert.ok(!(await page.locator("#locked").isVisible()));
     assert.ok(!(await allowButton().isVisible()));
   }
+  async function delayAction(button) {
+    await page.evaluate(() => {
+      const submit = window.profileAction;
+      window.profileAction = (...args) =>
+        new Promise((resolve) => {
+          window.profileAction = submit;
+          window.sendDelayedAction = async () => {
+            delete window.sendDelayedAction;
+            const ok = await submit(...args);
+            resolve(ok);
+            return ok;
+          };
+        });
+    });
+    await page.click(button);
+  }
   const editor = await start("open", digest, { headless: true });
   page = editor.page;
   try {
@@ -604,23 +620,10 @@ async function journey(root, digest) {
       await page.innerText("#preview"),
       "This rule blocks all preference reads.",
     );
-    await page.evaluate(() => {
-      const submit = window.profileAction;
-      window.profileAction = (...args) =>
-        new Promise((resolve) => {
-          window.profileAction = submit;
-          window.sendDelayedSave = async () => {
-            delete window.sendDelayedSave;
-            const ok = await submit(...args);
-            resolve(ok);
-            return ok;
-          };
-        });
-    });
-    await page.click("#save");
+    await delayAction("#save");
     assert.match(text(await pair(original)), /^[A-F0-9]{8}$/);
     await wait("Approval requested");
-    assert.equal(await page.evaluate(() => window.sendDelayedSave()), false);
+    assert.equal(await page.evaluate(() => window.sendDelayedAction()), false);
     async function checkDraft() {
       assert.equal(await page.inputValue("#draft"), edited.preference);
       assert.equal(await page.inputValue("#policy"), "blocked");
@@ -714,6 +717,7 @@ async function journey(root, digest) {
     const expiring = await connect();
     denied(await read(expiring), /No permission/);
     await allow(expiring, edited);
+    await delayAction("#revoke");
     // Advance only the isolated controller process's wall clock. Exercise
     // its real expiry, relay denial, rendered state and durable Activity.
     const now = Date.now;
@@ -721,6 +725,16 @@ async function journey(root, digest) {
     try {
       denied(await read(expiring), /expired/);
       denied(await pair(expiring), /expired/);
+      await checkNoAccess("Access expired", "Ended");
+      assert.equal(
+        await page.evaluate(() => window.sendDelayedAction()),
+        false,
+      );
+      assert.match(await page.innerText("#feedback"), /status changed/);
+      assert.doesNotMatch(
+        await page.innerText("#permission"),
+        /request a new code/i,
+      );
       await checkNoAccess("Access expired", "Ended");
       await checkReconnect();
       assert.ok(await page.isHidden("#locked"));

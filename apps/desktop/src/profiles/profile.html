@@ -758,7 +758,9 @@
             } else if (revision !== current.revision) finishEdit();
           } else if (!ok)
             get("feedback").textContent =
-              "This request is no longer valid. Check the profile and request a new code.";
+              change.action === "allow"
+                ? "This request is no longer valid. Access was not granted."
+                : "The status changed before this action took effect. Check the current access above.";
         }
         function setSubmitting(value) {
           for (const id of [
