@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { parse } from "yaml";
 import './ci-test-partitions.test.mjs';
 import './ci-prepare-web.test.mjs';
+import './ci-packaging-scratch.test.mjs';
 import './ci-chromium-fonts.test.mjs';
 import './ci-retry-macos.test.mjs';
 
@@ -60,7 +61,7 @@ import { CI_LANES, classifyChanges, validateSelectionResults } from './ci-valida
 
 const changed = (file, extra = {}) => ({ file, status: 'M', oldMode: '100644', newMode: '100644', oldBlob: 'a'.repeat(40), newBlob: 'b'.repeat(40), ...extra });
 const selected = changes => Object.entries(classifyChanges(changes)).filter(([, value]) => value).map(([lane]) => lane).sort();
-const product = ['backend', 'browser', 'dashboard', 'demo', 'desktop', 'eval', 'governance', 'hcp', 'packaging', 'postgres', 'sqlite', 'web'];
+const product = ['backend', 'browser', 'dashboard', 'demo', 'desktop', 'eval', 'governance', 'hcp', 'identity', 'packaging', 'postgres', 'sqlite', 'web'];
 
 test('fixed routing covers direct and cross-package consumers without unrelated tooling', () => {
   const cases = [
@@ -83,11 +84,11 @@ test('fixed routing covers direct and cross-package consumers without unrelated 
     ['examples/demo-10-2026/001_user_001/home.jsonl', ['backend', 'browser', 'dashboard', 'demo', 'desktop', 'governance', 'hcp', 'packaging', 'sqlite', 'web']],
     ['apps/local-orchestrator/test/readme.test.ts', ['orchestrator']],
     ['apps/local-orchestrator/README.md', ['orchestrator']],
-    ['examples/eval/scripts/generate.mjs', ['backend', 'eval', 'governance', 'hcp', 'postgres', 'sqlite']],
-    ['examples/eval/users/elena-marquez/profile.json', ['backend', 'eval', 'governance', 'hcp', 'postgres', 'sqlite']],
-    ['examples/eval/prompts/mcp-known-schema.md', ['backend', 'eval', 'governance', 'hcp', 'postgres', 'sqlite']],
-    ['examples/eval/forms/i-9/form.pdf', ['backend', 'eval', 'governance', 'hcp', 'packaging', 'postgres', 'restart', 'sqlite']],
-    ['examples/eval/users/maya-chen-newhire/corpora/packet-small/validation-report.json', ['backend', 'eval', 'governance', 'harbor', 'hcp', 'postgres', 'sqlite']],
+    ['examples/eval/scripts/generate.mjs', ['backend', 'eval', 'governance', 'hcp', 'identity', 'postgres', 'sqlite']],
+    ['examples/eval/users/elena-marquez/profile.json', ['backend', 'eval', 'governance', 'hcp', 'identity', 'postgres', 'sqlite']],
+    ['examples/eval/prompts/mcp-known-schema.md', ['backend', 'eval', 'governance', 'hcp', 'identity', 'postgres', 'sqlite']],
+    ['examples/eval/forms/i-9/form.pdf', ['backend', 'eval', 'governance', 'hcp', 'identity', 'packaging', 'postgres', 'restart', 'sqlite']],
+    ['examples/eval/users/maya-chen-newhire/corpora/packet-small/validation-report.json', ['backend', 'eval', 'governance', 'harbor', 'hcp', 'identity', 'postgres', 'sqlite']],
     ['examples/eval-harbor/scripts/check_static.sh', ['harbor']],
     ['examples/eval_harbor_agents/agent.py', ['harbor']],
   ];
@@ -523,6 +524,7 @@ test('parallel file runners keep all cases and SQLite stays serial', async () =>
   for (const suite of ['local-model', 'local-mcp', 'local-ui']) {
     assert.equal(backend['test:' + suite], `node --unhandled-rejections=strict --test --test-concurrency=2 test/${suite}/*.test.mjs`);
   }
+  assert.equal(backend['test:integration'], 'jest --selectProjects integration --runInBand');
   assert.equal(backend['test:local-database:tests-only'], 'jest --selectProjects local-database --runInBand');
   assert.equal((await scripts('desktop')).test, 'node --test --test-concurrency=2 test/*.test.mjs');
 });
@@ -553,7 +555,21 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   for (const lane of ['hcp', 'governance']) {
     assert.deepEqual(jobs[lane].steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
   }
-  for (const command of ['typecheck:seed', 'test:integration', 'test:e2e:tests-only']) assert.ok(commands('postgres').includes('pnpm --filter backend ' + command));
+  for (const lane of ['postgres', 'identity']) {
+    assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
+    assert.deepEqual(jobs[lane].services, jobs.postgres.services);
+    assert.ok(jobs[lane].steps.every(step => !step.if));
+    const integration = jobs[lane].steps.filter(step => step.run?.includes('test:integration'));
+    assert.equal(integration.length, 1);
+    assert.equal(integration[0].run, `CI_POSTGRES_PARTITION=${lane} pnpm --filter backend test:integration --filter=../../scripts/local-migration/ci-postgres-filter.cjs`);
+    const fixture = jobs[lane].steps.find(step => step.run === 'pnpm --filter backend exec prisma migrate deploy');
+    assert.deepEqual(integration[0].env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5433/context_router_test' });
+    assert.equal(fixture.env.DATABASE_URL, integration[0].env.DATABASE_URL);
+    const preparation = commands(lane).filter(cmd => cmd !== 'pnpm --filter backend typecheck:seed');
+    assert.deepEqual(preparation.slice(0, preparation.indexOf(integration[0].run)).slice(-3),
+      ['pnpm install --frozen-lockfile', 'pnpm --filter backend prisma:generate', fixture.run]);
+  }
+  for (const command of ['typecheck:seed', 'test:e2e:tests-only']) assert.ok(commands('postgres').includes('pnpm --filter backend ' + command));
   for (const scenario of ['samir-desai-i9-template-smoke', 'elena-marquez-i9-template-smoke']) assert.ok(commands('postgres').includes('pnpm eval:run --scenario ' + scenario));
   assert.equal(jobs.postgres.services.postgres.image, 'postgres:15-alpine');
   const scenario = jobs.postgres.steps.find(step => step.run?.includes('pnpm eval:run'));
@@ -612,7 +628,10 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.desktop.steps.at(-2).name, 'Build native guardian and shell');
   assert.equal(jobs.desktop.steps.at(-2)['timeout-minutes'], 6);
   assert.equal(jobs.desktop['runs-on'], 'macos-15');
-  assert.ok(commands('packaging').includes('pnpm migration:smoke:packaging'));
+  assert.deepEqual(commands('packaging').slice(-3), [
+    'source scripts/local-migration/ci-packaging-scratch.sh', 'prepare_packaging_mount', 'pnpm migration:smoke:packaging',
+  ]);
+  assert.equal(jobs.packaging.steps.at(-1).env.PACKAGING_RUNNER, '${{ runner.environment }}');
   assert.ok(commands('restart').includes('pnpm migration:smoke:restart'));
   for (const lane of ['packaging', 'restart']) {
     const install = prepareWeb + ' smoke';
@@ -690,7 +709,7 @@ test('selection CLI binds lane outputs and actual needs without exposing raw fil
       const exports = await readFile(output, 'utf8');
       assert.match(exports, /profile=full/); assert.ok(exports.includes('lanes=' + JSON.stringify(selection.lanes)));
       for (const result of ['failure', 'cancelled', 'skipped']) {
-        for (const job of ['backend', 'sqlite', 'hcp', 'governance', 'web', 'browser', 'dashboard', 'demo']) {
+        for (const job of ['backend', 'sqlite', 'hcp', 'governance', 'postgres', 'identity', 'web', 'browser', 'dashboard', 'demo']) {
           const failed = { ...needs, [job]: { result } };
           await assert.rejects(run('--aggregate', { NEEDS_JSON: JSON.stringify(failed) }));
         }
@@ -793,7 +812,7 @@ test('PostgreSQL health checks use the configured role and test database', async
     const {jobs} = parse(await readFile(file, 'utf8'));
     const servicesWithPostgres = Object.entries(jobs).filter(([, job]) => job.services?.postgres);
     assert.deepEqual(servicesWithPostgres.map(([id]) => id).sort(),
-      file === dedicatedPath ? ['packaging', 'postgres', 'restart'] : ['backend-tests']);
+      file === dedicatedPath ? ['identity', 'packaging', 'postgres', 'restart'] : ['backend-tests']);
     for (const [, {services}] of servicesWithPostgres) {
       const pg = services.postgres;
       assert.equal(pg.options.trim(),

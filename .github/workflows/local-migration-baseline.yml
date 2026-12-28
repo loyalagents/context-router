@@ -264,13 +264,14 @@ jobs:
           pnpm --filter backend prisma:generate
           pnpm --filter backend typecheck:seed
         timeout-minutes: 5
-      - name: Migrate isolated fixture
+      - &migrate-postgres
+        name: Migrate isolated fixture
         run: pnpm --filter backend exec prisma migrate deploy
         timeout-minutes: 3
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
       - name: PostgreSQL integration
-        run: pnpm --filter backend test:integration
+        run: CI_POSTGRES_PARTITION=postgres pnpm --filter backend test:integration --filter=../../scripts/local-migration/ci-postgres-filter.cjs
         timeout-minutes: 8
         env:
           NODE_ENV: test
@@ -290,7 +291,7 @@ jobs:
           NODE_ENV: test
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
     name: postgres-tests
-    services:
+    services: &postgres-service
       postgres:
         image: postgres:15-alpine
         env:
@@ -300,6 +301,40 @@ jobs:
         ports:
           - 5433:5432
         options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test" --health-interval 2s --health-timeout 5s --health-retries 25
+  identity:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).identity) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - *migrate-postgres
+      - name: PostgreSQL local identity and TLS
+        run: CI_POSTGRES_PARTITION=identity pnpm --filter backend test:integration --filter=../../scripts/local-migration/ci-postgres-filter.cjs
+        timeout-minutes: 8
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
+    name: postgres-identity-tests
+    services: *postgres-service
   web:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).web) }}
@@ -646,9 +681,13 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
       - *font-save
       - name: Sealed package lifecycle and dependency closure
-        run: pnpm migration:smoke:packaging
+        run: |-
+          source scripts/local-migration/ci-packaging-scratch.sh
+          prepare_packaging_mount
+          pnpm migration:smoke:packaging
         timeout-minutes: 35
         env:
+          PACKAGING_RUNNER: ${{ runner.environment }}
           MIGRATION_GATE_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           MIGRATION_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5433/postgres
           MIGRATION_GATE_PYTHON_BIN: python3
@@ -741,6 +780,7 @@ jobs:
       - hcp
       - governance
       - postgres
+      - identity
       - web
       - browser
       - dashboard

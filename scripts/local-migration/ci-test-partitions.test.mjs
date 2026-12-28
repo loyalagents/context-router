@@ -37,6 +37,25 @@ test('all three CI filters cover the complete Jest local-database discovery exac
   assert.deepEqual([...workers, ...hcp, ...source].sort(), all);
 });
 
+const identity = [path.join(apps, 'backend/test/integration/local-identity.repository.spec.ts')];
+
+test('PostgreSQL jobs cover the exact integration discovery once, including new suites', async () => {
+  const list = async lane => {
+    const args = ['--selectProjects', 'integration', '--runInBand', '--listTests', '--json'];
+    if (lane) args.push('--filter=../../scripts/local-migration/ci-postgres-filter.cjs');
+    const { stdout } = await promisify(execFile)(process.execPath, ['node_modules/jest/bin/jest.js', ...args], {
+      cwd: path.join(apps, 'backend'), timeout: 30000, env: { ...process.env, CI_POSTGRES_PARTITION: lane },
+    });
+    return JSON.parse(stdout).sort();
+  };
+  const all = await list('');
+  const tls = await list('identity');
+  const rest = await list('postgres');
+  assert.deepEqual(tls, identity);
+  assert.ok(rest.length > 0);
+  assert.deepEqual([...rest, ...tls].sort(), all);
+});
+
 test('all four CI web commands retain strict settings and cover the full web umbrella exactly once', async () => {
   const root = path.join(apps, 'web/test');
   const all = (await readdir(root)).filter(name => name.endsWith('.test.mjs')).map(name => path.join(root, name)).sort();
@@ -56,7 +75,7 @@ test('all four CI web commands retain strict settings and cover the full web umb
 });
 
 test('partitioning defaults new files to the remainder and rejects ambiguous or empty inventories', () => {
-  for (const [files, lane] of [[sqlite, 'sqlite'], [[...browser, ...dashboard, ...demo], 'web']]) {
+  for (const [files, lane] of [[identity, 'postgres'], [sqlite, 'sqlite'], [[...browser, ...dashboard, ...demo], 'web']]) {
     const future = path.join(apps, 'future', path.basename(files[0]));
     assert.deepEqual(partition([...files, future], lane), [future]);
     for (const invalid of [[], files, [...files.slice(1), future], [...files.slice(0, -1), future], [...files, future, future], [...files, files[0], future]]) {

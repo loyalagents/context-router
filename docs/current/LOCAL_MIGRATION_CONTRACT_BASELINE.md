@@ -246,7 +246,7 @@ mechanism tests. Independent jobs run affected suites once:
 | --- | --- |
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP, browser-boundary and portable desktop suites. Each Node suite runs up to two files at once. |
 | SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read and write HTTP. Another runs governance HTTP and source. The third runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
-| PostgreSQL | Retained reference integration/e2e, seed typecheck and both deterministic stored-state I-9 scenarios against an isolated migrated fixture with explicit `NODE_ENV=test` for the plain Node eval harness. Selected by backend or evaluation inputs. These are real database tests, not live model evaluations. |
+| PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
 | Web | After Prisma generation, four Linux jobs each run both production builds and the pinned Chromium installation concurrently. All three commands must succeed before tests. One job runs Activity, OAuth and permissions. Another runs the demo dashboard, launch and session suites. A third runs MCP grants and HCP source browsers followed by the bounded historical demo. The remaining browser and helper files run with one generated-client determinism check. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
 | Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Seven suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
@@ -529,6 +529,22 @@ directory listing. The copy and link rules apply to every entry. The aggregate
 gate supplies its existing private clone. Failure or cancellation drains
 outstanding copies before cleanup.
 
+Hosted Linux packaging can use a private, executable, nodev/nosuid tmpfs for
+the disposable source clone, Corepack copy, deployments and sealed stage.
+It requires 12 GiB of available memory after applicable cgroup limits and caps
+the mount at 6 GiB and 600,000 inodes. Insufficient capacity or a failed mount
+selects the existing disk path before the smoke. A failure during the smoke
+still fails the job. Runtime state, PostgreSQL and diagnostics stay on disk.
+The smoke journals the additional root, checks ownership and browser cleanup
+before removal, and the shell unmounts only the original empty mount.
+Local and aggregate runs retain the disk workspace.
+
+Source snapshots and rechecks distribute the top-level entries of the root
+pnpm virtual store across three workers. The first also reads the rest of the
+source tree. Each pass reads all file bytes and literal link targets again,
+checks store ancestry and restores the original sorted depth-first order before
+hashing. Small stores and non-directory layouts use the single-worker walk.
+
 After Prisma generation, Nest and Next build concurrently with separate
 output directories, homes, caches, temporary files and logs. Web codegen
 reads the tracked SDL. Next runs server file tracing alongside the rest of
@@ -541,7 +557,11 @@ The generated `.next/package.json` can be absent from the two server
 trace lists. Packaging requires a regular CommonJS marker in both the standalone
 app and local UI before sealing. The web build receives no database URL. Failure
 cancels the other build, and both commands settle before the source snapshot,
-deployment or cleanup. Workers copy the staged payloads and exit before verification begins.
+deployment or cleanup. After the source snapshot, the two production pnpm
+deployments run concurrently with separate destinations, homes, caches,
+temporary directories and logs. Both retain offline copy mode and settle
+before any payload copying or verification. Workers copy the staged payloads
+and exit before verification begins.
 During cleanup a worker checks the root identity and prepares only directories
 for removal. The coordinator checks the root again before asynchronous removal.
 A worker validates the full stage before changing permissions, inventories the
@@ -577,6 +597,14 @@ host CPU utilization in thousandths during the paired builds and repeated
 stage checks, and process CPU milliseconds during those checks. Process time
 includes the scan threads and can exceed elapsed time. Host load includes
 other work on the runner.
+
+On Linux the optional `writes-clone`, `writes-deploy` and `writes-remove`
+records measure elapsed time, host CPU utilization in thousandths, process
+CPU milliseconds and changes in the kernel's logical write and storage
+byte counters. The deploy interval covers both concurrent commands. Process
+CPU excludes child processes. Storage accounting can differ from logical
+bytes on tmpfs or copy-on-write filesystems and does not prove durability.
+Missing counters or malformed records do not affect the verdict.
 
 The optional `packaging-smoke: next` and `frontend-build: next` records project
 numeric durations from the most recent Next build trace. The phases can
