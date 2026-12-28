@@ -1,9 +1,11 @@
 # Synthetic HCP Source Dashboard
 
-**C8d is paused after checkpoint 2A.** Follow the
-[alignment plan](../plans/active/hcp-alignment/README.md) for the product
-owner's next decision. Stop before 2B, further host or client setup, live
-use or personal data. Earlier trial approvals do not carry forward.
+Follow the [alignment plan](../plans/active/hcp-alignment/README.md) for the
+current C8d checkpoint and the product owner's next decision.
+[Checkpoint 2B](https://github.com/loyalagents/context-router/pull/264)
+covers offline synthetic sharing only. **Stop before phase 4, further host
+or client setup, live use or personal data.** Earlier trial approvals do
+not carry forward.
 
 Use this dashboard only with synthetic data. Keep it separate from the
 installed Mac app, its documents, identities, models and client settings.

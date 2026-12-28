@@ -18,8 +18,9 @@ TEST_DB='postgresql://postgres:postgres@localhost:5433/context_router_test?schem
 [Prisma configuration](../../apps/backend/prisma.config.ts) reads `DATABASE_URL`
 through `dotenv/config`. The CLI does not load the backend's `.env.local`
 override by default. Pass the URL explicitly when running on the host.
-The `prisma:migrate` package script runs inside Docker, where the service
-hostname is `postgres`.
+Use the host commands below. The `prisma:migrate` Docker helper assumes a
+CLI and configuration that the final [backend image](../../apps/backend/Dockerfile)
+doesn't package together.
 
 ## Local development
 
@@ -32,6 +33,10 @@ before applying it to a disposable database. Decline unexpected reset prompts.
 pnpm prisma:generate
 DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma migrate status
 ```
+
+`migrate status` can exit 1 for pending migrations or an error. Check the
+output. Stop on a connection failure, a failed migration or divergent
+history. Only expect missing history on a verified new database.
 
 After reviewing the target and pending migrations, apply them locally.
 

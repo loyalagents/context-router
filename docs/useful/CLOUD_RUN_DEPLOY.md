@@ -2,10 +2,12 @@
 
 **Stop if this checkout is on `main`.** Only
 [`hosted-v1-maintenance`](HOSTED_DEVELOPMENT.md#branch-and-deployment-ownership)
-owns hosted production. Use its [release runbook](https://github.com/loyalagents/context-router/blob/hosted-v1-maintenance/docs/useful/CLOUD_RUN_DEPLOY.md)
-from a clean checkout of the approved hosted revision. Verify the origin,
-branch, commit, project, service and database before making changes. Stop if
-the hosted revision lacks the upload safeguards or migration review below.
+owns hosted production. First confirm [PR #265](https://github.com/loyalagents/context-router/pull/265)
+has merged and the approved hosted revision includes its safeguards.
+Open the [hosted release runbook](https://github.com/loyalagents/context-router/blob/hosted-v1-maintenance/docs/useful/CLOUD_RUN_DEPLOY.md)
+and check for the private commit export, build digest verification and
+migration review. If any are missing or the procedure suggests resetting a
+cloud database, stop. Use that runbook from the approved hosted revision.
 
 ## Protect the build source
 
@@ -16,9 +18,15 @@ bindings from the approved hosted release.
 
 [Cloud Build](https://docs.cloud.google.com/sdk/gcloud/reference/builds/submit)
 uploads local source before Docker runs. [`.gcloudignore`](../../.gcloudignore)
-includes the Git exclusions and explicitly excludes `cloudrun*.env`. Review
-the complete file list locally before submitting a build. Stop on credentials,
-symlinks, local output, unexpected files or missing Docker inputs.
+includes only the root `.gitignore` and adds exclusions for common credential
+files, backups and local configuration. On `main`, the [backend Dockerfile](../../apps/backend/Dockerfile)
+requires the tracked root [`.npmrc`](../../.npmrc) for toolchain settings.
+Keep it credential-free. Nested `.npmrc` files and test certificates are
+excluded.
+
+Preview from the private export of the approved commit, never a populated
+checkout. Review the complete list. Stop on credentials, symlinks, local
+output, unexpected files or missing build inputs.
 
 ```bash
 CLOUDSDK_GCLOUDIGNORE_ENABLED=true gcloud meta list-files-for-upload .
@@ -35,15 +43,18 @@ Never point this branch's Prisma commands at hosted production. The
 deletes users and their preferences. Its [data loss](../current/DATA_RESET.md#not-the-step-03-schema-transition)
 requires a separate data and compatibility decision before any hosted adoption.
 
-On the hosted branch, verify the Cloud SQL instance, database, schema and
-account. Review migration status and every pending SQL file against the
-approved revision. Stop on Step 03, destructive changes, unexpected history
-or a target mismatch. Keep resets and seeding out of deployment.
+On the hosted branch, verify the proxy credentials and the instance named
+in its startup output. A loopback address alone cannot identify a Cloud SQL
+instance. Check the database, schema and account. Review migration status
+and every pending SQL file against the approved revision. Stop on Step 03,
+destructive changes, unexpected history or a target mismatch. Keep resets
+and seeding out of deployment.
 
 ## Runtime checks
 
 Cloud Run injects `PORT` into the process environment. The backend reads it
 at startup. Confirm the approved image digest, ready revision and traffic
-before checking `/health` at the service URL. Verify `MCP_SERVER_URL` matches
-the intended endpoint. Follow the hosted runbook for runtime identity, Cloud
-SQL socket settings, secrets and rollout steps.
+before checking `/health` at the service URL. This checks liveness only.
+Follow the hosted runbook for a separately authorized database-backed check,
+runtime identity, Cloud SQL socket settings, secrets and traffic recovery.
+Verify `MCP_SERVER_URL` matches the intended endpoint.

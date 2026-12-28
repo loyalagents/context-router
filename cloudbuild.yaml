@@ -9,4 +9,4 @@ steps:
 images:
   - '$_IMAGE_TAG'
 
-# See docs/useful/CLOUD_RUN_DEPLOY.md for the zsh/bash deploy flow.
+# Hosted production belongs to hosted-v1-maintenance. See docs/useful/CLOUD_RUN_DEPLOY.md.

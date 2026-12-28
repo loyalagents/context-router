@@ -123,11 +123,14 @@ select a bounded fix, verify any upstream merge, adopt the target explicitly
 and renew affected evidence. D3 erasure resolution and implementation precede **any personal-data
 extension**; CR-Q9 resolution and explicit adoption precede sensitive real data.
 The [C7a brief](../plans/active/hcp-alignment/c7-read-brief.md) records controlled
-query/get evidence. The [C7b handoff](../plans/active/hcp-alignment/c7b-host-brief.md#completion-and-merge-2026-11-25)
-records merged PR #217 and the successful bounded November 25 query/get,
-scope-denial and explicit-revocation/read-denial trial. It preserves the initial
-failed get, repaired semantic checks, stopped host/browser and revoked HCP grants;
-final CI qualification is separate. C7c reuses the
+query/get evidence. The bounded November 25 C7b trial verified query/get,
+scope denial and read denial after explicit revocation. The
+[C7b handoff and final CI results](../plans/active/hcp-alignment/c7b-host-brief.md#completion-and-merge-2026-11-25)
+preserve the initial failed get, repaired semantic checks, stopped host/browser
+and revoked HCP grants. CI and source qualification passed for PR #217 at
+`318a2793`. Those automated results do not extend the trial's scope.
+
+C7c reuses the
 demo Activity presentation patterns over the existing durable HCP grant/rule/disclosure
 audit foundation, closing event-mapping/coverage gaps and verifying retained history.
 The demo's temporary dashboard permission events supply a UX baseline; they do not

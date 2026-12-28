@@ -60,10 +60,11 @@ determines [what enters the prompt](../../apps/backend/src/modules/workflows/pre
 | Local (`localSearchData`) | The query, compact definitions, readable active values and, when requested, readable suggestions. | The model ranks temporary numeric references. The workflow maps valid references back to the snapshot's slugs and reuses the loaded rows. |
 
 The local workflow checks that a value belongs to a visible slug and applies
-the caller's `filterReadableValues` before building the prompt. If that
-filter is absent, the prompt gets no stored values. Both paths discard
-unknown and duplicate matches, preserve model order and cap active and
-suggested rows separately. The cap leaves matched definitions intact.
+the caller's `filterReadableValues` before building the prompt. Without that
+filter, the prompt receives no stored values, but the workflow still returns
+matching rows to its caller. Both paths discard unknown and duplicate
+matches, preserve model order and cap active and suggested rows separately.
+The cap leaves matched definitions intact.
 
 Without a location, search uses only global rows. With a location, an active
 value for that location overrides the global value for the same definition.

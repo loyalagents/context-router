@@ -131,8 +131,9 @@ This is the best workflow if you are actively changing backend code and want hot
    [Step 03 migration](../current/DATA_RESET.md#not-the-step-03-schema-transition)
    deletes user data. The CLI reads `.env` by default and misses
    the backend's `.env.local` override. For the default local settings, run
-   this from the repo root.
+   this from the repo root. Prisma 7 requires explicit client generation.
    ```bash
+   pnpm --filter backend prisma:generate
    DATABASE_URL='postgresql://postgres:postgres@localhost:5432/context_router?schema=public' \
      pnpm --filter backend exec prisma migrate dev
    ```
