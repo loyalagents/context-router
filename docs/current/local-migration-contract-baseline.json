@@ -5419,6 +5419,12 @@
       "reference": "/.well-known/oauth-protected-resource"
     },
     {
+      "path": "docs/plans/active/hcp-alignment/c8d-demo-profiles.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/temporary"
+    },
+    {
       "path": "docs/plans/active/mcp-client-names/README.md",
       "contract": "http",
       "kind": "route",
