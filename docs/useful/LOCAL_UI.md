@@ -255,16 +255,18 @@ cache within one test file, removed at file teardown. Coverage runs and
 `NODE_DISABLE_COMPILE_CACHE=1` disable this cache.
 
 Main Product CI runs the [web suite in four groups](../../scripts/local-migration/ci-test-partitions.mjs).
-All four jobs are required together and each runs up to two files at once.
+All four jobs are required together. Each test command runs up to two files at once.
 
 - `frontend-browser-tests` runs Activity, OAuth and permissions.
 - `frontend-dashboard-tests` runs the demo dashboard, launch and session tests.
-- `frontend-demo-tests` runs MCP grants and HCP source browsers, then the
+- `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
   historical demo files other than home and recovery, including new files.
-- `frontend-build` runs AI, client names and the remaining web files, then the
-  historical demo home and recovery tests, then the generated-client check.
+- `frontend-build` runs historical recovery on its own to protect the real
+  importer checkpoint. It then runs historical home alongside AI, client names
+  and the remaining web files before checking generated clients.
 
-Both historical demo steps run separately from the web suites at the repository
+[Paired commands](../../scripts/local-migration/ci-frontend-pair.mjs) use
+isolated temporary directories. Historical commands run from the repository
 root. The local web umbrella still runs every web file.
 
 Each fixture runs the compiled identity initialization, MCP upgrade and initial

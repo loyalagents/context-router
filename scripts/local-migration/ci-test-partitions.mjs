@@ -22,7 +22,8 @@ const webGroups = {
 
 const historicalRoot = path.resolve(apps, '../examples/demo-10-2026');
 const historicalGroups = {
-  recovery: ['home.test.mjs', 'recovery.integration.test.mjs'].map(name => path.join(historicalRoot, name)),
+  home: [path.join(historicalRoot, 'home.test.mjs')],
+  recovery: [path.join(historicalRoot, 'recovery.integration.test.mjs')],
 };
 
 // Pin only the time-consuming files. New suites run in the remainder by

@@ -1,7 +1,7 @@
 # Main product checks run once, in isolated jobs. The legacy aggregate name
 # remains the final required verdict; ci.yml covers only hosted maintenance.
 name: Product CI
-run-name: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true && 'Draft preview' || 'Product CI' }} ${{ github.ref }}
+run-name: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true && format('Draft preview {0}', github.ref) || 'Product CI' }}
 on:
   push:
     branches:
@@ -393,7 +393,7 @@ jobs:
         timeout-minutes: 1
       - name: AI, client names, browser helpers and historical home and recovery
         run: node scripts/local-migration/ci-frontend-pair.mjs web
-        timeout-minutes: 11
+        timeout-minutes: 16
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"

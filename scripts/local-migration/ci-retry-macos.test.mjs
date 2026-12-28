@@ -90,7 +90,7 @@ test('retry runs only trusted pinned code and only the final verdict depends on 
 test('Mac retry accepts an older, distinct Linux preview only with evidence of a skipped Mac', async () => {
   for (const conclusion of ['skipped', 'cancelled']) {
     const f = fixture();
-    Object.assign(f.latest, { display_title: 'Product CI refs/pull/23/merge', run_number: 7 });
+    Object.assign(f.latest, { display_title: 'Product CI', run_number: 7 });
     f.runs.total_count++;
     f.runs.workflow_runs.push({ ...f.latest, display_title: 'Draft preview refs/pull/23/merge', id: 41, run_number: 6 });
     const read = f.args.github;

@@ -8,7 +8,7 @@ export async function qualificationRun(list, github, repository, head, pr) {
 
   const ref = 'refs/pull/' + pr + '/merge';
   const preview = runs.find(run => run.display_title === 'Draft preview ' + ref);
-  const current = runs.find(run => run.display_title === 'Product CI ' + ref);
+  const current = runs.find(run => run.display_title === 'Product CI');
   if (!preview || !current || preview.status !== 'completed' ||
       !runs.every(run => Number.isSafeInteger(run.id) && run.id > 0 &&
         Number.isSafeInteger(run.run_number) && run.run_number > 0 &&

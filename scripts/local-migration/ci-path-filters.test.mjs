@@ -265,7 +265,7 @@ test('only a proven earlier draft may accompany a single qualifying Mac run', as
   const ids = Object.fromEntries(['base', 'head', 'merge', 'tree', 'checkout'].map((key, i) => [key, String(i + 1).repeat(40)]));
   const check = records => verifiedNativePass({ ...ids, repository: 'owner/product', github: async key => records[key] });
   const valid = nativeHistory(ids);
-  Object.assign(valid.run, { display_title: 'Product CI refs/pull/42/merge', run_number: 10 });
+  Object.assign(valid.run, { display_title: 'Product CI', run_number: 10 });
   const preview = { ...valid.run, id: 60, run_number: 9, display_title: 'Draft preview refs/pull/42/merge' };
   const mac = { ...valid.job, run_id: 60, conclusion: 'skipped', steps: [] };
   const verdict = { ...mac, name: 'draft-linux-preview', conclusion: 'success' };
@@ -278,6 +278,9 @@ test('only a proven earlier draft may accompany a single qualifying Mac run', as
     return records;
   };
   assert.equal((await check(build())).job, 80);
+  const stale = structuredClone(build());
+  Object.values(stale).find(entry => entry.workflow_runs).workflow_runs[0].display_title = 'Product CI refs/pull/42/merge';
+  assert.equal(await check(stale), null);
   for (const bad of [{ run_number: 11 }, { display_title: 'Draft preview refs/pull/1/merge' },
     { status: 'in_progress' }, { head_sha: ids.merge }, { event: 'push' }, { head_repository: null }]) {
     assert.equal(await check(build({ ...preview, ...bad })), null);
@@ -559,7 +562,7 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   }
   const aggregate = workflow.jobs['local-migration-baseline'];
   const draft = "github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true";
-  assert.equal(workflow['run-name'], "${{ " + draft + " && 'Draft preview' || 'Product CI' }} ${{ github.ref }}");
+  assert.equal(workflow['run-name'], "${{ " + draft + " && format('Draft preview {0}', github.ref) || 'Product CI' }}");
   assert.equal(aggregate.name, "${{ " + draft + " && 'draft-linux-preview' || 'local-migration-baseline' }}");
   assert.equal(aggregate.if, 'always()');
   assert.deepEqual(aggregate.needs, ['validation-selection', 'contracts', ...CI_LANES]);
@@ -730,7 +733,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const step = jobs[lane].steps.at(offset);
     assert.equal(step.run, web(lane));
     assert.equal(step['working-directory'], undefined);
-    assert.equal(step['timeout-minutes'], 11);
+    assert.equal(step['timeout-minutes'], lane === 'web' ? 16 : 11);
   }
   const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
   const historicalCommands = Object.keys(jobs).flatMap(commands).filter(cmd =>
