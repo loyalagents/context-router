@@ -8,6 +8,12 @@ PostgreSQL integration, end-to-end and eval runs truncate tables. Use an
 ## Scope and safety
 
 - Preserve the user's work, running app and personal state. Use isolated synthetic fixtures.
+- For synthetic Mac tests that stage apps, runtimes or dependencies, including one-off
+  checks, follow [synthetic test retention](docs/useful/INSTALLED_MAC_APP.md#synthetic-test-retention).
+  Use the documented runners when available. Set `CR_KEEP_TEST_ARTIFACTS=1` before
+  launch for qualification, named evidence, manual review or replay. Preserve failed
+  or uncertain runs. For routine runs, remove only that run's verified disposable
+  copies after the test passes, shutdown is confirmed and evidence is saved.
 - Get explicit, bounded approval before using personal data, sending app data off-device,
   running live models, downloading models, changing installed assistants or personal client
   settings, or resetting app or user state. Routine client code edits and resets of verified
