@@ -18,8 +18,9 @@ TEST_DB='postgresql://postgres:postgres@localhost:5433/context_router_test?schem
 [Prisma configuration](../../apps/backend/prisma.config.ts) reads `DATABASE_URL`
 through `dotenv/config`. The CLI does not load the backend's `.env.local`
 override by default. Pass the URL explicitly when running on the host.
-The `prisma:migrate` package script runs inside Docker, where the service
-hostname is `postgres`.
+Use the host commands below. The `prisma:migrate` Docker helper assumes a
+CLI and configuration that the final [backend image](../../apps/backend/Dockerfile)
+doesn't package together.
 
 ## Local development
 
@@ -31,6 +32,10 @@ you did not intend.
 pnpm prisma:generate
 DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma migrate status
 ```
+
+`migrate status` can exit 1 for pending migrations or an error. Check the
+output. Stop on a connection failure, a failed migration or divergent
+history. Only expect missing history on a verified new database.
 
 After reviewing the target and pending migrations, apply them locally.
 
@@ -53,7 +58,10 @@ DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma studio
 Set `TEST_DB` from [Connection strings](#connection-strings). Run
 `pnpm test:db:up` and wait for the test container to be healthy.
 Verify that it owns port 5433 and that `TEST_DB` names `context_router_test`
-there. The migration script uses that fixed target.
+there. The migration script uses that fixed target, but Jest inherits
+`DATABASE_URL`. On this branch the [test reset](../../apps/backend/test/setup/test-db.ts)
+doesn't check the target before truncating tables. `${TEST_DB:?}` catches an
+empty variable only. Verify the actual value and rule out port forwarding.
 
 Generate the Prisma client for this checkout before running tests. Applying
 migrations alone leaves a fresh checkout without the generated module.

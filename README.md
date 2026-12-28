@@ -141,8 +141,9 @@ This is the best workflow if you are actively changing backend code and want hot
    Use the [host Prisma instructions](docs/useful/PRISMA_COMMANDS.md#local-development)
    to inspect pending changes first. The CLI reads `.env` by default and misses
    the backend's `.env.local` override. For the default local settings, run
-   this from the repo root.
+   this from the repo root. Prisma 7 requires explicit client generation.
    ```bash
+   pnpm --filter backend prisma:generate
    DATABASE_URL='postgresql://postgres:postgres@localhost:5432/context_router?schema=public' \
      pnpm --filter backend exec prisma migrate dev
    ```
@@ -236,7 +237,9 @@ Test database details:
 
 - `apps/backend/docker-compose.test.yml` starts PostgreSQL on `localhost:5433`
 - `pnpm --filter backend test:db:migrate` runs migrations against `context_router_test`
-- `pnpm test:backend:e2e` starts the test DB, migrates it, and then runs the e2e suite
+- Follow the [isolated test procedure](docs/useful/PRISMA_COMMANDS.md#test-database)
+  before running any database suite. Jest can truncate tables in an inherited
+  `DATABASE_URL` even when migrations ran against the correct test database.
 
 CI currently validates:
 

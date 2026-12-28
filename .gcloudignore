@@ -1,8 +1,20 @@
-# Keep local outputs, worktrees and generated files out of Cloud Build.
+# Cloud Build reads the root Git exclusions only.
 #!include:.gitignore
 
-# These exclusions apply even if Git later allows a template or local override.
+# Also exclude local configuration, backups and common credential files.
 .git
 .env
 .env.*
-cloudrun*.env
+*.env
+.envrc
+cloudrun*.env*
+cloudrun*.yaml
+cloudrun*.yml
+.vercel
+*.pem
+*.key
+*credentials*.json
+*service-account*.json
+*service_account*.json
+sa-key*.json
+.npmrc
