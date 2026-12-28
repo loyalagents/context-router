@@ -11,6 +11,21 @@ export const nextFields = ['nextMs', 'serverMs', 'edgeMs', 'clientMs', 'lintMs',
 
 const output = line => writeSync(process.stdout.fd, line);
 
+// Project known CPU families and model numbers only. Never forward raw host strings.
+export const cpuModelPattern = /^(?:AMD-EPYC-[A-Z0-9]{4,6}|Intel-Xeon-(?:[A-Z]\d-)?\d{4,5}[A-Z]{0,2}(?:-v\d)?|Apple-M\d{1,2}(?:-Pro|-Max|-Ultra)?|unknown)$/;
+
+export function reportCpuModel(sample = cpus, write = output) {
+  try {
+    const raw = sample()[0]?.model ?? '';
+    const amd = /^AMD EPYC ([A-Z0-9]{4,6})\b/.exec(raw);
+    const intel = /^Intel\(R\) Xeon\(R\) (?:CPU |Platinum |Gold |Silver |Bronze )?((?:[A-Z]\d-)?\d{4,5}[A-Z]{0,2}(?: v\d)?)\b/.exec(raw);
+    const apple = /^Apple M\d{1,2}(?: Pro| Max| Ultra)?$/.exec(raw);
+    const model = amd ? 'AMD-EPYC-' + amd[1] : intel ? 'Intel-Xeon-' + intel[1].replace(' ', '-') :
+      apple ? raw.replaceAll(' ', '-') : 'unknown';
+    if (cpuModelPattern.test(model)) write('packaging-smoke: cpu-model ' + model + '\n');
+  } catch { /* Optional host diagnostic. */ }
+}
+
 function report(write, label, fields, values) {
   if (!values.every(value => Number.isSafeInteger(value) && value >= 0)) return;
   write(label + ' ' + fields.map((field, i) => field + '=' + values[i]).join(' ') + '\n');

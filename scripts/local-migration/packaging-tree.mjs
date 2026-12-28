@@ -101,7 +101,7 @@ function checkedStore(root, store, io) {
 
 // Rechecks already run in workers with synchronous I/O. Process regular files
 // directly without yielding through an async generator at every directory level.
-export async function scanStageEntries(root, rootEntries, includeRoot, io, store) {
+export async function scanStageEntries(root, rootEntries, includeRoot, io, store, profile) {
   validateListing(root, io.realpath(root), rootEntries);
   const rows = [];
   async function visit(directory, prefix, entries) {
@@ -110,7 +110,15 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
       const rowPath = prefix + name;
       const info = io.lstat(absolute);
       if (info.isFile()) {
-        rows.push(fileRow(rowPath, info, io.readFile(absolute)));
+        const start = profile && performance.now();
+        const content = io.readFile(absolute);
+        const read = profile && performance.now();
+        const row = fileRow(rowPath, info, content);
+        if (profile) {
+          profile.readMs += read - start;
+          profile.hashMs += performance.now() - read;
+        }
+        rows.push(row);
       } else if (info.isDirectory()) {
         rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
         // Keep the store directory row here. All scanners share its children.
@@ -260,6 +268,11 @@ export async function sealInWorker(root, metadata, recordWorker) {
 
 function scanInWorker(root, name, store, times) {
   const worker = startWorker({ operation: "scan", root, name, store, times });
+  // The worker timestamps just before postMessage. Delivery includes time
+  // queued while this coordinator is still walking its own partition.
+  if (times) worker.once("message", () => {
+    times[name][transfer] = performance.now() - times[name][transfer];
+  });
   return waitForWorkerResult(worker, "stage inventory", rows =>
     Array.isArray(rows) && rows.length > 0 && rows[0]?.path === name);
 }
@@ -282,21 +295,45 @@ async function parallelStageRows(root, scan, scanRemaining, times) {
   ]);
   const failure = results.find(result => result.status === "rejected");
   if (failure) throw failure.reason;
-  return results.flatMap(result => result.value).sort(compareRows);
+  const rows = results.flatMap(result => result.value);
+  const start = times && performance.now();
+  rows.sort(compareRows);
+  if (times) times.final[0] = performance.now() - start;
+  return rows;
 }
 
 export async function parallelStageDigest(root, scan = scanInWorker, scanRemaining, times) {
   const rows = await parallelStageRows(root, scan, scanRemaining, times);
-  return sha256(JSON.stringify(rows));
+  const start = times && performance.now();
+  const digest = sha256(JSON.stringify(rows));
+  if (times) times.final[1] = performance.now() - start;
+  return digest;
+}
+
+export const verifyFields = ["readMs", "hashMs", "sortMs", "transferMs", "finalDigestMs"];
+const scanners = { backend: "stageBackendMs", "local-ui": "stageLocalUiMs", web: "stageWebMs" };
+const [scan, read, hashFile, transfer] = [0, 1, 2, 3];
+
+export function recordScan(times, name, elapsed, profile) {
+  const slots = times[name ?? "web"];
+  slots[scan] = elapsed;
+  slots[read] = profile.readMs;
+  slots[hashFile] = profile.hashMs;
+  if (name) slots[transfer] = performance.now();
 }
 
 export async function verifyTreeInWorker(root, recordWorker) {
-  // Each scanner owns one number. Only read after all three workers exit.
-  // Timing data never travels through the digest/result validation channel.
-  const keys = ["stageBackendMs", "stageLocalUiMs", "stageWebMs"];
-  const times = recordWorker && new Float64Array(new SharedArrayBuffer(keys.length * Float64Array.BYTES_PER_ELEMENT));
+  // One shared block per scanner. Timings are separate from the validated
+  // result and read only after all workers exit.
+  const buffer = n => new Float64Array(new SharedArrayBuffer(n * Float64Array.BYTES_PER_ELEMENT));
+  const times = recordWorker && { backend: buffer(4), "local-ui": buffer(4), web: buffer(4), final: buffer(2) };
   const digest = await stageDigestResult(startWorker({ operation: "verify", root, times }));
-  if (times) keys.forEach((key, index) => recordWorkerTime(recordWorker, key, times[index]));
+  if (times) {
+    for (const [name, key] of Object.entries(scanners)) recordWorkerTime(recordWorker, key, times[name][scan]);
+    const sum = slot => Object.keys(scanners).reduce((total, name) => total + times[name][slot], 0);
+    const values = [sum(read), sum(hashFile), times.final[0], sum(transfer), times.final[1]];
+    verifyFields.forEach((key, index) => recordWorkerTime(recordWorker, key, values[index]));
+  }
   return digest;
 }
 

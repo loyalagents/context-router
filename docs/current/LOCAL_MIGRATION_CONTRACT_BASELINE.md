@@ -240,7 +240,12 @@ The historical `local-migration-baseline` job name is the final verdict. The
 
 Every main PR and push runs the public-contract checker against a verified base,
 Markdown/overview checks, actual maintained-document consumers and the gate's
-mechanism tests. Independent jobs run affected suites once:
+mechanism tests. The [contract test list](../../scripts/local-migration/ci-contract-tests.sh)
+and [private cache setup](../../scripts/local-migration/ci-private-caches.sh) for
+packaging and restart live in scripts so routine edits can leave the workflow
+identical for the Mac retry check. Changes to these scripts still select all jobs.
+
+Independent jobs run affected suites once:
 
 | Job | Evidence and selection |
 | --- | --- |
@@ -306,7 +311,9 @@ in a new private directory. Web jobs also require the headless shell. The
 real browser tests still run. Packaging and restart seed Corepack and Prisma
 first. Packaging installs Chromium from the checkout alongside the isolated
 backend and web builds, after the caller snapshot and before the built source
-snapshot. Restart installs it alongside disposable workspace preparation.
+snapshot. On Ubuntu, packaging starts only the installer under
+`/usr/bin/nice -n 10` so its children yield CPU to the builds under contention.
+Restart installs it alongside disposable workspace preparation.
 The installer receives no database credentials. If either task fails, both
 settle before cleanup. The executable must resolve inside the private
 installation and match the pinned version before runtime probes. Local
@@ -323,6 +330,20 @@ reports the checkout/base identities and selection binding. The PR head and actu
 test-merge SHA remain distinct; final PR reporting records both. Successful jobs
 from an earlier attempt of the same immutable Actions run may be retained by a
 failed-job rerun.
+
+The aggregate [reports Mac timing](../../scripts/local-migration/ci-mac-queue.mjs)
+from the current attempt's job metadata. Queue time starts at job creation,
+excluding selection. Execution starts at runner assignment. A cancelled job
+with no runner or steps reports unassigned time through cancellation. Skips
+and missing or retained results yield no timing sample. This diagnostic
+does not decide any check or retry.
+
+The optional [Mac runner trial](../../.github/workflows/mac-runner-trial.yml)
+requires manual dispatch on `main` with explicit confirmation and access to
+[billed larger runners](https://docs.github.com/en/actions/concepts/runners/larger-runners).
+It compares `macos-15` and `macos-15-xlarge` on the same commit with the
+same Apple Silicon checks and separate queue timings. Product CI still
+requires its own selected `macos-15` result.
 
 The [Mac retry workflow](../../.github/workflows/retry-macos.yml) runs from the
 default branch. It can request one rerun of `desktop-native` and its dependent
@@ -641,6 +662,15 @@ across all rechecks. The four dependency copies, two caller slots and hardlink
 audit include scheduling and worker shutdown. Unused slots report zero.
 These fixed numeric fields exclude paths and never affect success.
 
+The optional `packaging-smoke: verify` record totals regular file reads,
+SHA-256 file row creation, global sorting, worker message delivery and the
+final JSON serialization and digest across rechecks. Delivery includes time
+waiting for the coordinator to receive a message while scanning its own files.
+These overlap across threads and cannot be summed to get wall time. Every
+recheck still reads and hashes the full tree.
+
+The optional `packaging-smoke: cpu-model` record identifies a recognized
+processor family and model or reports `unknown`. It omits raw host strings.
 The optional `packaging-smoke: cpu` record reports available parallelism,
 host CPU utilization in thousandths during the paired builds and repeated
 stage checks, and process CPU milliseconds during those checks. Process time

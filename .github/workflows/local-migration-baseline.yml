@@ -63,7 +63,7 @@ jobs:
         run: pnpm install --frozen-lockfile
         timeout-minutes: 10
       - name: Test documentation and CI mechanisms
-        run: node --test scripts/check-markdown-links.test.mjs scripts/print-repo-structure.test.mjs scripts/local-migration/check-contract-baseline.test.mjs scripts/local-migration/gate-runner.test.mjs scripts/local-migration/gate-phases.test.mjs scripts/local-migration/restart-smoke.test.mjs scripts/local-migration/test-database.test.mjs scripts/local-migration/web-support-smoke.test.mjs scripts/local-migration/eval-test-discovery.test.mjs scripts/local-migration/toolchain-contract.test.mjs scripts/local-migration/ci-path-filters.test.mjs scripts/local-migration/runtime-process.test.mjs scripts/local-migration/web-runtime-config.test.mjs scripts/local-migration/runtime-resources.test.mjs scripts/local-migration/packaging-smoke.test.mjs scripts/local-migration/local-database-smoke.test.mjs scripts/local-migration/local-model-smoke.test.mjs scripts/local-migration/local-mcp-smoke.test.mjs scripts/local-migration/local-ui-smoke.test.mjs
+        run: bash scripts/local-migration/ci-contract-tests.sh
         timeout-minutes: 5
       - name: Test backend documentation consumers
         run: pnpm --fail-if-no-match --filter backend exec jest --selectProjects unit --runInBand --runTestsByPath test/contracts/runtime-composition.spec.ts
@@ -652,14 +652,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
       - name: Initialize private runner caches
-        run: |-
-          {
-            echo "COREPACK_HOME=$RUNNER_TEMP/corepack"
-            echo "npm_config_store_dir=$RUNNER_TEMP/pnpm-store"
-            echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"
-            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright"
-          } >> "$GITHUB_ENV"
+        run: bash scripts/local-migration/ci-private-caches.sh
         timeout-minutes: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
@@ -720,14 +713,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Initialize private runner caches
-        run: |-
-          {
-            echo "COREPACK_HOME=$RUNNER_TEMP/corepack"
-            echo "npm_config_store_dir=$RUNNER_TEMP/pnpm-store"
-            echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"
-            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright"
-          } >> "$GITHUB_ENV"
+        run: bash scripts/local-migration/ci-private-caches.sh
         timeout-minutes: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
@@ -810,6 +796,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
+      - name: Report Mac queue and execution times
+        run: node scripts/local-migration/ci-mac-queue.mjs || echo 'mac-queue status=unavailable'
+        timeout-minutes: 1
+        env:
+          CI_TIMING_TOKEN: ${{ github.token }}
       - name: Require actual outcomes for independently selected checks
         run: node scripts/local-migration/ci-validation-policy.mjs --aggregate
         timeout-minutes: 2
