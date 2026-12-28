@@ -45,7 +45,7 @@ export function parseLocalUiArgs(argv) {
   };
 }
 
-export async function runLocalUi(argv = process.argv.slice(2)) {
+export async function runLocalUi(argv = process.argv.slice(2), waitForStore) {
   let parsed;
   try {
     parsed = parseLocalUiArgs(argv);
@@ -117,6 +117,12 @@ export async function runLocalUi(argv = process.argv.slice(2)) {
       const {
         createLocalUiApplication,
       } = require('backend/dist/bootstrap/local-ui.js');
+      // A caller preparing a fresh store can overlap module loading, but
+      // must finish before any application opens the database or listens.
+      if (waitForStore) {
+        await Promise.race([waitForStore(), received]);
+        if (receivedSignal) return;
+      }
       runtime = await createLocalUiApplication(configuration, {
         port: parsed.port,
         mcpPort: parsed.mcpPort,

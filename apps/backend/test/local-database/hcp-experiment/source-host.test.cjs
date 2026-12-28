@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
+const tls = require("node:tls");
+const { once } = require("node:events");
 const https = require("node:https");
 const { X509Certificate } = require("node:crypto");
 const {
@@ -435,6 +437,42 @@ test(
     assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
   },
 );
+
+test("callback close drains unfinished TLS, rejects the pending flow and releases the port", async (t) => {
+  const { openAuthorization } = require("../../../../../scripts/hcp/authorize-host.mjs");
+  const f = await hostFixture(t);
+  const flow = await openAuthorization(f.source, { installed: true });
+  // A preconnect has no HTTP request for closeAllConnections to find.
+  const idle = net.connect(f.callbackPort, "127.0.0.1");
+  idle.on("error", () => {});
+  let timer, active;
+  try {
+    await once(idle, "connect");
+    const disconnected = new Promise(resolve => idle.once("close", resolve));
+    // Complete a second handshake so the listener has accepted the first socket.
+    active = tls.connect({ host: "127.0.0.1", port: f.callbackPort, ca: f.source.tls.ca });
+    active.on("error", () => {});
+    await once(active, "secureConnect");
+    const drained = new Promise(resolve => active.once("close", resolve));
+    active.write("POST /callback HTTP/1.1\r\n");
+    const closed = flow.close();
+    const again = flow.close();
+    await Promise.race([
+      Promise.all([closed, again, disconnected, drained, assert.rejects(flow.wait, /authorization refused/)]),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Callback shutdown stalled")), 2000);
+      }),
+    ]);
+    assert.equal(again, closed);
+    const reopened = await openAuthorization(f.source);
+    await reopened.close();
+  } finally {
+    clearTimeout(timer);
+    idle.destroy();
+    active?.destroy();
+    await flow.close();
+  }
+});
 
 test("C7b real helper consumes its callback once and validates the actual narrow grant before launch", async (t) => {
   const {

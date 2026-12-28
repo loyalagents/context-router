@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
+import { EventEmitter } from 'node:events';
+import { PassThrough, Readable } from 'node:stream';
+import { declineCheck } from './hcp-decline.mjs';
+import { fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
 
 test('browser starts during UI startup and the page waits for both', async () => {
@@ -113,4 +116,136 @@ test('fixture setup validates ordered receipts and returns only the new identity
     [identity, upgrade, { ...provision, result: { id: '', label } }],
     [identity, upgrade, { ...provision, result: { id: 'first', label: 'wrong' } }],
   ]) assert.throws(() => read(bad));
+});
+
+function uiChild() {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stdio = [null, child.stdout, null, new PassThrough()];
+  return child;
+}
+
+test('UI waits for successful store setup and a complete ready line while preserving stdout', async () => {
+  const child = uiChild();
+  const store = Promise.withResolvers();
+  const setup = prepareUi(child, () => store.promise, () => '');
+  const gate = child.stdio[3];
+  assert.equal(gate.readableLength, 0);
+  assert.equal(gate.writableEnded, false);
+  store.resolve();
+  const { ready } = await setup;
+  await waitForStore(gate);
+  let output = '', settled = false;
+  child.stdout.on('data', data => { output += data; });
+  ready.then(() => { settled = true; });
+  const line = '{"type":"context-router.local-ui.ready","version":1,"origin":"local"}';
+  child.stdout.write('log\n' + line.slice(0, 19));
+  child.stdout.write(line.slice(19));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false);
+  child.stdout.write('\r\nunlock\n');
+  assert.deepEqual(await ready, JSON.parse(line));
+  assert.equal(child.stdout.listenerCount('data'), 1);
+  assert.equal(child.listenerCount('close'), 0);
+  child.stdout.write('next unlock\n');
+  assert.ok(output.endsWith('unlock\nnext unlock\n'));
+});
+
+test('failed setup, lost parent and invalid signals never release the store', async () => {
+  const child = uiChild();
+  await assert.rejects(prepareUi(child, async () => { throw new Error('seed'); }, () => ''), /seed/);
+  assert.equal(child.stdio[3].destroyed, true);
+  assert.equal(child.stdio[3].readableLength, 0);
+  for (const chunks of [[], ['re'], ['other'], ['ready', 'x']])
+    await assert.rejects(waitForStore(Readable.from(chunks)), /fixture setup/i);
+  await waitForStore(Readable.from(['re', 'ady']));
+});
+
+test('UI reports malformed readiness, deadline, child exit and pipe loss during setup', async () => {
+  for (const failure of ['record', 'deadline', 'exit', 'pipe', 'spawn']) {
+    const child = uiChild();
+    const setup = prepareUi(child, async () => {
+      if (failure === 'exit') child.emit('close', 7);
+      if (failure === 'pipe') child.stdio[3].emit('error', new Error('lost'));
+      if (failure === 'spawn') child.emit('error', new Error('lost'));
+      await new Promise(resolve => setImmediate(resolve));
+    }, () => 'diagnostic', failure === 'deadline' ? 5 : 20000);
+    await assert.rejects(async () => {
+      const { ready } = await setup;
+      if (failure === 'record') child.stdout.write('{"type":"context-router.local-ui.ready",oops}\n');
+      await ready;
+    }, {
+      record: /Invalid local UI/, deadline: /timed out: diagnostic/,
+      exit: /before ready: 7 diagnostic/, pipe: /pipe failed/, spawn: /pipe failed/,
+    }[failure]);
+    assert.equal(child.stdout.listenerCount('data'), 0);
+    assert.equal(child.listenerCount('close'), 0);
+  }
+});
+
+test('one decline deadline covers a stalled click, redirect or helper even after partial success', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const stalled of ['click', 'redirect', 'helper']) {
+    const trace = [];
+    const check = declineCheck({ signal: t.signal, installed: false, callbackCount: () => 1,
+      report: row => trace.push(row) });
+    const pending = new Promise(() => {});
+    const observe = part => stalled === part ? pending : Promise.resolve();
+    const page = {
+      waitForURL: () => observe('redirect'),
+      getByRole: () => ({ click: () => observe('click') }),
+    };
+    const wait = stalled === 'helper' ? pending : Promise.reject(new Error('authorization refused (access_denied)'));
+    const delivery = check.deliver(page, wait, 'private-url');
+    const rejected = assert.rejects(delivery, /Missing decline/);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(5000);
+    await rejected;
+    assert.match(check.failure().message, /during decline/);
+    assert.equal(trace.length, 1);
+    const [row] = trace;
+    assert.equal(row.clicked, stalled !== 'click');
+    assert.equal(row.redirected, stalled !== 'redirect');
+    assert.equal(row.refused, stalled !== 'helper');
+    assert.equal(row.callbacks, 1);
+    assert.ok(!JSON.stringify(row).includes('private-url'));
+    await check.close({ close() {} });
+  }
+});
+
+test('decline requires the correct refusal and reports only fixed fields on failure or abort', async () => {
+  const controller = new AbortController(), trace = [];
+  const check = declineCheck({ signal: controller.signal, installed: true, callbackCount: () => 0,
+    report: row => trace.push(row) });
+  const page = { getByRole: () => ({ click: async () => {} }) };
+  for (const wait of [Promise.resolve('private'), Promise.reject(new Error('private'))])
+    await assert.rejects(check.deliver(page, wait));
+  controller.abort('private');
+  assert.equal(trace.length, 1);
+  assert.deepEqual(Object.keys(trace[0]).sort(), ['type', 'version', 'installed', 'phase', 'elapsedMs',
+    'callbacks', 'clicked', 'redirected', 'refused', 'helperClosed', 'browserClosed'].sort());
+  assert.equal(trace[0].redirected, null);
+  assert.ok(!JSON.stringify(trace).includes('private'));
+  await check.close({ close() {} });
+});
+
+test('HCP shutdown starts both closes and drains the survivor after a synchronous failure', async t => {
+  for (const failing of ['browser', 'helper']) {
+    const trace = [], started = [], drain = Promise.withResolvers();
+    const check = declineCheck({ signal: t.signal, installed: true, callbackCount: () => 1,
+      report: row => trace.push(row) });
+    const resource = name => ({ close() {
+      started.push(name);
+      if (name === failing) throw new Error('private');
+      return drain.promise;
+    } });
+    const closed = check.close(resource('helper'), resource('browser'));
+    assert.deepEqual(started, ['helper', 'browser']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(trace.length, 0);
+    drain.resolve();
+    await assert.rejects(closed, /failed during cleanup/);
+    assert.equal(trace[0].browserClosed, failing !== 'browser');
+    assert.equal(trace[0].helperClosed, failing !== 'helper');
+  }
 });
