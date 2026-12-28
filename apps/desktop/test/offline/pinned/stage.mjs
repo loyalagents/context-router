@@ -134,12 +134,16 @@ execFileSync(process.execPath, [testTree + "/src/build-native.mjs"], {
 });
 fs.copyFileSync(testTree + "/build/context-router", native);
 let host = str(desktop + "/runtime/hcp/host.mjs");
-const start = host.indexOf("  if (profile.offline === true)"),
-  end = host.indexOf("  const binary = verifyPinnedHost(process.cwd());");
+const start = host.indexOf("  // Controlled peer only."),
+  end = host.indexOf("\n}\nif (process.argv[1]", start);
 assert(start > 0 && end > start);
 host =
   host.slice(0, start) +
   '  requireValue(profile.offline === true && process.argv[2] === "inspect");\n' +
+  "  const binary = verifyPinnedHost(process.cwd());\n" +
+  '  const { INSTRUCTION } = await import("./conversation.mjs");\n' +
+  "  const { args, env } = pinnedInvocation(binary, launch, INSTRUCTION);\n" +
+  '  process.execve("/usr/bin/sandbox-exec", ["sandbox-exec", ...args], env);\n' +
   host.slice(end);
 host = host.replace(
   /const binary = path\.join\(\s*os\.userInfo\(\)\.homedir,\s*"\.local\/share\/claude\/versions\/2\.1\.299",?\s*\);/,
@@ -168,10 +172,7 @@ patch(
   'const base = "https://localhost:19443",',
   'if(offline!==true||!test||permission!=="inspect")throw Error();\nconst base = "https://localhost:19443",',
 );
-patch(
-  'const requireHost = !offline && permission === "authorized";',
-  "const requireHost = true;",
-);
+patch("const requireHost = false;", "const requireHost = true;");
 patch(
   "await test.service(root, openssl)",
   "await test.service(root, openssl, {mixed:true})",

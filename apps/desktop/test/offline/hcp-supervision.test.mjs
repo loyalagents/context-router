@@ -586,7 +586,7 @@ for (const at of ["ready", "reserve"])
             ")throw Error(); }",
         )
         .replace(
-          "    subscription = await credential();",
+          "      subscription = test.canary;",
           '    throw Error("unexpected credential access");',
         );
       fs.writeFileSync(path.join(runtime, "controller.mjs"), stageController);
@@ -606,7 +606,21 @@ for (const at of ["ready", "reserve"])
     },
   );
 
-test("headless AppKit callbacks keep review interruptible, use the credential pipe once and wake Quit", () => {
+test("the native HCP entry rejects the retired live switch before instance creation", () => {
+  const root = "/private/tmp/cr-hcp-" + randomUUID();
+  const result = spawnSync(
+    exe,
+    ["hcp-demo", "create", root, "--approved-live-trial"],
+    {
+      env,
+      timeout: 8000,
+      stdio: "ignore",
+    },
+  );
+  assert.equal(result.status, 1);
+  assert.equal(fs.existsSync(root), false);
+});
+test("headless AppKit review stays interruptible, rejects credential and host frames and wakes Quit", () => {
   const native = path.join(app, "native");
   const driver = path.join(top, "window");
   execFileSync(
@@ -666,7 +680,7 @@ for (const failure of ["integrity", "ownership"])
       }
       const result = await runStage("open", root);
       assert.equal(result.code, 1);
-      assert.doesNotMatch(result.log,/before reopening/);
+      assert.doesNotMatch(result.log, /before reopening/);
       assert.equal(result.markers.length, 2);
       if (failure === "ownership")
         assert.equal(

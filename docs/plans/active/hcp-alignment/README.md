@@ -32,7 +32,16 @@ the offline Mac sequence with Claude Code 2.1.299 and a fake messages
 service. The client retrieved the allowed preference. The provider denied
 work context with 403 and returned 401 for the original bearer in a fresh
 conversation after revocation. Reopen showed two reads and one revocation for that grant.
-Live use and C8d remain separately gated. C9 qualifies claims.
+[C8d checkpoint 1](c8d-demo-profiles.md) demonstrates temporary local
+permission in Claude Desktop with independently authored synthetic data.
+The supervised Marina run covered a preference read, a work denial and
+a fresh denial after revocation. The revised revocation panel and both
+profiles have offline coverage. The [sealed HCP exercise](c8d-offline-recovery.md)
+separately verifies grant handling, query/get, denials, callback loss and
+restart with local fixtures. No live HCP grant was shared with Claude.
+The ordinary HCP demo now uses a fixed local review. The API route is parked.
+Pause before checkpoint 2, personal data, any further host setup or live use.
+C9 owns formal discovery and interoperability qualification.
 
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49) merged.

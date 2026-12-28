@@ -1,9 +1,12 @@
 // Exercise the real supervisor callbacks without creating a GUI or host.
 #import <AppKit/AppKit.h>
+#import "package.h"
 #include <assert.h>
 @interface WindowStub:NSObject
 @property NSString *stringValue,*string;
-@property BOOL enabled,stopped,woken,attached;
+@property(getter=isEnabled) BOOL enabled;
+@property BOOL stopped,woken,attached;
+@property NSString *title;
 @property(copy) void (^completion)(NSModalResponse);
 @end
 @implementation WindowStub
@@ -18,7 +21,11 @@
 @end
 static WindowStub *application;
 #define NSApp ((NSApplication*)application)
+// No file access in this stub. Argument rejection must precede even
+// reading whether the profile is an automated or a manual one.
+#define CRReadJSON(...) (abort(), (NSDictionary *)nil)
 #import "hcp.m"
+#undef CRReadJSON
 @interface SupervisorStub:CRHCP
 @property int approvals;
 @end
@@ -28,13 +35,17 @@ static WindowStub *application;
 @end
 static SupervisorStub *subject(void){
  SupervisorStub *s=[SupervisorStub new];
- s.generation=@"generation";s.authorized=YES;
- s.history=(id)[WindowStub new];s.question=(id)[WindowStub new];s.credential=(id)[WindowStub new];
- [s setValue:@(-1) forKey:@"secret"];[s setValue:@(-1) forKey:@"control"];[s setValue:@(-1) forKey:@"lock"];
+ s.generation=@"generation";s.localReview=YES;
+ s.history=(id)[WindowStub new];s.connect=(id)[WindowStub new];
+ [s setValue:@(-1) forKey:@"control"];[s setValue:@(-1) forKey:@"lock"];
  return s;
 }
 int main(void){@autoreleasepool{
  application=[WindowStub new];
+ const char *argv[]={"runner","hcp-demo","create","/private/tmp/cr-hcp-00000000-0000-0000-0000-000000000000","--approved-live-trial",NULL};
+ BOOL refused=NO;
+ @try{CRRunHCP(@".",5,argv);}@catch(NSException *error){(void)error;refused=YES;}
+ assert(refused);
  for(int mode=0;mode<3;mode++){
    SupervisorStub *s=subject();
    WindowStub *sheet=[WindowStub new];s.window=(id)sheet;
@@ -48,14 +59,19 @@ int main(void){@autoreleasepool{
    if(mode==1)assert(!sheet.attached);
  }
  SupervisorStub *s=subject();
- int p[2];pair(p);[s setValue:@(p[0]) forKey:@"secret"];[s setValue:@YES forKey:@"reserved"];
- s.credential.stringValue=@"synthetic-test-only-credential";
- NSDictionary *reservation=@{@"generation":s.generation,@"kind":@"reserved",@"message":@""};
- [s receive:reservation];
- char buffer[64]={0};
- assert(read(p[1],buffer,sizeof buffer)==30 && !strcmp(buffer,"synthetic-test-only-credential"));
- assert(read(p[1],buffer,sizeof buffer)==0 && !s.credential.stringValue.length);close(p[1]);
- BOOL rejected=NO;@try{[s receive:reservation];}@catch(NSException *e){(void)e;rejected=YES;}assert(rejected);
+ [s receive:@{@"generation":s.generation,@"kind":@"ready",@"message":@"ready"}];
+ assert(s.connect.enabled);
+ s.steps=@{@"preference":(id)[WindowStub new],@"check":(id)[WindowStub new]};
+ [s receive:@{@"generation":s.generation,@"kind":@"step",@"message":@"preference"}];
+ assert(s.steps[@"preference"].enabled&&!s.steps[@"check"].enabled);
+ for(NSString *kind in @[@"reserved",@"launch",@"stop-host"]){
+   BOOL rejected=NO;
+   @try{[s receive:@{@"generation":s.generation,@"kind":kind,@"message":@"",@"index":@0,@"expires":@0}];}
+   @catch(NSException *e){(void)e;rejected=YES;}
+   assert(rejected);
+ }
+ [s receive:@{@"generation":s.generation,@"kind":@"clear",@"message":@"revoked"}];
+ assert(!s.connect.enabled&&!s.steps[@"preference"].enabled);
  s.history.string=@"question";[s setValue:@YES forKey:@"cancelled"];
  [s receive:@{@"generation":s.generation,@"kind":@"answer",@"message":@"late"}];
  assert(!s.history.string.length);

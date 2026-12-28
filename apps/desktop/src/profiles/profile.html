@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'"
+    />
+    <title>Context Router · Demo profiles</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --ink: #182f31;
+        --muted: #52676b;
+        --green: #126650;
+        --line: #dce3df;
+        --red: #a1392e;
+      }
+      body {
+        margin: 0;
+        background: #f5f7f4;
+        color: var(--ink);
+        font:
+          15px/1.48 -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+      }
+      header {
+        background: #123c39;
+        color: white;
+      }
+      header > div,
+      main {
+        max-width: 1072px;
+        margin: auto;
+        padding: 0 38px;
+      }
+      header > div,
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      header > div {
+        height: 60px;
+      }
+      header strong {
+        font-size: 18px;
+        letter-spacing: -0.4px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      svg {
+        color: #a3e4cf;
+      }
+      .tag {
+        font-size: 11px;
+        font-weight: 650;
+        letter-spacing: 1.2px;
+        border: 1px solid #82b0a4;
+        border-radius: 5px;
+        padding: 5px 9px;
+        color: #d0f2e5;
+        text-transform: uppercase;
+      }
+      main {
+        padding-top: 20px;
+        padding-bottom: 16px;
+      }
+      .heading {
+        margin-bottom: 16px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 29px;
+        letter-spacing: -1px;
+      }
+      h2 {
+        font-size: 18px;
+        letter-spacing: -0.4px;
+      }
+      p,
+      small {
+        color: var(--muted);
+      }
+      small {
+        font-size: 13px;
+      }
+      select,
+      input,
+      button {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #b8c9c3;
+        border-radius: 9px;
+        padding: 9px 13px;
+        background: white;
+      }
+      select,
+      button {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      select {
+        min-width: 144px;
+        margin-left: 10px;
+      }
+      button:hover {
+        box-shadow: inset 0 0 0 1px;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 3px solid #f4b747;
+        outline-offset: 2px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+        grid-template-rows: auto 1fr;
+        gap: 18px 20px;
+        align-items: start;
+      }
+      article {
+        background: white;
+        border-radius: 16px;
+        box-shadow: 0 2px 4px #11312a06;
+        border: 1px solid var(--line);
+        padding: 23px;
+      }
+      #permission {
+        grid-column: 2;
+        grid-row: 1 / 3;
+      }
+      .eyebrow {
+        color: var(--muted);
+        font-size: 11px;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        font-weight: 600;
+        display: block;
+      }
+      #preference {
+        font-size: 18px;
+        line-height: 1.42;
+        font-weight: 500;
+        color: #153835;
+        margin: 12px 0 17px;
+      }
+      details {
+        font-size: 14px;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--muted);
+      }
+      details p {
+        padding: 10px 0;
+      }
+      .pill {
+        padding: 5px 11px;
+        border-radius: 20px;
+        background: #edf1f1;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      [data-state="active"] {
+        color: var(--green);
+        background: #dff6ea;
+      }
+      [data-state="pending"] {
+        color: #895416;
+        background: #fff0d0;
+      }
+      .pill.revoked,
+      #revoked {
+        color: #214b72;
+        background: #eaf2fb;
+      }
+      #revoked p {
+        color: inherit;
+      }
+      dl {
+        margin: 9px 0 13px;
+      }
+      dl div {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+        padding: 7px 0;
+      }
+      dt {
+        color: var(--muted);
+      }
+      dd {
+        margin: 0;
+        text-align: right;
+        font-weight: 550;
+      }
+      .positive {
+        color: var(--green);
+      }
+      .negative {
+        color: var(--red);
+      }
+      .notice {
+        font-size: 14px;
+        margin: 10px 0 12px;
+        color: #3e5256;
+      }
+      #sharing {
+        border-left: 3px solid #c98b32;
+        padding-left: 12px;
+      }
+      .box {
+        padding: 16px;
+        background: #edf6f1;
+        border-radius: 11px;
+      }
+      .box p {
+        font-size: 14px;
+        color: #2d5650;
+        margin-top: 4px;
+      }
+      code {
+        font-size: 13px;
+      }
+      input {
+        width: 100%;
+        margin: 10px 0 14px;
+        letter-spacing: 3px;
+        font-family: monospace;
+        text-transform: uppercase;
+      }
+      #timer {
+        font-variant-numeric: tabular-nums;
+        font-size: 14px;
+        white-space: nowrap;
+      }
+      #actions {
+        flex-wrap: wrap;
+      }
+      .primary {
+        background: var(--green);
+        color: white;
+        border-color: transparent;
+        flex: 1 0 auto;
+      }
+      #revoke {
+        color: var(--red);
+        width: 100%;
+        margin-top: 13px;
+      }
+      #feedback {
+        color: var(--red);
+        font-size: 14px;
+        margin-top: 9px;
+      }
+      #feedback:empty {
+        margin: 0;
+      }
+      #activity {
+        display: grid;
+        gap: 0;
+        margin: 8px 0 0;
+        padding: 0;
+        max-height: 402px;
+        overflow: auto;
+        list-style: none;
+      }
+      li {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 13px;
+        border-bottom: 1px solid var(--line);
+        padding: 10px 0;
+        font-size: 14px;
+      }
+      li:last-child {
+        border: none;
+      }
+      time {
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+      }
+      li small {
+        display: block;
+        font-size: 12px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      footer {
+        color: var(--muted);
+        font-size: 13px;
+        padding-top: 12px;
+      }
+      @media (max-width: 780px) {
+        .grid {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto;
+        }
+        #permission {
+          grid-column: auto;
+          grid-row: auto;
+        }
+        article {
+          padding: 16px;
+        }
+        .box {
+          padding: 12px;
+        }
+        #permission > .row {
+          flex-wrap: wrap;
+        }
+        #actions {
+          gap: 8px;
+        }
+        #actions button {
+          padding-inline: 9px;
+        }
+        .heading {
+          align-items: flex-start;
+          flex-wrap: wrap;
+        }
+        header > div,
+        main {
+          padding-inline: 18px;
+        }
+        .tag {
+          letter-spacing: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <strong
+          ><svg
+            width="32"
+            height="32"
+            viewBox="0 0 32 32"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M6 16h7q4 0 4-5t5-5h3M13 16q4 0 4 5t5 5h3"
+              stroke="currentColor"
+              stroke-width="2.6"
+            />
+            <g fill="currentColor">
+              <circle cx="6" cy="16" r="4" />
+              <circle cx="25" cy="6" r="3.3" />
+              <circle cx="25" cy="26" r="3.3" />
+            </g></svg
+          >Context Router</strong
+        >
+        <span class="tag">Synthetic demo</span>
+      </div>
+    </header>
+    <main>
+      <div class="row heading">
+        <div>
+          <h1 id="title"></h1>
+          <p>Switching profiles ends access and disconnects all demo tools.</p>
+        </div>
+        <label>Profile<select id="profile"></select></label>
+      </div>
+      <div class="grid">
+        <article>
+          <h2>Response preference</h2>
+          <p id="preference"></p>
+          <details id="work">
+            <summary>Preview blocked work context</summary>
+            <p id="workText"></p>
+          </details>
+        </article>
+        <article id="permission" aria-labelledby="recipient">
+          <div class="row">
+            <h2 id="recipient">
+              <span class="eyebrow">Intended app</span> Claude Desktop
+            </h2>
+            <span role="status" class="pill" id="status"></span>
+          </div>
+          <dl id="limits">
+            <div>
+              <dt id="scope"></dt>
+              <dd id="accessMode"></dd>
+            </div>
+            <div>
+              <dt>Work context and edits</dt>
+              <dd>Blocked</dd>
+            </div>
+            <div>
+              <dt>Access duration</dt>
+              <dd id="duration"></dd>
+            </div>
+          </dl>
+          <p class="notice" id="connection">
+            Context Router verifies only the local relay. It can’t verify the
+            app, account or chat. Chat, Cowork and Code may share settings.
+            Approval allows repeated reads on this connection, including from
+            other chats.
+          </p>
+          <p class="notice" id="sharing">
+            Claude may send the pairing code and tool results off this Mac to
+            Anthropic, where they may be stored. Revoking access stops future
+            reads but can’t erase earlier results.
+          </p>
+          <div id="locked" class="box">
+            <b>Pair a connection</b>
+            <p>
+              For an approved demo, ask Claude Desktop to run
+              <code>request_demo_access</code> in a fresh chat. Reconnect after
+              access expires, you revoke it or you switch profiles.
+            </p>
+          </div>
+          <div class="box" id="revoked" hidden>
+            <b>New reads are blocked on this connection.</b>
+            <p>
+              Claude may still remember earlier results. To share again,
+              reconnect and approve a new request.
+            </p>
+          </div>
+          <div class="box" id="pending" hidden>
+            <div class="row">
+              <label for="code"><b>Pairing code</b></label
+              ><span id="timer"></span>
+            </div>
+            <p id="verify">
+              Only enter a code you requested in Claude Desktop.
+            </p>
+            <input
+              id="code"
+              aria-describedby="verify timer"
+              spellcheck="false"
+              autocomplete="off"
+              maxlength="8"
+              pattern="[A-Fa-f0-9]{8}"
+              required
+              placeholder="8 characters"
+            />
+            <div class="row" id="actions">
+              <button type="button" id="decline">Decline</button
+              ><button
+                type="button"
+                id="allow"
+                class="primary"
+                aria-describedby="limits connection sharing"
+              >
+                Allow preference reads
+              </button>
+            </div>
+          </div>
+          <div class="box" id="active" hidden>
+            <b>Permission active</b>
+            <p id="until"></p>
+            <button type="button" id="revoke">Revoke access</button>
+          </div>
+          <p role="alert" id="feedback"></p>
+        </article>
+        <article>
+          <div class="row">
+            <h2>Activity</h2>
+            <small id="count"></small>
+          </div>
+          <ol id="activity"></ol>
+          <p id="empty">No activity in this profile yet.</p>
+        </article>
+      </div>
+      <footer>
+        Only public examples are available here. Activity starts with approval.
+        It shows allowed preference reads, work denials, how access ended and
+        denials after revocation. An allowed read does not confirm delivery.
+      </footer>
+    </main>
+    <script>
+      "use strict";
+      window.startReview = (key, initial) => {
+        delete window.startReview;
+        const get = (id) => document.getElementById(id);
+        const labels = {
+          approved: "Access approved",
+          scope: "Work context denied",
+          read: "Preference read allowed",
+          revoked: "Access revoked",
+          "preference-revoked": "Preference denied after revocation",
+          "work-revoked": "Work denied after revocation",
+          expired: "Access expired",
+          switched: "Access ended on profile switch",
+          disconnected: "Connection closed",
+          closed: "Access ended on shutdown",
+        };
+        const time = (ms) =>
+          new Date(ms).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          });
+        let current,
+          busy = false,
+          revoked = false;
+        function countdown() {
+          if (current?.pendingUntil)
+            get("timer").textContent =
+              Math.max(
+                0,
+                Math.ceil((current.pendingUntil - Date.now()) / 1000),
+              ) + "s left";
+        }
+        async function action(change) {
+          if (busy) return;
+          busy = true;
+          const ok = await window.profileAction(key, {
+            ...change,
+            revision: current.revision,
+          });
+          busy = false;
+          if (!ok)
+            get("feedback").textContent =
+              "This request is no longer valid. Check the profile and request a new code.";
+        }
+        for (const p of initial.profiles)
+          get("profile").add(new Option(p.label, p.id));
+        get("profile").onchange = (e) => {
+          const id = e.target.value;
+          e.target.value = current.id;
+          if (id !== current.id) action({ action: "select", id });
+        };
+        // Submitting the code field with Enter must never grant access.
+        get("allow").onclick = () => {
+          if (!get("code").reportValidity()) return;
+          action({ action: "allow", code: get("code").value.toUpperCase() });
+          get("code").value = "";
+        };
+        for (const name of ["decline", "revoke"])
+          get(name).onclick = () => action({ action: name });
+        window.renderReview = (view) => {
+          if (current?.revision !== view.revision) {
+            // A refresh can include both the revocation and a later denial.
+            // Keep the confirmation until the next permission or profile change.
+            revoked =
+              current?.state === "active" &&
+              current.id === view.id &&
+              view.state === "locked" &&
+              view.history
+                .slice(current.history.length)
+                .some((e) => e.type === "revoked");
+            get("code").value = "";
+            if (view.id !== current?.id || view.state !== "locked")
+              get("feedback").textContent = "";
+            get("work").open = false;
+          }
+          current = view;
+          get("profile").value = view.id;
+          const label = view.profiles.find((p) => p.id === view.id).label;
+          get("title").textContent = label + "’s demo";
+          get("preference").textContent = view.preference;
+          get("workText").textContent = view.work;
+          get("scope").textContent = label + "’s preference";
+          get("accessMode").textContent = revoked ? "No access" : "Read only";
+          get("duration").textContent = revoked ? "Ended" : "Up to 15 minutes";
+          get("status").textContent = {
+            pending: "Approval requested",
+            locked: revoked ? labels.revoked : "Locked",
+            active: "Access granted",
+          }[view.state];
+          get("status").dataset.state = view.state;
+          get("status").classList.toggle("revoked", revoked);
+          get("revoked").hidden = !revoked;
+          for (const s of ["pending", "locked", "active"])
+            get(s).hidden = revoked || s !== view.state;
+          get("until").textContent = view.expires
+            ? "Access ends by " + time(view.expires) + " or on disconnect."
+            : "";
+          countdown();
+          get("count").textContent =
+            view.history.length +
+            (view.history.length === 1 ? " event" : " events");
+          get("empty").hidden = view.history.length > 0;
+          get("activity").replaceChildren(
+            ...view.history.toReversed().map((e) => {
+              const row = document.createElement("li"),
+                stamp = document.createElement("time"),
+                text = document.createElement("div"),
+                id = document.createElement("small");
+              stamp.textContent = time(e.at);
+              stamp.title = new Date(e.at).toLocaleDateString();
+              const decision = document.createElement("span");
+              decision.textContent = labels[e.type];
+              text.append(decision);
+              text.className =
+                e.type.endsWith("-revoked") || e.type === "scope"
+                  ? "negative"
+                  : e.type === "read"
+                    ? "positive"
+                    : "";
+              id.textContent = "Permission " + e.permission.slice(0, 8);
+              id.title = e.permission;
+              text.append(id);
+              row.append(stamp, text);
+              return row;
+            }),
+          );
+        };
+        window.reviewStatus = () => {
+          const control = get("revoke");
+          if (
+            current.state === "active" &&
+            (!control?.isConnected ||
+              control.disabled ||
+              !control.getClientRects().length)
+          )
+            return null;
+          return current.revision;
+        };
+        window.renderReview(initial);
+        setInterval(countdown, 500);
+      };
+    </script>
+  </body>
+</html>

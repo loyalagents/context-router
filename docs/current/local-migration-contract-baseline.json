@@ -3463,6 +3463,45 @@
       ]
     },
     {
+      "id": "isolated-profile-connection",
+      "sources": [
+        {
+          "path": "apps/desktop/src/profiles/build.mjs",
+          "fingerprints": [
+            "\"/usr/bin/clang\"",
+            "assert.equal(hash(process.execPath), pin)"
+          ]
+        },
+        {
+          "path": "apps/desktop/src/profiles/main.mjs",
+          "fingerprints": [
+            "chromium.launch({",
+            "offline: true",
+            "spawn(here(\"verify\")",
+            "execFileSync(here(\"verify\")",
+            "net.createServer("
+          ]
+        },
+        {
+          "path": "apps/desktop/src/profiles/peer.c",
+          "fingerprints": [
+            "LOCAL_PEERTOKEN",
+            "proc_pidpath_audittoken",
+            "sandbox_init(\"(version 1)(deny default)\"",
+            "socket(AF_UNIX",
+            "htonl(INADDR_LOOPBACK)"
+          ]
+        }
+      ],
+      "destination": "Opt-in private Mac installation for local synthetic profiles. The app launches an isolated Playwright browser and a local clock and Unix peer verifier. A confined stdio relay connects to the app socket. A denied outbound probe targets loopback port zero.",
+      "payload": "Tool descriptions, pairing code before approval, fixed denials and the explicitly approved synthetic response preference. The host may send these to an external model. Require separate authorization before connecting it. The management view and Activity remain local. No HCP or personal stores.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "09"
+      ]
+    },
+    {
       "id": "installed-hcp-controlled-demo",
       "sources": [
         {
@@ -3477,6 +3516,8 @@
           "path": "apps/desktop/runtime/hcp/controller.mjs",
           "fingerprints": [
             "await startModelRelay({",
+            "check(!local && offline && test && permission === \"inspect\")",
+            "upstream: fixture.upstream",
             "session().guardReads",
             "await serveInstalled("
           ]
@@ -3484,8 +3525,20 @@
         {
           "path": "apps/desktop/runtime/hcp/host.mjs",
           "fingerprints": [
-            "process.execve(\"/usr/bin/sandbox-exec\"",
+            "profile.offline === true",
+            "!profile.localReview",
+            "await peer(launch)",
             "verifyHost(binary)"
+          ]
+        },
+        {
+          "path": "apps/desktop/runtime/hcp/local-review.mjs",
+          "fingerprints": [
+            "https.request(",
+            "new URL(\"/v2/mcp\", issuer)",
+            "rejectUnauthorized: true",
+            "address: \"127.0.0.1\"",
+            "authorization: \"Bearer \" + token"
           ]
         },
         {
@@ -3503,8 +3556,8 @@
           ]
         }
       ],
-      "destination": "Explicit installed HCP demo only. Native supervisor starts the bundled controller and isolated guest. TLS provider and callback use IPv4 loopback. The sealed offline fixture uses a loopback fake service. An independently authorized live launch would use pinned Claude Code and relay to https://api.anthropic.com/v1/messages.",
-      "payload": "Private control channels carry generation, authorization and guest configuration. The local HCP bearer authenticates grant inspection, tool listing and calls. A separately authorized live relay would use its subscription credential for model requests containing synthetic prompts, instructions, schemas, permitted results, errors, history and metadata. Real-host traffic and containment remain unqualified.",
+      "destination": "Explicit installed HCP demo only. The native supervisor starts the bundled controller. The local client connects to the TLS provider and callback on IPv4 loopback. Only the separate controlled offline fixture starts a guest and a relay with a mandatory fake loopback upstream. There is no live planner or model connection.",
+      "payload": "The local HCP bearer authenticates grant inspection, tool listing and fixed synthetic calls. References, results and denials remain local. Private control channels carry lifecycle commands, status and the permitted local answer. Only the controlled fixture uses synthetic guest and relay credentials. The test-only planner runs before staging with fixed instructions, outside the installed runtime.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
@@ -4672,6 +4725,12 @@
     },
     {
       "path": "apps/desktop/runtime/hcp/discovery.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-protected-resource"
+    },
+    {
+      "path": "apps/desktop/runtime/hcp/local-review.mjs",
       "contract": "http",
       "kind": "route",
       "reference": "/.well-known/oauth-protected-resource"
@@ -5931,6 +5990,13 @@
       }
     },
     {
+      "path": "apps/desktop/runtime/hcp/local-review.mjs",
+      "sinks": {
+        "http-client": 1,
+        "node-http-import": 1
+      }
+    },
+    {
       "path": "apps/desktop/runtime/lifetime.mjs",
       "sinks": {
         "exec-file": 1
@@ -5958,6 +6024,25 @@
       "path": "apps/desktop/src/package.mjs",
       "sinks": {
         "subprocess-wrapper": 1
+      }
+    },
+    {
+      "path": "apps/desktop/src/profiles/build.mjs",
+      "sinks": {
+        "exec-file": 1
+      }
+    },
+    {
+      "path": "apps/desktop/src/profiles/main.mjs",
+      "sinks": {
+        "exec-file": 1,
+        "spawn": 1
+      }
+    },
+    {
+      "path": "apps/desktop/src/profiles/peer.c",
+      "sinks": {
+        "native-connect": 4
       }
     },
     {

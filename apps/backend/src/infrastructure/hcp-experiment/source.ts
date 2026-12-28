@@ -1,5 +1,6 @@
 /** Synthetic admission. No personal roots, migration, repair or reset. */
 import { InstalledSession } from "./installed";
+import { DESKTOP_REHEARSAL, LOCAL_CLIENT } from "./policy";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -83,8 +84,11 @@ function write(file: string, value: string) {
   }
   syncDirectory(privateRoot(path.dirname(file)));
 }
+type InstalledProfile = "claude-code" | "local-review" | "desktop-rehearsal";
+const localProfile = (profile: unknown) =>
+  profile === "local-review" || profile === "desktop-rehearsal";
 export interface SourceProfile {
-  profile?: "claude-code";
+  profile?: InstalledProfile;
   callbackPort?: number;
 }
 export function sourceConfiguration(port: number, profile: SourceProfile = {}) {
@@ -92,7 +96,7 @@ export function sourceConfiguration(port: number, profile: SourceProfile = {}) {
   if (Object.keys(profile).length) {
     if (
       Object.keys(profile).sort().join() !== "callbackPort,profile" ||
-      profile.profile !== "claude-code" ||
+      (profile.profile !== "claude-code" && !localProfile(profile.profile)) ||
       !Number.isSafeInteger(profile.callbackPort) ||
       profile.callbackPort! < 1024 ||
       profile.callbackPort! > 65535 ||
@@ -105,9 +109,18 @@ export function sourceConfiguration(port: number, profile: SourceProfile = {}) {
       resource: issuer,
       clients: [
         {
-          id: "claude-code-c7b",
-          name: "Claude Code C7b synthetic trial",
-          operator: { id: "https://www.anthropic.com", name: "Anthropic" },
+          ...(profile.profile === "local-review"
+            ? LOCAL_CLIENT
+            : profile.profile === "desktop-rehearsal"
+              ? DESKTOP_REHEARSAL
+              : {
+                  id: "claude-code-c7b",
+                  name: "Claude Code C7b synthetic trial",
+                  operator: {
+                    id: "https://www.anthropic.com",
+                    name: "Anthropic",
+                  },
+                }),
           redirectUri: `https://127.0.0.1:${profile.callbackPort}/callback`,
         },
       ],
@@ -249,6 +262,7 @@ export async function initializeSource(
   profile: SourceProfile = {},
   installed?: { openssl: string; capture: (pin: string) => void },
 ) {
+  if (localProfile(profile.profile) && !installed) refuse();
   const root = sandboxRoot(sandbox),
     configuration = sourceConfiguration(port, profile),
     hostname = new URL(configuration.issuer).hostname;
@@ -259,41 +273,40 @@ export async function initializeSource(
   write(path.join(sandbox, "launcher/human.credential"), humanCredential);
   certificates(path.join(sandbox, "tls"), hostname, installed?.openssl);
   tlsMaterial(sandbox, hostname);
-  const fixtures: SyntheticFixture[] =
-    profile.profile === "claude-code"
-      ? [
+  const fixtures: SyntheticFixture[] = profile.profile
+    ? [
+        {
+          category: "general_preferences",
+          value: "Synthetic C7b persona prefers a concise written summary.",
+        },
+        {
+          category: "work_context",
+          value:
+            "Synthetic C7b persona uses the project codename Blue Lantern.",
+        },
+      ].map(({ category, value }) => ({
+        status: "active" as const,
+        classification: {
+          categories: [category],
+        },
+        versions: [
           {
-            category: "general_preferences",
-            value: "Synthetic C7b persona prefers a concise written summary.",
-          },
-          {
-            category: "work_context",
-            value:
-              "Synthetic C7b persona uses the project codename Blue Lantern.",
-          },
-        ].map(({ category, value }) => ({
-          status: "active" as const,
-          classification: {
-            categories: [category],
-          },
-          versions: [
-            {
-              content: { profile: GENERAL_PROFILE, value, language: "en" },
-              assertion: { declarationType: "person-declared" },
-              usePolicy: {
-                rules: {
-                  principal: {
-                    permittedPurposes: [
-                      "https://example.test/purpose/synthetic-review",
-                    ],
-                  },
+            content: { profile: GENERAL_PROFILE, value, language: "en" },
+            assertion: { declarationType: "person-declared" },
+            usePolicy: {
+              rules: {
+                principal: {
+                  permittedPurposes: [
+                    "https://example.test/purpose/synthetic-review",
+                  ],
                 },
               },
-              evidence: [],
             },
-          ],
-        }))
-      : syntheticFixtures();
+            evidence: [],
+          },
+        ],
+      }))
+    : syntheticFixtures();
   if (!profile.profile) {
     // A distinct, plainly synthetic string target; existing structured fixtures remain intact.
     const statement = structuredClone(fixtures[1]);
@@ -372,7 +385,8 @@ export function readSource(sandbox: string) {
     descriptor.kind !== "cr-hcp-source" ||
     ![1, 2].includes(descriptor.version) ||
     (descriptor.version === 2 &&
-      descriptor.profile?.profile !== "claude-code") ||
+      descriptor.profile?.profile !== "claude-code" &&
+      !localProfile(descriptor.profile?.profile)) ||
     descriptor.sandbox !== sandbox ||
     JSON.stringify(descriptor.configuration) !==
       JSON.stringify(
@@ -445,30 +459,36 @@ export async function initializeInstalled(
   openssl: string,
   port = 19443,
   callbackPort = 19444,
+  profile: InstalledProfile = "claude-code",
 ) {
   let inventory = "";
   await initializeSource(
     sandbox,
     port,
     approve,
-    { profile: "claude-code", callbackPort },
+    { profile, callbackPort },
     { openssl, capture: (p) => (inventory = p) },
   );
   return { inventory, identity: installedPin(sandbox) };
 }
 // No database, lease or listener is opened during this check. Repeat it
 // at admission even when the caller has already inspected the instance.
-export function inspectInstalled(sandbox: string, seal: { identity: string }) {
+export function inspectInstalled(
+  sandbox: string,
+  seal: { identity: string },
+  profile: InstalledProfile = "claude-code",
+) {
   if (seal.identity !== installedPin(sandbox)) refuse();
   const source = readSource(sandbox);
-  if (source.descriptor.profile?.profile !== "claude-code") refuse();
+  if (source.descriptor.profile?.profile !== profile) refuse();
   return source;
 }
 export async function serveInstalled(
   sandbox: string,
   seal: { inventory: string; identity: string },
+  profile: InstalledProfile = "claude-code",
 ) {
-  const { tls } = inspectInstalled(sandbox, seal);
+  const { tls } = inspectInstalled(sandbox, seal, profile);
   const installed = new InstalledSession(
     seal.inventory,
     Math.min(
@@ -485,6 +505,7 @@ export async function serveSource(
   installed?: InstalledSession,
 ) {
   const { descriptor, humanCredential, tls } = readSource(sandbox);
+  if (localProfile(descriptor.profile?.profile) && !installed) refuse();
   // Validate the closed bootstrap and stable subject without opening a socket.
   const store = SyntheticExperiment.open({
     sandbox,

@@ -74,7 +74,34 @@ export function authorizationResponse({
     refuse();
   return { code };
 }
-export function validateGrant(token, own, now = Date.now()) {
+// Independent client-side registration pin. Never infer the operator from a response.
+export function trialClient(profile) {
+  if (profile === "local-review" || profile === "desktop-rehearsal")
+    return {
+      id:
+        profile === "local-review" ? "cr-local-review" : "cr-desktop-rehearsal",
+      name:
+        profile === "local-review"
+          ? "Context Router · Local review"
+          : "Context Router · Desktop MCP (offline)",
+      operator: {
+        id: "https://example.test/operators/local-demo-person",
+        name: "You (local demo operator)",
+      },
+    };
+  if (profile !== "claude-code") refuse();
+  return {
+    id: "claude-code-c7b",
+    name: "Claude Code C7b synthetic trial",
+    operator: { id: "https://www.anthropic.com", name: "Anthropic" },
+  };
+}
+export function validateGrant(
+  token,
+  own,
+  now = Date.now(),
+  profile = "claude-code",
+) {
   const scope = "hcp:general_preferences:read";
   if (
     !token ||
@@ -99,11 +126,7 @@ export function validateGrant(token, own, now = Date.now()) {
     !validCore("common.json#/$defs/urnUuid", grant.grantId) ||
     !validCore("common.json#/$defs/urnUuid", grant.subject?.id) ||
     !isDeepStrictEqual(grant.authorizingPrincipal, { id: grant.subject.id }) ||
-    !isDeepStrictEqual(grant.client, {
-      id: "claude-code-c7b",
-      name: "Claude Code C7b synthetic trial",
-      operator: { id: "https://www.anthropic.com", name: "Anthropic" },
-    }) ||
+    !isDeepStrictEqual(grant.client, trialClient(profile)) ||
     !validCore("common.json#/$defs/dateTime", grant.issuedAt) ||
     !validCore("common.json#/$defs/dateTime", grant.expiresAt)
   )

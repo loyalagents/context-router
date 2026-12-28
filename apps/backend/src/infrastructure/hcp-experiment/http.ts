@@ -1289,7 +1289,7 @@ export function authorizationHandler(
           "entries",
           installed ? "Demo memories" : "Retained entries",
           installed
-            ? '<p>Claude Code can request only the preference after you approve access. The work item stays private.</p><div class="entries">' +
+            ? `<p>${escape(authority.configuration.clients[0].name)} can read only the preference after you approve access. The work item stays private.</p><div class="entries">` +
                 authority
                   .managementEntries(s.token)
                   .map(

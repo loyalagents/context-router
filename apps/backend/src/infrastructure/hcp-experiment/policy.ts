@@ -186,8 +186,23 @@ export function scopeAccess(scope: any): any[] {
 }
 // Only provider-validated registrations reach this policy.
 export const DEMO_SECONDS = 900;
+export const LOCAL_CLIENT = Object.freeze({
+  id: "cr-local-review",
+  name: "Context Router · Local review",
+  operator: Object.freeze({
+    id: "https://example.test/operators/local-demo-person",
+    name: "You (local demo operator)",
+  }),
+});
+export const DESKTOP_REHEARSAL = Object.freeze({
+  id: "cr-desktop-rehearsal",
+  name: "Context Router · Desktop MCP (offline)",
+  operator: LOCAL_CLIENT.operator,
+});
+export const localRegistration = (id: string) =>
+  [LOCAL_CLIENT, DESKTOP_REHEARSAL].find((client) => client.id === id);
 export const demoClient = (client: { id: string }) =>
-  client.id === "claude-code-c7b";
+  client.id === "claude-code-c7b" || !!localRegistration(client.id);
 export function checkDemoAccess(
   client: { id: string },
   access: any[],

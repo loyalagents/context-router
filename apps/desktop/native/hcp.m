@@ -61,14 +61,14 @@ static NSString *entry(NSString *file){
 }
 @interface CRHCP : NSObject<NSApplicationDelegate,NSWindowDelegate>
 @property NSString *resources,*root,*generation,*mode;
-@property BOOL offline,authorized;
+@property BOOL offline,localReview;
 @property NSButton *connect;
 @property NSString *packageId;
 @property NSStatusItem *item;
 @property NSWindow *window;
-@property NSTextField *question,*status;
+@property NSTextField *status;
+@property NSDictionary<NSString*,NSButton*> *steps;
 @property NSTextView *history;
-@property NSSecureTextField *credential;
 @property NSTimer *timer;
 @property NSAlert *review;
 @property NSTimeInterval reviewExpires;
@@ -77,7 +77,7 @@ static NSString *entry(NSString *file){
 @end
 @implementation CRHCP {
  pid_t _controller,_host;
- int _control,_secret,_channels[2][2],_lock;
+ int _control,_channels[2][2],_lock;
  int _launches;
  NSString *_retry;
  BOOL _drained,_stopping,_stopped,_endHost,_handledTerm,_starting,_reserved,_cancelled,_ready;
@@ -91,10 +91,17 @@ static NSString *entry(NSString *file){
 }
 -(void)enableConnect:(BOOL)yes{
  if(self.offline)return;
- BOOL enabled=yes&&_ready&&self.authorized&&!_reserved&&!_cancelled&&!_stopping&&_secret>=0;
- self.connect.enabled=enabled;self.credential.enabled=enabled;
- [self.item.menu itemWithTitle:@"Connect Claude Code"].enabled=enabled;
- if(!enabled&&!_reserved)self.credential.stringValue=@"";
+ BOOL enabled=yes&&_ready&&self.localReview&&!_reserved&&!_cancelled&&!_stopping;
+ self.connect.enabled=enabled;
+ [self.item.menu itemWithTitle:@"Connect"].enabled=enabled;
+}
+-(void)step:(NSString*)action{
+ for(NSString *key in self.steps){
+  NSButton *button=self.steps[key];
+  BOOL enabled=!_cancelled&&!_stopping&&[key isEqual:action];
+  button.enabled=enabled;
+  [self.item.menu itemWithTitle:button.title].enabled=enabled;
+ }
 }
 -(void)start{
  umask(0077);
@@ -110,16 +117,16 @@ static NSString *entry(NSString *file){
  if(dir<0)CRFail();
  _lock=openat(dir,"supervisor.active",O_CREAT|O_EXCL|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
  if(_lock<0||flock(_lock,LOCK_EX|LOCK_NB)||fsync(dir))CRFail();close(dir);
- int pipe[2],secret[2];pair(pipe);pair(secret);_control=pipe[0];_secret=secret[0];
- nonblock(_control);nonblock(_secret);
+ int pipe[2];pair(pipe);_control=pipe[0];
+ nonblock(_control);
  int nullFD=open("/dev/null",O_RDWR|O_CLOEXEC);if(nullFD<0)CRFail();
- NSMutableDictionary *fds=[@{@0:@(pipe[1]),@1:@(pipe[1]),@2:@(nullFD),@7:@(secret[1])} mutableCopy];
+ NSMutableDictionary *fds=[@{@0:@(pipe[1]),@1:@(pipe[1]),@2:@(nullFD)} mutableCopy];
  int other[4];
- for(int i=0;i<4;i++){int p[2];pair(p);_channels[i/2][i%2]=p[0];other[i]=p[1];fds[@(8+i)]=@(p[1]);}
+ if(!self.localReview)for(int i=0;i<4;i++){int p[2];pair(p);_channels[i/2][i%2]=p[0];other[i]=p[1];fds[@(8+i)]=@(p[1]);}
  self.generation=NSUUID.UUID.UUIDString;
- _controller=launch(self.resources,@[entry(@"controller.mjs"),self.mode,[self.root stringByAppendingPathComponent:@"instance"],self.generation,self.authorized?@"authorized":@"inspect",self.packageId],fds);
- close(pipe[1]);close(secret[1]);close(nullFD);
- for(int i=0;i<4;i++)close(other[i]);
+ _controller=launch(self.resources,@[entry(@"controller.mjs"),self.mode,[self.root stringByAppendingPathComponent:@"instance"],self.generation,self.localReview?@"local":@"inspect",self.packageId],fds);
+ close(pipe[1]);close(nullFD);
+ if(!self.localReview)for(int i=0;i<4;i++)close(other[i]);
  _frames=[CRFrames new];_deadline=CRLifecycleNow()+60;_starting=YES;
 }
 -(void)send:(NSString*)action value:(NSString*)text{
@@ -130,27 +137,27 @@ static NSString *entry(NSString *file){
  NSAlert *sheet=self.review;self.review=nil;
  if(sheet.window.sheetParent==self.window&&self.window)[self.window endSheet:sheet.window];
 }
--(void)clearChat{self.history.string=@"";self.question.stringValue=@"";}
+-(void)clearChat{self.history.string=@"";[self step:@""];}
 -(void)quit{
  if(_stopping)return;
  _stopping=YES;[self dismissReview];[self clearChat];_reserved=NO;[self enableConnect:NO];_deadline=CRLifecycleNow()+55;
- closeFD(&_secret);
+
  if(_controller>0)sendRecord(_control,@{@"generation":self.generation,@"action":@"quit",@"text":@""});
 }
 -(void)launchHost:(NSDictionary*)v{
  if(![self ownsMarker]||![v[@"expires"] isKindOfClass:NSNumber.class])CRFail();
- if(_host||_launches>=2||!CRInteger(v[@"index"],_launches,_launches)||(!self.offline&&!self.authorized))CRFail();
+ if(_host||_launches>=2||!CRInteger(v[@"index"],_launches,_launches)||(!self.offline||self.localReview))CRFail();
  if(_cancelled||_stopping||[v[@"expires"] doubleValue]<=[NSDate date].timeIntervalSince1970*1000){
   int index=_launches++;
   closeFD(&_channels[index][0]);closeFD(&_channels[index][1]);
   sendRecord(_control,@{@"action":@"suppressed",@"generation":self.generation,@"text":@(index).stringValue});
   return;
  }
- closeFD(&_secret);
+
  int config[2];pair(config);nonblock(config[0]);
  int *fds=_channels[_launches++];
  _endHost=NO;_handledTerm=NO;
- _host=launch(self.resources,@[entry(@"host.mjs"),self.authorized?@"authorized":@"inspect"],@{@0:@(fds[0]),@1:@(fds[0]),@2:@(fds[1]),@3:@(config[1])});
+ _host=launch(self.resources,@[entry(@"host.mjs"),@"inspect"],@{@0:@(fds[0]),@1:@(fds[0]),@2:@(fds[1]),@3:@(config[1])});
  closeFD(&fds[0]);closeFD(&fds[1]);close(config[1]);
  sendRecord(config[0],v[@"config"]);close(config[0]);
 }
@@ -185,6 +192,7 @@ static NSString *entry(NSString *file){
 -(void)receive:(NSDictionary*)v{
  NSString *kind=v[@"kind"],*message=v[@"message"];
  if(![v[@"generation"] isEqual:self.generation]||![kind isKindOfClass:NSString.class]||![message isKindOfClass:NSString.class])CRFail();
+ if(self.localReview&&[@[@"launch",@"stop-host",@"reserved"] containsObject:kind])CRFail();
  if([kind isEqual:@"launch"]){[self launchHost:v];return;}
  if([kind isEqual:@"stop-host"]){
   if(!CRInteger(v[@"index"],_launches-1,_launches-1))CRFail();
@@ -203,15 +211,8 @@ static NSString *entry(NSString *file){
   return;
  }
  if([kind isEqual:@"drained"]){if(_host||_drained)CRFail();_drained=YES;return;}
- if([kind isEqual:@"reserved"]){
-  if(_cancelled||_stopping)return;
-  if(!_reserved||_secret<0||![self ownsMarker])CRFail();
-  NSData *data=[self.credential.stringValue dataUsingEncoding:NSUTF8StringEncoding];
-  _reserved=NO;[self enableConnect:NO];
-  if(!data.length||data.length>8192||!CRWriteBounded(_secret,data,CRLifecycleNow()+2))CRFail();
-  closeFD(&_secret);return;
- }
- if([kind isEqual:@"seal-secret"]){closeFD(&_secret);_reserved=NO;[self enableConnect:NO];return;}
+ if([kind isEqual:@"reserved"]){if(!_stopping)CRFail();return;}
+ if([kind isEqual:@"step"]){if(!self.localReview)CRFail();[self step:message];return;}
  if([kind isEqual:@"ready"]){_ready=YES;[self enableConnect:YES];}
  if([kind isEqual:@"failed"])CRFail();
  if([kind isEqual:@"review"]||[kind isEqual:@"ready"])_starting=NO;
@@ -227,7 +228,7 @@ static NSString *entry(NSString *file){
   if(![v[@"expires"] isKindOfClass:NSNumber.class])CRFail();
   [self presentReview:alert digest:v[@"digest"] expires:[v[@"expires"] doubleValue]/1000];return;
  }
- if([kind isEqual:@"clear"])[self clearChat];
+ if([kind isEqual:@"clear"]){[self clearChat];[self enableConnect:NO];}
  if([kind isEqual:@"answer"]||[kind isEqual:@"outcome"]){
   if(_cancelled||_stopping){[self clearChat];return;}
   self.history.string=[self.history.string stringByAppendingFormat:@"\n%@\n",message];
@@ -236,7 +237,7 @@ static NSString *entry(NSString *file){
 }
 -(void)finish:(BOOL)success{
  if(_stopped)return;_stopped=YES;
- [self.timer invalidate];[self dismissReview];[self clearChat];_reserved=NO;[self enableConnect:NO];closeFD(&_control);closeFD(&_secret);
+ [self.timer invalidate];[self dismissReview];[self clearChat];_reserved=NO;[self enableConnect:NO];closeFD(&_control);
  stopChild(&_host,5);stopChild(&_controller,3);
  for(int i=0;i<2;i++)for(int j=0;j<2;j++)closeFD(&_channels[i][j]);
  if(success&&_lock>=0){
@@ -283,23 +284,20 @@ static NSString *entry(NSString *file){
  if(!_ready||_stopping||_stopped)return;
  [NSApp activateIgnoringOtherApps:YES];[self.window makeKeyAndOrderFront:nil];
  if([action isEqual:@"connect"]){
- if(!self.connect.enabled||!_ready||!self.authorized||_secret<0||_reserved||_cancelled)return;
- NSUInteger size=[self.credential.stringValue lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
- if(size<20||size>8192){self.credential.stringValue=@"";self.status.stringValue=@"Enter the trial credential first.";return;}
+ if(!self.connect.enabled||!self.localReview||_reserved||_cancelled)return;
  _reserved=YES;[self enableConnect:NO];
  }
  if([action isEqual:@"cancel"]){
- _cancelled=YES;[self clearChat];_reserved=NO;[self enableConnect:NO];closeFD(&_secret);
+ _cancelled=YES;[self clearChat];_reserved=NO;[self enableConnect:NO];
  }
- if([action isEqual:@"send"]&&[self.question.stringValue lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>2048){
- self.status.stringValue=@"Keep the synthetic question under 2,048 bytes.";return;
+ if(self.steps[action]){
+   if(!self.steps[action].enabled)return;
+   [self step:@""];
  }
- if([action isEqual:@"send"]){[self send:action value:self.question.stringValue];self.question.stringValue=@"";}
- else [self send:action value:@""];
+ [self send:action value:@""];
  }@catch(NSException *e){(void)e;[self finish:NO];}
 }
 -(void)button:(NSButton*)b{
- if(b.tag==1||b.tag==2){self.question.stringValue=b.tag==1?@"Find my saved preference about a written summary and open the matching memory.":@"Check work context for my project codename.";return;}
  [self act:[self.item.menu itemWithTitle:b.title]];
 }
 -(void)windowWillClose:(NSNotification*)notification{(void)notification;[self quit];}
@@ -309,30 +307,36 @@ static NSString *entry(NSString *file){
  (void)[NSApplication sharedApplication];NSApp.delegate=self;
  self.item=[[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
  self.item.button.title=@"CR · HCP demo";NSMenu *menu=[[NSMenu alloc]initWithTitle:@"HCP demo"];
- for(NSArray *pair in @[@[@"Open HCP demo",@"memories"],@[@"Sign in",@"login"],@[@"Connect Claude Code",@"connect"],@[@"Send",@"send"],@[@"View this grant",@"grant"],@[@"View Activity",@"activity"],@[@"Prepare fresh check",@"prepare"],@[@"Check again",@"check"],@[@"Cancel",@"cancel"],@[@"Quit",@"quit"]]){
- NSMenuItem *item=[menu addItemWithTitle:pair[0] action:@selector(act:) keyEquivalent:@""];item.target=self;item.representedObject=pair[1];
+ NSArray *actions=@[@[@"Open HCP demo",@"memories"],@[@"Sign in",@"login"],@[@"Connect",@"connect"],@[@"Read preference",@"preference"],@[@"Check work",@"work"],@[@"View this grant",@"grant"],@[@"View Activity",@"activity"],@[@"Prepare fresh check",@"prepare"],@[@"Check again",@"check"],@[@"Cancel",@"cancel"],@[@"Quit",@"quit"]];
+ for(NSArray *pair in actions){
+   NSMenuItem *item=[menu addItemWithTitle:pair[0] action:@selector(act:) keyEquivalent:@""];
+   item.target=self;item.representedObject=pair[1];
  }
  menu.autoenablesItems=NO;self.item.menu=menu;
- self.window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,680,520) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
- self.window.title=@"Context Router · HCP demo";self.window.releasedWhenClosed=NO;self.window.delegate=self;
+ self.window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,680,480) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+ self.window.title=@"Context Router · Local review";self.window.releasedWhenClosed=NO;self.window.delegate=self;
  NSView *content=self.window.contentView;
- NSTextField *notice=[NSTextField wrappingLabelWithString:@"Synthetic questions only. Do not enter personal information. Anthropic receives prompts, tool instructions, allowed results, errors and request metadata. Temporary preference reads only, up to 15 minutes. No project access. Revoke in Grants."];
- notice.frame=NSMakeRect(20,446,640,60);[content addSubview:notice];
- self.credential=[[NSSecureTextField alloc]initWithFrame:NSMakeRect(20,408,316,26)];
- self.credential.placeholderString=@"Private trial subscription credential";[content addSubview:self.credential];
- self.status=[NSTextField wrappingLabelWithString:@"Starting isolated provider…"];self.status.frame=NSMakeRect(20,346,640,54);[content addSubview:self.status];
- NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(20,144,640,193)];scroll.hasVerticalScroller=YES;
+ NSTextField *notice=[NSTextField wrappingLabelWithString:@"Offline synthetic review · You operate this local client. No data goes to a model. Connect to review temporary preference access for up to 15 minutes. Work context stays private. Revoke in Grants."];
+ notice.frame=NSMakeRect(20,401,640,60);[content addSubview:notice];
+ self.status=[NSTextField wrappingLabelWithString:@"Starting isolated provider…"];self.status.frame=NSMakeRect(20,299,640,54);[content addSubview:self.status];
+ NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(20,115,640,180)];scroll.hasVerticalScroller=YES;
  self.history=[[NSTextView alloc]initWithFrame:scroll.contentView.bounds];self.history.editable=NO;self.history.richText=NO;self.history.font=[NSFont systemFontOfSize:14];self.history.textContainerInset=NSMakeSize(10,10);scroll.documentView=self.history;[content addSubview:scroll];
- self.question=[[NSTextField alloc]initWithFrame:NSMakeRect(20,72,539,27)];self.question.placeholderString=@"Type a synthetic question";[content addSubview:self.question];
- NSArray *buttons=@[@"Sign in",@"Connect Claude Code",@"Preference",@"Work context",@"Send",@"View this grant",@"View Activity",@"Prepare fresh check",@"Check again",@"Cancel"];
- CGFloat rects[][3]={{344,406,96},{446,406,214},{16,106,132},{151,106,144},{565,70,99},{16,20,124},{139,20,111},{249,20,174},{421,20,119},{540,20,123}};
- for(NSUInteger i=0;i<buttons.count;i++){NSButton *b=[NSButton buttonWithTitle:buttons[i] target:self action:@selector(button:)];b.frame=NSMakeRect(rects[i][0],rects[i][1],rects[i][2],30);if(i==1)self.connect=b;b.tag=i==2?1:i==3?2:0;[content addSubview:b];}
- [self enableConnect:NO];self.credential.hidden=!self.authorized;
+ CGFloat rects[][3]={{18,360,119},{145,360,123},{276,360,195},{478,360,180},{18,65,160},{185,65,150},{342,65,194},{540,65,119},{540,16,119}};
+ NSMutableDictionary *steps=[NSMutableDictionary dictionary];
+ for(NSUInteger i=1;i<=9;i++){
+   NSArray *pair=actions[i];
+   NSButton *button=[NSButton buttonWithTitle:pair[0] target:self action:@selector(button:)];
+   button.frame=NSMakeRect(rects[i-1][0],rects[i-1][1],rects[i-1][2],30);
+   if(i==2)self.connect=button;
+   if(i==3||i==4||i==7||i==8)steps[pair[1]]=button;
+   [content addSubview:button];
+ }
+ self.steps=steps;[self step:@""];[self enableConnect:NO];
  [self.window center];[NSApp activateIgnoringOtherApps:YES];[self.window makeKeyAndOrderFront:nil];
  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(sleep:) name:NSWorkspaceWillSleepNotification object:nil];
 }
 -(void)run{
- _lock=_control=_secret=-1;self.result=1;
+ _lock=_control=-1;self.result=1;
  for(int i=0;i<2;i++)for(int j=0;j<2;j++)_channels[i][j]=-1;
  signal(SIGPIPE,SIG_IGN);signal(SIGTERM,onSignal);signal(SIGINT,onSignal);signal(SIGHUP,onSignal);
  @try{
@@ -346,13 +350,15 @@ static NSString *entry(NSString *file){
 }
 @end
 int CRRunHCP(NSString *bundle,int argc,const char **argv){
- if(argc<4||argc>5)CRFail();
+ if(argc!=4)CRFail();
  CRHCP *app=[CRHCP new];app.mode=[NSString stringWithUTF8String:argv[2]];app.root=[NSString stringWithUTF8String:argv[3]];
  if(![@[@"create",@"open"] containsObject:app.mode]||!CRPattern(app.root,@"/private/tmp/cr-hcp-[a-fA-F0-9-]{36}"))CRFail();
  app.resources=[bundle stringByAppendingPathComponent:@"Contents/Resources"];
  NSDictionary *profile=CRReadJSON([app.resources stringByAppendingPathComponent:@"desktop/hcp/profile.json"],1024,NO);
- if(!CRExact(profile,@[@"offline"])||CFGetTypeID((__bridge CFTypeRef)profile[@"offline"])!=CFBooleanGetTypeID())CRFail();
+ if(!profile[@"offline"]||CFGetTypeID((__bridge CFTypeRef)profile[@"offline"])!=CFBooleanGetTypeID())CRFail();
  app.offline=[profile[@"offline"] boolValue];
- if(argc==5){if(app.offline||strcmp(argv[4],"--approved-live-trial"))CRFail();app.authorized=YES;}
+ BOOL automated=app.offline&&[profile isEqual:@{@"offline":@YES,@"localReview":@YES}]&&CFGetTypeID((__bridge CFTypeRef)profile[@"localReview"])==CFBooleanGetTypeID();
+ if(!CRExact(profile,@[@"offline"])&&!automated)CRFail();
+ app.localReview=!app.offline||automated;
  [app run];return app.result;
 }

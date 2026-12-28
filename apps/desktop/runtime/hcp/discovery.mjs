@@ -3,7 +3,10 @@ import {
   openAuthorization,
   sourceJson,
 } from "../../../../scripts/hcp/authorize-host.mjs";
-import { ACCESS } from "../../../../scripts/hcp/trial-protocol.mjs";
+import {
+  ACCESS,
+  trialClient,
+} from "../../../../scripts/hcp/trial-protocol.mjs";
 const scope = "hcp:general_preferences:read",
   version = "2026-07-28";
 const requireMatch = (ok) => {
@@ -25,18 +28,21 @@ const categories = [
     registry: "2",
   },
 ];
-export async function discover(source, read = sourceJson, signal) {
+export async function discover(
+  source,
+  read = sourceJson,
+  signal,
+  expected = "claude-code",
+) {
   const { configuration: c, profile } = source.descriptor,
     base = c.issuer;
   requireMatch(
-    profile?.profile === "claude-code" &&
+    profile?.profile === expected &&
       /^https:\/\/localhost:\d+$/.test(base) &&
       base === c.resource &&
       equal(c.clients, [
         {
-          id: "claude-code-c7b",
-          name: "Claude Code C7b synthetic trial",
-          operator: { id: "https://www.anthropic.com", name: "Anthropic" },
+          ...trialClient(expected),
           redirectUri:
             "https://127.0.0.1:" + profile.callbackPort + "/callback",
         },
@@ -117,11 +123,17 @@ export async function discover(source, read = sourceJson, signal) {
   );
   return [first, p, m, a];
 }
-export async function connect(source, session, signal) {
-  await discover(source, sourceJson, signal);
+export async function connect(
+  source,
+  session,
+  signal,
+  profile = "claude-code",
+) {
+  await discover(source, sourceJson, signal, profile);
   signal?.throwIfAborted();
   const flow = await openAuthorization(source, {
     installed: true,
+    profile,
     checkToken(t) {
       session.pending();
       requireMatch(

@@ -145,16 +145,14 @@ async function main() {
         launch.caHash,
   );
   process.chdir(path.join(root, "cwd"));
-  if (profile.offline === true) {
-    const { peer } = await import("../../test/fixtures/hcp-rehearsal.mjs");
-    await peer(launch);
-    return;
-  }
-  requireValue(profile.offline === false && process.argv[2] === "authorized");
-  const binary = verifyPinnedHost(process.cwd());
-  const { INSTRUCTION } = await import("./conversation.mjs");
-  const { args, env } = pinnedInvocation(binary, launch, INSTRUCTION);
-  process.execve("/usr/bin/sandbox-exec", ["sandbox-exec", ...args], env);
+  // Controlled peer only. The ordinary app has no host entry point.
+  requireValue(
+    profile.offline === true &&
+      !profile.localReview &&
+      process.argv[2] === "inspect",
+  );
+  const { peer } = await import("../../test/fixtures/hcp-rehearsal.mjs");
+  await peer(launch);
 }
 if (process.argv[1] === fileURLToPath(import.meta.url))
   main().catch(() => {
