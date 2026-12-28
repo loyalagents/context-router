@@ -64,6 +64,38 @@ function fixture(t, removal = false) {
   return { root, db, writer, user, app, peer: app.connect(), advance: ms => { now += ms; } };
 }
 
+for (const history of ['deleted and re-saved', 'archived and recreated', 'unresolved']) {
+  test('logical removal refuses ' + history + ' preference history without changing it', t => {
+    const { app, peer, writer, user } = fixture(t, true);
+    const archived = history === 'archived and recreated';
+    if (archived) {
+      writer.run(`INSERT INTO preference_definitions
+        (id,namespace,slug,description,value_type,scope,owner_user_id,created_at,updated_at,archived_at)
+        VALUES ('prior',?,'response.format','Old','STRING','GLOBAL',?,1,1,2)`, ['USER:' + user,user]);
+      writer.run(`INSERT INTO user_preferences
+        (id,user_id,context_key,definition_id,value,last_actor_type,last_origin,created_at,updated_at)
+        VALUES ('prior',?,'GLOBAL','prior','"Beacon 27"','USER','GRAPHQL',1,1)`, [user]);
+    }
+    const snapshot = history === 'unresolved' ? null : JSON.stringify({
+      id:'prior', userId:user, definitionId:archived ? 'prior' : 'mine', slug:'response.format',
+      contextKey:'GLOBAL', locationId:null, value:'Beacon 27',
+    });
+    for (const event of archived ? ['PREFERENCE_SET'] : ['PREFERENCE_SET','PREFERENCE_DELETED']) {
+      writer.run(`INSERT INTO preference_audit_events
+        (id,user_id,subject_slug,occurred_at,target_type,target_id,event_type,actor_type,origin,correlation_id,before_state,after_state)
+        VALUES (?,?,'response.format',1,'PREFERENCE','prior',?,'USER','GRAPHQL','fixture',?,?)`,
+        [event,user,event,event === 'PREFERENCE_SET' ? null : snapshot,event === 'PREFERENCE_SET' ? snapshot : null]);
+    }
+    approve(app, peer);
+    const state = () => [writer.all('SELECT * FROM user_preferences'),writer.all('SELECT * FROM preference_audit_events')];
+    const before = state();
+    assert.throws(() => app.manage({action:'reviewRemoval'}, human), /Refresh the request/);
+    assert.equal(status(app).removed, false);
+    assert.equal(read(peer), 'Beacon 27');
+    assert.deepEqual(state(), before);
+  });
+}
+
 test('logical removal withholds queued reads, redacts exact snapshots and blocks stale saves after reopen', t => {
   const { app, peer, user, writer, db } = fixture(t, true);
   writer.run(`INSERT INTO preference_audit_events
@@ -112,7 +144,8 @@ test('logical removal withholds queued reads, redacts exact snapshots and blocks
     const save = id => c.run(`INSERT INTO user_preferences
       (id,user_id,context_key,definition_id,value,last_actor_type,last_origin,created_at,updated_at)
       VALUES ('fresh',?,'GLOBAL',?,'"Beacon 27"','USER','GRAPHQL',1,1)`, [user,id]);
-    assert.throws(() => save('mine'), {name:'StorageUnavailableError'});
+    assert.throws(() => save('mine'), {name:'StorageUnavailableError',
+      message:'This response format was removed. Start a fresh synthetic fixture to save it again.'});
     c.exec("UPDATE preference_definitions SET slug='renamed' WHERE id='mine'");
     assert.throws(() => save('mine'), {name:'StorageUnavailableError'});
     c.run(`INSERT INTO preference_definitions

@@ -1082,7 +1082,13 @@ test("temporary sharing from a dashboard edit through a simulated MCP connection
   assert.equal((await read()).isError, true);
   assert.equal((await call({ name: "request_access" })).isError, true);
   await assert.rejects(f.graphql('mutation { setPreference(input:{slug:"response.format",value:"Replaced"}) { id } }'),
-    error => error.code === "ERR_ASSERTION" && Array.isArray(error.actual) && error.actual.length > 0);
+    error => error.code === "ERR_ASSERTION" && Array.isArray(error.actual) &&
+      error.actual[0]?.message === "This response format was removed. Start a fresh synthetic fixture to save it again.");
+  await page.goto(f.ready.origin + "/dashboard/preferences");
+  await page.getByLabel("Slug", { exact: true }).fill("response.format");
+  await page.getByLabel("Value", { exact: true }).fill("Replaced");
+  await page.getByRole("button", { name: "Save Preference", exact: true }).click();
+  await page.getByText("This response format was removed. Start a fresh synthetic fixture to save it again.", { exact: true }).waitFor();
   const remaining = await f.graphql('query { activePreferences { value } }');
   assert.deepEqual(remaining.activePreferences, [{value:"Never shown"}]);
 });

@@ -2556,7 +2556,66 @@ describe("C4 durable person writes and original completion", () => {
       store = SyntheticExperiment.open(target(), opts());
       authority = store.authorization(config, human);
     }
-    it("retires delayed replies, history and replay while preserving neighbors across reopen", () => {
+    const completion =
+      '{"outcome":"committed","representation":"not-included"}';
+    it("rechecks logical removal during rendering of an original create", () => {
+      const { grant, token } = issue();
+      const body = input(grant);
+      body.content.value = secret;
+      const queued = commit(token, body);
+      const id = store
+        .inspectAudit()
+        .find(
+          (e) =>
+            e.eventType === "context.created" && e.grantId === grant.grantId,
+        )!.entryId;
+      const ticket = authority.reviewLogicalRemoval(human, id);
+      const send = jest.fn();
+      let first = true;
+      authority.releaseWrite(queued, send, (bytes: string) => {
+        if (first) {
+          first = false;
+          authority.confirmLogicalRemoval(human, ticket);
+        }
+        return "rendered:" + bytes;
+      });
+      expect(store.inspectEntry(id)).toBeFalsy();
+      expect(send.mock.calls).toEqual([[200, "rendered:" + completion]]);
+    });
+    it.each(["audit", "delegations"])(
+      "reports unsupported %s without saving a review after logical removal",
+      (source) => {
+        const { id } = seed();
+        const bundle = authority.exportContext(human, { include: "versions" });
+        bundle[source] = [{ reason: secret }];
+        authority.confirmLogicalRemoval(
+          human,
+          authority.reviewLogicalRemoval(human, id),
+        );
+        const blockers = [
+          source === "audit"
+            ? "source audit is unsupported"
+            : "source delegations are unsupported",
+        ];
+        for (const value of [bundle, JSON.stringify(bundle)]) {
+          expect(
+            authority.reviewImport(human, { export: value }, "browser"),
+          ).toEqual({ blockers });
+        }
+        const db = new DatabaseSync(
+          path.join(target().root, "entries.sqlite"),
+          { readOnly: true },
+        );
+        try {
+          expect(
+            db.prepare("SELECT count(*) AS n FROM management_reviews").get()?.n,
+          ).toBe(0);
+        } finally {
+          db.close();
+        }
+      },
+    );
+    it("retires delayed representations, history and replay while preserving neighbors across reopen", () => {
       const { token, body, id, ref } = seed();
       const correction = {
         purpose: body.purpose,
@@ -2566,6 +2625,7 @@ describe("C4 durable person writes and original completion", () => {
         record: body.record,
       };
       const queued = commit(token, correction, "key-revise", "revise", ref);
+      const retry = commit(token, correction, "key-revise", "revise", ref);
       const bundle = authority.exportContext(human, { include: "versions" });
       const other = bundle.entries.find((e: any) => e.id !== id);
       const review = () =>
@@ -2587,11 +2647,17 @@ describe("C4 durable person writes and original completion", () => {
         authority.confirmLogicalRemoval(human, { ...ticket }),
       ).toThrow(AuthorityError);
       authority.confirmLogicalRemoval(human, ticket);
+      const original = jest.fn(),
+        present = jest.fn((bytes: string) => bytes);
+      authority.releaseWrite(queued, original, present);
+      expect(present.mock.calls).toEqual([[completion]]);
+      expect(original.mock.calls).toEqual([[200, completion]]);
       const send = jest.fn(),
         render = jest.fn();
-      expect(() => authority.releaseWrite(queued, send, render)).toThrow(
-        AuthorityError,
-      );
+      for (const ticket of [queued, retry])
+        expect(() => authority.releaseWrite(ticket, send, render)).toThrow(
+          AuthorityError,
+        );
       expect(render).not.toHaveBeenCalled();
       expect(retire).toThrow(AuthorityError);
       expect(() => authority.releaseRead(read, send)).toThrow(AuthorityError);
@@ -2799,7 +2865,11 @@ describe("C4 durable person writes and original completion", () => {
         human,
         second.reviewLogicalRemoval(human, id),
       );
-      expect(() => release(queued)).toThrow(AuthorityError);
+      expect(release(queued)).toEqual({
+        status: 200,
+        bytes: completion,
+        body: JSON.parse(completion),
+      });
       expect(release(commit(token, other, "unrelated"))).toEqual(first);
       expect(JSON.stringify(store.inspectAudit())).not.toContain(secret);
       const issued = store.inspectAudit().find((e) => e.data?.fixtureDigest);

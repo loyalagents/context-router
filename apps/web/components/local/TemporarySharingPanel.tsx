@@ -57,7 +57,7 @@ export default function TemporarySharingPanel() {
       if (operation.current !== controller) return;
       setUnknown(true);
       if (change) setError(action === 'reviewRemoval'
-        ? 'No eligible preference. Check the saved field and try again.'
+        ? 'Couldn’t review removal. This fixture needs one manually saved response.format with no earlier deleted copies or archived definitions.'
         : action === 'review'
         ? 'Review failed. Check the code and request time.'
         : 'Change unconfirmed. Check current access before taking another action.');

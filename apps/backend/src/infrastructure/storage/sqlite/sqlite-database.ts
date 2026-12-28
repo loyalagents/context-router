@@ -140,6 +140,7 @@ export class SqliteConnection {
     private readonly root: RootPin,
     private readonly filePin: FilePin,
     private readonly releaseOwner: () => void,
+    private readonly syntheticRemoval = false,
   ) {}
   assertPinned(): void {
     if (this.lost || this.closed) unavailable();
@@ -164,6 +165,11 @@ export class SqliteConnection {
     } catch (error) {
       const failure =
         error instanceof StorageUnavailableError ? error : sqliteFailure(error);
+      // Translate only the fixture's own removal trigger. Never surface
+      // driver text or change error handling for ordinary databases.
+      if (this.syntheticRemoval && error instanceof Error &&
+          (error as { errcode?: number }).errcode === 1811 && error.message === "removed")
+        failure.message = "This response format was removed. Start a fresh synthetic fixture to save it again.";
       // Remember provider failure even if SQLite automatically rolled its transaction back.
       if (this.transactionOwned) this.transactionFailure ??= failure;
       throw failure;
@@ -500,7 +506,7 @@ export class SqliteDatabase {
       assertManagedTarget(this.targetId);
       configure(db);
       assertDatabase(this.root, this.mainPin);
-      return new SqliteConnection(db, this.root, this.mainPin, release);
+      return new SqliteConnection(db, this.root, this.mainPin, release, this.paths.syntheticRemoval);
     } catch (error) {
       if (db) {
         try {

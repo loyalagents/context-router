@@ -4,6 +4,57 @@ const { test } = require("node:test"),
   { randomUUID } = require("node:crypto");
 const { fixture } = require("./authorization-fixture.cjs");
 const { authorize, query, get } = require("./read-helpers.cjs");
+test("logical removal reports import blockers without offering approval in JSON or HTML", async (t) => {
+  const { OAuthDriver, inputs } = require("./authorization-fixture.cjs");
+  const {
+    SyntheticExperiment,
+  } = require("../../../dist/infrastructure/hcp-experiment/store.js");
+  // Observe the fixture's real repository without exposing a removal route.
+  const auth = t.mock.method(SyntheticExperiment.prototype, "authorization");
+  const f = await fixture(t, { approveFixtures: true, logicalRemoval: true });
+  const repository = auth.mock.calls[0].result;
+  auth.mock.restore();
+  const bundle = (await f.management("/v2/export")).json;
+  const { id } = bundle.entries.find((e) => e.record.status === "active");
+  repository.confirmLogicalRemoval(
+    f.human,
+    repository.reviewLogicalRemoval(f.human, id),
+  );
+  bundle.audit = [{ reason: "DO-NOT-RETURN" }];
+  bundle.delegations = [{ reason: "DO-NOT-RETURN" }];
+  const source = JSON.stringify(bundle);
+  const blockers = [
+    "source audit is unsupported",
+    "source delegations are unsupported",
+  ];
+  const json = await f.management("/experiment/import/review", {
+    method: "POST",
+    json: { export: source },
+  });
+  assert.equal(json.status, 200);
+  assert.deepEqual(json.json, { blockers });
+  const d = new OAuthDriver(f, "a");
+  await d.begin();
+  await d.login();
+  const page = await d.request("/manage/import");
+  const result = await d.request("/manage/import", {
+    method: "POST",
+    headers: { origin: f.issuer },
+    form: {
+      csrf: inputs(page.text).csrf,
+      action: "review",
+      source,
+      mapping: "{}",
+    },
+  });
+  assert.equal(result.status, 200);
+  for (const blocker of blockers) assert.ok(result.text.includes(blocker));
+  assert.doesNotMatch(
+    result.text,
+    /DO-NOT-RETURN|reviewId|reviewCsrf|\/manage\/import\/approve|Apply reviewed import/,
+  );
+});
+
 async function transfer(f) {
   const bundle = (await f.management("/v2/export")).json,
     entry = bundle.entries.find((e) => e.record.status === "active");

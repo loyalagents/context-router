@@ -352,6 +352,14 @@ and the definition remain. A failed transaction rolls back
 the database changes and ends in-memory access. Complex suggestion histories
 are outside this manual preference path.
 
+Review and confirmation require a single identifiable personal
+`response.format` history. Deleting and saving again, archiving and
+recreating a definition, or finding earlier records of uncertain ownership
+prevents removal. The app leaves those copies in place. A separate,
+identifiable system-defined preference with the same slug keeps its own
+value and history. After removal, saving the field again requires a fresh
+fixture, including when a lookup would fall back to the system definition.
+
 **4B.2 · HCP experiment.** Only a fresh test store created and reopened with
 `logicalRemoval: true` accepts the
 [separate layout](../../../../apps/backend/src/infrastructure/hcp-experiment/logical-removal.ts).
@@ -364,10 +372,12 @@ the original bootstrap bundle when a seeded entry is removed. Eligible
 consumed reviews for independent keyed writes retain their recovery path.
 The operation refuses linked or quarantined entries, uncertain receipt
 ownership and active client grants narrowed to the selected ID. Resolve
-those grants separately before reviewing again.
+those grants separately before reviewing again. Historical links persist.
+A past conflict or supersession can therefore make an entry permanently
+ineligible under this design, even after revocation.
 
 For [Draft 4](../../../useful/HCP_INTEGRATION.md#reference-baseline) §§5.4.2,
-8.2 and 9.6, the exercise preserves event identifiers, timing, participants,
+5.6, 8.2 and 9.6, the exercise preserves event identifiers, timing, participants,
 versions, purpose and unrelated outcomes. It drops copied detail and affected
 bundle digests. Revision and withdrawal reasons use the prescribed literal
 `redacted on hard deletion`. The internal `context.logicalRemoval` event
@@ -379,11 +389,17 @@ SQLite guard on confirmation. It blocks saving the same global field again
 in that fixture, even through an old definition or replacement slug. Ordinary
 launchers reject that extended layout. The HCP fixture retains the erased ID
 and a consumed operation key with identifiers and outcome only. Exact and
-changed retries cannot obtain a prior result. Old reviews lose authority.
+changed retries cannot obtain a prior result. This includes queued retries.
+An original create, revision or withdrawal that committed before removal
+can still report HTTP 200 on its original channel with only
+`{"outcome":"committed","representation":"not-included"}`. Queued reads
+remain blocked. Old reviews lose authority.
 A new mixed import discards the removed ID's content before saving the
 review. It preserves all subject IDs for attestation, including historical
 versions, and can still admit an unrelated entry. A copy supplied
-under a different identity is outside this ID-based check.
+under a different identity is outside this ID-based check. After a removal,
+unsupported source audit or delegation attachments return the specific
+blockers without a stored review, approval token or apply form.
 
 Use the [dashboard checks](#boundaries-and-verification) above and
 `pnpm --filter backend exec jest --selectProjects local-database --runInBand --testPathPattern=local-database/hcp-experiment/`
@@ -395,7 +411,14 @@ cover stale edits, queued reads, session and transaction failures. The PR
 records revisions, independent review and CI. Reviewers use inherited settings.
 The effective model and effort were not independently exposed.
 
-**Stop before 4C.** Earlier replies, exports, backups, journals, free pages,
+**Stop before 4C.** Client-supplied `purposeDescription` in read Activity
+can contain quoted text. The fixture retains that field. Clarify audit
+retention and redaction against the pinned draft before any stronger
+claim. Linked-entry removal, resetting the extended HCP store and restoring
+an extended dashboard backup remain unresolved. Ordinary schema checks
+can reject those layouts.
+
+Earlier replies, exports, backups, journals, free pages,
 old stores or restored copies may still contain the value. This work does
 not test or guarantee physical erasure, backup recovery or recall. Return
 to the product owner and [HCP coordinator](README.md) before expanding scope.

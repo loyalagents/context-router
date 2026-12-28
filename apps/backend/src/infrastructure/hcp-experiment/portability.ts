@@ -312,7 +312,7 @@ export function interpretImport(
   if (erased.size) {
     // Source audit may contain free-text revision reasons. Do not save
     // unsupported attachments even as part of a rejected import review.
-    if (forReview && blockers.length) invalid();
+    if (forReview && blockers.length) return { blockedReview: blockers };
     // Every original subject remains part of the attestation, including
     // historical versions. Retain only IDs for removed items.
     const stub = (e: any) => {

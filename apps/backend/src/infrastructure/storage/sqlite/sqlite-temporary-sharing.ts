@@ -69,6 +69,19 @@ export class SqliteTemporarySharing {
         this.c.get(`SELECT 1 FROM preference_audit_events WHERE user_id=? AND target_type='PREFERENCE'
           AND target_id=? AND (event_type<>'PREFERENCE_SET' OR origin<>'GRAPHQL' OR actor_type<>'USER')`,
           [this.principal, row.row])) return null;
+    // Deleting a value or archiving its definition lets a later save use
+    // new IDs. Refuse ambiguous history rather than clearing other rows by
+    // slug. A live, system-defined neighbor is independently attributable.
+    if (this.c.get(`SELECT 1 FROM preference_definitions
+        WHERE namespace=? AND slug=? AND id<>?`,
+        ['USER:' + this.principal, field, row.definition]) ||
+        this.c.get(`SELECT 1 FROM preference_audit_events a
+          WHERE a.user_id=? AND a.target_type='PREFERENCE' AND a.subject_slug=?
+            AND a.target_id<>? AND NOT EXISTS (
+              SELECT 1 FROM user_preferences p JOIN preference_definitions d ON d.id=p.definition_id
+              WHERE p.id=a.target_id AND p.user_id=a.user_id AND d.slug=a.subject_slug
+                AND d.namespace='GLOBAL' AND d.owner_user_id IS NULL)`,
+          [this.principal, field, row.row])) return null;
     return row;
   }
 

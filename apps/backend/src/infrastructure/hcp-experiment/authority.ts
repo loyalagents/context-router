@@ -2686,12 +2686,23 @@ export class AuthorizationRepository {
     // Prepare both presentations before the final authority check. The handoff
     // must not serialize/render protected data after that check (including HTML).
     try {
-      const checkRemoval = () =>
-        this.kernel.logicalRemoval &&
-        this.kernel.snapshot((db) => {
-          if (removed(db, committed.binding.entryId)) denied();
-        });
-      checkRemoval();
+      // §5.6 preserves only the original channel's fact of commit. Never
+      // present removed bytes to a renderer, even if the store is unavailable.
+      const withhold = () => {
+        if (!this.kernel.logicalRemoval) return false;
+        try {
+          return this.kernel.snapshot((db) =>
+            removed(db, committed.binding.entryId),
+          );
+        } catch (error) {
+          if (!committed.original) throw error;
+          return true;
+        }
+      };
+      if (withhold()) {
+        if (!committed.original) denied();
+        return handoff(200, render(COMPLETION_ONLY));
+      }
       let bytes = render(committed.response.bytes),
         status = committed.response.status;
       const completion = render(COMPLETION_ONLY);
@@ -2712,7 +2723,10 @@ export class AuthorizationRepository {
         bytes = completion;
         status = 200;
       }
-      checkRemoval();
+      if (withhold()) {
+        if (!committed.original) denied();
+        return handoff(200, completion);
+      }
       handoff(status, bytes);
     } finally {
       committed.originalDisclosure?.release();
@@ -4561,11 +4575,17 @@ export class AuthorizationRepository {
     const result = this.kernel.write(
       (db) => {
         until = this.management(db, credential);
-        const preview = importPreview(
-          interpretImport(db, input, this.kernel.now(), (safe) => {
+        const interpretation = interpretImport(
+          db,
+          input,
+          this.kernel.now(),
+          (safe) => {
             input = safe;
-          }),
+          },
         );
+        if (interpretation.blockedReview)
+          return { blockers: interpretation.blockedReview };
+        const preview = importPreview(interpretation);
         const reviewId = random(),
           csrf = random(),
           expiresAt = this.kernel.now() + 600_000;
