@@ -4,7 +4,7 @@ import { SqliteConnection, SqliteDatabase } from './sqlite-database';
 
 export type SharingEvent =
   | 'approved' | 'admitted' | 'denied' | 'revoked' | 'expired'
-  | 'changed' | 'disconnected' | 'declined' | 'withheld';
+  | 'changed' | 'disconnected' | 'declined' | 'withheld' | 'scope' | 'preference-revoked';
 
 const client = 'synthetic:temporary';
 const field = 'response.format';
@@ -105,7 +105,7 @@ export class SqliteTemporarySharing {
   }
 
   record(id: string, event: SharingEvent) {
-    const denied = ['denied', 'withheld', 'declined'].includes(event);
+    const denied = ['denied', 'withheld', 'declined', 'scope', 'preference-revoked'].includes(event);
     this.c.run(`INSERT INTO mcp_access_events
       (id,user_id,client_key,occurred_at,surface,operation_name,outcome,correlation_id,latency_ms)
       VALUES (?,?,?,?,'TOOLS_CALL',?,?,?,0)`,

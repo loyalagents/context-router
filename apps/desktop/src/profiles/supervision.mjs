@@ -33,6 +33,7 @@ export function supervise({
   view,
   displayed,
   verifyHistory,
+  validateProfile = verifyProfile,
   verifying,
   stop,
 }) {
@@ -63,7 +64,7 @@ export function supervise({
   }
   function observe(v) {
     check(!ended);
-    verifyProfile(v);
+    validateProfile(v);
     time();
     const n = v.history.length;
     if (earlyRevision) {
@@ -86,6 +87,15 @@ export function supervise({
     const state =
       n === 0 && calls === 1 ? "pending" : n > 0 && n < 4 ? "active" : "locked";
     check(v.state === state);
+    // Dashboard approval and revoke may both commit between heartbeats.
+    // Bind the request at pairing. In the standalone UI v.id is a profile.
+    if (state === "pending" && v.pendingPermission !== undefined) {
+      check(
+        v.pendingPermission &&
+          (!permission || permission === v.pendingPermission),
+      );
+      permission = v.pendingPermission;
+    }
     if (n) permission ??= v.history[0].permission;
     check(
       v.history.every(

@@ -166,6 +166,23 @@ export function serve(socket, access, parse, alive, fatal, trial) {
     try {
       monitor?.admit(def[0]);
       result = peer.call(def[0]);
+      // The dashboard commits admission before returning a one-use handoff.
+      // Serialize and enqueue inside its final writer reservation. History
+      // verification opens another transaction and must happen only afterwards.
+      if (result.handoff) {
+        check(monitor);
+        const sent = result.handoff((text) => {
+          check(typeof text === "string");
+          send({ isError: false, content: [{ type: "text", text }] });
+        });
+        if (sent) {
+          monitor.outcome();
+          return;
+        }
+        // The supervisor verifies the actual committed denial before it is
+        // reported. A withheld reply or failed write cannot substitute for it.
+        result = { error: "revoked" };
+      }
       monitor?.outcome(result.error);
     } catch {
       fatal();
