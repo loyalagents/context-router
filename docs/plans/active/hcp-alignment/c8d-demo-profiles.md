@@ -1,6 +1,6 @@
 # C8d · Profile permissions in the Desktop demo
 
-**[Checkpoint 2B](#checkpoint-2b-offline-dashboard) · Synthetic dashboard only.**
+**[Checkpoint 2B · Phase 4C.2b](#phase-4c2b-synthetic-recovery) covers synthetic recovery offline.**
 The standalone [2A trial](#checkpoint-2a-follow-up-evidence) on `ef56ba4e`
 used Claude Desktop. The new exercise uses a simulated connection. Stop before
 further client setup, live use, personal data or release.
@@ -252,7 +252,7 @@ at `7e5f9b95`. The [trial receipt](#checkpoint-2a-follow-up-evidence) belongs
 to the staged build. The follow-up PR records the integrated source, independent
 reviews, focused Mac checks and CI results. A merge or release needs a separate decision.
 
-The product owner initially approved offline synthetic phases 2, 3 and 5 of 2B, then [logical removal](#phase-4b-synthetic-logical-removal) through 4B.3. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
+The product owner initially approved offline synthetic phases 2, 3 and 5 of 2B, then [logical removal](#phase-4b-synthetic-logical-removal) through 4B.3 and the separate recovery exercise through 4C.2b. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 
 The ordinary menu, distribution, human acceptance and further demo polish remain separate. Keep sharing reports, damaged-policy export, portability and remaining Activity work with their owners. C9 owns formal discovery and Provider Interop qualification. Revisit the local permission design when 1A and 1B are resolved. No grant migration, API-key path or new Claude Code trial is part of this checkpoint.
 
@@ -417,7 +417,7 @@ cover stale edits, queued reads, session and transaction failures. The PR
 records revisions, independent review and CI. Reviewers use inherited settings.
 The effective model and effort were not independently exposed.
 
-**Stop before 4C.** Client-supplied `purposeDescription` in read Activity
+**Remaining 4B limits.** Client-supplied `purposeDescription` in read Activity
 can contain quoted text. The fixture retains that field. Clarify audit
 retention and redaction against the pinned draft before any stronger
 claim. Linked-entry removal, resetting the extended HCP store and restoring
@@ -425,9 +425,101 @@ an extended dashboard backup remain unresolved. Ordinary schema checks
 can reject those layouts.
 
 Earlier replies, exports, backups, journals, free pages,
-old stores or restored copies may still contain the value. This work does
+old stores or restored copies may still contain the value. Phase 4B does
 not test or guarantee physical erasure, backup recovery or recall. Return
 to the product owner and [HCP coordinator](README.md) before expanding scope.
 D3 remains open before personal data. CR-Q9 also remains required before
 sensitive real data. No client changes, live use, Mac qualification, host
 identity, provider behavior or conformance claim is authorized here.
+
+## Phase 4C.2b synthetic recovery
+
+[PR #267](https://github.com/loyalagents/context-router/pull/267) merged 4B
+at `89999a1d`. The 4C.1 exercise found that an earlier in-memory copy could
+offer Beacon 27 for a new review without reviving permission. An old backup
+can pass integrity checks despite a later removal. The 4C.2a storage and
+authority reviewers agreed to verify copies without restoring them. A
+separate record must survive outside the copy. If proof is missing, leave
+the fixture locked, even if that costs access to unrelated preferences.
+
+**Dashboard.** The [test profile](../../../../apps/backend/test/local-ui/recovery/profile.mjs)
+runs the existing sharing controller and SQLite removal transaction. It has
+its own incompatible layout from creation, a credential-free identity
+witness and one eligible removal per profile. Only the test parent holds
+the original profile and file bindings across child exits. Marina and Rowan
+have independent roots and owners. No ordinary app, worker, history clear,
+reset or client can enter through this fixture.
+
+The [owner](../../../../apps/backend/test/local-ui/recovery/store.mjs) holds
+a SQLite exclusive lock across the session. Each writable session retires
+any previous snapshot before opening the source. The only controller runs
+synchronously. Confirmation fences queued handoffs and persists intent
+outside the database before the removal transaction. Immediately before
+commit, the fixture checks that the same session still authorizes both
+review and confirmation and that the one-minute deadline has yet to pass.
+Once the fixture records intent, sign-out or expiry can lock it permanently
+even when SQLite rolls back cleanly.
+Acknowledgement follows verification and durable finalization. Reap the
+previous owner before restart.
+
+| Interruption | Next admission |
+| --- | --- |
+| Before intent | Original data, no permission or reusable review |
+| Intent without matching commit | Locked, including after SQLite rolls back a hot journal |
+| Commit before finalization | Verify operation, item absence, guards, redaction, audit and neighbor, then finish once |
+| Finalized before reply | Inspect the existing outcome without replaying removal |
+| Missing proof, conflicting owner or damaged state | Refuse admission and preserve evidence |
+
+**Verification only.** [Snapshot tests](../../../../apps/backend/test/local-ui/recovery.test.mjs)
+use a closed, pinned source with no provisioned clients or grants. The
+[verifier](../../../../apps/backend/test/local-ui/recovery/snapshot.mjs)
+requires the original source database and the latest published snapshot.
+Losing the source prevents verification. If either file differs at the
+final check before publication, the fixture records no approval. A mismatch
+at the final check after staging prevents verification and leaves the
+existing approval record unchanged. The verifier inspects the fresh stage
+read-only and returns only a fixed result.
+
+Success means the selected preference is absent from the live rows and
+its tracked history is redacted. Copying the entire SQLite file can carry
+the removed text in unused space into **both new copies**, the snapshot
+and the stage. Treat both as potentially containing the original value.
+
+The ordinary open checks demonstrate isolation of the fixture layout from
+creation. Each copy contains just a SQLite file. [Ordinary restore](../../../../apps/backend/src/infrastructure/storage/sqlite/sqlite-backup.ts)
+requires an identity and manifest and rejects this layout before examining
+the database. This gives no evidence that restore would reject a valid
+older backup after removal. The exercise never activates a copy, issues
+credentials or changes the installed backup format. A failed close retains
+the owner claim until exit.
+
+**HCP.** The [write suite](../../../../apps/backend/test/local-database/hcp-experiment/writes.spec.ts)
+interrupts a child with a hot journal before commit and again in a separate
+fixture after commit before reply. Reopen the original pinned store only.
+Rollback preserves the original entry and receipt. A committed removal
+survives restart, blocks exact and changed keyed retries and rejects that
+ID in a mixed import. Independent receipts and entries survive. Ordinary
+reset, a moved root and a replacement data file are refused. The HCP lease
+cannot detect old bytes written back to the same file. There is no HCP
+backup recovery or shared authority with the dashboard.
+
+**Evidence and limits.** The C8d owner is the sole writer for these backend
+tests and plans in the isolated `codex/c8d-4c2b-synthetic-recovery` worktree
+based on `7f4e3602` and integrated with `13de1287` for
+[PR #275](https://github.com/loyalagents/context-router/pull/275).
+Use the pinned toolchain, frozen dependencies, generated
+Prisma client and built backend. From the repository root run
+`pnpm --filter backend exec node --test test/local-ui/recovery.test.mjs test/local-ui/temporary-sharing.test.mjs`
+and
+`pnpm --filter backend exec jest --selectProjects local-database --runInBand --testPathPattern='local-database/(hcp-experiment/(writes|process)|backup)\.spec\.ts$'`.
+The PR records the exact candidate, focused Mac filesystem and process checks,
+independent full-diff review and selected Product CI. Reviewers requested
+inherited model and effort settings. Effective settings were unverified.
+
+The pinned Draft 4 retry and erasure requirements remain distinct.
+Recovery ownership and the choice to lock on ambiguity are application
+decisions. No new upstream proposal or pin change follows from these tests.
+They assume a trusted owner and parent. Whole-machine rollback, arbitrary
+tampering, physical erasure, power loss, installed recovery and personal
+use remain unqualified. Keep D3 and CR-Q9 with the HCP coordinator.
+Stop before expansion, client changes or live use.
