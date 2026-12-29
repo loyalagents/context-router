@@ -14,10 +14,22 @@ const { browsers } = web(path.join(path.dirname(core), 'browsers.json'));
 export function aptTimings(now = () => performance.now()) {
   let pending = '', overflow = false, mirror = 'unknown';
   let start, install, archives, archiveEnd, indexKB, archiveKB;
+  const totals = {};
+  let phase, since;
+  // APT may configure a prerequisite before unpacking more archives. Count
+  // intervals between visible dpkg markers, including the last one until exit.
+  function enter(next) {
+    if (phase === next) return;
+    const time = now();
+    if (phase) totals[phase] += time - since;
+    phase = next;
+    since = time;
+    totals[phase] ??= 0;
+  }
   function observe(line) {
     if (/^(?:Get|Hit|Ign):\d+ /.test(line)) {
       start ??= now();
-      const host = /^(?:Get|Hit):\d+ http:\/\/([a-z0-9.-]+)\.ubuntu\.com\/ubuntu /.exec(line)?.[1];
+      const host = /^(?:Get|Hit):\d+ https?:\/\/([a-z0-9.-]+)\.ubuntu\.com\/ubuntu /.exec(line)?.[1];
       if (host) {
         const source = host === 'azure.archive' ? 'azure' : host.endsWith('.ec2.archive') ? 'ec2' :
           host === 'archive' || host === 'security' ? host : 'unknown';
@@ -26,6 +38,9 @@ export function aptTimings(now = () => performance.now()) {
     }
     if (line.startsWith('Reading package lists...')) install ??= now();
     if (line.startsWith('Need to get ')) archives ??= now();
+    if (line.startsWith('Preparing to unpack ') || line.startsWith('Unpacking ')) enter('unpack');
+    else if (line.startsWith('Setting up ')) enter('configure');
+    else if (line.startsWith('Processing triggers for ')) enter('triggers');
     const fetched = /^Fetched (\d{1,6}(?:\.\d{1,3})?) (B|kB|MB) in /.exec(line);
     if (fetched) {
       const kb = Math.round(Number(fetched[1]) * ({ B: 0.001, kB: 1, MB: 1000 })[fetched[2]]);
@@ -48,9 +63,14 @@ export function aptTimings(now = () => performance.now()) {
     },
     report() {
       if (start === undefined) return;
+      const end = now();
+      const duration = key => totals[key] === undefined ? '-' :
+        Math.round(totals[key] + (phase === key ? end - since : 0));
       return 'chromium-apt: mirror=' + mirror + ' indexMs=' + elapsed(start, install) +
-        ' indexKB=' + (indexKB ?? '-') + ' installMs=' + elapsed(install, now()) +
-        ' archiveMs=' + elapsed(archives, archiveEnd) + ' archiveKB=' + (archiveKB ?? '-') + '\n';
+        ' indexKB=' + (indexKB ?? '-') + ' installMs=' + elapsed(install, end) +
+        ' archiveMs=' + elapsed(archives, archiveEnd) + ' archiveKB=' + (archiveKB ?? '-') +
+        ' unpackMs=' + duration('unpack') + ' configureMs=' + duration('configure') +
+        ' triggersMs=' + duration('triggers') + '\n';
     },
   };
 }

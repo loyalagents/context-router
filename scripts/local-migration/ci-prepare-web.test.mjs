@@ -32,7 +32,7 @@ case "$*" in
   '--kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs smoke')
     [[ "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" && -z "\${NODE_ENV:-}" ]]
     name=chromium code=$CHROMIUM ;;
-  '--kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs web')
+  '--kill-after=10s 10m /usr/bin/nice -n 10 node scripts/local-migration/ci-install-chromium.mjs web')
     [[ "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" && -z "\${NODE_ENV:-}" ]]
     name=install code=$INSTALL ;;
   '--kill-after=10s 5m pnpm --filter backend prisma:generate')
@@ -239,14 +239,35 @@ test('APT diagnostics measure split lines, distinguish archives from indexes and
   apt.consume('private'.repeat(5000));
   apt.consume('Fetched 99 MB in 1min\n');
   clock += 1500;
-  assert.equal(apt.report(), 'chromium-apt: mirror=azure indexMs=83000 indexKB=5870 installMs=6600 archiveMs=5000 archiveKB=416\n');
+  assert.equal(apt.report(), 'chromium-apt: mirror=azure indexMs=83000 indexKB=5870 installMs=6600 archiveMs=5000 archiveKB=416 unpackMs=- configureMs=- triggersMs=-\n');
+});
+
+test('APT adds repeated unpack and configure intervals, preserving zero, unknown and split output', async () => {
+  const { aptTimings } = await import('./ci-install-chromium.mjs');
+  let clock = 0;
+  const apt = aptTimings(() => clock);
+  apt.consume('Hit:1 https://archive.ubuntu.com/ubuntu noble InRelease\nReading package lists...\n');
+  clock = 10;
+  apt.consume('Preparing to un');
+  apt.consume('pack private... \r\n');
+  clock = 14;
+  apt.consume('Unpacking private...\n');
+  clock = 21;
+  apt.consume('Setting up private...\n');
+  clock = 24;
+  apt.consume('Unpacking second...\n');
+  clock = 29;
+  apt.consume('Setting up second...\nProcessing triggers for private...\n');
+  assert.equal(apt.report(), 'chromium-apt: mirror=archive indexMs=0 indexKB=- installMs=29 archiveMs=- archiveKB=- unpackMs=16 configureMs=3 triggersMs=0\n');
+  clock = 32;
+  assert.match(apt.report(), /unpackMs=16 configureMs=3 triggersMs=3\n$/);
 });
 
 test('real installer forwards bounded APT diagnostics before the validated result', async t => {
   const { start, lines } = await installer(t, 'smoke', 'apt');
   await start();
   assert.equal(lines.length, 2);
-  assert.match(lines[0], /^chromium-apt: mirror=archive indexMs=\d+ indexKB=5870 installMs=\d+ archiveMs=- archiveKB=-\n$/);
+  assert.match(lines[0], /^chromium-apt: mirror=archive indexMs=\d+ indexKB=5870 installMs=\d+ archiveMs=- archiveKB=- unpackMs=- configureMs=- triggersMs=-\n$/);
   assert.match(lines[1], /^chromium-install: /);
 });
 

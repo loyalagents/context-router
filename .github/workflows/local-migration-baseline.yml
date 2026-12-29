@@ -199,7 +199,7 @@ jobs:
         env:
           NODE_ENV: production
       - name: SQLite HCP boundary suites
-        run: CI_SQLITE_PARTITION=hcp pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs
+        run: node scripts/local-migration/ci-hcp.mjs
         timeout-minutes: 10
     name: sqlite-hcp-tests
   governance:
@@ -482,10 +482,15 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - *web-downloads
       - *font-image
       - *font-cache
-      - *web-dependencies
+      # Compare a cold, isolated pnpm store with the other three web jobs.
+      - name: Install dependencies, probe Ubuntu mirrors and verify cached fonts
+        run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+        env:
+          CI_APT_RUNNER: ${{ runner.environment }}
+          WEB_PNPM_CACHE: miss
+        timeout-minutes: 11
       - name: Generate Prisma, build both apps and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
