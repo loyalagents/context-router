@@ -4,9 +4,35 @@ import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { declineCheck } from './hcp-decline.mjs';
-import { fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
-import { ownUiServer, prestartSlot, prepareSpareStore } from './fixture-server.mjs';
+import { cachedFixtureCli, fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
+import { ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
+
+test('unused grant spare drains administration even when UI shutdown fails', async () => {
+  const pending = Promise.withResolvers();
+  const removed = [];
+  const spare = spareUi({ root: 'grant' }, () => ({
+    async stop() { throw Error('UI failed'); },
+  }), root => removed.push(root), () => pending.promise);
+  const closing = assert.rejects(spare.dispose(), /UI failed/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(removed, []);
+  pending.resolve();
+  await closing;
+  assert.deepEqual(removed, ['grant']);
+});
+
+test('grant spare surfaces failed provisioning without opening the store or reusing it', async () => {
+  let stopped = 0, removed = 0;
+  const spare = spareUi({}, () => ({
+    claim() { assert.fail('the spare cannot authorize access'); },
+    async stop() { stopped++; },
+  }), () => removed++, async () => { throw Error('provision failed'); });
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(spare.dispose(), /provision failed/);
+  assert.equal(stopped, 1);
+  assert.equal(removed, 1);
+});
 
 test('one full seed is reserved per claim and disposal waits for even a failed import', async () => {
   const first = Promise.withResolvers(), second = Promise.withResolvers();
@@ -105,6 +131,40 @@ test('fixture compile caches are private to one file, disposable and disabled du
   }
   assert.deepEqual(fixtureCacheEnv(register, {}, ['--experimental-test-coverage']), {});
   assert.equal(cleanups.length, 2);
+});
+
+test('CLI children share only the private cache and cleanup waits for their close', async t => {
+  let cleanup;
+  const launch = cachedFixtureCli(fn => { cleanup = fn; }, (exe, args, options) => {
+    assert.equal(exe, process.execPath);
+    const child = Object.assign(new EventEmitter(), { pid: 42, exitCode: null, signalCode: null,
+      env: options.env, kill(signal) { this.stopped = signal; } });
+    return child;
+  }, {}, []);
+  const first = launch(['init'], { env: { PATH: 'one' } });
+  const second = launch(['serve'], { env: { PATH: 'two' } });
+  const cache = first.env.NODE_COMPILE_CACHE;
+  t.after(() => fs.rmSync(cache, { recursive: true, force: true }));
+  assert.equal(fs.statSync(cache).mode & 0o777, 0o700);
+  assert.deepEqual(second.env, { PATH: 'two', NODE_COMPILE_CACHE: cache });
+  first.emit('close', 0);
+  const closing = cleanup();
+  assert.equal(first.stopped, undefined);
+  assert.equal(second.stopped, 'SIGKILL');
+  assert.ok(fs.existsSync(cache));
+  second.emit('close', null, 'SIGKILL');
+  await closing;
+  assert.equal(fs.existsSync(cache), false);
+});
+
+test('source CLI launches preserve the caller environment during coverage', async () => {
+  let cleanup;
+  const launch = cachedFixtureCli(fn => { cleanup = fn; }, (exe, args, options) => {
+    assert.deepEqual(options.env, { PATH: 'only' });
+    return new EventEmitter();
+  }, { NODE_V8_COVERAGE: 'coverage' }, []);
+  launch(['init'], { env: { PATH: 'only' } }).emit('close', 0);
+  await cleanup();
 });
 
 test('fixture batches keep seed ordering and stop before any command following a failure', async () => {

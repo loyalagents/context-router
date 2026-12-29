@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { after } from 'node:test';
 import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
-import { launchUiServer, prepareSpareStore, prestartSlot } from './fixture-server.mjs';
+import { launchUiServer, prepareSpareStore, prestartSlot, spareUi } from './fixture-server.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin.mjs';
@@ -38,43 +38,37 @@ function createWorkspace() {
   return { root, env, exportRoot };
 }
 
-const slot = prestartSlot(() => {
-  const workspace = createWorkspace();
-  const remove = () => fs.rmSync(workspace.root, { recursive: true, force: true });
-  try {
-    const launched = performance.now();
-    const server = launchUiServer(workspace, workspace.env, { timed });
-    return {
-      workspace, server, launched,
-      async dispose() {
-        try { await server.stop(); }
-        finally { remove(); }
-      },
-    };
-  } catch (error) {
-    remove();
-    throw error;
-  }
-});
+const remove = root => fs.rmSync(root, { recursive: true, force: true });
+const slot = prestartSlot(next => spareUi(createWorkspace(),
+  workspace => launchUiServer(workspace, workspace.env, { timed }),
+  remove, next === 'grant' ? prepareGrantStore : undefined));
+
 const run = promisify(execFile);
-async function prepareExchangeStore({ root, env }) {
-  async function execute(file, mode, timeout) {
-    const { stdout, stderr } = await run(process.execPath, [
-      '--no-global-search-paths', path.join(import.meta.dirname, file), mode,
-    ], { cwd: root, env, timeout });
-    assert.ok(!stderr.includes('LOCAL_UI_TEST_FORBIDDEN_EGRESS'), 'external egress during demo preparation');
-    return stdout;
-  }
+async function execute({ root, env }, file, mode, timeout) {
+  const { stdout, stderr } = await run(process.execPath, [
+    '--no-global-search-paths', path.join(import.meta.dirname, file), mode,
+  ], { cwd: root, env, timeout });
+  assert.ok(!stderr.includes('LOCAL_UI_TEST_FORBIDDEN_EGRESS'), 'external egress during fixture preparation');
+  return stdout;
+}
+
+async function prepareGrantStore(workspace) {
   const start = performance.now();
-  const receipts = await execute('fixture-admin.mjs', 'before-seed', 15000);
-  readFixtureReceipts(receipts, fixtureCommands('before-seed', root));
+  const receipts = await execute(workspace, 'fixture-admin.mjs', 'manual', 15000);
+  const client = readFixtureReceipts(receipts, fixtureCommands('manual', workspace.root));
+  return { client, adminMs: Math.round(performance.now() - start) };
+}
+
+async function prepareExchangeStore(workspace) {
+  const start = performance.now();
+  const receipts = await execute(workspace, 'fixture-admin.mjs', 'before-seed', 15000);
+  readFixtureReceipts(receipts, fixtureCommands('before-seed', workspace.root));
   const imported = performance.now();
-  await execute('demo-seed.mjs', 'prepare-full', 90000);
+  await execute(workspace, 'demo-seed.mjs', 'prepare-full', 90000);
   return { adminMs: Math.round(imported - start), seedMs: Math.round(performance.now() - imported) };
 }
 
-const exchange = prestartSlot(() => prepareSpareStore(createWorkspace(), prepareExchangeStore,
-  root => fs.rmSync(root, { recursive: true, force: true })));
+const exchange = prestartSlot(() => prepareSpareStore(createWorkspace(), prepareExchangeStore, remove));
 
 export function prepareNextExchange() {
   if (prestart) exchange.fill();
@@ -90,7 +84,7 @@ after(async () => {
 
 export async function browserFixture(t, {
   model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false,
-  anotherExchange = false,
+  anotherExchange = false, nextManual = 'server',
 } = {}) {
   if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
@@ -102,7 +96,7 @@ export async function browserFixture(t, {
   });
   const eligible = prestart && !demo && !model && !sharing;
   const spare = eligible ? slot.take() : undefined;
-  const prepared = healthDemo && !model ? exchange.take() : undefined;
+  const prepared = healthDemo && !model ? exchange.take() : spare?.admin;
   const workspace = prepared?.workspace ?? spare?.workspace ?? createWorkspace();
   const { root, env } = workspace;
   const runNode = (entry, ...args) => {
@@ -148,7 +142,7 @@ export async function browserFixture(t, {
         try {
           // Launch or claim may have failed before prepareStore was called.
           if (prepared) await prepared.dispose();
-          else fs.rmSync(root, { recursive: true, force: true });
+          else remove(root);
         } finally {
           if (server && timed) timing.recordStartup(server.startup());
           timing.finish();
@@ -158,6 +152,14 @@ export async function browserFixture(t, {
   });
   let initialClient;
   async function prepareStore() {
+    if (spare?.admin) {
+      const waited = timing.start('adminWaitMs');
+      const { client, adminMs } = await spare.admin.ready;
+      waited();
+      timing.recordSeed({ adminMs });
+      initialClient = client;
+      return;
+    }
     if (prepared) {
       const waited = timing.start('seedWaitMs');
       timing.recordSeed(await prepared.ready);
@@ -284,7 +286,7 @@ export async function browserFixture(t, {
   }
   finalizeDone();
   timing.setupComplete();
-  if (eligible) slot.fill();
+  if (eligible && nextManual !== 'none') slot.fill(nextManual);
   return {
     root,
     peer,

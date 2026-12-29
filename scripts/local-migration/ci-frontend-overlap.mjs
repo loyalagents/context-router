@@ -1,5 +1,6 @@
-import { writeSync } from 'node:fs';
 import path from 'node:path';
+import { reportCpuModel } from './build-diagnostics.mjs';
+import { startFrontendTiming } from './ci-frontend-timing.mjs';
 import { runFrontendPair, withFrontendSuites } from './ci-frontend-pair.mjs';
 import { createSignalAbortController, runCommand } from './gate-runner.mjs';
 
@@ -8,6 +9,7 @@ const cwd = path.resolve(import.meta.dirname, '../..');
 export async function runFrontendOverlap(lane, signal, run = runCommand, now = () => performance.now()) {
   const setupOnly = lane === 'web' || lane === 'dashboard';
   if (!setupOnly && lane !== 'browser' && lane !== 'demo') throw new Error('Unknown frontend overlap');
+  reportCpuModel(undefined, undefined, 'frontend');
   // nice execs the same command in its existing process group. When source
   // yields to Next, give the later demo peers equal priority without sudo.
   let yieldToBuild = false;
@@ -28,17 +30,16 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     const env = { ...process.env };
     delete env.LOCAL_UI_TEST_TIMING;
     delete env.LOCAL_UI_TEST_PRESTART;
+    delete env.CR_HISTORICAL_TIMING;
     delete env.PLAYWRIGHT_BROWSERS_PATH;
     const options = { cwd, signal, echo: true, env };
     function prepare(name, argv, extra, timeoutMs) {
       return required(async () => {
-        const start = now();
+        const finish = startFrontendTiming('setup=' + name, now);
         try {
           await run(argv, { ...options, env: { ...env, ...extra }, timeoutMs });
         } finally {
-          try {
-            writeSync(1, 'frontend-timing: setup=' + name + ' elapsedMs=' + Math.round(now() - start) + '\n');
-          } catch { /* Diagnostics are optional. */ }
+          finish();
         }
       });
     }
@@ -54,7 +55,7 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       throw new AggregateError(errors, 'Frozen installation failed');
     }
     const installer = ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'];
-    if (setupOnly) installer.unshift('/usr/bin/nice', '-n', '10');
+    if (setupOnly || lane === 'demo') installer.unshift('/usr/bin/nice', '-n', '10');
     const chrome = apt.then(ready => ready && prepare('chromium', installer,
       { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, 600_000));
 

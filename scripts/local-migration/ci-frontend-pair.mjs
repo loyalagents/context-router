@@ -1,8 +1,8 @@
-import { writeSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createSignalAbortController, runCommand } from './gate-runner.mjs';
+import { startFrontendTiming } from './ci-frontend-timing.mjs';
 
 const script = 'scripts/local-migration/ci-test-partitions.mjs';
 const historicalBudget = 300_000;
@@ -12,15 +12,17 @@ const historicalBudget = 300_000;
 export async function withFrontendSuites(signal, run, now, task) {
   signal.throwIfAborted();
   const root = await mkdtemp(path.join(process.platform === 'linux' ? '/tmp' : os.tmpdir(), 'f'));
-  async function execute(name, dir, timeoutMs) {
+  async function execute(name, dir, timeoutMs, historicalDeadline = Infinity) {
     signal.throwIfAborted();
-    const historical = ['recovery', 'historical', 'home'].includes(name);
+    const paired = name === 'historical' || name === 'historical-desktop';
+    const historical = paired || name === 'recovery' || name === 'home';
     if (timeoutMs <= 0) throw new Error(historical ? 'Historical demo deadline expired' : 'Frontend deadline expired');
     const tmp = path.join(root, dir);
     await mkdir(tmp, { mode: 0o700 });
     const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
     delete env.DATABASE_URL;
     delete env.MIGRATION_TEST_ADMIN_URL;
+    delete env.CR_HISTORICAL_TIMING;
     if (historical) {
       delete env.LOCAL_UI_TEST_TIMING;
       delete env.LOCAL_UI_TEST_PRESTART;
@@ -28,15 +30,18 @@ export async function withFrontendSuites(signal, run, now, task) {
     const argv = !historical
       ? ['pnpm', '--filter', 'web', 'exec', 'node', '../../' + script, name]
       : ['node', script, name];
-    const start = now();
+    if (paired) {
+      env.CR_HISTORICAL_TIMING = '1';
+      timeoutMs = Math.min(timeoutMs, Math.floor(historicalDeadline - now()));
+      if (timeoutMs <= 0) throw new Error('Historical demo deadline expired');
+    }
+    const finish = startFrontendTiming('suite=' + (name === 'historical' ? 'historical-core' : name), now);
     try {
       await run(argv, {
         cwd: path.resolve(import.meta.dirname, '../..'), env, signal, timeoutMs, echo: true,
       });
     } finally {
-      try {
-        writeSync(1, `frontend-timing: suite=${name} elapsedMs=${Math.round(now() - start)}\n`);
-      } catch { /* Diagnostics are optional. */ }
+      finish();
     }
   }
   try { return await task(execute); }
@@ -57,12 +62,25 @@ export async function runFrontendPair(lane, signal, run = runCommand, now = () =
       signal.throwIfAborted();
       remaining -= Math.ceil(now() - start);
     }
-    const results = await Promise.allSettled([
-      execute(lane, 'w', Math.min(600_000, Math.floor(deadline - now()))),
-      execute(lane === 'web' ? 'home' : 'historical', 'h', remaining),
+    // Keep the same two historical file slots. Assign each a fixed queue so
+    // the two expensive imports cannot end up on one worker at the tail.
+    async function history() {
+      if (lane === 'web') return Promise.allSettled([execute('home', 'h', remaining)]);
+      const end = now() + historicalBudget;
+      const finish = startFrontendTiming('suite=historical', now);
+      try {
+        return await Promise.allSettled([
+          execute('historical', 'h', historicalBudget, end),
+          execute('historical-desktop', 'd', historicalBudget, end),
+        ]);
+      } finally { finish(); }
+    }
+    const [[frontend], historical] = await Promise.all([
+      Promise.allSettled([execute(lane, 'w', Math.min(600_000, Math.floor(deadline - now())))]),
+      history(),
     ]);
     signal.throwIfAborted();
-    for (const result of results) if (result.status === 'rejected') errors.push(result.reason);
+    for (const result of [frontend, ...historical]) if (result.status === 'rejected') errors.push(result.reason);
     if (errors.length) throw new AggregateError(errors, 'Frontend or historical demo checks failed');
   });
 }

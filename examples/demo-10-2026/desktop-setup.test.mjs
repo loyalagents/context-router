@@ -6,11 +6,14 @@ import os from 'node:os';
 import net from 'node:net';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { prepareHome } from './home.mjs';
+import { prepareHome as prepareHomeFixture } from './home.mjs';
 import { prepareDesktop, applyDesktop } from './desktop-setup.mjs';
 import { backend, configuration, cleanEnvironment } from './runtime.mjs';
 import { loadDemoPlan, hash } from './records.mjs';
 import { call } from './mcp-import.mjs';
+import { timedHistorical } from '../../scripts/local-migration/ci-frontend-timing.mjs';
+
+const prepareHome = timedHistorical('desktop-setup', 'prepareHome', prepareHomeFixture);
 const require = createRequire(new URL('../../apps/backend/package.json', import.meta.url));
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');

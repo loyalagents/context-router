@@ -101,7 +101,9 @@ test('all eight commands in the four CI web jobs retain strict settings and cove
 const historicalRoot = path.resolve(apps, '../examples/demo-10-2026');
 const recovery = ['home.test.mjs', 'recovery.integration.test.mjs'].map(file => path.join(historicalRoot, file));
 
-test('historical demo commands cover the original top-level glob once with the same concurrency', async () => {
+const desktop = ['demo.integration', 'desktop-bridge', 'desktop-setup'].map(name => path.join(historicalRoot, name + '.test.mjs'));
+
+test('historical demo commands cover the original top-level glob once across at most two workers', async () => {
   const all = (await readdir(historicalRoot)).filter(name => !name.startsWith('.') && name.endsWith('.test.mjs'))
     .map(name => path.join(historicalRoot, name)).sort();
   const flags = ['--test', '--test-concurrency=2'];
@@ -110,15 +112,18 @@ test('historical demo commands cover the original top-level glob once with the s
   const rest = historicalArguments('historical');
   assert.deepEqual(home, [...flags, recovery[0]]);
   assert.deepEqual(moved, [...flags, recovery[1]]);
-  assert.deepEqual(rest.slice(0, flags.length), flags);
-  assert.deepEqual([...rest.slice(flags.length), ...home.slice(flags.length), ...moved.slice(flags.length)].sort(), all);
+  const serial = ['--test', '--test-concurrency=1'];
+  const second = historicalArguments('historical-desktop');
+  assert.deepEqual(second, [...serial, ...desktop]);
+  assert.deepEqual(rest.slice(0, flags.length), serial);
+  assert.deepEqual([...rest.slice(flags.length), ...second.slice(flags.length), ...home.slice(flags.length), ...moved.slice(flags.length)].sort(), all);
   for (const invalid of ['web', 'demo', 'other']) assert.throws(() => historicalArguments(invalid));
-  for (const lane of ['historical', 'home', 'recovery']) assert.throws(() => webArguments(lane));
+  for (const lane of ['historical', 'historical-desktop', 'home', 'recovery']) assert.throws(() => webArguments(lane));
 });
 
 test('partitioning defaults new files to the remainder and rejects ambiguous or empty inventories', () => {
   for (const [files, lane] of [
-    [identity, 'postgres'], [sqlite, 'sqlite'], [recovery, 'historical'],
+    [identity, 'postgres'], [sqlite, 'sqlite'], [[...recovery, ...desktop], 'historical'],
     [[...browser, ...dashboard, ...demo], 'web'],
   ]) {
     const future = path.join(apps, 'future', path.basename(files[0]));

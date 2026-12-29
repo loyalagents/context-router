@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { prepareDemo, backend, configuration, verifyDemo, statusDemo, history } from './runtime.mjs';
+import { prepareDemo as prepareDemoFixture, backend, configuration, verifyDemo as verifyDemoFixture, statusDemo, history } from './runtime.mjs';
 import { loadDemoPlan } from './records.mjs';
 import { connect, call } from './mcp-import.mjs';
+import { timedHistorical } from '../../scripts/local-migration/ci-frontend-timing.mjs';
+
+const prepareDemo = timedHistorical('durable', 'prepareDemo', prepareDemoFixture);
+const verifyDemo = timedHistorical('durable', 'verifyDemo', verifyDemoFixture);
 
 test('v2 grants A DEFINE, keeps B/C independent readers, and distinguishes strict baseline from descriptive status', async t => {
   const parent = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cr-v2-')));

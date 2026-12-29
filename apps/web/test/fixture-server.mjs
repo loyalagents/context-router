@@ -1,4 +1,4 @@
-// Test-only process ownership. A spare has its own empty root and a closed
+// Test-only process ownership. A spare has its own private root and a closed
 // store gate. It never receives another test's credentials or browser.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -8,7 +8,7 @@ import { prepareUi } from './browser-processes.mjs';
 export function prestartSlot(create) {
   let spare;
   return {
-    fill() { spare ??= create(); },
+    fill(...args) { spare ??= create(...args); },
     take() {
       const next = spare;
       spare = undefined;
@@ -28,6 +28,24 @@ export function prepareSpareStore(workspace, prepare, remove) {
     async dispose() {
       try { await ready; }
       finally { remove(workspace.root); }
+    },
+  };
+}
+
+export function spareUi(workspace, launch, remove, prepare) {
+  const launched = performance.now();
+  let server;
+  try { server = launch(workspace); }
+  catch (error) { remove(workspace.root); throw error; }
+  const admin = prepare && prepareSpareStore(workspace, prepare, remove);
+  return {
+    workspace, server, launched, admin,
+    async dispose() {
+      try { await server.stop(); }
+      finally {
+        if (admin) await admin.dispose();
+        else remove(workspace.root);
+      }
     },
   };
 }

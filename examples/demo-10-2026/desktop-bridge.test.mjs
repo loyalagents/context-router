@@ -7,9 +7,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
-import { backend, prepareDemo, configuration, cleanEnvironment, history } from './runtime.mjs';
+import { backend, prepareDemo as prepareDemoFixture, configuration, cleanEnvironment, history } from './runtime.mjs';
 import { loadDemoPlan } from './records.mjs';
 import { connect, call } from './mcp-import.mjs';
+import { timedHistorical } from '../../scripts/local-migration/ci-frontend-timing.mjs';
+
+const prepareDemo = timedHistorical('desktop-bridge', 'prepareDemo', prepareDemoFixture);
 
 const cli = fileURLToPath(new URL('./desktop-bridge.mjs', import.meta.url));
 const observer = fileURLToPath(new URL('../../apps/backend/test/local-mcp/fixtures/bridge-cli-observer.mjs', import.meta.url));

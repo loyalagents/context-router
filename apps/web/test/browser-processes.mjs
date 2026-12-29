@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -12,6 +13,30 @@ export function fixtureCacheEnv(after, env = process.env, argv = process.execArg
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ui-compile-'));
   after(() => fs.rmSync(directory, { recursive: true, force: true }));
   return { NODE_COMPILE_CACHE: directory };
+}
+
+// Keep cache ownership at file scope. Test-specific shutdown runs first.
+// Even a failed startup must close its stdio before the cache disappears.
+export function cachedFixtureCli(after, launch = spawn, env = process.env, argv = process.execArgv) {
+  let remove;
+  const cache = fixtureCacheEnv(cleanup => { remove = cleanup; }, env, argv);
+  const pending = new Map();
+  after(async () => {
+    const closing = [...pending.values()];
+    for (const child of pending.keys()) {
+      if (child.pid && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
+    await Promise.all(closing);
+    remove?.();
+  });
+  return (args, options) => {
+    const child = launch(process.execPath, args, { ...options, env: { ...options.env, ...cache } });
+    pending.set(child, new Promise(resolve => child.once('close', () => {
+      pending.delete(child);
+      resolve();
+    })));
+    return child;
+  };
 }
 
 // Register both failures immediately. If readiness rejects first, teardown

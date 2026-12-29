@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { browserFixture } from './browser-fixture.mjs';
+import { browserFixture as createFixture } from './browser-fixture.mjs';
+
+// Each case claims a different store. Do not provision an unused final peer.
+const browserFixture = (t, last = false) => createFixture(t, { nextManual: last ? 'none' : 'grant' });
 
 for (const kind of ['grant', 'revoke'])
   for (const outcome of ['confirmed', 'lost-response'])
@@ -608,7 +611,7 @@ for (const kind of ['grant', 'revoke'])
     `locking during a delayed MCP ${kind} discards publication`,
     { timeout: 60000 },
     async (t) => {
-      const f = await browserFixture(t);
+      const f = await browserFixture(t, kind === 'revoke');
       const first = f.initialClient;
       await f.page.goto(f.ready.origin + '/dashboard/permissions');
       await f.page.getByLabel('Unlock token').fill(f.bootstrap);

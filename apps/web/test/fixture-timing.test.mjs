@@ -51,7 +51,7 @@ test('startup diagnostics measure overlapping launches independently and include
   assert.deepEqual(rows, [
     { type: 'context-router.browser-fixture-timing', version: 1, mode: 'manual', setupMs: 50, bodyMs: 10, cleanupMs: 5 },
     { type: 'context-router.browser-fixture-startup', version: 1, mode: 'manual',
-      adminMs: 10, seedMs: null, provisionMs: null, modelMs: null, uiReadyMs: 40, chromiumMs: 10,
+      adminMs: 10, adminWaitMs: null, seedMs: null, provisionMs: null, modelMs: null, uiReadyMs: 40, chromiumMs: 10,
       prestartMs: null, nextPrepareMs: 14, backendLoadMs: 12, storeWaitMs: 0, backendInitMs: 8,
       pageMs: null, finalizeMs: null, rolesMs: 5 },
   ]);
@@ -67,6 +67,20 @@ test('prestart lead is separate from fixture setup and readiness still starts at
   assert.equal(rows[0].setupMs, 550);
   assert.equal(rows[1].prestartMs, 800);
   assert.equal(rows[1].uiReadyMs, 1300);
+});
+
+test('grant preparation reports the full administration and just the remaining wait', () => {
+  const rows = [];
+  let clock = 200;
+  const timer = createFixtureTiming({ enabled: true, now: () => clock, report: row => rows.push(row) });
+  const done = timer.start('adminWaitMs');
+  clock = 220; done();
+  timer.recordSeed({ adminMs: 180, client: 'private' });
+  timer.setupComplete(); timer.finish();
+  assert.equal(rows[0].setupMs, 20);
+  assert.equal(rows[1].adminMs, 180);
+  assert.equal(rows[1].adminWaitMs, 20);
+  assert.equal('client' in rows[1], false);
 });
 
 test('preparing a full demo store reports actual work separately from time waiting for it', () => {
