@@ -1,10 +1,9 @@
 # C8d · Profile permissions in the Desktop demo
 
-**Checkpoint 2A · Supervised synthetic trial passed on `ef56ba4e`.**
-Claude Desktop read Marina’s edited preference with approval. Context Router
-denied work access and a fresh preference read after revocation. The product
-owner and [HCP coordinator](README.md) decide whether to continue. Stop before
-2B, any further client setup or live use, personal data or release.
+**[Checkpoint 2B](#checkpoint-2b-offline-dashboard) · Synthetic dashboard only.**
+The standalone [2A trial](#checkpoint-2a-follow-up-evidence) on `ef56ba4e`
+used Claude Desktop. The new exercise uses a simulated connection. Stop before
+further client setup, live use, personal data or release.
 
 | Question | Evidence | Limit |
 | --- | --- | --- |
@@ -255,6 +254,182 @@ at `7e5f9b95`. The [trial receipt](#checkpoint-2a-follow-up-evidence) belongs
 to the staged build. The follow-up PR records the integrated source, independent
 reviews, focused Mac checks and CI results. A merge or release needs a separate decision.
 
-Stop before checkpoint 2B or any new external session. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
+The product owner initially approved offline synthetic phases 2, 3 and 5 of 2B, then [logical removal](#phase-4b-synthetic-logical-removal) through 4B.3. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 
 The ordinary menu, distribution, human acceptance and further demo polish remain separate. Keep sharing reports, damaged-policy export, portability and remaining Activity work with their owners. C9 owns formal discovery and Provider Interop qualification. Revisit the local permission design when 1A and 1B are resolved. No grant migration, API-key path or new Claude Code trial is part of this checkpoint.
+
+## Checkpoint 2B offline dashboard
+
+**Scope.** [#261](https://github.com/loyalagents/context-router/pull/261) at
+`6857b80f` is the starting point. The C8d owner integrates the local backend,
+dashboard, test fixtures and HTTP inventory in one isolated worktree on
+`codex/c8d-2b-synthetic`. Use the [validation policy](../../../useful/AGENT_WORKFLOW.md)
+and [local UI prerequisites](../../../useful/LOCAL_UI.md#automated-and-human-validation).
+The [HCP pins](../../../useful/HCP_INTEGRATION.md#reference-baseline) and
+[1A and 1B decisions](#open-alignment-decisions) are unchanged. This permission
+has no HCP grant or onward-sharing authority.
+
+The [browser fixture](../../../../apps/web/test/browser-fixture.mjs) creates a
+fresh local identity and SQLite database. It starts the regular dashboard with
+no model and no provisioned MCP clients. Only the test injects the two-tool
+[in-memory peer](../../../../apps/backend/test/local-ui/synthetic-peer.cjs).
+The installed and ordinary launchers have no switch for this. The 2A
+profile registry, Mac relay and supervision script stay separate.
+
+1. In the fixture, create a global, non-sensitive text definition named
+   `response.format` and manually save a fictional preference. A second
+   fictional work field remains private.
+2. The simulated connection calls `request_access`. Under **MCP Clients →
+   Temporary sharing**, enter its eight-character code within one minute.
+   Review the exact value and decline or explicitly allow repeated reads
+   for up to 15 minutes. The code only correlates the request.
+3. Only that connection can call `read_preference` for the approved value.
+   Neither tool takes selectors. There is no search, enumeration, write,
+   renewal or ordinary bearer. Other independently provisioned clients would
+   retain their own policies.
+4. Revoke, then try a fresh read. No prior copy can be recalled. A new
+   request, review and approval are needed even on the same connection.
+   A failed or lost response calls for checking current status. Never replay
+   a decision automatically.
+
+### Boundaries and verification
+
+- The [management route](../../../../apps/backend/src/local-ui/local-ui-http.ts)
+  accepts authenticated same-origin browser POSTs to `/api/local/mcp/temporary`
+  only in this composition. Status, review, approve and revoke use distinct
+  exact bodies. The reviewing browser session must approve. Logout, timeout,
+  peer loss and shutdown end authority. Closing a tab alone is not logout.
+- The [controller](../../../../apps/backend/src/local-ui/temporary-sharing.ts)
+  holds authority only in memory. The [SQLite adapter](../../../../apps/backend/src/infrastructure/storage/sqlite/sqlite-temporary-sharing.ts)
+  requires the exact owner, definition, active global row and dashboard
+  attribution. A name or user source alone is insufficient. One pinned
+  connection compares its own SQLite data version across transactions.
+  Any other connection's commit, even unrelated work or an edit followed
+  by undo, conservatively ends pending and active access. This tradeoff
+  avoids changing the installed schema. Never compare versions across handles.
+- A read requires a committed admission event. A one-use continuation
+  rechecks the same permission and saved state under a writer reservation
+  at synchronous SDK handoff. Admission does not prove delivery. A different
+  transport needs its own handoff analysis. Failed history writes stop access,
+  including when the revocation receipt cannot be saved. Inspect the latest
+  30 events by time and permission prefix. The events contain no preference,
+  code or prompt. Existing preference audit snapshots and backups can retain
+  values. Reopening or restoring history gives no temporary access.
+- With pinned dependencies and both apps built, run from the repository root
+  `pnpm --filter backend exec node --test test/local-ui/temporary-sharing.test.mjs test/local-ui/http.test.mjs test/local-ui/sessions.test.mjs`
+  and `pnpm --filter web exec node --test --test-name-pattern='temporary sharing' test/permissions-browser.test.mjs`.
+  The latter drives one isolated Chromium journey. Storage tests cover
+  contention, failed commit, interrupted handoff, edit and undo, disconnect,
+  restart and matching-pair restore. The PR records exact revisions,
+  independent findings and CI. Plan and final reviewers requested inherited
+  model and effort settings. Effective settings were not independently exposed.
+  Plan review identified SDK scheduling and human attribution as required checks.
+
+## Phase 4B synthetic logical removal
+
+[PR #264](https://github.com/loyalagents/context-router/pull/264) merged the
+dashboard exercise at `eebd8e27`. The 4A inventory identified two stores.
+Clearing a dashboard preference leaves snapshots in preference history.
+Withdrawing an HCP entry keeps versions, evidence and potential replay data.
+4B starts at `7005f84e` and tests each store independently. There is no
+shared identity, cross-store delete or new assistant capability.
+
+**4B.1 · Contract.** Only a person can review one eligible item and confirm
+once within 60 seconds under the same authority. A changed target, expired
+session, ambiguous scope or missing proof must stop the operation. Review
+alone has no effect on access. A completed removal means the selected item
+and its tracked copies are unavailable in the current logical database,
+including after clean reopen. Activity retains attribution and outcome.
+If a reply is lost, inspect the current state before deciding what to do.
+
+**4B.2 · Dashboard.** In the [offline exercise](#checkpoint-2b-offline-dashboard),
+choose **Review removal** in Temporary sharing. The browser session uses
+`/api/local/preferences/removal` separately from MCP sharing. Check the exact fictional
+value and choose **Remove from this fixture** or **Cancel**. Confirmation
+ends pending or active sharing and blocks queued replies. It clears the
+selected row and its before, after and metadata snapshots in one transaction.
+The same transaction records a user deletion in preference history. Activity
+displays that domain event without inventing a tool call. Other preferences
+and the definition remain. A failed transaction rolls back
+the database changes and ends in-memory access. Complex suggestion histories
+are outside this manual preference path.
+
+Review and confirmation require a single identifiable personal
+`response.format` history. Changing the scope back to global can leave a
+location preference in place. Any other row under the same personal
+definition prevents removal, even after clearing history. The app also
+refuses removal when history shows a deleted copy, an archived definition
+remains or ownership is unclear. It leaves those copies in place. An
+independent system-defined preference keeps its own value and history.
+
+**4B.2 · HCP experiment.** Only a fresh test store created and reopened with
+`logicalRemoval: true` accepts the
+[separate layout](../../../../apps/backend/src/infrastructure/hcp-experiment/logical-removal.ts).
+The test calls human management methods directly. No client route or public
+hard-delete success is available. The transaction removes the selected
+versions, policy rows, confirmations, references and linked proposal. It
+retires temporary management work, pending consent reviews and audit cursors
+across the fixture. Expect to review unrelated pending work again. It clears
+the original bootstrap bundle when a seeded entry is removed. Eligible
+consumed reviews for independent keyed writes retain their recovery path.
+The operation refuses linked or quarantined entries, uncertain receipt
+ownership and active client grants narrowed to the selected ID. Resolve
+those grants separately before reviewing again. Historical links persist.
+A past conflict or supersession can therefore make an entry permanently
+ineligible under this design, even after revocation.
+
+For [Draft 4](../../../useful/HCP_INTEGRATION.md#reference-baseline) §§5.4.2,
+5.6, 8.2 and 9.6, the exercise preserves event identifiers, timing, participants,
+versions, purpose and unrelated outcomes. It drops copied detail and affected
+bundle digests. Revision and withdrawal reasons use the prescribed literal
+`redacted on hard deletion`. The internal `context.logicalRemoval` event
+lists changed event IDs. The literal describes the redaction convention.
+It does not certify permanent deletion.
+
+**4B.3 · Reuse and verification.** The synthetic dashboard adds a narrow
+SQLite guard on confirmation. After removal, the same personal field cannot
+be saved globally or at a location, even after a scope change or definition
+replacement. The guard also blocks a global save that falls back to a system
+definition. Independent system location preferences remain separate.
+Ordinary launchers reject the extended layout. A disposable fixture with
+the previous global-only triggers cannot reopen on this version. Use a
+fresh fixture and preserve the previous one.
+
+The HCP fixture retains the erased ID and a consumed operation key with
+identifiers and outcome only. Exact and changed retries cannot obtain
+a prior result. This includes queued retries.
+An original create, revision or withdrawal that committed before removal
+can still report HTTP 200 on its original channel with only
+`{"outcome":"committed","representation":"not-included"}`. Queued reads
+remain blocked. Old reviews lose authority.
+A new mixed import discards the removed ID's content before saving the
+review. It preserves all subject IDs for attestation, including historical
+versions, and can still admit an unrelated entry. A copy supplied
+under a different identity is outside this ID-based check. After a removal,
+unsupported source audit or delegation attachments return the specific
+blockers without a stored review, approval token or apply form.
+
+Use the [dashboard checks](#boundaries-and-verification) above and
+`pnpm --filter backend exec jest --selectProjects local-database --runInBand --testPathPattern=local-database/hcp-experiment/`
+with the pinned toolchain, frozen dependencies and compiled backend.
+The [write tests](../../../../apps/backend/test/local-database/hcp-experiment/writes.spec.ts)
+check logical rows, mixed import, retries, failure rollback and reopen.
+The [sharing tests](../../../../apps/backend/test/local-ui/temporary-sharing.test.mjs)
+cover stale edits, queued reads, session and transaction failures. The PR
+records revisions, independent review and CI. Reviewers use inherited settings.
+The effective model and effort were not independently exposed.
+
+**Stop before 4C.** Client-supplied `purposeDescription` in read Activity
+can contain quoted text. The fixture retains that field. Clarify audit
+retention and redaction against the pinned draft before any stronger
+claim. Linked-entry removal, resetting the extended HCP store and restoring
+an extended dashboard backup remain unresolved. Ordinary schema checks
+can reject those layouts.
+
+Earlier replies, exports, backups, journals, free pages,
+old stores or restored copies may still contain the value. This work does
+not test or guarantee physical erasure, backup recovery or recall. Return
+to the product owner and [HCP coordinator](README.md) before expanding scope.
+D3 remains open before personal data. CR-Q9 also remains required before
+sensitive real data. No client changes, live use, Mac qualification, host
+identity, provider behavior or conformance claim is authorized here.

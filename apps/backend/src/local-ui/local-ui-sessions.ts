@@ -163,6 +163,19 @@ export class LocalUiSessions {
     return this.sessions.has(id) ? this.options.principalId : null;
   }
 
+  /** Track the approving session without retaining its bearer or request. */
+  witness(token: string) {
+    if (!this.authenticate(token)) unavailable();
+    const id = key(token);
+    return {
+      key: id,
+      current: () => {
+        this.expireSession(id);
+        return this.sessions.has(id);
+      },
+    };
+  }
+
   remainingMilliseconds(token: unknown): number | null {
     if (!this.authenticate(token)) return null;
     return Math.max(

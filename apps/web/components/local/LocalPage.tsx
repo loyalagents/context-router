@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { localGraphql } from '@/lib/authenticated-fetch';
 import { useLocalSession } from './LocalSession';
 import DashboardView from './DashboardView';
+import TemporarySharingPanel from './TemporarySharingPanel';
 import McpClients from './McpClients';
 import { ClientNamesProvider } from './ClientNames';
 import ProfileForm from '@/app/dashboard/profile/ProfileForm';
@@ -245,6 +246,7 @@ function LocalPageContent({ page }: { page: Page }) {
           />
         )}
         {page === 'form-fill' && <FormFillClient accessToken={accessToken} />}
+        {page === 'permissions' && session?.capabilities.syntheticSharing && <TemporarySharingPanel />}
         {page === 'permissions' && <McpClients />}
       </div>
     </main>

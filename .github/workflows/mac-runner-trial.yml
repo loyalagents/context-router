@@ -1,0 +1,88 @@
+name: Mac runner trial
+on:
+  workflow_dispatch:
+    inputs:
+      comparison:
+        description: Compare against macos-15 (xlarge is billed and main-only)
+        type: choice
+        required: true
+        default: macos-26
+        options: [macos-26, macos-15-xlarge]
+      confirm:
+        description: Run both native jobs on the selected branch
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: ${{ inputs.confirm && github.ref_type == 'branch' && (inputs.comparison == 'macos-26' || (inputs.comparison == 'macos-15-xlarge' && github.ref == 'refs/heads/main')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, "${{ inputs.comparison }}"]
+    name: trial-${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    # Match the app's LSMinimumSystemVersion for both builds and fixture compiles.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '15.1.1'
+    timeout-minutes: 25
+    steps:
+      - name: Check out ${{ github.sha }} for ${{ github.ref }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm --filter context-router-monorepo --filter 'backend...' --filter 'desktop...' install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Assert supported native architecture
+        run: node -e "if(process.platform!=='darwin'||process.arch!=='arm64')process.exit(1)"
+        timeout-minutes: 1
+      - name: Verify compiler and SDK
+        run: /usr/bin/clang --version && /usr/bin/xcrun --show-sdk-path
+        timeout-minutes: 1
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build native guardian and shell
+        run: node scripts/local-migration/ci-build-desktop.mjs
+        timeout-minutes: 6
+      - name: Headless native fixtures
+        run: pnpm --filter desktop test:native
+        timeout-minutes: 8
+  timings:
+    if: ${{ always() && inputs.confirm && github.ref_type == 'branch' && (inputs.comparison == 'macos-26' || (inputs.comparison == 'macos-15-xlarge' && github.ref == 'refs/heads/main')) }}
+    needs: compare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Report Mac queue and execution times
+        run: node scripts/local-migration/ci-mac-queue.mjs || echo 'mac-queue status=unavailable'
+        timeout-minutes: 1
+        env:
+          CI_TRIAL_RUNNER: ${{ inputs.comparison }}
+          CI_TIMING_TOKEN: ${{ github.token }}

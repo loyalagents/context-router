@@ -1,3 +1,5 @@
+import { qualificationRun } from './ci-qualification-run.mjs';
+
 // Read only GitHub's own PR, workflow, job and Git metadata. Never download
 // artifacts or parse logs produced by PR code. The caller verifies local Git.
 export function githubReader(repository, token) {
@@ -29,8 +31,8 @@ export async function verifiedNativePass({ repository, checkout, base, tree, git
         !/^[a-f0-9]{40}$/.test(pr.head.sha) || /^0+$/.test(pr.head.sha)) return null;
     const head = pr.head.sha;
     const runs = await github(`actions/workflows/local-migration-baseline.yml/runs?event=pull_request&head_sha=${head}&per_page=2`);
-    if (runs.total_count !== 1 || runs.workflow_runs.length !== 1) return null;
-    const [run] = runs.workflow_runs;
+    const run = await qualificationRun(runs, github, repository, head, pr.number);
+    if (!run) return null;
     if (!id(run.id) || !id(run.run_attempt) || !passed(run) || run.event !== 'pull_request' ||
         run.path !== '.github/workflows/local-migration-baseline.yml' || run.head_sha !== head ||
         run.repository.full_name !== repository || run.head_repository.full_name !== repository) return null;

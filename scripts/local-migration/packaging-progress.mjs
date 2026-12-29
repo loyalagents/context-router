@@ -1,7 +1,7 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { sealFields } from './packaging-tree.mjs';
-import { cpuFields, nextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
+import { sealFields, verifyFields } from './packaging-tree.mjs';
+import { cpuFields, cpuModelPattern, nextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
   'context-prepared',
@@ -39,11 +39,13 @@ const filesystemFields = [
 ];
 const filesystemPrefix = 'packaging-smoke: filesystem ';
 const workerPrefix = 'packaging-smoke: workers ';
+const verifyPrefix = 'packaging-smoke: verify ';
+const modelPrefix = 'packaging-smoke: cpu-model ';
 const sealPrefix = 'packaging-smoke: seal ';
 const workerFields = [
   'stageBackendMs', 'stageLocalUiMs', 'stageWebMs',
   'clone1Ms', 'clone2Ms', 'clone3Ms', 'clone4Ms',
-  'caller1Ms', 'caller2Ms', 'auditMs',
+  'caller1Ms', 'caller2Ms', 'auditMs', 'stageRootMs',
 ];
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
 
@@ -158,7 +160,12 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     (truncated || invalid || milestones.length) ? 'partial' : 'unavailable';
   const operationTimings = parseOperationTimings(lines, unfinished, truncated);
   const filesystem = !truncated && parseNumericRecord(lines, filesystemPrefix, filesystemFields);
-  const workerTimings = !truncated && parseNumericRecord(lines, workerPrefix, workerFields);
+  // Older captures included the coordinator in stageWebMs.
+  const workerTimings = !truncated && (parseNumericRecord(lines, workerPrefix, workerFields) ??
+    parseNumericRecord(lines, workerPrefix, workerFields.slice(0, -1)));
+  const verifyTimings = !truncated && parseNumericRecord(lines, verifyPrefix, verifyFields);
+  const models = lines.filter(line => line.startsWith(modelPrefix));
+  const cpuModel = !truncated && models.length === 1 && models[0].slice(modelPrefix.length);
   const sealTimings = !truncated && parseNumericRecord(lines, sealPrefix, sealFields);
   const cpu = !truncated && parseNumericRecord(lines, 'packaging-smoke: cpu ', cpuFields);
   const throttle = !truncated && parseNumericRecord(lines, 'packaging-smoke: throttle ', throttleFields);
@@ -177,6 +184,8 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(operationTimings && { operationTimings }),
     ...(filesystem && { filesystem }),
     ...(workerTimings && { workerTimings }),
+    ...(verifyTimings && { verifyTimings }),
+    ...(cpuModel && cpuModelPattern.test(cpuModel) && { cpuModel }),
     ...(sealTimings && { sealTimings }),
     ...(cpu && cpu.availableCpus > 0 && cpu.buildBusyPermille <= 1000 &&
       cpu.verifyBusyPermille <= 1000 && { cpu }),
@@ -195,6 +204,7 @@ export function createPackagingOperationTimer({
   const removal = { count: 0, elapsedMs: 0 };
   const workers = new Map(workerFields.map(name => [name, 0]));
   const seal = new Map();
+  const verify = new Map();
   let failed = false;
   let finished = false;
   let active = 0;
@@ -215,9 +225,10 @@ export function createPackagingOperationTimer({
     recordWorker(name, ms) {
       if (finished || !Number.isFinite(ms) || ms < 0) return;
       if (sealFields.includes(name) && validCount(Math.round(ms))) seal.set(name, Math.round(ms));
-      if (!workers.has(name)) return;
-      const total = workers.get(name) + ms;
-      if (validCount(Math.round(total))) workers.set(name, total);
+      const group = verifyFields.includes(name) ? verify : workers;
+      if (group === workers && !workers.has(name)) return;
+      const total = (group.get(name) ?? 0) + ms;
+      if (validCount(Math.round(total))) group.set(name, total);
     },
     async measure(name, operation) {
       const total = name === 'private-root-removal' ? removal : totals.get(name);
@@ -254,6 +265,11 @@ export function createPackagingOperationTimer({
         try {
           write(workerPrefix + workerFields.map(name => `${name}=${Math.round(workers.get(name))}`).join(' ') + '\n');
         } catch { /* Optional worker details do not affect the filesystem record. */ }
+      }
+      if (!failed && verify.size === verifyFields.length) {
+        try {
+          write(verifyPrefix + verifyFields.map(name => `${name}=${Math.round(verify.get(name))}`).join(' ') + '\n');
+        } catch { /* Optional verification detail. */ }
       }
       if (!failed && seal.size === sealFields.length) {
         try {

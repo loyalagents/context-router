@@ -935,7 +935,9 @@ test("backend deploy command policy permits exactly one offline production targe
     );
   }
   assert.throws(() => assertApprovedPackagingChildCommand("chromium-install",
-    [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "web"]), /allowlist/);
+    ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "web"]), /allowlist/);
+  assert.throws(() => assertApprovedPackagingChildCommand("chromium-install",
+    ["/usr/bin/nice", "-n", "-1", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"]), /allowlist/);
   const rejected = [
     ["pnpm", "--filter", "backend", "deploy", "--prod", context.stageBackend],
     ["pnpm", "install", "--frozen-lockfile"],
@@ -974,7 +976,7 @@ test("packaging overlaps builds with private Chromium and checks its version bef
     built = true;
   }, {
     async install(argv, options) {
-      assert.deepEqual(argv, [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"]);
+      assert.deepEqual(argv, ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"]);
       assert.equal(options.cwd, repositoryRoot);
       assert.equal(options.timeoutMs, 600_000);
       assert.deepEqual(options.env, { CI: "true", PATH: "/bin", HOME: "/home", LANG: "C", PLAYWRIGHT_BROWSERS_PATH: "/runner/playwright" });
@@ -1792,6 +1794,37 @@ test("stage verification refuses escaping, dangling and cyclic links added after
   });
 });
 
+test("fourth verification scanner takes web only with a full store and drains on failure", async () => {
+  const { parallelStageDigest } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("four-scanners-", async root => {
+    const store = path.join(root, "local-ui/node_modules/.pnpm");
+    for (const dir of [store, path.join(root, "backend"), path.join(root, "web")]) await mkdir(dir, { recursive: true });
+    await writeFile(path.join(root, "manifest.json"), "manifest");
+    for (const size of [0, 9]) {
+      for (let i = 0; i < size; i++) await writeFile(path.join(store, String(i)), "file");
+      for (const cores of [3, 4, 8]) {
+        const extra = cores >= 4 && size === 9;
+        const seen = [];
+        let finished = false;
+        const check = parallelStageDigest(root, (_, name) => {
+          seen.push(name);
+          if (extra && name === "web") throw new Error("web failure");
+          return [];
+        }, async (_, entries) => {
+          assert.deepEqual(entries, extra ? ["manifest.json"] : ["manifest.json", "web"]);
+          await new Promise(resolve => setImmediate(resolve));
+          finished = true;
+          return [];
+        }, undefined, cores);
+        if (extra) await assert.rejects(check, /web failure/);
+        else await check;
+        assert.deepEqual(seen, extra ? ["backend", "local-ui", "web"] : ["backend", "local-ui"]);
+        assert.ok(finished);
+      }
+    }
+  });
+});
+
 test("balanced stage workers recheck every store partition, metadata and new entries", async () => {
   const { verifyTreeInWorker, stageTreeDigest } = await import("./packaging-tree.mjs");
   await temporaryDirectory("balanced-stage-", async root => {
@@ -1809,10 +1842,20 @@ test("balanced stage workers recheck every store partition, metadata and new ent
     await symlink("../../../backend", path.join(store, "payload"));
     const timings = new Map();
     const digest = await stageTreeDigest(root);
-    assert.equal(await verifyTreeInWorker(root, (name, ms) => timings.set(name, ms)), digest);
-    assert.deepEqual([...timings.keys()].sort(), ["stageBackendMs", "stageLocalUiMs", "stageWebMs"]);
+    assert.equal(await verifyTreeInWorker(root, (name, ms) => timings.set(name, ms), 4), digest);
+    assert.deepEqual([...timings.keys()].sort(), [
+      "finalDigestMs", "hashMs", "readMs", "sortMs", "stageBackendMs", "stageLocalUiMs", "stageRootMs", "stageWebMs", "transferMs",
+    ]);
     assert.ok([...timings.values()].every(ms => Number.isFinite(ms) && ms > 0));
     assert.equal(await verifyTreeInWorker(root, () => { throw new Error("output failed"); }), digest);
+    const fallback = new Map();
+    assert.equal(await verifyTreeInWorker(root, (key, ms) => fallback.set(key, ms), 3), digest);
+    assert.equal(fallback.get("stageWebMs"), 0);
+    assert.ok(fallback.get("stageRootMs") > 0);
+    await writeFile(path.join(root, "web/late"), "changed");
+    assert.notEqual(await verifyTreeInWorker(root, undefined, 4), digest);
+    assert.equal(await verifyTreeInWorker(root, undefined, 4), await stageTreeDigest(root));
+    await rm(path.join(root, "web/late"));
     for (const name of ["a", "d"]) {
       const file = path.join(store, name, "file");
       await writeFile(file, "replaced");
@@ -1944,6 +1987,7 @@ test("filesystem worker timings are bounded, additive, optional and independent 
   timer.recordWorker("stageLocalUiMs", 15);
   timer.recordWorker("stageLocalUiMs", 26);
   timer.recordWorker("clone4Ms", 8);
+  timer.recordWorker("stageRootMs", 17);
   timer.recordWorker("private/root", 123);
   timer.finish();
   const row = lines.pop();
@@ -1952,6 +1996,8 @@ test("filesystem worker timings are bounded, additive, optional and independent 
   assert.doesNotMatch(row, /private/);
   assert.equal(parse(row).workerTimings.stageLocalUiMs, 41);
   assert.equal(parse(row).workerTimings.clone4Ms, 8);
+  assert.equal(parse(row).workerTimings.stageRootMs, 17);
+  assert.equal(parse(row.replace(" stageRootMs=17", "")).workerTimings.clone4Ms, 8);
   for (const bad of [row + row, row.trimEnd(), row.replace("=41", "=-1"), row.replace("=41", "=9007199254740992")]) {
     assert.deepEqual(parse(bad), parse(""));
   }
@@ -2246,6 +2292,47 @@ test("parallel seal walks re-list every entry and match the independent referenc
     await symlink("../../../../outside", path.join(store, "escape"));
     await assert.rejects(scan(), /escapes the stage/);
   });
+});
+
+test("verification totals project all repeated checks without changing the digest verdict", () => {
+  const lines = [];
+  const timer = packagingProgress.createPackagingOperationTimer({ write: line => lines.push(line) });
+  for (let i = 0; i < 38; i++) {
+    timer.recordWorker("readMs", 1.5);
+    timer.recordWorker("hashMs", 2);
+    timer.recordWorker("sortMs", 3);
+    timer.recordWorker("transferMs", 4);
+    timer.recordWorker("finalDigestMs", 5);
+  }
+  timer.finish();
+  const row = lines.find(line => line.startsWith("packaging-smoke: verify "));
+  const parse = extra => packagingProgress.parsePackagingTimings(Buffer.from(completeTimingLog() + extra));
+  assert.deepEqual(parse(row).verifyTimings, {
+    readMs: 57, hashMs: 76, sortMs: 114, transferMs: 152, finalDigestMs: 190,
+  });
+  for (const bad of [row + row, row.trimEnd(), row.replace("57", "-1"), row.replace("57", "9007199254740992"),
+    row.replace("hashMs", "private")]) assert.deepEqual(parse(bad), parse(""));
+});
+
+test("CPU diagnostics expose only recognized models and tolerate absent samples and broken output", async () => {
+  const { reportCpuModel } = await import("./build-diagnostics.mjs");
+  const parse = extra => packagingProgress.parsePackagingTimings(Buffer.from(completeTimingLog() + extra));
+  for (const [model, expected] of [
+    ["Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz", "Intel-Xeon-8370C"],
+    ["Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz", "Intel-Xeon-E5-2673-v4"],
+    ["AMD EPYC 7763 64-Core Processor", "AMD-EPYC-7763"], ["Apple M3 Pro", "Apple-M3-Pro"],
+    ["private\n::warning::secret", "unknown"], [undefined, "unknown"],
+  ]) {
+    const lines = [];
+    reportCpuModel(() => [{ model }], line => lines.push(line));
+    const row = "packaging-smoke: cpu-model " + expected + "\n";
+    assert.deepEqual(lines, [row]);
+    assert.equal(parse(row).cpuModel, expected);
+    assert.deepEqual(parse(row + row), parse(""));
+  }
+  assert.deepEqual(parse("packaging-smoke: cpu-model private\n"), parse(""));
+  reportCpuModel(() => { throw new Error("no cpu data"); });
+  reportCpuModel(() => [], () => { throw new Error("no output"); });
 });
 
 test("seal timings exclude private data and preserve the independent final digest", async () => {

@@ -1,11 +1,13 @@
 # Main product checks run once, in isolated jobs. The legacy aggregate name
 # remains the final required verdict; ci.yml covers only hosted maintenance.
 name: Product CI
+run-name: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true && format('Draft preview {0}', github.ref) || 'Product CI' }}
 on:
   push:
     branches:
       - main
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
 permissions:
@@ -63,7 +65,7 @@ jobs:
         run: pnpm install --frozen-lockfile
         timeout-minutes: 10
       - name: Test documentation and CI mechanisms
-        run: node --test scripts/check-markdown-links.test.mjs scripts/print-repo-structure.test.mjs scripts/local-migration/check-contract-baseline.test.mjs scripts/local-migration/gate-runner.test.mjs scripts/local-migration/gate-phases.test.mjs scripts/local-migration/restart-smoke.test.mjs scripts/local-migration/test-database.test.mjs scripts/local-migration/web-support-smoke.test.mjs scripts/local-migration/eval-test-discovery.test.mjs scripts/local-migration/toolchain-contract.test.mjs scripts/local-migration/ci-path-filters.test.mjs scripts/local-migration/runtime-process.test.mjs scripts/local-migration/web-runtime-config.test.mjs scripts/local-migration/runtime-resources.test.mjs scripts/local-migration/packaging-smoke.test.mjs scripts/local-migration/local-database-smoke.test.mjs scripts/local-migration/local-model-smoke.test.mjs scripts/local-migration/local-mcp-smoke.test.mjs scripts/local-migration/local-ui-smoke.test.mjs
+        run: bash scripts/local-migration/ci-contract-tests.sh
         timeout-minutes: 5
       - name: Test backend documentation consumers
         run: pnpm --fail-if-no-match --filter backend exec jest --selectProjects unit --runInBand --runTestsByPath test/contracts/runtime-composition.spec.ts
@@ -356,10 +358,21 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - &web-downloads
+        name: Restore pnpm downloads
+        uses: actions/cache/restore@v5
+        id: downloads
+        with: &web-downloads-key
+          path: ${{ runner.temp }}/web-pnpm
+          key: web-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-pnpm10.25.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'package.json', 'scripts/local-migration/ci-web-store.mjs') }}
+        timeout-minutes: 2
       - &font-image
         name: Identify Ubuntu runner image
         id: fonts
         run: |
+          # Only on fresh hosted Ubuntu runners. Keep package indexes and signatures enabled.
+          printf '%s\n' 'Acquire::Languages "none";' 'Acquire::IndexTargets::deb::Translations::DefaultEnabled "false";' |
+            sudo -n tee /etc/apt/apt.conf.d/99context-router-ci-languages >/dev/null
           . /etc/os-release
           echo "image=$VERSION_CODENAME-${ImageVersion:-default}" >> "$GITHUB_OUTPUT"
         timeout-minutes: 1
@@ -370,10 +383,17 @@ jobs:
           path: ${{ runner.temp }}/playwright-fonts
           key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
         timeout-minutes: 2
-      - &browser-dependencies
+      - &web-dependencies
         name: Install dependencies and verify cached Ubuntu font archives
         run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+        env:
+          WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
         timeout-minutes: 11
+      - name: Save pnpm downloads from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with: *web-downloads-key
+        timeout-minutes: 2
       - name: Bind tracked schema before generation
         run: |-
           echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
@@ -389,17 +409,13 @@ jobs:
         name: Collect verified Ubuntu font archives
         run: node scripts/local-migration/ci-chromium-fonts.mjs save
         timeout-minutes: 1
-      - name: AI, client names and browser helpers
-        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web
-        timeout-minutes: 10
+      - name: AI, client names, browser helpers and historical home and recovery
+        run: node scripts/local-migration/ci-frontend-pair.mjs web
+        timeout-minutes: 16
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
-      - name: Historical demo home and recovery without provider sessions
-        run: node scripts/local-migration/ci-test-partitions.mjs recovery
-        timeout-minutes: 5
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_PRESTART: "1"
       - name: Verify generated clients and tracked SDL
         run: node scripts/local-migration/check-generated-integrity.mjs
         timeout-minutes: 5
@@ -426,22 +442,21 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - *web-downloads
       - *font-image
       - *font-cache
-      - *browser-dependencies
+      - *web-dependencies
       - name: Generate backend Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
-      - name: Build both apps and install pinned Chromium
-        run: bash scripts/local-migration/ci-prepare-web.sh
-        timeout-minutes: 11
-      - *font-save
-      - name: Activity, OAuth and permissions browsers
-        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs browser
-        timeout-minutes: 10
+      - name: Build both apps, install Chromium and run OAuth, Activity and permissions
+        run: node scripts/local-migration/ci-frontend-overlap.mjs browser
+        timeout-minutes: 21
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
+      - *font-save
     name: frontend-browser-tests
   dashboard:
     needs: validation-selection
@@ -465,9 +480,10 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - *web-downloads
       - *font-image
       - *font-cache
-      - *browser-dependencies
+      - *web-dependencies
       - name: Generate backend Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
@@ -481,6 +497,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
     name: frontend-dashboard-tests
   demo:
     needs: validation-selection
@@ -504,27 +521,21 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - *web-downloads
       - *font-image
       - *font-cache
-      - *browser-dependencies
+      - *web-dependencies
       - name: Generate backend Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
-      - name: Build both apps and install pinned Chromium
-        run: bash scripts/local-migration/ci-prepare-web.sh
-        timeout-minutes: 11
-      - *font-save
-      - name: MCP grants and HCP source browsers
-        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs demo
-        timeout-minutes: 10
+      - name: Build both apps, install Chromium and run HCP source, MCP grants and historical demos
+        run: node scripts/local-migration/ci-frontend-overlap.mjs demo
+        timeout-minutes: 22
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
-      - name: Historical demo remainder without provider sessions
-        run: node scripts/local-migration/ci-test-partitions.mjs historical
-        timeout-minutes: 5
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_PRESTART: "1"
+      - *font-save
     name: frontend-demo-tests
   desktop:
     needs: validation-selection
@@ -652,14 +663,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
       - name: Initialize private runner caches
-        run: |-
-          {
-            echo "COREPACK_HOME=$RUNNER_TEMP/corepack"
-            echo "npm_config_store_dir=$RUNNER_TEMP/pnpm-store"
-            echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"
-            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright"
-          } >> "$GITHUB_ENV"
+        run: bash scripts/local-migration/ci-private-caches.sh
         timeout-minutes: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
@@ -675,7 +679,10 @@ jobs:
         timeout-minutes: 1
       - *font-image
       - *font-cache
-      - *browser-dependencies
+      - &browser-dependencies
+        name: Install dependencies and verify cached Ubuntu font archives
+        run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+        timeout-minutes: 11
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -720,14 +727,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Initialize private runner caches
-        run: |-
-          {
-            echo "COREPACK_HOME=$RUNNER_TEMP/corepack"
-            echo "npm_config_store_dir=$RUNNER_TEMP/pnpm-store"
-            echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"
-            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright"
-          } >> "$GITHUB_ENV"
+        run: bash scripts/local-migration/ci-private-caches.sh
         timeout-minutes: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
@@ -775,6 +775,7 @@ jobs:
           - 5433:5432
         options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test" --health-interval 2s --health-timeout 5s --health-retries 25
   local-migration-baseline:
+    name: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true && 'draft-linux-preview' || 'local-migration-baseline' }}
     permissions:
       contents: read
       actions: read
@@ -810,6 +811,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
+      - name: Report Mac queue and execution times
+        run: node scripts/local-migration/ci-mac-queue.mjs || echo 'mac-queue status=unavailable'
+        timeout-minutes: 1
+        env:
+          CI_TIMING_TOKEN: ${{ github.token }}
       - name: Require actual outcomes for independently selected checks
         run: node scripts/local-migration/ci-validation-policy.mjs --aggregate
         timeout-minutes: 2

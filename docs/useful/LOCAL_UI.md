@@ -208,13 +208,13 @@ this step does not add parser isolation or decompression limits to that pipeline
 Local PDF form fill always uses policy v2. Existing nonempty fields remain unless
 the user explicitly names fields to overwrite. This still enforces types, domains,
 source slugs and field policy. Inspect partial/skipped outcomes and the downloaded
-PDF. Existing field values are not added to the model prompt. Smart search uses the
-same selected model; literal search needs no model. Local smart search includes
-authorized stored values alongside compact definition metadata, using temporary
-references that map back to canonical slugs. MCP value permissions apply before
-model context, including archived sensitive definitions. Hosted adapters retain
-definition-only prompts. Oversized catalogs still fail at the model's context
-limit, with literal search remaining available.
+PDF. Existing field values are not added to the model prompt.
+
+[Smart search](../current/WORKFLOWS.md#surfaces-and-authorization) uses the
+same selected model and can include readable stored values. For MCP requests,
+value permissions apply before local inference, including for archived
+sensitive definitions. If a catalog exceeds the model's context limit, use
+literal search. It needs no model.
 
 The UI offers cancellation and shorter deadlines (5/30/180 seconds). Requests also
 end on disconnect/logout/expiry, and late results cannot repopulate a locked view.
@@ -254,24 +254,50 @@ The fixture's CLI and UI children reuse a private Node compile
 cache within one test file, removed at file teardown. Coverage runs and
 `NODE_DISABLE_COMPILE_CACHE=1` disable this cache.
 
+In Product CI, `LOCAL_UI_TEST_PRESTART=1` lets a plain manual fixture start
+[one spare UI process](../../apps/web/test/fixture-server.mjs) in a fresh
+directory while its test body runs. The next eligible fixture takes it once
+and performs all store setup itself. Demo, model and temporary sharing fixtures
+start their own processes. File teardown stops any unused process and removes
+its directory before removing the compile cache. Disabling the compile cache
+also disables prestart.
+
+The temporary sharing browser test advances the browser clock through the
+two-second polling interval and waits for the actual status response. The
+service, peer and authorization expiry continue to use real time.
+
 Main Product CI runs the [web suite in four groups](../../scripts/local-migration/ci-test-partitions.mjs).
-All four jobs are required together and each runs up to two files at once.
+All four jobs are required together. Each runs up to two web files at once.
+[OAuth and HCP source](../../scripts/local-migration/ci-frontend-overlap.mjs) can start
+as soon as the backend build and validated Chromium installation finish.
+Other suites also wait for the production web build. All three prerequisites
+must pass in each job.
 
-- `frontend-browser-tests` runs Activity, OAuth and permissions.
+- `frontend-browser-tests` starts OAuth and Activity as their prerequisites
+  finish. Permissions starts once either file finishes and the web build passes.
 - `frontend-dashboard-tests` runs the demo dashboard, launch and session tests.
-- `frontend-demo-tests` runs MCP grants and HCP source browsers, then the
+- `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
   historical demo files other than home and recovery, including new files.
-- `frontend-build` runs AI, client names and the remaining web files, then the
-  historical demo home and recovery tests, then the generated-client check.
+  When HCP source starts before Next finishes, it runs at nice level 10 to
+  yield CPU to the build. The later grants and historical commands inherit
+  the same scheduling priority so they compete equally with HCP source.
+- `frontend-build` runs historical recovery on its own to protect the real
+  importer checkpoint. The manifest case requires 96 and 192 completed writes
+  and a published manifest in order, with a 20-second stall limit and a
+  30-second total timeout. The job then runs historical home alongside AI, client names
+  and the remaining web files before checking generated clients.
 
-Both historical demo steps run separately from the web suites at the repository
+[Paired commands](../../scripts/local-migration/ci-frontend-pair.mjs) use
+isolated temporary directories. Historical commands run from the repository
 root. The local web umbrella still runs every web file.
 
 Each fixture runs the compiled identity initialization, MCP upgrade and initial
 provisioning commands in order in a fresh child process. Seeded demos import
 between upgrade and provisioning, so they provision the peer separately.
-Unseeded demo connections batch writer rename, writer permissions and reader
-provisioning in another child. Reader permissions use the returned reader ID.
+Unseeded demo connections batch writer rename, writer permissions, reader
+provisioning and reader permissions in another child. The child reads the
+reader ID from the newly issued test credential. The parent verifies the
+ordered receipts, distinct IDs and read-only policy.
 A failed command stops its batch. Tests read live client state for subsequent
 renames, permissions and revocation checks.
 
@@ -293,7 +319,15 @@ Each fixture reports setup, body and cleanup milliseconds. The body runs from
 fixture return to teardown. Failed setup has no body interval. A separate
 startup record measures administration, demo import, separate provisioning,
 model setup, UI readiness, Chromium launch, page setup and final fixture reads.
-UI readiness runs from process launch through the ready line. It overlaps
+UI readiness runs from process launch through the ready line. For an early
+launch, `prestartMs` measures the lead before fixture setup began. Compare
+`setupMs` to measure the wait seen by the test. A dedicated
+fixture pipe reports four intervals within it. `nextPrepareMs` includes Next
+import and preparation. `backendLoadMs` measures loading the UI bootstrap,
+`storeWaitMs` includes time waiting for the next test to claim the process
+and finish store preparation, and `backendInitMs`
+measures application creation. These omit process launch and unlock delivery.
+The full UI readiness interval overlaps
 store setup and Chromium launch. Use total setup time for comparisons across
 that change and avoid adding overlapping intervals. Demo role setup happens after the
 fixture returns and counts toward the body. Unused or unfinished phases are

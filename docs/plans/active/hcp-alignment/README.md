@@ -1,13 +1,17 @@
 # HCP alignment plan
 
-**C8 adoption is active. C8d is paused after checkpoint 2A.**
-[PR #252](https://github.com/loyalagents/context-router/pull/252) merged the
-editable examples at `2005d809`. The [supervised follow-up](c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
-passed on `ef56ba4e`. The product owner decides whether to continue. The HCP coordinator
+**C8d checkpoint 2B covers offline synthetic sharing and logical removal.**
+[Phase 4B](c8d-demo-profiles.md#phase-4b-synthetic-logical-removal) adds separate
+dashboard and HCP fixture checks after [#264](https://github.com/loyalagents/context-router/pull/264).
+Recovery from older backups and permanent deletion remain open.
+[PR #261](https://github.com/loyalagents/context-router/pull/261) merged the
+[supervised 2A follow-up](c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence).
+[The dashboard exercise](c8d-demo-profiles.md#checkpoint-2b-offline-dashboard)
+uses an in-memory MCP peer in a disposable application. The HCP coordinator
 (`01a1b827-ae7c-7b23-9160-d7b69d0ee2b0`) owns sequencing and assigns one
 writer per checkout at activation. The assisted pilot remains first priority.
 
-**Stop before 2B, further host or client setup, live use or personal data.**
+**Stop before phase 4C, further host or client setup, live use or personal data.**
 The next profile decision depends on [local authorization and external processing](c8d-demo-profiles.md#open-alignment-decisions)
 (1A and 1B). Any personal-data extension requires D3 erasure resolution and
 implementation. Sensitive real data also requires resolution and explicit

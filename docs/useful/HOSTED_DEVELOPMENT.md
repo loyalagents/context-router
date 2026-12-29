@@ -19,7 +19,8 @@ with their consumers/tests. Never wholesale merge these long-lived lines into
 one another. Classify changes as local-only, hosted-only or shared before choosing
 the target. In particular, the destructive Step 03 main-line identity/schema
 transition is **not backportable to hosted production** without a separate
-explicit data/compatibility decision.
+explicit data/compatibility decision. See the [Cloud Run checks](CLOUD_RUN_DEPLOY.md)
+before building an image or applying a production migration.
 
 Vercel's production branch was operator-confirmed as `hosted-v1-maintenance`;
 reverify the external configuration before changing branch/deployment roles.
@@ -122,10 +123,19 @@ This is the best workflow if you are actively changing backend code and want hot
    ```bash
    docker compose up -d postgres
    ```
-2. Make sure `apps/backend/.env.local` points `DATABASE_URL` at `localhost`.
-3. Run Prisma migrations from the repo root:
+2. Point `apps/backend/.env.local` at the local PostgreSQL database. Check
+   that no exported `DATABASE_URL` overrides it when the backend starts.
+3. Verify that the local container owns the port and the database is disposable.
+   Use the [host Prisma instructions](PRISMA_COMMANDS.md#local-development)
+   to inspect pending changes first. On `main`, the
+   [Step 03 migration](../current/DATA_RESET.md#not-the-step-03-schema-transition)
+   deletes user data. The CLI reads `.env` by default and misses
+   the backend's `.env.local` override. For the default local settings, run
+   this from the repo root. Prisma 7 requires explicit client generation.
    ```bash
-   pnpm --filter backend exec prisma migrate dev
+   pnpm --filter backend prisma:generate
+   DATABASE_URL='postgresql://postgres:postgres@localhost:5432/context_router?schema=public' \
+     pnpm --filter backend exec prisma migrate dev
    ```
 4. Start the backend:
    ```bash
@@ -163,14 +173,10 @@ configuration contract without depending on the caller's working directory.
 Use this if you want the backend to run inside Docker instead of on the host:
 
 1. Keep `apps/backend/.env` using `postgres` as the database hostname.
-2. Start the backend and database:
-   ```bash
-   docker compose up -d postgres app
-   ```
-3. Run migrations inside the container:
-   ```bash
-   docker compose exec app npx prisma migrate dev
-   ```
+2. Start the database with `docker compose up -d postgres`. Follow the
+   [development loop](#recommended-hosted-development-loop) to check the local
+   target and run Prisma from the host before starting the app.
+3. Run `docker compose up -d app` to start the backend.
 4. Start the frontend locally:
    ```bash
    pnpm dev:web
@@ -201,10 +207,7 @@ pnpm dev:web
 pnpm build
 pnpm build:backend
 pnpm build:web
-pnpm test:backend
 pnpm test:backend:unit
-pnpm test:backend:integration
-pnpm test:backend:e2e
 pnpm test:web
 ```
 
@@ -214,10 +217,17 @@ Backend-specific commands:
 pnpm --filter backend prisma:generate
 pnpm --filter backend schema:check
 pnpm --filter backend schema:generate
-pnpm --filter backend test:db:up
-pnpm --filter backend test:db:down
-pnpm --filter backend test:db:migrate
-pnpm --filter backend test:e2e:tests-only
+```
+
+For integration, end-to-end or full backend tests, follow the
+[isolated test database procedure](PRISMA_COMMANDS.md#test-database)
+first. These suites truncate tables. After verifying the target and setting
+`TEST_DB`, choose the command you need from the repository root.
+
+```bash
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend:integration
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend:e2e
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend
 ```
 
 `apps/backend/src/schema.gql` is the tracked GraphQL consumer fixture used by
@@ -279,13 +289,16 @@ script does not filter its explicit file list.
 Focused commands do not replace required final CI or the
 [validation policy](AGENT_WORKFLOW.md#default-and-exceptions).
 
-For main Product CI SQLite failures, open **sqlite-hcp-tests → SQLite HCP boundary
-suites** for the MCP, OAuth, read and write HTTP wrappers.
-Open **sqlite-governance-tests → SQLite governance and source suites** for the
-governance HTTP and source wrappers, and **sqlite-tests → SQLite persistence
-and workers** for all other SQLite suites.
-Each job runs serially on its own runner. The local command still runs the entire
-project. Jest reports failures in each step's log. Main no longer uploads the former seven-day
+For SQLite failures on `main`, use the [Product CI table](../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles)
+to find the affected suite. Read the failed step's log in
+[`sqlite-hcp-tests`, `sqlite-governance-tests` or `sqlite-tests`](../../.github/workflows/local-migration-baseline.yml).
+The governance step runs SQLite and portable desktop tests concurrently.
+Check which command failed before rerunning locally. The local
+`pnpm --filter backend test:local-database` command covers all SQLite suites.
+For the portable desktop suite, use `pnpm --filter desktop test` with a
+current Prisma client and backend build.
+
+Product CI no longer uploads the former seven-day
 `local-database-failure-evidence` artifact or publishes the old gate summary.
 
 The full local migration gate still retains its bounded structured report for

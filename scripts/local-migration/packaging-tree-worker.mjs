@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { sealStage } from "./packaging-seal.mjs";
-import { normalizedRelative, parallelStageDigest, scanSealInventory, scanStageEntries, sealFields } from "./packaging-tree.mjs";
+import { normalizedRelative, parallelStageDigest, recordScan, scanSealInventory, scanStageEntries, sealFields } from "./packaging-tree.mjs";
 
 // Avoid thread-pool round trips for each small file without blocking the
 // smoke runner's event loop. The coordinator returns only a digest on rechecks.
@@ -82,8 +82,9 @@ const { operation, root, metadata, name, times } = workerData;
 
 async function scan(stage, entries, store) {
   const start = performance.now();
-  const rows = await scanStageEntries(stage, entries, operation === "verify", io, store);
-  if (times) times[name === "backend" ? 0 : name === "local-ui" ? 1 : 2] = performance.now() - start;
+  const profile = times && { readMs: 0, hashMs: 0 };
+  const rows = await scanStageEntries(stage, entries, operation === "verify", io, store, profile);
+  if (times) recordScan(times, name, performance.now() - start, profile);
   return rows;
 }
 
@@ -105,7 +106,7 @@ switch (operation) {
       (key, ms) => { if (times) times[sealFields.indexOf(key)] = ms; }));
     break;
   case "verify":
-    parentPort.postMessage(await parallelStageDigest(root, undefined, scan, times));
+    parentPort.postMessage(await parallelStageDigest(root, undefined, scan, times, workerData.parallelism));
     break;
   case "scan":
     parentPort.postMessage(await scan(root, [name], workerData.store));

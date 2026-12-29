@@ -10,6 +10,7 @@ import {
 } from '../infrastructure/storage/sqlite/sqlite-local-runtime';
 import { SqliteMcpCredentials } from '../infrastructure/storage/sqlite/sqlite-mcp-credentials';
 import { LocalUiApplicationModule } from '../composition/local-ui-application.module';
+import { TemporarySharing, type SyntheticConnector } from '../local-ui/temporary-sharing';
 import { LocalUiSessions } from '../local-ui/local-ui-sessions';
 import { LocalUiManagement } from '../local-ui/local-ui-management';
 import { DemoSensitiveAccess, type DemoSensitiveBinding } from '../local-ui/demo-sensitive-access';
@@ -44,6 +45,8 @@ export async function createLocalUiApplication(
     demoClaude?: import('../local-ui/local-ui-http').DemoClaudeActions;
     demoCodex?: import('../local-ui/local-ui-http').DemoClaudeActions;
     demoSensitive?: DemoSensitiveBinding;
+    /** Only the isolated, in-process synthetic fixture supplies this callback. */
+    syntheticSharing?: SyntheticConnector;
   },
 ) {
   for (const port of [options.port, options.mcpPort])
@@ -51,6 +54,10 @@ export async function createLocalUiApplication(
       throw new Error('Local UI startup failed');
   if (options.port !== 0 && options.port === options.mcpPort)
     throw new Error('Local UI startup failed');
+  if (options.syntheticSharing && (managedApplication() || options.model ||
+      options.port !== 0 || options.mcpPort !== 0)) throw new Error('Local UI startup failed');
+  if (options.syntheticSharing) configuration = { ...configuration, syntheticRemoval: true };
+  else if (configuration.syntheticRemoval) throw new Error('Local UI startup failed');
   const identity = createSqliteIdentityRuntime(configuration);
   const ready = await identity.service.verifyReadyState();
   const credentials = new SqliteMcpCredentials(
@@ -78,6 +85,7 @@ export async function createLocalUiApplication(
     mcp: LocalMcpHttpServer,
     boundary: LocalUiBoundary,
     server: Server;
+  let sharing: TemporarySharing | undefined;
   let closing: Promise<void>;
   const close = () =>
     (closing ??= (async () => {
@@ -85,7 +93,7 @@ export async function createLocalUiApplication(
       sessions.close();
       server?.closeAllConnections();
       try {
-        await mcp?.close();
+        try { sharing?.close(); } finally { await mcp?.close(); }
       } finally {
         await application?.close();
       }
@@ -108,6 +116,10 @@ export async function createLocalUiApplication(
       application.get(AI_STRUCTURED_OUTPUT_PORT).capabilities,
       application.get(ConfigService),
     );
+    if (options.syntheticSharing) {
+      sharing = new TemporarySharing(identity.database, ready.state.principalId);
+      options.syntheticSharing(() => sharing.connect());
+    }
     boundary = new LocalUiBoundary(
       sessions,
       server,
@@ -117,6 +129,7 @@ export async function createLocalUiApplication(
       policy,
       options.demoClaude,
       options.demoCodex,
+      sharing,
     );
     application.use(boundary.middleware);
     application.useBodyParser('json', { limit: 256 * 1024 });

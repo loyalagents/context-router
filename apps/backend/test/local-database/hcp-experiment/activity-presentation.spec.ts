@@ -1,5 +1,26 @@
 import { activityPage } from "../../../src/infrastructure/hcp-experiment/activity-presentation";
 
+it("labels synthetic logical removal without exposing free text", () => {
+  const html = activityPage(
+    {
+      events: [
+        {
+          eventId: "event",
+          eventType: "context.logicalRemoval",
+          timestamp: "2026-11-25T12:00:00Z",
+          data: { reason: "PRIVATE-REASON" },
+        },
+      ],
+      associations: [{}],
+      filters: {},
+      nextCursor: null,
+    },
+    20,
+  );
+  expect(html).toContain("Memory removed from this fixture");
+  expect(html).not.toMatch(/Recorded event|PRIVATE-REASON/);
+});
+
 it.each([
   ["2026-11-25T11:59:59Z", true],
   ["2026-11-25T12:00:00Z", true],

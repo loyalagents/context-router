@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { readCredential } from '../../backend/scripts/mcp-bridge/credential.mjs';
 
 export const peerLabel = 'synthetic-browser-peer';
 const writerLabel = 'Codex — writer';
@@ -21,6 +22,8 @@ export function fixtureCommands(mode, root, writerId) {
         ['rename', '--id', writerId, '--label', writerLabel],
         ['permissions', '--id', writerId, '--capabilities', 'preferences:write,preferences:define', '--targets', '*'],
         ['provision', '--label', readerLabel, '--out', path.join(root, 'second.token')],
+        // Resolve the new ID only after the preceding provision succeeds.
+        ['permissions', '--id', null, '--capabilities', 'preferences:read', '--targets', '*'],
       ];
     default:
       throw new Error('Unknown browser fixture setup');
@@ -48,6 +51,13 @@ export function readFixtureReceipts(stdout, commands) {
       assert.ok(typeof row.result.id === 'string' && row.result.id.length > 0);
       assert.equal(row.result.label, target);
       client = { id: row.result.id, label: row.result.label };
+    } else if (operation === 'permissions' && target === null) {
+      assert.notEqual(client.id, commands[0][2]);
+      assert.equal(row.result.id, client.id);
+      assert.equal(row.result.label, readerLabel);
+      assert.deepEqual(row.result.policy, {
+        capabilities: ['preferences:read'], targets: ['*'], allowSensitive: false,
+      });
     } else {
       assert.equal(row.result.id, target);
       assert.equal(row.result.label, writerLabel);
@@ -56,8 +66,15 @@ export function readFixtureReceipts(stdout, commands) {
   return client;
 }
 
-export async function runFixtureCommands(commands, identity, mcp) {
-  for (const argv of commands) {
+export async function runFixtureCommands(commands, identity, mcp, credential = readCredential) {
+  for (const [index, command] of commands.entries()) {
+    let argv = command;
+    if (command[0] === 'permissions' && command[2] === null) {
+      const token = credential(commands[index - 1].at(-1));
+      const reader = /^cr_mcp_([A-Za-z0-9_-]{22})\.[A-Za-z0-9_-]{43}$/.exec(token)?.[1];
+      if (!reader || reader === commands[0][2]) throw new Error('Invalid fixture reader');
+      argv = command.with(2, reader);
+    }
     const code = argv[0] === 'initialize' ? await identity({ argv }) : await mcp(argv);
     if (code !== 0) return code;
   }

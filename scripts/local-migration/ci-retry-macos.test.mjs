@@ -7,15 +7,16 @@ import { retryMac, githubClient } from './ci-retry-macos.mjs';
 const repository = 'owner/repo';
 const head = 'a'.repeat(40);
 const base = 'b'.repeat(40);
+const historicalBase = 'e'.repeat(40);
 const merge = 'd'.repeat(40);
 const path = '.github/workflows/local-migration-baseline.yml';
 const product = parse(await readFile(new URL('../../' + path, import.meta.url), 'utf8'));
 const retry = 'actions/jobs/10/rerun';
 
-function fixture(event = 'pull_request') {
+function fixture(event = 'pull_request', recordedBase = base) {
   const repo = { full_name: repository };
-  const pr = { number: 23, state: 'open', merge_commit_sha: merge,
-    base: { repo, sha: base, ref: 'main' }, head: { repo, sha: head } };
+  const pr = { number: 23, state: 'open', draft: false, merge_commit_sha: merge,
+    base: { repo, sha: recordedBase, ref: 'main' }, head: { repo, sha: head } };
   const run = {
     id: 42, workflow_id: 7, check_suite_id: 3, status: 'completed', conclusion: 'failure',
     run_attempt: 1, name: 'Product CI', path, repository: repo, head_repository: repo,
@@ -23,7 +24,7 @@ function fixture(event = 'pull_request') {
     pull_requests: event === 'push' ? [] : [structuredClone(pr)],
   };
   const jobs = Object.entries(product.jobs).map(([key, job], index) => ({
-    name: job.name ?? key, id: index + 20, run_id: 42, run_attempt: 1, head_sha: head,
+    name: key === 'local-migration-baseline' ? key : job.name ?? key, id: index + 20, run_id: 42, run_attempt: 1, head_sha: head,
     status: 'completed', conclusion: key === 'local-migration-baseline' ? 'failure' : 'success',
   }));
   const mac = jobs.find(job => job.name === 'desktop-native');
@@ -42,6 +43,7 @@ function fixture(event = 'pull_request') {
   const latest = structuredClone(run);
   const runs = { total_count: 1, workflow_runs: [latest] };
   const tip = { sha: head };
+  const main = { ref: 'refs/heads/main', object: { type: 'commit', sha: base } };
   const workflow = { sha: 'c'.repeat(40) };
   const headWorkflow = { ...workflow };
   const commit = { sha: merge, parents: [{ sha: base }, { sha: head }] };
@@ -51,18 +53,20 @@ function fixture(event = 'pull_request') {
     [`contents/${path}?ref=${head}`]: headWorkflow, [`contents/${path}?ref=${base}`]: { ...workflow },
     [`git/commits/${merge}`]: commit, [`contents/${path}?ref=${merge}`]: workflow,
     [`actions/workflows/local-migration-baseline.yml/runs?event=${event}&head_sha=${head}&per_page=2`]: runs,
-    'actions/runs/42': latest, 'pulls/23': pr, 'commits/main': tip,
+    'actions/runs/42': latest, 'pulls/23': pr, 'commits/main': tip, 'git/ref/heads/main': main,
   };
+  const calls = [];
   const writes = [];
   const github = async (endpoint, method = 'GET') => {
+    calls.push([method, endpoint]);
     if (method !== 'GET') return writes.push([method, endpoint]);
     assert.ok(Object.hasOwn(data, endpoint), 'unexpected endpoint ' + endpoint);
     return data[endpoint];
   };
   const reasons = [];
   return { args: { run, github, repository, trustedSha: base, onReject: reason => reasons.push(reason) },
-    run, list, mac, jobs, check, notes, pr, tip, latest, runs, workflow, writes,
-    headWorkflow, selection, checkout, commit, reasons };
+    run, list, mac, jobs, check, notes, pr, tip, main, latest, runs, workflow, writes,
+    headWorkflow, selection, checkout, commit, reasons, calls };
 }
 
 test('retry runs only trusted pinned code and only the final verdict depends on native', async () => {
@@ -75,7 +79,7 @@ test('retry runs only trusted pinned code and only the final verdict depends on 
   assert.equal(steps.length, 3);
   assert.match(steps[0].uses, /^actions\/checkout@[a-f0-9]{40}$/);
   assert.deepEqual(steps[0].with, { ref: '${{ github.sha }}', 'persist-credentials': false,
-    'sparse-checkout': 'scripts/local-migration/ci-retry-macos.mjs', 'sparse-checkout-cone-mode': false });
+    'sparse-checkout': 'scripts/local-migration/ci-retry-macos.mjs\nscripts/local-migration/ci-qualification-run.mjs', 'sparse-checkout-cone-mode': false });
   assert.match(steps[1].uses, /^actions\/setup-node@[a-f0-9]{40}$/);
   assert.deepEqual(steps[1].with, { 'node-version': '24.21.0' });
   assert.equal(steps[2].run, 'node scripts/local-migration/ci-retry-macos.mjs');
@@ -85,6 +89,22 @@ test('retry runs only trusted pinned code and only the final verdict depends on 
   assert.equal(selection.with.ref, '${{ github.sha }}');
   assert.deepEqual(steps[2].env, { GH_TOKEN: '${{ github.token }}' });
   assert.deepEqual(Object.keys(product.jobs).filter(key => [product.jobs[key].needs].flat().includes('desktop')), ['local-migration-baseline']);
+});
+
+test('Mac retry accepts an older, distinct Linux preview only with evidence of a skipped Mac', async () => {
+  for (const conclusion of ['skipped', 'cancelled']) {
+    const f = fixture();
+    Object.assign(f.latest, { display_title: 'Product CI', run_number: 7 });
+    f.runs.total_count++;
+    f.runs.workflow_runs.push({ ...f.latest, display_title: 'Draft preview refs/pull/23/merge', id: 41, run_number: 6 });
+    const read = f.args.github;
+    f.args.github = async (endpoint, method) => endpoint === 'actions/runs/41/jobs?filter=latest&per_page=100'
+      ? { total_count: 2, jobs: [{ ...f.mac, conclusion, run_id: 41 },
+        { ...f.selection, run_id: 41, name: 'draft-linux-preview' }] } : read(endpoint, method);
+    const expected = conclusion === 'skipped';
+    assert.equal(await retryMac(f.args), expected);
+    assert.deepEqual(f.writes, expected ? [['POST', retry]] : []);
+  }
 });
 
 test('Mac retry compares the actual test merge even when the branch has an older workflow', async () => {
@@ -100,6 +120,36 @@ test('Mac retry compares the actual test merge even when the branch has an older
   assert.deepEqual(push.reasons, ['workflow-changed']);
 });
 
+test('Mac retry accepts an older recorded PR base when the tested merge still matches main and the PR head', async () => {
+  const f = fixture('pull_request', historicalBase);
+  assert.equal(await retryMac(f.args), true);
+  assert.deepEqual(f.reasons, []);
+  assert.deepEqual(f.writes, [['POST', retry]]);
+  assert.deepEqual(f.calls.slice(-3), [['GET', 'pulls/23'], ['GET', 'git/ref/heads/main'], ['POST', retry]]);
+});
+
+test('Mac retry rejects stale merges even when the PR still points to the tested checkout', async () => {
+  for (const [reason, mutate] of [
+    // main advanced before workflow_run, with or without an older recorded PR base.
+    ['merge-parents', f => f.commit.parents[0].sha = historicalBase],
+    ['merge-parents', f => f.commit.parents[0].sha = '1'.repeat(40)],
+    // main advanced while the retry workflow was checking the run.
+    ['target-changed', f => f.main.object.sha = 'f'.repeat(40)],
+    ['target-changed', f => f.main.ref = 'refs/tags/main'],
+    ['target-changed', f => f.main.object.type = 'tag'],
+    ['target-changed', f => delete f.main.object],
+    ['target-changed', f => f.pr.base.sha = base],
+    ['superseded', f => f.latest.pull_requests[0].base.sha = base],
+    ['workflow-changed', f => f.workflow.sha = head],
+  ]) {
+    const f = fixture('pull_request', historicalBase);
+    mutate(f);
+    assert.equal(await retryMac(f.args), false, String(mutate));
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.reasons, [reason], String(mutate));
+  }
+});
+
 test('Mac retry rejects ambiguous, forged or superseded merge evidence with fixed diagnostics', async () => {
   for (const [reason, mutate] of [
     ['pr-identity', f => f.run.pull_requests = []],
@@ -110,6 +160,7 @@ test('Mac retry rejects ambiguous, forged or superseded merge evidence with fixe
     ['other-failure', f => f.jobs.find(job => job.name === 'backend-tests').conclusion = 'failure'],
     ['check-metadata', f => f.check.output.annotations_count++],
     ['ambiguous-run', f => f.runs.total_count++],
+    ['target-changed', f => f.pr.draft = true],
     ['checkout', f => delete f.selection.steps],
     ['checkout', f => f.selection.steps.push(f.checkout)],
     ['checkout', f => f.checkout.name += ' private-untrusted-input'],

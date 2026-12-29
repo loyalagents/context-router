@@ -1708,3 +1708,102 @@ test('ordinary local mode never exposes demo call bodies', async t => {
   const result=await f.request('/api/local/mcp/exchange',{token,body:{clientKey:'local:'+'a'.repeat(22),correlationId:'00000000-0000-4000-8000-000000000001'}});
   assert.equal(result.status,200);assert.deepEqual(result.json(),{available:false,reason:'unavailable'});
 });
+
+test('temporary sharing is absent by default and isolated from normal credentials', async t => {
+  const route = '/api/local/mcp/temporary';
+  const removal = '/api/local/preferences/removal';
+  const ordinary = await fixture(t);
+  const unlocked = await ordinary.unlock();
+  assert.equal((await ordinary.request(route, { token: unlocked.token })).status, 404);
+  assert.equal((await ordinary.request(removal, {token: unlocked.token})).status, 404);
+  let peer;
+  const f = await fixture(t, { syntheticSharing: connect => { peer = connect(); } });
+  const { token } = await f.unlock();
+  for (const wrong of [undefined, f.identity.credential, f.mcpToken])
+    assert.equal((await f.request(route, { token: wrong })).status, 401);
+  const body = { action: 'status' };
+  assert.equal((await f.request(route, { token, body, headers: { origin: 'https://invalid.example' } })).status, 403);
+  assert.equal((await f.request(route, { token, method: 'GET' })).status, 405);
+  assert.equal((await f.request(route, { token, body: { ...body, target: '*' } })).status, 400);
+  assert.equal((await f.request(route, { token, body })).json().stage, 'idle');
+  for (const wrong of [undefined, f.identity.credential, f.mcpToken])
+    assert.equal((await f.request(removal, { token:wrong, body:{action:'reviewRemoval'} })).status, 401);
+  assert.equal((await f.request(removal, {token,body})).status,400);
+  assert.equal((await f.request(removal, {token,body:{action:'reviewRemoval'},headers:{origin:'https://invalid.example'}})).status,403);
+  assert.equal((await f.request(route, {token,body:{action:'reviewRemoval'}})).status,400);
+  assert.equal(peer.request(), null);
+  assert.equal(f.runtime.credentials.list().length, 1);
+});
+
+async function removalFixture(t) {
+  const f = await fixture(t, { syntheticSharing: () => {} });
+  const { token } = await f.unlock();
+  const post = (route, body) => f.request(route, { token, body });
+  async function graphql(query, variables) {
+    const response = await post('/graphql', { query, variables });
+    assert.equal(response.status, 200);
+    const result = response.json();
+    assert.equal(result.errors, undefined);
+    return result.data;
+  }
+  const { field, place } = await graphql(`mutation {
+    field: createPreferenceDefinition(input:{slug:"response.format",description:"Fixture",valueType:STRING,scope:GLOBAL}) { id }
+    place: createLocation(data:{type:OTHER,label:"Beacon",address:"Synthetic harbor"}) { locationId }
+  }`);
+  const scope = scope => graphql(
+    'mutation($id:ID!,$scope:PreferenceScope!){ updatePreferenceDefinition(id:$id,input:{scope:$scope}) { scope } }',
+    { id: field.id, scope });
+  const input = { slug:'response.format', value:'Beacon 27' };
+  const save = 'mutation($input:SetPreferenceInput!){ setPreference(input:$input) { id } }';
+  const global = await graphql(save, { input });
+  const local = { ...input, locationId:place.locationId };
+  const read = () => graphql(`query($place:ID!) {
+    global: activePreferences { id value }
+    local: activePreferences(locationId:$place) { id value }
+  }`, { place:place.locationId });
+  const removal = body => post('/api/local/preferences/removal', body);
+  return { graphql, post, field, scope, input, save, global, local, read, removal };
+}
+
+test('logical removal refuses a retained location copy after a scope change and history clear', async t => {
+  const { graphql, scope, input, save, global, local, read, removal } = await removalFixture(t);
+  await scope('LOCATION');
+  const copy = await graphql(save, { input:local });
+  assert.notEqual(copy.setPreference.id, global.setPreference.id);
+  await scope('GLOBAL');
+  const cleared = await graphql('mutation { clearMyHistory(confirmation:"CLEAR HISTORY") { status } }');
+  assert.equal(cleared.clearMyHistory.status, 'CLEARED');
+  await graphql(save, { input });
+  const expected = {
+    global:[{ id:global.setPreference.id, value:input.value }],
+    local:[{ id:copy.setPreference.id, value:input.value }],
+  };
+  assert.deepEqual(await read(), expected);
+  const refused = await removal({ action:'reviewRemoval' });
+  assert.equal(refused.status, 400);
+  assert.doesNotMatch(refused.text, /Beacon 27/);
+  assert.deepEqual(await read(), expected);
+});
+
+test('logical removal stops location saves after scope change and definition replacement', async t => {
+  const { graphql, post, field, scope, save, local, read, removal } = await removalFixture(t);
+  const review = await removal({ action:'reviewRemoval' });
+  assert.equal(review.status, 200);
+  const confirmed = await removal({ action:'confirmRemoval', id:review.json().removal.id });
+  assert.equal(confirmed.json().removed, true);
+  async function blocked() {
+    const result = await post('/graphql', { query:save, variables:{ input:local } });
+    assert.equal(result.status, 200);
+    assert.equal(result.json().errors?.[0]?.message,
+      'This response format was removed. Start a fresh synthetic fixture to save it again.');
+    assert.deepEqual(await read(), { global:[], local:[] });
+  }
+  await scope('LOCATION');
+  await blocked();
+  await graphql('mutation($id:ID!){ archivePreferenceDefinition(id:$id) { id } }', { id:field.id });
+  await graphql('mutation { createPreferenceDefinition(input:{slug:"response.format",description:"Replacement",valueType:STRING,scope:LOCATION}) { id } }');
+  await blocked();
+  await graphql('mutation { createPreferenceDefinition(input:{slug:"work.project",description:"Unrelated",valueType:STRING,scope:LOCATION}) { id } }');
+  const other = await graphql(save, { input:{ ...local, slug:'work.project', value:'Unrelated' } });
+  assert.deepEqual(await read(), { global:[], local:[{ id:other.setPreference.id, value:'Unrelated' }] });
+});
