@@ -28,6 +28,7 @@ function fixture(event = 'pull_request', recordedBase = base) {
     status: 'completed', conclusion: key === 'local-migration-baseline' ? 'failure' : 'success',
   }));
   const mac = jobs.find(job => job.name === 'desktop-native');
+  jobs.find(job => job.name === 'tooling-selective').conclusion = 'skipped';
   const selection = jobs.find(job => job.name === 'validation-selection');
   const checkout = { name: `Check out ${merge} for refs/pull/23/merge`, status: 'completed', conclusion: 'success' };
   selection.steps = [checkout];
@@ -158,6 +159,8 @@ test('Mac retry rejects ambiguous, forged or superseded merge evidence with fixe
     ['job-inventory', f => f.list.total_count++],
     ['job-outcomes', f => f.mac.conclusion = 'failure'],
     ['other-failure', f => f.jobs.find(job => job.name === 'backend-tests').conclusion = 'failure'],
+    ['other-failure', f => f.jobs.find(job => job.name === 'tooling').conclusion = 'failure'],
+    ['job-outcomes', f => f.jobs.find(job => job.name === 'tooling-selective').conclusion = 'success'],
     ['check-metadata', f => f.check.output.annotations_count++],
     ['ambiguous-run', f => f.runs.total_count++],
     ['target-changed', f => f.pr.draft = true],

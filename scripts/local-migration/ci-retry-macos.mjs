@@ -38,8 +38,7 @@ function runRejection(run, repository) {
 const expectedJobs = new Set([
   'contracts', 'validation-selection', 'backend-tests', 'sqlite-tests', 'sqlite-hcp-tests', 'sqlite-governance-tests',
   'postgres-tests', 'postgres-identity-tests', 'frontend-build', 'frontend-browser-tests', 'frontend-dashboard-tests', 'frontend-demo-tests', 'desktop-native',
-  'packaging-qualification', 'local-orchestrator-checks', 'eval-fixture-checks',
-  'eval-harbor-checks', 'restart-smoke', 'local-migration-baseline',
+  'packaging-qualification', 'tooling', 'tooling-selective', 'restart-smoke', 'local-migration-baseline',
 ]);
 
 function unassignedMac({ jobs, total_count }, run) {
@@ -56,6 +55,7 @@ function unassignedMac({ jobs, total_count }, run) {
   results.delete('desktop-native');
   results.delete('local-migration-baseline');
   if (![...results.values()].every(result => ['success', 'skipped'].includes(result))) return { reason: 'other-failure' };
+  if (results.get('tooling') === 'success' && results.get('tooling-selective') === 'success') return { reason: 'job-outcomes' };
   const mac = jobs.find(job => job.name === 'desktop-native');
   if (mac.labels?.length === 1 && mac.labels[0] === 'macos-15' && mac.runner_id === 0 &&
       mac.runner_name === '' && Array.isArray(mac.steps) && mac.steps.length === 0) return { mac };

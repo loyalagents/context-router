@@ -415,15 +415,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t);
-    await f.page.goto(f.ready.origin + '/dashboard/history');
-    await f.page.getByLabel('Unlock token').fill(f.bootstrap);
-    await f.page
-      .getByRole('button', { name: 'Unlock local dashboard' })
-      .click();
-    await f.page.getByRole('tab', { name: 'Audit', exact: true }).waitFor();
-    await f.graphql(
-      'mutation { setPreference(input:{slug:"profile.first_name",value:"Cross-window retained memory"}) { id } }',
-    );
+    // Seed before navigation so the direct SQLite write cannot race dashboard requests.
     const c = f.database.connect();
     try {
       c.run(
@@ -443,6 +435,15 @@ test(
     } finally {
       c.close();
     }
+    await f.page.goto(f.ready.origin + '/dashboard/history');
+    await f.page.getByLabel('Unlock token').fill(f.bootstrap);
+    await f.page
+      .getByRole('button', { name: 'Unlock local dashboard' })
+      .click();
+    await f.page.getByRole('tab', { name: 'Audit', exact: true }).waitFor();
+    await f.graphql(
+      'mutation { setPreference(input:{slug:"profile.first_name",value:"Cross-window retained memory"}) { id } }',
+    );
     const second = await f.context.newPage();
     const token = await f.page.evaluate(() =>
       sessionStorage.getItem('context-router.browser-session.v1'),

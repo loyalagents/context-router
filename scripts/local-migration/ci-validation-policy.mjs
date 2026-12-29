@@ -18,7 +18,7 @@ export const NONRUNTIME_PATHS = Object.freeze([
   'docs/useful/AGENT_WORKFLOW.md', 'print-repo-structure.sh',
   'scripts/print-repo-structure.test.mjs',
 ]);
-const POLICY_VERSION = 12;
+const POLICY_VERSION = 13;
 // Fixed job coverage, not commands or a general dependency scheduler.
 export const CI_LANES = Object.freeze(['backend', 'sqlite', 'hcp', 'governance', 'postgres', 'identity', 'web', 'browser', 'dashboard', 'demo', 'packaging', 'desktop', 'orchestrator', 'eval', 'harbor', 'restart']);
 const PRODUCT_LANES = ['backend', 'postgres', 'web', 'packaging', 'desktop', 'eval'];
@@ -221,6 +221,30 @@ export async function selectValidation({ cwd, environment = process.env, event, 
     binding: createHash('sha256').update(JSON.stringify(identity)).digest('hex') };
 }
 
+const toolLanes = ['orchestrator', 'eval', 'harbor'];
+
+// Drafts and verified native reuse can have every Linux lane but a selective profile.
+export function toolingSchedule(lanes) {
+  if (!toolLanes.some(lane => lanes[lane])) return 'none';
+  return CI_LANES.every(lane => lane === 'desktop' || lanes[lane]) ? 'deferred' : 'immediate';
+}
+
+// Recompute the physical job from the verified comparison. A successful shared
+// job alone is insufficient evidence for any of the three logical checks.
+export function workflowOutcomes(lanes, needs) {
+  const schedule = toolingSchedule(lanes);
+  const deferred = schedule === 'deferred', immediate = schedule === 'immediate';
+  if (needs.tooling?.result !== (deferred ? 'success' : 'skipped') ||
+      needs['tooling-selective']?.result !== (immediate ? 'success' : 'skipped')) {
+    fail('job outcomes or classification mismatch');
+  }
+  const tools = deferred ? needs.tooling : needs['tooling-selective'];
+  return { selection: needs['validation-selection']?.result, contracts: needs.contracts?.result,
+    ...Object.fromEntries(CI_LANES.map(lane => [lane, toolLanes.includes(lane)
+      ? (schedule === 'none' ? 'skipped' : tools.outputs?.[lane])
+      : needs[lane]?.result])) };
+}
+
 export function validateSelectionResults(selection, exported, outcomes) {
   if (!['full', 'selective', 'nonruntime'].includes(selection.profile) || !/^[a-f0-9]{64}$/.test(selection.binding)) fail('classification');
   try {
@@ -250,8 +274,7 @@ async function main() {
   if (mode === '--aggregate') {
     validateSelectionResults(selection,
       { profile: exported.profile, binding: exported.binding, lanes },
-      { selection: needs['validation-selection']?.result, contracts: needs.contracts?.result,
-        ...Object.fromEntries(CI_LANES.map(lane => [lane, needs[lane]?.result])) });
+      workflowOutcomes(selection.lanes, needs));
   }
   const required = CI_LANES.filter(lane => selection.lanes[lane]);
   const reuse = selection.nativeReuse;
@@ -263,7 +286,7 @@ async function main() {
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,
     `${message}\n\nCheckout: ${selection.checkoutSha}; base: ${selection.baseSha}; selection: ${selection.binding}.\n`);
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT,
-    `profile=${selection.profile}\nbinding=${selection.binding}\nlanes=${JSON.stringify(selection.lanes)}\n`);
+    `profile=${selection.profile}\nbinding=${selection.binding}\nlanes=${JSON.stringify(selection.lanes)}\ntooling=${toolingSchedule(selection.lanes)}\n`);
 
 }
 

@@ -1873,6 +1873,49 @@ test("balanced stage workers recheck every store partition, metadata and new ent
   });
 });
 
+test("backend and local UI stores share scanners but keep independent listings, cursors and identities", async () => {
+  const { parallelStageDigest, scanStageEntries, stageTreeDigest, verifyTreeInWorker } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  await temporaryDirectory("two-stores-", async root => {
+    const stage = await realpath(root);
+    await mkdir(path.join(stage, "web"));
+    const folders = ["backend", "local-ui"].map(name => path.join(stage, name, "node_modules/.pnpm"));
+    for (const [i, folder] of folders.entries()) {
+      await mkdir(folder, { recursive: true });
+      for (let j = 0; j < 10; j++) {
+        await mkdir(path.join(folder, String(j)));
+        await writeFile(path.join(folder, String(j), "file"), String(i));
+      }
+    }
+    const baseline = await stageTreeDigest(stage);
+    for (const cores of [3, 4]) assert.equal(await verifyTreeInWorker(stage, undefined, cores), baseline);
+    const lists = [];
+    const record = (_, name, stores) => { lists.push(structuredClone(stores)); return []; };
+    await parallelStageDigest(stage, record, record, undefined, 4);
+    assert.equal(lists.length, 4);
+    for (const stores of lists) {
+      assert.deepEqual(stores.map(store => store.payload), ["backend", "local-ui"]);
+      assert.deepEqual(stores.map(store => store.entries.length), [10, 10]);
+      Atomics.add(stores[0].cursor, 0, 1);
+    }
+    assert.deepEqual(lists[0].map(store => store.cursor[0]), [4, 0]);
+    const backend = folders[0];
+    await writeFile(path.join(backend, "1/file"), "changed");
+    await writeFile(path.join(backend, "new"), "new");
+    const updated = await verifyTreeInWorker(stage, undefined, 4);
+    assert.notEqual(updated, baseline);
+    assert.equal(updated, await stageTreeDigest(stage));
+    await symlink("../../../../escape", path.join(backend, "escape"));
+    await assert.rejects(verifyTreeInWorker(stage), /escapes the stage/);
+    await rename(backend, backend + "-old");
+    await mkdir(backend);
+    for (const stores of lists) {
+      await assert.rejects(scanStageEntries(stage, [], true,
+        { realpath: fs.realpathSync.native, lstat: fs.lstatSync }, stores), /store changed/);
+    }
+  });
+});
+
 test("all three stage scanners claim one fresh listing and reject a replaced store", async () => {
   const { parallelStageDigest, scanStageEntries } = await import("./packaging-tree.mjs");
   const fs = await import("node:fs");
@@ -1892,7 +1935,7 @@ test("all three stage scanners claim one fresh listing and reject a replaced sto
     });
     const { backend, "local-ui": local, web } = partitions;
     const { claimStoreEntries } = await import("./store-entries.mjs");
-    const slots = [backend, local, web].map(({ entries, cursor }) => {
+    const slots = [backend, local, web].map(([{ entries, cursor }]) => {
       assert.deepEqual(entries, ["0", "1", "2", "3", "4", "5", "6"]);
       return claimStoreEntries(entries, cursor);
     });
@@ -1933,7 +1976,7 @@ test("scanners recheck store identity after fixed work and after claiming childr
       } };
       const cursor = new Int32Array(new SharedArrayBuffer(4));
       await assert.rejects(scanStageEntries(stage, ["backend"], false, io,
-        { entries: ["dep"], cursor, ancestors }), /store changed/);
+        [{ payload: "local-ui", entries: ["dep"], cursor, ancestors }]), /store changed/);
       assert.deepEqual(reads, replaceAfter === "fixed" ? ["fixed"] : ["fixed", "dynamic"]);
       await rm(store, { recursive: true });
       await rename(store + "-old", store);
