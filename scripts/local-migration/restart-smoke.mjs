@@ -1,6 +1,9 @@
 #!/usr/bin/env node
+import { setTimeout as delay } from "node:timers/promises";
+import { localUiBrowserPrerequisite } from "./local-ui-browser.mjs";
+import { reportNextBuild } from "./build-diagnostics.mjs";
 import { restartTimer } from "./restart-timings.mjs";
-import { runSmokePair } from "./smoke-pair.mjs";
+import { runPairedTasks, runSmokePair } from "./smoke-pair.mjs";
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
@@ -17,6 +20,7 @@ import {
 import { createWriteStream } from "node:fs";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -551,7 +555,7 @@ export function buildSmokeBuildEnvironment(sourceEnvironment) {
 // Next reads the tracked SDL, so it can start while the backend prepares
 // its database. Carry the paired signal through every ordered operation.
 export async function buildRestartOutputs(
-  { diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, start = restartTimer() },
+  { diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, afterBackend, start = restartTimer() },
   commandRunner = runCommand,
   snapshot = directCatalogSnapshot,
 ) {
@@ -581,8 +585,15 @@ export async function buildRestartOutputs(
       catalog = await snapshot(repositoryRoot, toolEnvironment.DATABASE_URL, childSignal);
       finishSnapshot();
       await run("backend-build", ["backend", "build"], env, childSignal, 300_000);
+      childSignal.throwIfAborted();
+      await afterBackend?.(catalog, childSignal);
     },
-    (env, childSignal) => run("web-build", ["web", "build"], env, childSignal, 600_000),
+    async (env, childSignal) => {
+      await run("web-build", ["web", "build"], env, childSignal, 600_000);
+      if (repositoryRoot && !childSignal.aborted) {
+        await reportNextBuild(path.join(repositoryRoot, "apps/web/.next"), undefined, "restart-next:");
+      }
+    },
   );
   return catalog;
 }
@@ -1315,6 +1326,88 @@ async function probeGeneration(options) {
   return result;
 }
 
+// The journal atomically replaces a single file. Order the mutations as well as
+// the writes, so an older snapshot cannot land after a newer one. A failed
+// write rejects its caller, but must not prevent subsequent cleanup records.
+export function serializeRestartJournal(journal) {
+  let tail = Promise.resolve();
+  const ordered = { ...journal };
+  for (const method of ["acquiring", "acquired", "cleanupFinished", "finish"]) {
+    ordered[method] = (...args) => {
+      const result = tail.then(() => journal[method](...args));
+      tail = result.catch(() => {});
+      return result;
+    };
+  }
+  return ordered;
+}
+
+export async function runHostedRestarts(options, catalog, start, probe = probeGeneration) {
+  async function generation(number) {
+    options.signal.throwIfAborted();
+    const finish = start("hosted-" + number);
+    try { return await probe({ ...options, generation: number }); }
+    finally { finish(); }
+  }
+  const first = await generation(1);
+  const second = await generation(2);
+  assertGenerationStatesEqual(first, second);
+  assert.deepEqual(first.catalog, catalog);
+  return { first, second };
+}
+
+// Keep each suite's restart, credential rotation and recovery sequence intact.
+// Never remove the shared secret directory until both branches have drained.
+export async function runLocalRestartSuites(signal, start, suites) {
+  async function run(name, stop) {
+    stop.throwIfAborted();
+    const finish = start("local-" + name);
+    try { return await suites[name](stop); }
+    finally { finish(); }
+  }
+  const [browser, backend] = await runPairedTasks(signal, "local restart suites",
+    async stop => ({
+      localUi: await run("ui", stop),
+      localDatabase: await run("database", stop),
+    }),
+    async stop => ({
+      localIdentity: await run("identity", stop),
+      localModel: await run("model", stop),
+      localMcp: await run("mcp", stop),
+    }),
+  );
+  return { ...browser, ...backend };
+}
+
+// Hosted restart only. The parent owns the installer and aborts this child
+// if it fails. A partially downloaded executable is never a readiness signal.
+export async function waitForRestartBrowser(repositoryRoot, environment, signal, verify = localUiBrowserPrerequisite) {
+  const ready = environment.MIGRATION_RESTART_BROWSER_READY;
+  const root = environment.PLAYWRIGHT_BROWSERS_PATH;
+  if (!path.isAbsolute(ready ?? "") || !path.isAbsolute(root ?? "") || environment.LOCAL_UI_BROWSER_EXECUTABLE) {
+    throw new Error("Invalid restart browser readiness configuration");
+  }
+  const deadline = performance.now() + 600_000;
+  while (true) {
+    signal?.throwIfAborted();
+    const info = await lstat(ready).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    signal?.throwIfAborted();
+    if (info) {
+      if (!info.isDirectory() || (info.mode & 0o777) !== 0o700 || info.uid !== process.getuid()) {
+        throw new Error("Invalid restart browser readiness marker");
+      }
+      return verify(repositoryRoot, environment, root).executable;
+    }
+    if (performance.now() >= deadline) throw new Error("Restart browser readiness timed out");
+    await delay(50, undefined, { signal }).catch(error => {
+      signal?.throwIfAborted();
+      throw error;
+    });
+  }
+}
+
 export async function runRestartSmoke({
   repositoryRoot = defaultRepositoryRoot,
   diagnosticsDirectory,
@@ -1337,9 +1430,9 @@ export async function runRestartSmoke({
     );
     await mkdir(diagnostics, { recursive: true, mode: 0o700 });
     await chmod(diagnostics, 0o700);
-    journal = await createResourceLifecycleJournal(diagnostics, {
+    journal = serializeRestartJournal(await createResourceLifecycleJournal(diagnostics, {
       canaries: smokeCanaries,
-    });
+    }));
     if (signal?.aborted) throw signal.reason ?? new Error("restart smoke aborted");
     if (workflowOverride) {
       const injectedResult = await withCleanupStack((defer) =>
@@ -1460,9 +1553,6 @@ export async function runRestartSmoke({
         signal,
       });
       endGenerate();
-      const initialCatalog = await buildRestartOutputs({
-        diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, start,
-      });
       const { DATABASE_URL: _databaseUrl, ...webToolEnvironment } = toolEnvironment;
 
       const endTls = start("tls");
@@ -1508,6 +1598,59 @@ export async function runRestartSmoke({
         "closed",
       );
       endTls();
+      const clientIds = {
+        claude: `migration-smoke-${randomBytes(8).toString("hex")}`,
+        codex: `migration-smoke-codex-${randomBytes(8).toString("hex")}`,
+        fallback: `migration-smoke-fallback-${randomBytes(8).toString("hex")}`,
+      };
+      const [rawCatalog, contract, httpContract] = await Promise.all([
+        readFile(path.join(repositoryRoot, "apps/backend/src/config/preferences.catalog.json"), "utf8").then(JSON.parse),
+        readFile(path.join(repositoryRoot, "apps/backend/test/contracts/fixtures/mcp-contract-baseline.json"), "utf8").then(JSON.parse),
+        readFile(path.join(repositoryRoot, "apps/backend/test/contracts/fixtures/http-contracts.v1.json"), "utf8").then(JSON.parse),
+      ]);
+      const generationArguments = {
+        repositoryRoot,
+        databaseUrl: database.databaseUrl,
+        backendDirectory: path.join(repositoryRoot, "apps/backend"),
+        jwks,
+        signingPrivateKey: signingKeys.privateKey,
+        kid,
+        clientIds,
+        caCertificate: tls.caCertificate,
+        rawCatalog,
+        contract,
+        httpContract,
+        diagnosticsDirectory: diagnostics,
+        sourceEnvironment: toolEnvironment,
+        journal,
+        smokeCanaries,
+      };
+      let hosted;
+      let uiEnvironment = environment;
+      await buildRestartOutputs({
+        diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, start,
+        async afterBackend(catalog, stop) {
+          assert.deepEqual(catalog.map(item => item.slug), Object.keys(rawCatalog).sort());
+          if (environment.MIGRATION_RESTART_BROWSER_READY) {
+            const finish = start("browser-check");
+            try {
+              const executable = await waitForRestartBrowser(repositoryRoot, environment, stop);
+              uiEnvironment = { ...environment, LOCAL_UI_BROWSER_EXECUTABLE: executable };
+            } finally {
+              finish();
+            }
+          }
+          hosted = await runHostedRestarts({ ...generationArguments, signal: stop }, catalog, start);
+        },
+      });
+      const { first, second } = hosted;
+      // Count backend fetches before any web request, and only attribute
+      // discovery requests made after that point to the built login route.
+      const jwksHits = jwks.requests.filter(
+        (request) => request.method === "GET" && request.url === "/.well-known/jwks.json",
+      );
+      assert.ok(jwksHits.length >= 4, `expected independent JWT/MCP JWKS fetches across generations; observed ${jwksHits.length}`);
+      const webRequestStart = jwks.requests.length;
       const webClientSecret = `synthetic-web-${randomBytes(16).toString("hex")}`;
       const webSessionSecret = randomBytes(32).toString("hex");
       journal.addCanary(webClientSecret);
@@ -1565,52 +1708,7 @@ export async function runRestartSmoke({
         );
       }
       endWebSupport();
-      const clientIds = {
-        claude: `migration-smoke-${randomBytes(8).toString("hex")}`,
-        codex: `migration-smoke-codex-${randomBytes(8).toString("hex")}`,
-        fallback: `migration-smoke-fallback-${randomBytes(8).toString("hex")}`,
-      };
-      const [rawCatalog, contract, httpContract] = await Promise.all([
-        readFile(path.join(repositoryRoot, "apps/backend/src/config/preferences.catalog.json"), "utf8").then(JSON.parse),
-        readFile(path.join(repositoryRoot, "apps/backend/test/contracts/fixtures/mcp-contract-baseline.json"), "utf8").then(JSON.parse),
-        readFile(path.join(repositoryRoot, "apps/backend/test/contracts/fixtures/http-contracts.v1.json"), "utf8").then(JSON.parse),
-      ]);
-      assert.deepEqual(
-        initialCatalog.map((item) => item.slug),
-        Object.keys(rawCatalog).sort(),
-      );
-
-      const generationArguments = {
-        repositoryRoot,
-        databaseUrl: database.databaseUrl,
-        backendDirectory: path.join(repositoryRoot, "apps/backend"),
-        jwks,
-        signingPrivateKey: signingKeys.privateKey,
-        kid,
-        clientIds,
-        caCertificate: tls.caCertificate,
-        rawCatalog,
-        contract,
-        httpContract,
-        diagnosticsDirectory: diagnostics,
-        sourceEnvironment: toolEnvironment,
-        signal,
-        journal,
-        smokeCanaries,
-      };
-      const endHosted1 = start("hosted-1");
-      const first = await probeGeneration({ ...generationArguments, generation: 1 });
-      endHosted1();
-      const endHosted2 = start("hosted-2");
-      const second = await probeGeneration({ ...generationArguments, generation: 2 });
-      endHosted2();
-      assertGenerationStatesEqual(first, second);
-      assert.deepEqual(first.catalog, initialCatalog);
-      const jwksHits = jwks.requests.filter(
-        (request) => request.method === "GET" && request.url === "/.well-known/jwks.json",
-      );
-      assert.ok(jwksHits.length >= 4, `expected independent JWT/MCP JWKS fetches across generations; observed ${jwksHits.length}`);
-      const discoveryHits = jwks.requests.filter(
+      const discoveryHits = jwks.requests.slice(webRequestStart).filter(
         (request) =>
           request.method === "GET" &&
           request.url === "/.well-known/openid-configuration",
@@ -1638,90 +1736,49 @@ export async function runRestartSmoke({
         "DATABASE_URL=postgresql://hostile:hostile@203.0.113.9:5432/hostile\nAUTH0_ISSUER=https://hostile.invalid/\n",
         { mode: 0o600 },
       );
-      const endLocalIdentity = start("local-identity");
-      const localIdentity = await runLocalIdentitySmoke({
-        repositoryRoot,
-        entrypoint: path.join(
+      const localOptions = (suite, stop) => ({
+        cwd: hostileLocalCwd,
+        home: path.join(secretDirectory, "local-" + suite + "-home"),
+        temporaryDirectory: path.join(secretDirectory, "local-" + suite + "-tmp"),
+        stateParent: secretDirectory, journal, environment, signal: stop,
+      });
+      const entry = name => path.join(repositoryRoot, "apps/backend/dist", name);
+      const local = await runLocalRestartSuites(signal, start, {
+        identity: async stop => await runLocalIdentitySmoke({
+          ...localOptions("identity", stop),
           repositoryRoot,
-          "apps/backend/dist/local-identity-postgres-reference.js",
-        ),
-        cwd: hostileLocalCwd,
-        home: path.join(secretDirectory, "local-identity-home"),
-        temporaryDirectory: path.join(secretDirectory, "local-identity-tmp"),
-        stateParent: secretDirectory,
-        tlsParent: secretDirectory,
-        caPem: await readFile(tls.caCertificate, "utf8"),
-        serverKey: tls.key,
-        serverCertificate: tls.certificate,
-        diagnosticsDirectory: diagnostics,
-        journal,
-        canaries: smokeCanaries,
-        environment,
-        signal,
-        migrateDatabase: async (localDatabaseUrl) => {
-          await runCommand(
-            [
-              "pnpm",
-              "--filter",
-              "backend",
-              "exec",
-              "prisma",
-              "migrate",
-              "deploy",
-            ],
-            {
+          entrypoint: entry("local-identity-postgres-reference.js"),
+          tlsParent: secretDirectory,
+          caPem: await readFile(tls.caCertificate, "utf8"),
+          serverKey: tls.key,
+          serverCertificate: tls.certificate,
+          diagnosticsDirectory: diagnostics,
+          canaries: smokeCanaries,
+          migrateDatabase: async localDatabaseUrl => {
+            await runCommand(["pnpm", "--filter", "backend", "exec", "prisma", "migrate", "deploy"], {
               cwd: repositoryRoot,
-              env: buildSmokeToolEnvironment(
-                environment,
-                localDatabaseUrl,
-                runtimeHome,
-                runtimeCorepack,
-              ),
+              env: buildSmokeToolEnvironment(environment, localDatabaseUrl, runtimeHome, runtimeCorepack),
               timeoutMs: 120_000,
-              logPath: path.join(
-                diagnostics,
-                "local-identity-migrations.log",
-              ),
+              logPath: path.join(diagnostics, "local-identity-migrations.log"),
               canaries: smokeCanaries,
-              signal,
-            },
-          );
-        },
+              signal: stop,
+            });
+          },
+        }),
+        database: stop => runLocalDatabaseSmoke({
+          ...localOptions("database", stop), entrypoint: entry("local-identity.js"),
+        }),
+        model: stop => runLocalModelSmoke({
+          ...localOptions("model", stop), entrypoint: entry("local-identity.js"),
+        }),
+        mcp: stop => runLocalMcpSmoke({
+          ...localOptions("mcp", stop), entrypoint: entry("local-mcp.js"),
+        }),
+        ui: stop => runLocalUiSmoke({
+          ...localOptions("ui", stop), environment: uiEnvironment,
+          webRoot: path.join(repositoryRoot, "apps/web"), repositoryRoot,
+        }),
       });
-      endLocalIdentity();
-      const endLocalDatabase = start("local-database");
-      const localDatabase = await runLocalDatabaseSmoke({
-        entrypoint: path.join(repositoryRoot, "apps/backend/dist/local-identity.js"),
-        cwd: hostileLocalCwd,
-        home: path.join(secretDirectory, "local-database-home"),
-        temporaryDirectory: path.join(secretDirectory, "local-database-tmp"),
-        stateParent: secretDirectory,
-        journal,
-        environment,
-        signal,
-      });
-      endLocalDatabase();
-      const endLocalModel = start("local-model");
-      const localModel = await runLocalModelSmoke({
-        entrypoint: path.join(repositoryRoot, 'apps/backend/dist/local-identity.js'), cwd: hostileLocalCwd,
-        home: path.join(secretDirectory, 'local-model-home'), temporaryDirectory: path.join(secretDirectory, 'local-model-tmp'),
-        stateParent: secretDirectory, journal, environment, signal,
-      });
-      endLocalModel();
-      const endLocalMcp = start("local-mcp");
-      const localMcp = await runLocalMcpSmoke({
-        entrypoint: path.join(repositoryRoot, 'apps/backend/dist/local-mcp.js'), cwd: hostileLocalCwd,
-        home: path.join(secretDirectory, 'local-mcp-home'), temporaryDirectory: path.join(secretDirectory, 'local-mcp-tmp'),
-        stateParent: secretDirectory, journal, environment, signal,
-      });
-      endLocalMcp();
-      const endLocalUi = start("local-ui");
-      const localUi = await runLocalUiSmoke({
-        webRoot: path.join(repositoryRoot, 'apps/web'), repositoryRoot, cwd: hostileLocalCwd,
-        home: path.join(secretDirectory, 'local-ui-home'), temporaryDirectory: path.join(secretDirectory, 'local-ui-tmp'),
-        stateParent: secretDirectory, journal, environment, signal,
-      });
-      endLocalUi();
       endCleanup = start("runtime-cleanup");
       return {
         databaseName: database.databaseName,
@@ -1731,11 +1788,7 @@ export async function runRestartSmoke({
           { number: 2, port: second.port, principalStable: true, catalogCount: second.catalog.length },
         ],
         jwksFetches: jwksHits.length,
-        localIdentity,
-        localDatabase,
-        localModel,
-        localMcp,
-        localUi,
+        ...local,
         elapsedMs: Date.now() - startedAt,
       };
     });
