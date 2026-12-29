@@ -6,15 +6,21 @@ import path from 'node:path';
 import net from 'node:net';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
-import { prepareDemo, readManifest, startServer, repoRoot, cleanEnvironment, verifyDemo } from './runtime.mjs';
-import { prepareHome } from './home.mjs';
+import { prepareDemo as prepareDemoFixture, readManifest, startServer, repoRoot, cleanEnvironment, verifyDemo as verifyDemoFixture } from './runtime.mjs';
+import { prepareHome as prepareHomeFixture } from './home.mjs';
 import { loadDemoPlan } from './records.mjs';
 import { connect, call } from './mcp-import.mjs';
 import { localUiBrowserPrerequisite } from '../../scripts/local-migration/local-ui-browser.mjs';
+import { timedHistorical } from '../../scripts/local-migration/ci-frontend-timing.mjs';
+
+const prepareDemo = timedHistorical('browser', 'prepareDemo', prepareDemoFixture);
+const verifyDemo = timedHistorical('browser', 'verifyDemo', verifyDemoFixture);
+const prepareHome = timedHistorical('browser', 'prepareHome', prepareHomeFixture);
+const ready = timedHistorical('browser', 'serverReady', waitForServer);
 const require = createRequire(new URL('../../apps/web/package.json', import.meta.url));
 const { chromium } = require('playwright');
 
-async function ready(child) {
+async function waitForServer(child) {
   return new Promise((resolve, reject) => {
     let text = '';
     const timer = setTimeout(() => reject(new Error('Owned demo server readiness timeout')), 30000);

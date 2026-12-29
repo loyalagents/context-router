@@ -26,6 +26,8 @@ const webGroups = {
 
 const historicalRoot = path.resolve(apps, '../examples/demo-10-2026');
 const historicalGroups = {
+  'historical-desktop': ['demo.integration', 'desktop-bridge', 'desktop-setup']
+    .map(name => path.join(historicalRoot, name + '.test.mjs')),
   home: [path.join(historicalRoot, 'home.test.mjs')],
   recovery: [path.join(historicalRoot, 'recovery.integration.test.mjs')],
 };
@@ -57,14 +59,25 @@ export function webArguments(lane) {
 export function historicalArguments(lane) {
   assert.ok(lane === 'historical' || Object.hasOwn(historicalGroups, lane));
   const files = globSync('*.test.mjs', { cwd: historicalRoot }).sort().map(name => path.join(historicalRoot, name));
+  if (lane === 'historical' || lane === 'historical-desktop') {
+    return ['--test', '--test-concurrency=1', ...partition(files, lane)];
+  }
   return ['--test', '--test-concurrency=2', ...partition(files, lane)];
 }
 
-if (import.meta.main) {
+// Jest filters require the partition helpers synchronously. Keep the
+// diagnostic module (which has top-level await) out of that import graph.
+async function main() {
   const lane = process.argv[2];
   const args = lane === 'historical' || Object.hasOwn(historicalGroups, lane)
     ? historicalArguments(lane) : webArguments(lane);
+  // Dashboard is the only web suite launched outside withFrontendSuites.
+  const finish = lane === 'dashboard'
+    ? (await import('./ci-frontend-timing.mjs')).startFrontendTiming('suite=dashboard') : undefined;
   const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
+  finish?.();
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 }
+
+if (import.meta.main) main().catch(error => { console.error(error); process.exitCode = 1; });

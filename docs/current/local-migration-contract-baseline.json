@@ -2603,12 +2603,13 @@
             "spawnSync(process.execPath, args, { stdio: 'inherit' })",
             "historicalArguments(lane) : webArguments(lane)",
             "'--unhandled-rejections=strict', '--test', '--test-concurrency=2'",
+            "return ['--test', '--test-concurrency=1', ...partition(files, lane)]",
             "return ['--test', '--test-concurrency=2', ...partition(files, lane)]"
           ]
         }
       ],
       "destination": "The current Node executable on the web test runner",
-      "payload": "Node test flags with two-file concurrency, strict unhandled rejections for web suites, selected web or historical demo test paths and the inherited test environment.",
+      "payload": "Node test flags with at most two concurrent files (two serial workers for paired historical demos), strict unhandled rejections for web suites, selected web or historical demo test paths and the inherited test environment.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [

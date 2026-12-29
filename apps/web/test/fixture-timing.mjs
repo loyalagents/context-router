@@ -6,7 +6,7 @@ export function createFixtureTiming({ enabled, model = false, demo = false, now 
   const mode = demo ? model ? 'demo-model' : 'demo' : model ? 'model' : 'manual';
   const phases = {
     ...(demo && { seedWaitMs: null }),
-    adminMs: null, seedMs: null, provisionMs: null, modelMs: null,
+    adminMs: null, adminWaitMs: null, seedMs: null, provisionMs: null, modelMs: null,
     prestartMs: null, nextPrepareMs: null, backendLoadMs: null, storeWaitMs: null, backendInitMs: null,
     uiReadyMs: null, chromiumMs: null, pageMs: null, finalizeMs: null, rolesMs: null,
   };

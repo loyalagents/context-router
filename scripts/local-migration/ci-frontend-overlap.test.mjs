@@ -7,7 +7,7 @@ function launch(lane, holdGeneration = false, holdSetup = false) {
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['packages', 'apt', 'prisma:generate', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'source', 'demo', 'historical']) {
+  for (const name of ['packages', 'apt', 'prisma:generate', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'source', 'demo', 'historical', 'historical-desktop']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
@@ -60,7 +60,7 @@ for (const lane of ['demo', 'browser']) {
 for (const [lane, early, first] of [
   ['browser', 'oauth', 'oauth'], ['browser', 'oauth', 'browser'], ['demo', 'source', 'source'],
 ]) {
-  test(lane + ' waits for both HCP dependencies and drains all suites when ' + first + ' finishes first', async () => {
+  test(lane + ' waits for both HCP dependencies and drains all suites when ' + first + ' finishes first', { timeout: 5000 }, async () => {
     const { calls, done, wait, pass, advance, controller } = launch(lane);
     await wait('backend', 'web', 'chromium');
     for (const app of ['backend', 'web']) {
@@ -88,10 +88,11 @@ for (const [lane, early, first] of [
     await wait(lane);
     assert.equal(calls.get(lane).timeoutMs, 588_000);
     if (lane === 'demo') {
-      await wait('historical');
+      await wait('historical', 'historical-desktop');
+      assert.equal(calls.get('historical-desktop').timeoutMs, 300_000);
       assert.equal(calls.get('historical').timeoutMs, 300_000);
       assert.deepEqual(calls.get('historical').argv, ['node', 'scripts/local-migration/ci-test-partitions.mjs', 'historical']);
-      pass('historical', 'demo');
+      pass('historical', 'historical-desktop', 'demo');
     } else {
       if (first === 'browser') {
         assert.equal(calls.has('permissions'), false);
@@ -109,14 +110,14 @@ for (const [lane, early, first] of [
       pass('snapshots', first === 'browser' ? 'permissions' : other);
     }
     await done;
-    assert.equal(calls.size, lane === 'browser' ? 8 : 7);
+    assert.equal(calls.size, 8);
     const dirs = new Set();
     for (const [name, { env, argv, signal, echo, lowered }] of calls) {
-      assert.equal(lowered, ['source', 'demo', 'historical'].includes(name), name);
+      assert.equal(lowered, lane === 'demo' && ['chromium', 'source', 'demo', 'historical', 'historical-desktop'].includes(name), name);
       assert.equal(signal, controller.signal);
       assert.equal(echo, true);
       if (['prisma:generate', 'backend', 'web', 'chromium'].includes(name)) continue;
-      if (name !== 'historical') {
+      if (!name.startsWith('historical')) {
         assert.deepEqual(argv, ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/ci-test-partitions.mjs', name]);
         assert.equal(env.LOCAL_UI_TEST_TIMING, process.env.LOCAL_UI_TEST_TIMING);
       }
@@ -125,7 +126,7 @@ for (const [lane, early, first] of [
       assert.equal(existsSync(env.TMPDIR), false);
       dirs.add(env.TMPDIR);
     }
-    assert.equal(dirs.size, lane === 'browser' ? 4 : 3);
+    assert.equal(dirs.size, 4);
   });
 }
 
@@ -171,19 +172,19 @@ test('an early test rejection cannot go green or suppress independent tests when
   });
 });
 
-test('demo workers keep normal priority when Next has already finished', async () => {
+test('demo workers keep normal priority when Next has already finished', { timeout: 5000 }, async () => {
   const { calls, done, wait, pass } = launch('demo');
   await wait('web', 'backend', 'chromium');
   pass('web', 'backend');
   await new Promise(resolve => setImmediate(resolve));
   pass('chromium');
-  await wait('source', 'demo', 'historical');
-  pass('source', 'demo', 'historical');
+  await wait('source', 'demo', 'historical', 'historical-desktop');
+  pass('source', 'demo', 'historical', 'historical-desktop');
   await done;
-  for (const call of calls.values()) assert.equal(call.lowered, false);
+  for (const [name, call] of calls) assert.equal(call.lowered, name === 'chromium');
 });
 
-test('source, grant and historical failures are all retained after early source failure', async () => {
+test('source, grant and historical failures are all retained after early source failure', { timeout: 5000 }, async () => {
   const { done, wait, pass, fail } = launch('demo');
   await wait('backend', 'web', 'chromium');
   pass('backend', 'chromium');
@@ -191,12 +192,13 @@ test('source, grant and historical failures are all retained after early source 
   fail('source');
   await new Promise(resolve => setImmediate(resolve));
   pass('web');
-  await wait('demo', 'historical');
+  await wait('demo', 'historical', 'historical-desktop');
   fail('historical');
+  fail('historical-desktop');
   fail('demo');
   await assert.rejects(done, error => {
     assert.equal(error.errors[0].message, 'source');
-    assert.deepEqual(error.errors[1].errors.map(e => e.message), ['demo', 'historical']);
+    assert.deepEqual(error.errors[1].errors.map(e => e.message), ['demo', 'historical', 'historical-desktop']);
     return true;
   });
 });

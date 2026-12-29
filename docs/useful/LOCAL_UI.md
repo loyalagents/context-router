@@ -251,13 +251,18 @@ Ordinary CLI launches have no such pipe. The test waits for a complete ready
 line on stdout and Chromium launch before opening a page. It keeps stdin
 available for unlock and closes even a late browser on startup failure.
 The fixture's CLI and UI children reuse a private Node compile
-cache within one test file, removed at file teardown. Coverage runs and
-`NODE_DISABLE_COMPILE_CACHE=1` disable this cache.
+cache within one test file, removed at file teardown. The HCP source CLI
+children use a separate file-local cache. Teardown waits for those children
+to close before deleting it. Chromium gets no cache path. Coverage runs and
+`NODE_DISABLE_COMPILE_CACHE=1` disable these caches.
 
 In Product CI, `LOCAL_UI_TEST_PRESTART=1` lets a plain manual fixture start
 [one spare UI process](../../apps/web/test/fixture-server.mjs) in a fresh
-directory while its test body runs. The next eligible fixture takes it once
-and performs all store setup itself. Demo, model and temporary sharing fixtures
+directory while its test body runs. The next eligible fixture takes it once.
+Grant tests also initialize, upgrade and provision that spare store in a
+fresh child. Its UI stays gated until the next test claims it and the child
+exits successfully with validated receipts. Other manual fixtures prepare
+their own stores after claiming the UI. Demo, model and temporary sharing fixtures
 start their own processes. File teardown stops any unused process and removes
 its directory before removing the compile cache. Disabling the compile cache
 also disables prestart.
@@ -282,7 +287,8 @@ font verification continues. Chromium waits for both.
   five uncertain refresh cases.
 - `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
   historical demo files other than home and recovery, including new files.
-  When HCP source starts before Next finishes, it runs at nice level 10 to
+  The Chromium installer runs at nice level 10. When HCP source starts
+  before Next finishes, it also runs at nice level 10 to
   yield CPU to the build. The later grants and historical commands inherit
   the same scheduling priority so they compete equally with HCP source.
 - `frontend-build` runs historical recovery on its own. The manifest case checks
@@ -305,7 +311,18 @@ unavailable. The probes run asynchronously and never touch the database.
 
 [Paired commands](../../scripts/local-migration/ci-frontend-pair.mjs) use
 isolated temporary directories. Historical commands run from the repository
-root. The local web umbrella still runs every web file.
+root. Two serial workers share one five-minute deadline in the demo job.
+One runs demo integration and both desktop suites. The other runs the
+historical browser, durable integration and all remaining files in this job.
+The local web umbrella still runs every web file.
+
+Compare `frontend-timing` with `frontend-pressure` for each setup phase and
+suite. `cpuPressureMs` measures time that runnable work waited for host CPU.
+`throttledMs` measures cgroup throttling. A dash means unavailable. Windows
+overlap across workers, so compare them individually. The demo job sets
+`CR_HISTORICAL_TIMING=1` only for the two historical workers. Their
+`historical-fixture` records time individual preparation, server readiness
+and verification calls, including expected failures.
 
 Each fixture runs the compiled identity initialization, MCP upgrade and initial
 provisioning commands in order in a fresh child process. Seeded demos import
@@ -336,7 +353,9 @@ fixture return to teardown. Failed setup has no body interval. A separate
 startup record measures administration, demo import, separate provisioning,
 model setup, UI readiness, Chromium launch, page setup and final fixture reads.
 UI readiness runs from process launch through the ready line. For an early
-launch, `prestartMs` measures the lead before fixture setup began. Compare
+launch, `prestartMs` measures the lead before fixture setup began. For
+prepared grants, `adminMs` covers the full batch and `adminWaitMs` measures
+the portion the next fixture waited for. Compare
 `setupMs` to measure the wait seen by the test. A dedicated
 fixture pipe reports four intervals within it. `nextPrepareMs` includes Next
 import and preparation. `backendLoadMs` measures loading the UI bootstrap,

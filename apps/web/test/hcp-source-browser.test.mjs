@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +7,7 @@ import net from "node:net";
 import https from "node:https";
 import { X509Certificate } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
@@ -15,6 +15,8 @@ import { chromium } from "playwright";
 import { localUiBrowserPrerequisite } from "../../../scripts/local-migration/local-ui-browser.mjs";
 import { closeAuthorization, declineCheck } from "./hcp-decline.mjs";
 import { openSourceBrowser } from "../hcp-source-browser.mjs";
+import { cachedFixtureCli } from "./browser-processes.mjs";
+const spawnCli = cachedFixtureCli(after);
 const require = createRequire(import.meta.url);
 const {
   readSource,
@@ -57,8 +59,7 @@ test(
     await new Promise((r) => temporary.listen(0, "127.0.0.1", r));
     const port = temporary.address().port;
     await new Promise((r) => temporary.close(r));
-    const init = spawn(
-      process.execPath,
+    const init = spawnCli(
       [cli, "initialize", "--sandbox", sandbox, "--port", String(port)],
       { env: { PATH: process.env.PATH }, stdio: ["pipe", "pipe", "pipe"] },
     );
@@ -80,8 +81,7 @@ test(
     let observed = [];
     async function serve() {
       observed = [];
-      server = spawn(
-        process.execPath,
+      server = spawnCli(
         ["--require", observer, cli, "serve", "--sandbox", sandbox],
         {
           env: { PATH: process.env.PATH },
@@ -435,8 +435,7 @@ test(
     );
     await browser.close();
     browser = undefined;
-    const open = spawn(
-      process.execPath,
+    const open = spawnCli(
       [cli, "open", "--sandbox", sandbox, "--headless", "true"],
       {
         env: {
@@ -450,9 +449,10 @@ test(
     );
     const openExited = once(open, "exit");
     open.stderr.resume();
-    t.after(() => {
+    t.after(async () => {
       if (open.exitCode === null && open.signalCode === null)
         open.kill("SIGKILL");
+      await openExited;
     });
     await new Promise((resolve, reject) => {
       open.stdout.on("data", (b) => {
@@ -768,8 +768,7 @@ function observedOpen(t, sandbox, mode) {
   const executable = localUiBrowserPrerequisite(
     path.resolve(import.meta.dirname, "../../.."),
   ).executable;
-  const child = spawn(
-    process.execPath,
+  const child = spawnCli(
     [
       "--require",
       path.join(import.meta.dirname, "hcp-source-browser-hook.cjs"),

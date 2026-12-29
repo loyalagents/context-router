@@ -3,9 +3,39 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runFrontendPair } from './ci-frontend-pair.mjs';
+import { startFrontendTiming, timedHistorical } from './ci-frontend-timing.mjs';
+
+test('phase diagnostics report only elapsed time and counter deltas', () => {
+  let clock = 10;
+  const lines = [];
+  const stop = startFrontendTiming('setup=web', () => clock, () => ({
+    pressure: clock * 1000, throttle: { group: '/private', counters: [0, 0, clock * 500] },
+  }), line => lines.push(line));
+  clock += 18;
+  stop();
+  assert.equal(lines.join(''), 'frontend-timing: setup=web elapsedMs=18\n' +
+    'frontend-pressure: setup=web cpuPressureMs=18 throttledMs=9\n');
+  const fail = () => { throw new Error('unavailable'); };
+  startFrontendTiming('suite=demo', fail, fail, fail)();
+});
+
+test('historical fixture diagnostics preserve results and errors and never print inputs', async () => {
+  const lines = [];
+  const secret = new Error('synthetic-secret');
+  const result = {};
+  const wrap = (fn, enabled = true) => timedHistorical('browser', 'prepareDemo', fn, enabled, line => lines.push(line));
+  const prepare = async input => { assert.equal(input, secret); return result; };
+  assert.equal(wrap(prepare, false), prepare);
+  assert.equal(await wrap(prepare)(secret), result);
+  await assert.rejects(wrap(async () => { throw secret; })(), error => error === secret);
+  assert.equal(lines.length, 2);
+  for (const line of lines) assert.match(line, /^historical-fixture: fixture=browser phase=prepareDemo elapsedMs=\d+ cpuPressureMs=(?:\d+|-) throttledMs=(?:\d+|-)\n$/);
+  const badWrite = () => { throw new Error('diagnostic'); };
+  assert.equal(await timedHistorical('browser', 'prepareDemo', prepare, true, badWrite)(secret), result);
+});
 
 for (const [lane, history] of [['web', 'home'], ['demo', 'historical']]) {
-  test(lane + ' overlaps exactly the original two suites with private scratch and deadlines', async t => {
+  test(lane + ' overlaps independent suites with private scratch and deadlines', async t => {
     const controller = new AbortController();
     const both = Promise.withResolvers();
     const calls = [];
@@ -28,18 +58,25 @@ for (const [lane, history] of [['web', 'home'], ['demo', 'historical']]) {
       }
       if (lane === 'web') assert.equal(elapsed, 12_345);
       calls.push({ argv, ...options });
-      if (calls.length === 2) both.resolve();
+      if (calls.length === (lane === 'demo' ? 3 : 2)) both.resolve();
       await both.promise;
       assert.ok(existsSync(options.env.TMPDIR));
     }, () => elapsed);
     if (lane === 'web') assert.equal(existsSync(recovery), false);
     // Independent mkdir calls can finish in either order.
-    calls.sort((a, b) => b.timeoutMs - a.timeoutMs);
+    calls.sort((a, b) => b.timeoutMs - a.timeoutMs || a.argv.at(-1).localeCompare(b.argv.at(-1)));
     assert.deepEqual(calls.map(c => [c.argv, c.timeoutMs]), [
       [['pnpm', '--filter', 'web', 'exec', 'node', '../../' + script, lane], 600_000],
       [['node', script, history], 300_000 - elapsed],
+      ...(lane === 'demo' ? [[['node', script, 'historical-desktop'], 300_000]] : []),
     ]);
-    assert.notEqual(calls[0].env.TMPDIR, calls[1].env.TMPDIR);
+    assert.equal(new Set(calls.map(c => c.env.TMPDIR)).size, calls.length);
+    assert.equal(calls[0].env.CR_HISTORICAL_TIMING, undefined);
+    for (const { env } of calls.slice(1)) {
+      assert.equal(env.CR_HISTORICAL_TIMING, lane === 'demo' ? '1' : undefined);
+      assert.equal(env.LOCAL_UI_TEST_PRESTART, undefined);
+      assert.equal(env.LOCAL_UI_TEST_TIMING, undefined);
+    }
     // Simulate the Linux runner even when these tests run on macOS.
     const dir = calls[0].env.TMPDIR;
     const linuxPath = path.join('/tmp', path.basename(path.dirname(dir)), path.basename(dir),
@@ -58,7 +95,6 @@ for (const [lane, history] of [['web', 'home'], ['demo', 'historical']]) {
       assert.equal(existsSync(env.TMPDIR), false);
     }
     assert.equal(calls[0].env.LOCAL_UI_TEST_TIMING, process.env.LOCAL_UI_TEST_TIMING);
-    assert.equal(calls[1].env.LOCAL_UI_TEST_TIMING, undefined);
   });
 }
 
@@ -95,6 +131,36 @@ for (const failure of ['web', 'home', 'both', 'interrupt']) {
     assert.ok(roots.every(root => !existsSync(root)));
   });
 }
+
+test('both historical workers charge startup to a single wall deadline', async () => {
+  let time = 0;
+  const caps = [];
+  await runFrontendPair('demo', new AbortController().signal, async (argv, options) => {
+    if (argv.at(-1).startsWith('historical')) {
+      caps.push(options.timeoutMs);
+      time += 500;
+    }
+  }, () => time);
+  assert.deepEqual(caps, [300_000, 299_500]);
+});
+
+test('an interrupted demo drains all three private directories before removal', { timeout: 5000 }, async () => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const roots = [];
+  const done = runFrontendPair('demo', controller.signal, async (argv, { env }) => {
+    roots.push(env.TMPDIR);
+    if (roots.length === 3) started.resolve();
+    if (argv.at(-1) === 'historical-desktop') await release.promise;
+  });
+  await started.promise;
+  controller.abort();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(roots.every(root => existsSync(root)));
+  release.resolve();
+  await assert.rejects(done, error => error === controller.signal.reason);
+  assert.ok(roots.every(root => !existsSync(root)));
+});
 
 test('unknown or already interrupted pairs launch nothing', async () => {
   const run = () => assert.fail('unexpected child');
