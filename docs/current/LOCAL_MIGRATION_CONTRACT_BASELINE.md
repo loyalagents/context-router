@@ -378,14 +378,16 @@ browser binaries concurrently. Only the download defers host validation.
 Both must succeed before the final install with host validation enabled.
 Each job requires fresh validation markers for the pinned Chromium revision
 in a new private directory. Web jobs also require the headless shell. The
-real browser tests still run. The web build and dashboard jobs start only
+real browser tests still run. The web build, dashboard and demo jobs start
 the Chromium installer under `/usr/bin/nice -n 10` to yield CPU to concurrent
-builds. The two jobs that can start browsers early keep the usual installer
-priority. Packaging and restart seed Corepack and Prisma
+builds. The OAuth and Activity job keeps the usual installer priority.
+Packaging and restart seed Corepack and Prisma
 first. Packaging installs Chromium from the checkout alongside the isolated
 backend and web builds, after the caller snapshot and before the built source
-snapshot. On Ubuntu, packaging starts only the installer under
-`/usr/bin/nice -n 10` so its children yield CPU to the builds under contention.
+snapshot. Hosted Ubuntu packaging runs the installer at nice level 10.
+The direct packaging job also runs the shorter backend build at nice level 5
+so the web build has first access to contested CPU time. Both builds and
+the installer must finish successfully before the source snapshot.
 Restart installs it alongside disposable workspace preparation.
 The installer receives no database credentials. If either task fails, both
 settle before cleanup. The executable must resolve inside the private
@@ -761,9 +763,12 @@ at least four available CPUs, rechecks with all three payloads and a shared
 store delegate web to a fourth scanner. The coordinator retains the root,
 manifest and other entries. Otherwise it also walks web. The scanners share
 one root listing, read regular files synchronously and validate links against
-the whole stage. Each recheck worker reuses a private buffer for files up to
-64 KiB. It checks EOF at the observed size and hashes the bytes before the
-next read. Larger files use a separate buffer. No listing, content or hash
+the whole stage. Rechecks append single entry names directly to canonical
+POSIX directory paths. Other inputs retain normal path joining. Each recheck
+worker reuses a private buffer for files up to 64 KiB and allocates another
+on demand for files over 64 KiB through 4 MiB. It checks EOF at the observed
+size and hashes the bytes before the next read. Files over 4 MiB still get
+separate buffers. No listing, content or hash
 carries over between checks. Sealing and the reference walk retain their
 independent readers. Each walks its assigned payload first, including its own
 pnpm store directory and parents. All scanners then claim entries from fresh
@@ -802,6 +807,11 @@ final JSON serialization and digest across rechecks. `transferMs` measures
 delivery from each scanner to the smoke runner after encoding. Older records
 measured delivery directly to the coordinator, including any wait for its scan.
 
+The optional `packaging-smoke: reads` record breaks down file counts, bytes
+and read milliseconds by those three size ranges (`small`, `medium`, `large`).
+It counts repeated reads, including the manifest, across the verification
+workers. Their read times overlap and exclude hashing.
+
 The optional `packaging-smoke: transport` record totals worker launch through
 module initialization (`startupMs`), scanner encoding (`encodeMs`), delivery
 from the runner to the coordinator (`handoffMs`), coordinator decoding
@@ -817,6 +827,12 @@ host CPU utilization in thousandths during the paired builds and repeated
 stage checks, and process CPU milliseconds during those checks. Process time
 includes the scan threads and can exceed elapsed time. Host load includes
 other work on the runner.
+
+On Linux the optional `packaging-smoke: pressure` record measures host CPU
+pressure during the paired builds and across the individual verification
+windows. `buildPressureMs` and `verifyPressureMs` count milliseconds when
+at least one runnable task waited for CPU. Gaps between checks are excluded.
+An unavailable or decreasing pressure counter suppresses this record.
 
 On Linux the optional `packaging-smoke: throttle` record reports elapsed
 quota periods, throttled periods and throttled microseconds for the process's

@@ -1,7 +1,7 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
-import { cpuFields, cpuModelPattern, nextFields, tracedNextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
+import { readSizeFields, sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
+import { cpuFields, cpuModelPattern, nextFields, pressureFields, tracedNextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
   'context-prepared',
@@ -40,6 +40,7 @@ const filesystemFields = [
 const filesystemPrefix = 'packaging-smoke: filesystem ';
 const workerPrefix = 'packaging-smoke: workers ';
 const verifyPrefix = 'packaging-smoke: verify ';
+const readsPrefix = 'packaging-smoke: reads ';
 const transportPrefix = 'packaging-smoke: transport ';
 const modelPrefix = 'packaging-smoke: cpu-model ';
 const sealPrefix = 'packaging-smoke: seal ';
@@ -165,11 +166,13 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const workerTimings = !truncated && (parseNumericRecord(lines, workerPrefix, workerFields) ??
     parseNumericRecord(lines, workerPrefix, workerFields.slice(0, -1)));
   const verifyTimings = !truncated && parseNumericRecord(lines, verifyPrefix, verifyFields);
+  const readSizes = !truncated && parseNumericRecord(lines, readsPrefix, readSizeFields);
   const transportTimings = !truncated && parseNumericRecord(lines, transportPrefix, transportFields);
   const models = lines.filter(line => line.startsWith(modelPrefix));
   const cpuModel = !truncated && models.length === 1 && models[0].slice(modelPrefix.length);
   const sealTimings = !truncated && parseNumericRecord(lines, sealPrefix, sealFields);
   const cpu = !truncated && parseNumericRecord(lines, 'packaging-smoke: cpu ', cpuFields);
+  const pressure = !truncated && parseNumericRecord(lines, 'packaging-smoke: pressure ', pressureFields);
   const throttle = !truncated && parseNumericRecord(lines, 'packaging-smoke: throttle ', throttleFields);
   const writes = {};
   if (!truncated) {
@@ -188,12 +191,14 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(filesystem && { filesystem }),
     ...(workerTimings && { workerTimings }),
     ...(verifyTimings && { verifyTimings }),
+    ...(readSizes && { readSizes }),
     ...(transportTimings && { transportTimings }),
     ...(cpuModel && cpuModelPattern.test(cpuModel) && { cpuModel }),
     ...(sealTimings && { sealTimings }),
     ...(cpu && cpu.availableCpus > 0 && cpu.buildBusyPermille <= 1000 &&
       cpu.verifyBusyPermille <= 1000 && { cpu }),
     ...(throttle && { throttle }),
+    ...(pressure && { pressure }),
     ...(Object.keys(writes).length && { writes }),
     ...(nextBuild && { nextBuild }),
   };
@@ -209,6 +214,7 @@ export function createPackagingOperationTimer({
   const workers = new Map(workerFields.map(name => [name, 0]));
   const seal = new Map();
   const verify = new Map();
+  const reads = new Map();
   const transport = new Map();
   let failed = false;
   let finished = false;
@@ -230,7 +236,8 @@ export function createPackagingOperationTimer({
     recordWorker(name, ms) {
       if (finished || !Number.isFinite(ms) || ms < 0) return;
       if (sealFields.includes(name) && validCount(Math.round(ms))) seal.set(name, Math.round(ms));
-      const group = verifyFields.includes(name) ? verify : transportFields.includes(name) ? transport : workers;
+      const group = verifyFields.includes(name) ? verify : readSizeFields.includes(name) ? reads :
+        transportFields.includes(name) ? transport : workers;
       if (group === workers && !workers.has(name)) return;
       const total = (group.get(name) ?? 0) + ms;
       if (validCount(Math.round(total))) group.set(name, total);
@@ -275,6 +282,11 @@ export function createPackagingOperationTimer({
         try {
           write(verifyPrefix + verifyFields.map(name => `${name}=${Math.round(verify.get(name))}`).join(' ') + '\n');
         } catch { /* Optional verification detail. */ }
+      }
+      if (!failed && reads.size === readSizeFields.length) {
+        try {
+          write(readsPrefix + readSizeFields.map(name => `${name}=${Math.round(reads.get(name))}`).join(' ') + '\n');
+        } catch { /* Read size diagnostics are optional. */ }
       }
       if (!failed && transport.size === transportFields.length) {
         try {

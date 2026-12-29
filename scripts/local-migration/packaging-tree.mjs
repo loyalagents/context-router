@@ -98,18 +98,25 @@ function checkedStore(root, store, io) {
   return directory;
 }
 
+const smallLimit = 64 * 1024;
+const mediumLimit = 4 * 1024 * 1024;
+export const readSizeFields = ["small", "medium", "large"].flatMap(tier =>
+  [tier + "Files", tier + "Bytes", tier + "ReadMs"]);
+
 // Only a verification worker uses this reader. Hash the returned view
 // synchronously before the next call overwrites this worker's scratch bytes.
 export function createVerificationReader(io) {
-  const scratch = Buffer.alloc(64 * 1024 + 1);
+  const small = Buffer.alloc(smallLimit + 1);
+  let medium;
   const flags = io.constants.O_RDONLY | io.constants.O_NOFOLLOW | io.constants.O_NONBLOCK;
   return (file, size) => {
     if (!Number.isSafeInteger(size) || size < 0) throw new Error("invalid staged file size");
-    if (size >= scratch.length) {
+    if (size > mediumLimit) {
       const bytes = io.readFileSync(file, { flag: flags });
       if (bytes.length !== size) throw new Error("staged file size changed");
       return bytes;
     }
+    const scratch = size <= smallLimit ? small : (medium ??= Buffer.alloc(mediumLimit + 1));
     const fd = io.openSync(file, flags);
     try {
       // Accept short reads, but require EOF exactly at the size we observed.
@@ -128,6 +135,16 @@ export function createVerificationReader(io) {
   };
 }
 
+// A realpath-checked stage and readdir supply normalized POSIX parents and
+// single names. Keep the general join for other inputs, including injected I/O.
+export function verificationChildren(directory) {
+  if (path.sep !== "/" || !directory.startsWith("/") || directory.endsWith("/") ||
+      path.normalize(directory) !== directory) return name => path.join(directory, name);
+  const prefix = directory + "/";
+  return name => name && name !== "." && name !== ".." && !name.includes("/")
+    ? prefix + name : path.join(directory, name);
+}
+
 // Rechecks already run in workers with synchronous I/O. Process regular files
 // directly without yielding through an async generator at every directory level.
 export async function scanStageEntries(root, rootEntries, includeRoot, io, stores = [], profile) {
@@ -135,8 +152,9 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
   const shared = new Map(stores.map(store => [storeParts(store.payload).join("/"), store]));
   const rows = [];
   async function visit(directory, prefix, entries) {
+    const childPath = io.readStageFile && verificationChildren(directory);
     for (const name of entries) {
-      const absolute = path.join(directory, name);
+      const absolute = childPath ? childPath(name) : path.join(directory, name);
       const rowPath = prefix + name;
       const info = io.lstat(absolute);
       if (info.isFile()) {
@@ -145,8 +163,15 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
         const read = profile && performance.now();
         const row = fileRow(rowPath, info, content);
         if (profile) {
-          profile.readMs += read - start;
+          const elapsed = read - start;
+          profile.readMs += elapsed;
           profile.hashMs += performance.now() - read;
+          if (profile.sizes) {
+            const bucket = info.size <= smallLimit ? 0 : info.size <= mediumLimit ? 3 : 6;
+            profile.sizes[bucket]++;
+            profile.sizes[bucket + 1] += info.size;
+            profile.sizes[bucket + 2] += elapsed;
+          }
         }
         rows.push(row);
       } else if (info.isDirectory()) {
@@ -413,6 +438,7 @@ export const verifyFields = ["readMs", "hashMs", "sortMs", "transferMs", "finalD
 export const transportFields = ["startupMs", "encodeMs", "handoffMs", "decodeMs", "messageBytes"];
 const scanners = { backend: "stageBackendMs", "local-ui": "stageLocalUiMs", web: "stageWebMs", root: "stageRootMs" };
 const [scan, read, hashFile, transfer, startup, encode, bytes] = [0, 1, 2, 3, 4, 5, 6];
+const sizeOffset = bytes + 1;
 
 export function recordStartup(times, name, launched) {
   if (times) times[name ?? "root"][startup] = performance.now() - launched;
@@ -423,6 +449,7 @@ export function recordScan(times, name, elapsed, profile) {
   slots[scan] = elapsed;
   slots[read] = profile.readMs;
   slots[hashFile] = profile.hashMs;
+  slots.set(profile.sizes, sizeOffset);
 }
 
 // Transfer ownership of one contiguous buffer per scanner. Only the digest
@@ -486,13 +513,15 @@ export async function verifyTreeInWorker(root, recordWorker, parallelism = avail
   // One shared block per scanner. Timings are separate from the validated
   // result and read only after all workers exit.
   const buffer = n => new Float64Array(new SharedArrayBuffer(n * Float64Array.BYTES_PER_ELEMENT));
-  const times = recordWorker && { backend: buffer(7), "local-ui": buffer(7), web: buffer(7), root: buffer(7), final: buffer(4) };
+  const scanner = () => buffer(sizeOffset + readSizeFields.length);
+  const times = recordWorker && { backend: scanner(), "local-ui": scanner(), web: scanner(), root: scanner(), final: buffer(4) };
   const digest = await verifyPlan(await stagePlan(root, true, parallelism), times, createWorker);
   if (times) {
     for (const [name, key] of Object.entries(scanners)) recordWorkerTime(recordWorker, key, times[name][scan]);
     const sum = slot => Object.keys(scanners).reduce((total, name) => total + times[name][slot], 0);
     const values = [sum(read), sum(hashFile), times.final[0], sum(transfer), times.final[1]];
     verifyFields.forEach((key, index) => recordWorkerTime(recordWorker, key, values[index]));
+    readSizeFields.forEach((key, index) => recordWorkerTime(recordWorker, key, sum(sizeOffset + index)));
     const transport = [sum(startup), sum(encode), times.final[2], times.final[3], sum(bytes)];
     transportFields.forEach((key, index) => recordWorkerTime(recordWorker, key, transport[index]));
   }

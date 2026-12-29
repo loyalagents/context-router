@@ -4,6 +4,7 @@ import { availableParallelism, cpus } from 'node:os';
 import path from 'node:path';
 
 export const cpuFields = ['availableCpus', 'buildBusyPermille', 'verifyBusyPermille', 'verifyCpuMs'];
+export const pressureFields = ['buildPressureMs', 'verifyPressureMs'];
 export const throttleFields = ['buildPeriods', 'buildThrottled', 'buildThrottledUs',
   'verifyPeriods', 'verifyThrottled', 'verifyThrottledUs'];
 export const nextFields = ['nextMs', 'serverMs', 'edgeMs', 'clientMs', 'lintMs', 'typesMs',
@@ -122,13 +123,15 @@ export function contentionTimings(before, after) {
 }
 
 function samplePackagingCpu() {
-  return { ...sampleCpu(), throttle: process.platform === 'linux' ? readCpuThrottle() : undefined };
+  return { ...sampleCpu(), ...(process.platform === 'linux' && cpuSample()) };
 }
 
 export function createCpuMonitor(sample = samplePackagingCpu) {
   const build = { total: 0, idle: 0, cpu: 0 };
   const verify = { ...build };
   const throttling = { build: [0, 0, 0], verify: [0, 0, 0] };
+  const pressure = { build: 0, verify: 0 };
+  let missingPressure = false;
   let group, unavailable = false;
   let failed = false;
   function read() {
@@ -147,6 +150,13 @@ export function createCpuMonitor(sample = samplePackagingCpu) {
           if (delta < 0) failed = true;
           slot[key] += delta;
         }
+        // Sum microseconds over the same disjoint windows as CPU time.
+        // PSI availability is independent from cgroup throttling.
+        if (Number.isSafeInteger(start.pressure) && start.pressure >= 0 &&
+            Number.isSafeInteger(end.pressure) && end.pressure >= start.pressure) {
+          pressure[phase] += end.pressure - start.pressure;
+          if (!Number.isSafeInteger(pressure[phase])) missingPressure = true;
+        } else missingPressure = true;
         group ??= start.throttle?.group;
         if (!group || start.throttle?.group !== group || end.throttle?.group !== group) {
           unavailable = true;
@@ -166,6 +176,8 @@ export function createCpuMonitor(sample = samplePackagingCpu) {
           [availableParallelism(), busy(build), busy(verify), Math.round(verify.cpu / 1000)]);
         if (group && !unavailable) report(write, 'packaging-smoke: throttle', throttleFields,
           [...throttling.build, ...throttling.verify]);
+        if (!missingPressure && build.total && verify.total) report(write, 'packaging-smoke: pressure', pressureFields,
+          [Math.round(pressure.build / 1000), Math.round(pressure.verify / 1000)]);
       } catch { /* CPU counters and the log sink are optional. */ }
     },
   };

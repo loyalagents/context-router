@@ -4,7 +4,7 @@ import {browserFixture, prepareNextExchange} from './browser-fixture.mjs';
 import {demoClientsFixture, demoConnectionsFixture, openDemo} from './demo-browser-fixture.mjs';
 
 test('demo sidebar clears the Activity client filter and Back restores it', {timeout:60000},async t=>{
- const f=await browserFixture(t);f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{nextManual:'prepared'});f.page.setDefaultTimeout(10000);await openDemo(f);
  const id=f.initialClient.id;
  await f.page.goto(f.ready.origin+'/dashboard/history#mcp-client='+id);const panel=f.page.getByRole('tabpanel',{name:'Assistant access',exact:true});
  await panel.getByRole('button',{name:'Remove client filter',exact:true}).waitFor();
@@ -43,7 +43,7 @@ test('demo Activity updates live and pauses while filter drafts or details are o
 });
 
 test('Activity polling preserves paginated browsing even with short pages', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t,{controlPolling:true});let requests=0;
+ const f=await demoConnectionsFixture(t,{controlPolling:true,nextManual:'prepared'});let requests=0;
  const event=(n,operationName)=>({id:`poll-test-${n}`,clientKey:`local:${f.a}`,occurredAt:'2026-11-22T18:00:00Z',surface:'TOOLS_CALL',operationName,outcome:'SUCCESS',correlationId:null,latencyMs:1,requestMetadata:{},responseMetadata:{activeCount:1},errorMetadata:null});
  await f.page.route('**/graphql',route=>{const body=route.request().postDataJSON();if(!body.query.includes('McpAccessHistoryForTab'))return route.continue();requests++;return route.fulfill({json:{data:{mcpAccessHistory:body.variables.input.after?{items:[event(3,'listPreferenceSlugs')],hasNextPage:false,nextCursor:null}:{items:[event(1,'searchPreferences'),event(2,'searchPreferences')],hasNextPage:true,nextCursor:'next'}}}});});
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();const loadMore=f.page.getByRole('button',{name:'Load more',exact:true});
@@ -55,7 +55,7 @@ test('Activity polling preserves paginated browsing even with short pages', {tim
 });
 
 test('an in-flight Activity poll cannot replace details opened while it was waiting', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t,{controlPolling:true});let holdPoll=false,release,seen,done;
+ const f=await demoConnectionsFixture(t,{controlPolling:true,nextManual:'prepared'});let holdPoll=false,release,seen,done;
  const hold=new Promise(resolve=>release=resolve),waiting=new Promise(resolve=>seen=resolve),settled=new Promise(resolve=>done=resolve);t.after(()=>release?.());
  const event=id=>({id,clientKey:`local:${f.a}`,occurredAt:'2026-11-22T18:00:00Z',surface:'TOOLS_CALL',operationName:id==='original'?'searchPreferences':'listPreferenceSlugs',outcome:'SUCCESS',correlationId:null,latencyMs:1,requestMetadata:{},responseMetadata:{activeCount:1},errorMetadata:null});
  await f.page.route('**/graphql',async route=>{if(!route.request().postDataJSON().query.includes('McpAccessHistoryForTab'))return route.continue();const held=holdPoll;if(held){seen();await hold;}try{await route.fulfill({json:{data:{mcpAccessHistory:{items:[event(held?'replacement':'original')],hasNextPage:false,nextCursor:null}}}});}catch{}finally{if(held)done();}});
@@ -65,7 +65,7 @@ test('an in-flight Activity poll cannot replace details opened while it was wait
 });
 
 async function permissionActivityFixture(t, options) {
- const f=await demoClientsFixture(t,options),id=f.b;await openDemo(f);
+ const f=await demoClientsFixture(t,{nextManual:'prepared',...options}),id=f.b;await openDemo(f);
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
  await f.page.getByRole('button',{name:'Edit permissions '+id,exact:true}).click();const editor=f.page.getByRole('region',{name:'Edit permissions',exact:true});
  await editor.getByLabel('Maximum value access').selectOption('Blocked');await editor.getByRole('button',{name:'Preview resulting access',exact:true}).click();await editor.getByRole('region',{name:'Resulting access preview'}).waitFor();await editor.getByRole('button',{name:'Save permissions',exact:true}).click();
@@ -134,7 +134,7 @@ test('activity clear distinguishes stored history and refreshes after an uncerta
 });
 
 test('demo permission focus refresh coalesces old reads, preserves drafts and cannot race Save', {timeout:60000},async t=>{
- const f=await demoClientsFixture(t),id=f.b;await openDemo(f);
+ const f=await demoClientsFixture(t,{nextManual:'prepared'}),id=f.b;await openDemo(f);
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();await f.page.getByRole('button',{name:'Edit permissions '+id,exact:true}).click();const editor=f.page.getByRole('region',{name:'Edit permissions',exact:true});
  await editor.getByLabel('Maximum value access').selectOption('Blocked');let reads=0,saves=0;const readGate=deferredActivityReply(t),trailingGate=deferredActivityReply(t),previewGate=deferredActivityReply(t),saveGate=deferredActivityReply(t);
  await f.page.route('**/api/local/mcp/inspect',async route=>{reads++;const response=await route.fetch();if(reads===1){readGate.seen();await readGate.hold;}if(reads===2){trailingGate.seen();await trailingGate.hold;}await route.fulfill({response}).catch(()=>{});});
@@ -157,7 +157,7 @@ test('demo permission focus refresh coalesces old reads, preserves drafts and ca
 
 
 test('live Activity pauses for permission details and aborts a poll when they reopen', {timeout:60000},async t=>{
- const f=await permissionActivityFixture(t,{controlPolling:true});await f.link.click();const row=f.panel.locator('[data-permission-change="'+f.eventId+'"]');await row.waitFor();
+ const f=await permissionActivityFixture(t,{controlPolling:true,nextManual:'none'});await f.link.click();const row=f.panel.locator('[data-permission-change="'+f.eventId+'"]');await row.waitFor();
  let polls=0;const gate=deferredActivityReply(t);let settled;const done=new Promise(resolve=>settled=resolve);
  await f.page.route('**/api/local/mcp/changes',async route=>{polls++;const response=await route.fetch(),body=await response.json();gate.seen();await gate.hold;try{await route.fulfill({response,json:{...body,items:[]}});}catch{}finally{settled();}});
  await advanceActivityPoll(f.page);assert.equal(polls,0,'linked open permission details pause polling');
