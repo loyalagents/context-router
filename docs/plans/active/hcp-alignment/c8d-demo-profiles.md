@@ -454,9 +454,13 @@ The [owner](../../../../apps/backend/test/local-ui/recovery/store.mjs) holds
 a SQLite exclusive lock across the session. Each writable session retires
 any previous snapshot before opening the source. The only controller runs
 synchronously. Confirmation fences queued handoffs and persists intent
-outside the database before the removal transaction. Authorization and the
-one-minute deadline are checked again at commit. Acknowledgement follows
-verification and durable finalization. Reap the previous owner before restart.
+outside the database before the removal transaction. Immediately before
+commit, the fixture checks that the same session still authorizes both
+review and confirmation and that the one-minute deadline has yet to pass.
+Once the fixture records intent, sign-out or expiry can lock it permanently
+even when SQLite rolls back cleanly.
+Acknowledgement follows verification and durable finalization. Reap the
+previous owner before restart.
 
 | Interruption | Next admission |
 | --- | --- |
@@ -469,12 +473,25 @@ verification and durable finalization. Reap the previous owner before restart.
 **Verification only.** [Snapshot tests](../../../../apps/backend/test/local-ui/recovery.test.mjs)
 use a closed, pinned source with no provisioned clients or grants. The
 [verifier](../../../../apps/backend/test/local-ui/recovery/snapshot.mjs)
-requires the latest published post-removal file and matching source,
-checks both sides of copying and inspects a fresh stage read-only.
-Only a fixed success result leaves verification. The stage contains no
-identity file or usable permission. Ordinary open and restore reject it.
-This exercise never promotes a copy, issues credentials or changes the
-installed backup format. A failed close retains the owner claim until exit.
+requires the original source database and the latest published snapshot.
+Losing the source prevents verification. If either file differs at the
+final check before publication, the fixture records no approval. A mismatch
+at the final check after staging prevents verification and leaves the
+existing approval record unchanged. The verifier inspects the fresh stage
+read-only and returns only a fixed result.
+
+Success means the selected preference is absent from the live rows and
+its tracked history is redacted. Copying the entire SQLite file can carry
+the removed text in unused space into **both new copies**, the snapshot
+and the stage. Treat both as potentially containing the original value.
+
+The ordinary open checks demonstrate isolation of the fixture layout from
+creation. Each copy contains just a SQLite file. [Ordinary restore](../../../../apps/backend/src/infrastructure/storage/sqlite/sqlite-backup.ts)
+requires an identity and manifest and rejects this layout before examining
+the database. This gives no evidence that restore would reject a valid
+older backup after removal. The exercise never activates a copy, issues
+credentials or changes the installed backup format. A failed close retains
+the owner claim until exit.
 
 **HCP.** The [write suite](../../../../apps/backend/test/local-database/hcp-experiment/writes.spec.ts)
 interrupts a child with a hot journal before commit and again in a separate
@@ -488,7 +505,9 @@ backup recovery or shared authority with the dashboard.
 
 **Evidence and limits.** The C8d owner is the sole writer for these backend
 tests and plans in the isolated `codex/c8d-4c2b-synthetic-recovery` worktree
-based on `7f4e3602`. Use the pinned toolchain, frozen dependencies, generated
+based on `7f4e3602` and integrated with `13de1287` for
+[PR #275](https://github.com/loyalagents/context-router/pull/275).
+Use the pinned toolchain, frozen dependencies, generated
 Prisma client and built backend. From the repository root run
 `pnpm --filter backend exec node --test test/local-ui/recovery.test.mjs test/local-ui/temporary-sharing.test.mjs`
 and

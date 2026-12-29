@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { StorageUnavailableError } from '../../dist/domains/shared/storage/storage-errors.js';
 import { SqliteDatabase } from '../../dist/infrastructure/storage/sqlite/sqlite-database.js';
 import { SqliteBackup } from '../../dist/infrastructure/storage/sqlite/sqlite-backup.js';
 import { seal, verify } from './recovery/snapshot.mjs';
@@ -18,11 +19,31 @@ function fixture(t, name = 'Marina') {
 }
 const data = (p) => path.join(p.root, 'data', 'database.sqlite');
 const control = (p) => path.join(p.root, 'owner', 'lease.sqlite');
-function ordinaryRefused(p, databaseRoot = path.dirname(data(p))) {
+const refused = { message: 'Synthetic recovery refused' };
+
+// Inspect only after the harness has released the lease and all source handles.
+function inspectClosed(file, inspect) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return inspect(db);
+  } finally {
+    db.close();
+  }
+}
+const ownerState = (p) =>
+  inspectClosed(control(p), (db) => db.prepare('SELECT phase, operation, seal FROM recovery_owner').get());
+const removalState = (p) =>
+  inspectClosed(data(p), (db) => ({
+    marker: db.prepare('SELECT operation FROM recovery_profile').get().operation,
+    preferences: db.prepare('SELECT * FROM user_preferences ORDER BY id').all(),
+    history: db.prepare('SELECT * FROM preference_audit_events ORDER BY id').all(),
+  }));
+
+function assertLayoutIsolated(p, databaseRoot = path.dirname(data(p))) {
   for (const syntheticRemoval of [undefined, true]) {
     const paths = { databaseRoot, identityRoot: path.join(p.root, 'identity'), syntheticRemoval };
-    assert.throws(() => SqliteDatabase.open(paths));
-    assert.throws(() => SqliteDatabase.bootstrap(paths));
+    assert.throws(() => SqliteDatabase.open(paths), StorageUnavailableError);
+    assert.throws(() => SqliteDatabase.bootstrap(paths), StorageUnavailableError);
   }
 }
 function child(p, boundary) {
@@ -55,7 +76,7 @@ function removed(p) {
 test('recovery layout excludes ordinary and 4B access from birth, isolates profiles and retires delayed reads', (t) => {
   const marina = fixture(t),
     rowan = fixture(t, 'Rowan');
-  ordinaryRefused(marina);
+  assertLayoutIsolated(marina);
   session(marina, (app) => {
     child(marina, 'busy');
     assert.throws(() => session(marina, () => {}));
@@ -73,7 +94,7 @@ test('recovery layout excludes ordinary and 4B access from birth, isolates profi
     );
     assert.throws(() => app.confirm(human, review.id));
   });
-  ordinaryRefused(marina);
+  assertLayoutIsolated(marina);
   removed(marina);
   session(rowan, (app) => assert.equal(app.review(human).value, 'Harbor 14'));
   assert.equal(fs.readFileSync(control(marina)).includes('Beacon 27'), false);
@@ -124,6 +145,41 @@ for (const stop of ['pending', 'before-commit'])
     );
     assert.throws(() => session(p, () => assert.fail('admitted')), /refused/);
   });
+
+for (const lost of ['review', 'confirmation']) {
+  test('losing ' + lost + ' authority just before commit rolls back removal and locks the profile', (t) => {
+    const p = fixture(t);
+    const before = removalState(p);
+    let atCommit = false;
+    // Same session key, independent witnesses. Losing either one must veto commit.
+    const reviewer = { key: human.key, current: () => !atCommit || lost !== 'review' };
+    const confirmer = { key: human.key, current: () => !atCommit || lost !== 'confirmation' };
+    assert.throws(
+      () =>
+        session(
+          p,
+          (app) => {
+            const ticket = app.review(reviewer);
+            app.confirm(confirmer, ticket.id);
+          },
+          {
+            fault(point) {
+              if (point === 'before-commit') atCommit = true;
+            },
+          },
+        ),
+      refused,
+    );
+    assert.equal(atCommit, true);
+    assert.deepEqual(removalState(p), before);
+    const intent = ownerState(p);
+    assert.equal(intent.phase, 'pending');
+    assert.ok(intent.operation);
+    assert.equal(intent.seal, null);
+    assert.throws(() => session(p, () => assert.fail('admitted')), refused);
+    assert.deepEqual(ownerState(p), intent);
+  });
+}
 
 test('teardown retires the old peer, reviewed approval and queued callback', (t) => {
   const p = fixture(t);
@@ -218,22 +274,46 @@ for (const damage of [
   });
 }
 
-test('only the latest sealed post-removal copy can be verified into an inert fresh destination', async (t) => {
+test('an external identity alone prevents admission and sealing', (t) => {
+  const p = fixture(t);
+  session(p, remove);
+  const db = new DatabaseSync(data(p));
+  try {
+    const inserted = db
+      .prepare(
+        `INSERT INTO external_identities
+      (id,user_id,provider,issuer,provider_user_id,created_at,updated_at)
+      SELECT 'external',user_id,'fixture','https://example.test','synthetic',1,1 FROM users`,
+      )
+      .run();
+    assert.equal(inserted.changes, 1);
+  } finally {
+    db.close();
+  }
+  assert.throws(() => session(p, () => assert.fail('admitted')), refused);
+  assert.throws(() => seal(p), refused);
+  assert.equal(ownerState(p).seal, null);
+});
+
+test('only the latest snapshot for each profile verifies and its layout stays isolated from ordinary restore', async (t) => {
   const p = fixture(t);
   const before = path.join(p.root, 'before');
   fs.mkdirSync(before, { mode: 0o700 });
   fs.copyFileSync(data(p), path.join(before, 'database.sqlite'));
-  assert.throws(() => seal(p));
+  assert.throws(() => seal(p), refused);
   session(p, remove);
   const a = seal(p);
-  assert.throws(() => verify(p, 'before'));
-  ordinaryRefused(p, before);
+  assert.throws(() => verify(p, 'before'), refused);
+  assertLayoutIsolated(p, before);
   const b = seal(p);
-  assert.throws(() => verify(p, a));
-  assert.throws(() => verify(p, '../' + b));
+  assert.throws(() => verify(p, a), refused);
+  assert.throws(() => verify(p, '../' + b), refused);
   const other = fixture(t, 'Rowan');
   session(other, (app) => app.confirm(human, app.review(human).id));
-  assert.throws(() => verify(other, b));
+  const rowan = seal(other);
+  assert.throws(() => verify(other, b), refused);
+  assert.throws(() => verify(p, rowan), refused);
+  assert.deepEqual(verify(other, rowan), { verified: true });
   const proof = verify(p, b);
   assert.deepEqual(proof, { verified: true });
   const stages = fs.readdirSync(p.root).filter((name) => name.startsWith('stage-'));
@@ -241,9 +321,13 @@ test('only the latest sealed post-removal copy can be verified into an inert fre
   for (const name of [b, ...stages]) {
     const dir = path.join(p.root, name);
     assert.deepEqual(fs.readdirSync(dir), ['database.sqlite']);
-    ordinaryRefused(p, dir);
+    assertLayoutIsolated(p, dir);
+    // Layout isolation only. A lone SQLite file lacks the identity and manifest
+    // of an ordinary backup. Restore rejects it before inspecting its contents.
     const destination = path.join(p.root, 'restored');
-    await assert.rejects(new SqliteBackup().restore(dir, destination), /restore failed/);
+    await assert.rejects(new SqliteBackup().restore(dir, destination), {
+      message: 'Local database restore failed',
+    });
     assert.equal(fs.existsSync(destination), false);
     const db = new DatabaseSync(path.join(dir, 'database.sqlite'), { readOnly: true });
     try {
@@ -260,10 +344,54 @@ test('only the latest sealed post-removal copy can be verified into an inert fre
       db.close();
     }
   }
-  assert.throws(() => verify(p, stages[0]));
+  assert.throws(() => verify(p, stages[0]), refused);
   session(p, () => assert.throws(() => verify(p, b)));
-  assert.throws(() => verify(p, b));
+  assert.throws(() => verify(p, b), refused);
 });
+
+for (const target of ['source', 'snapshot']) {
+  test('changing the ' + target + ' before publication leaves no approved snapshot', (t) => {
+    const p = fixture(t);
+    const original = fs.readFileSync(data(p));
+    session(p, remove);
+    let changed = false;
+    assert.throws(
+      () =>
+        seal(p, (point) => {
+          if (point !== 'before-publication') return;
+          const snapshots = fs.readdirSync(p.root).filter((name) => name.startsWith('snapshot-'));
+          assert.equal(snapshots.length, 1);
+          const snapshot = path.join(p.root, snapshots[0], 'database.sqlite');
+          fs.writeFileSync(target === 'source' ? data(p) : snapshot, original);
+          changed = true;
+        }),
+      refused,
+    );
+    assert.equal(changed, true);
+    assert.equal(ownerState(p).seal, null);
+  });
+
+  test('changing the ' + target + ' after staging prevents proof without replacing the seal', (t) => {
+    const p = fixture(t);
+    const original = fs.readFileSync(data(p));
+    session(p, remove);
+    const name = seal(p);
+    const published = ownerState(p);
+    assert.equal(JSON.parse(published.seal).name, name);
+    let changed = false;
+    assert.throws(
+      () =>
+        verify(p, name, () => {
+          const snapshot = path.join(p.root, name, 'database.sqlite');
+          fs.writeFileSync(target === 'source' ? data(p) : snapshot, original);
+          changed = true;
+        }),
+      refused,
+    );
+    assert.equal(changed, true);
+    assert.deepEqual(ownerState(p), published);
+  });
+}
 
 for (const damage of [
   'pre-removal bytes',
