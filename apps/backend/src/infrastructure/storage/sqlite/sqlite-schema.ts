@@ -145,3 +145,34 @@ export const SQLITE_MCP_EXPECTED_SCHEMA = [
   ...SQLITE_EXPECTED_SCHEMA,
   ...SQLITE_MCP_SCHEMA.split(';').map(normalizeSchemaSql).filter(Boolean),
 ].sort();
+
+// Installed only on confirmation in an isolated, model-free fixture. A stale
+// upsert can resolve by old definition or by a recreated personal slug in
+// any location. Keep the global fallback guard separate from system locations.
+export const SYNTHETIC_REMOVAL_SCHEMA = [
+  `CREATE TABLE synthetic_removals(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), principal TEXT NOT NULL,
+    definition TEXT NOT NULL, preference TEXT NOT NULL, audit_id TEXT NOT NULL
+  ) STRICT`,
+  ...["UPDATE","DELETE"].map(action =>
+    `CREATE TRIGGER retain_removal_${action} BEFORE ${action} ON synthetic_removals
+     BEGIN SELECT RAISE(ABORT,'removed'); END`),
+  ...["INSERT","UPDATE"].map(action =>
+    `CREATE TRIGGER block_removed_${action} BEFORE ${action} ON user_preferences
+     WHEN EXISTS (SELECT 1 FROM synthetic_removals r WHERE NEW.id=r.preference OR
+       (NEW.user_id=r.principal AND (NEW.definition_id=r.definition OR EXISTS (
+         SELECT 1 FROM preference_definitions d
+         WHERE d.id=NEW.definition_id AND d.slug='response.format'
+           AND (NEW.context_key='GLOBAL' OR d.namespace='USER:' || r.principal)))))
+     BEGIN SELECT RAISE(ABORT,'removed'); END`),
+  `CREATE TRIGGER block_removed_alias BEFORE UPDATE ON preference_definitions
+   WHEN NEW.slug='response.format' AND NEW.archived_at IS NULL AND
+     NEW.namespace='USER:' || NEW.owner_user_id AND EXISTS (
+       SELECT 1 FROM synthetic_removals r JOIN user_preferences p ON p.user_id=r.principal
+       WHERE NEW.owner_user_id=r.principal AND p.definition_id=OLD.id)
+   BEGIN SELECT RAISE(ABORT,'removed'); END`,
+];
+export const SYNTHETIC_REMOVAL_EXPECTED_SCHEMA = [
+  ...SQLITE_MCP_EXPECTED_SCHEMA,
+  ...SYNTHETIC_REMOVAL_SCHEMA.map(normalizeSchemaSql),
+].sort();

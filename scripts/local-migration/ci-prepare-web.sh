@@ -28,7 +28,13 @@ case "${1:-web}" in
   dependencies)
     # The font verifier uses only Node built-ins and the runner's APT index.
     # It handles cache misses internally. Join before starting any APT install.
-    timeout --kill-after=10s 10m pnpm install --frozen-lockfile &
+    install=(pnpm install --frozen-lockfile)
+    if [[ -n "${WEB_PNPM_CACHE:-}" ]]; then
+      node scripts/local-migration/ci-web-store.mjs
+      install+=(--store-dir "$RUNNER_TEMP/web-pnpm" --config.verify-store-integrity=true
+        --config.strict-store-pkg-content-check=true --config.side-effects-cache=false)
+    fi
+    timeout --kill-after=10s 10m "${install[@]}" &
     packages_pid=$!
     timeout --kill-after=10s 1m node scripts/local-migration/ci-chromium-fonts.mjs restore &
     wait_pair "$packages_pid" "$!" "Frozen install" "Font restore"

@@ -15,9 +15,12 @@ const postgresGroups = {
 };
 const webFiles = (...names) => names.map(name => path.join(webRoot, name + '.test.mjs'));
 const webGroups = {
-  browser: webFiles('demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser'),
+  browser: webFiles('demo-activity-browser'),
+  oauth: webFiles('hcp-oauth-browser'),
+  permissions: webFiles('permissions-browser'),
   dashboard: webFiles('demo-browser', 'demo-launch-browser', 'session-browser'),
-  demo: webFiles('grant-browser', 'hcp-source-browser'),
+  demo: webFiles('grant-browser'),
+  source: webFiles('hcp-source-browser'),
 };
 
 const historicalRoot = path.resolve(apps, '../examples/demo-10-2026');

@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { declineCheck } from './hcp-decline.mjs';
 import { fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
+import { ownUiServer, prestartSlot } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
 
 test('browser starts during UI startup and the page waits for both', async () => {
@@ -86,6 +87,7 @@ test('fixture batches keep seed ordering and stop before any command following a
     ['rename', '--id', 'writer', '--label', 'Codex — writer'],
     ['permissions', '--id', 'writer', '--capabilities', 'preferences:write,preferences:define', '--targets', '*'],
     ['provision', '--label', 'Claude Code — reader', '--out', '/fixture/second.token'],
+    ['permissions', '--id', null, '--capabilities', 'preferences:read', '--targets', '*'],
   ]);
   assert.throws(() => fixtureCommands('roles', '/fixture'));
   assert.throws(() => fixtureCommands('unknown', '/fixture'));
@@ -93,9 +95,15 @@ test('fixture batches keep seed ordering and stop before any command following a
     for (let failed = 0; failed <= commands.length; failed++) {
       const calls = [];
       const run = argv => calls.push(argv) === failed + 1 ? 2 : 0;
-      const code = await runFixtureCommands(commands, ({ argv }) => run(argv), run);
+      const reader = '-' + 'r'.repeat(21);
+      const code = await runFixtureCommands(commands, ({ argv }) => run(argv), run, file => {
+        assert.equal(file, '/fixture/second.token');
+        assert.equal(calls.length, 3);
+        return 'cr_mcp_' + reader + '.' + 's'.repeat(43);
+      });
       assert.equal(code, failed === commands.length ? 0 : 2);
-      assert.deepEqual(calls, commands.slice(0, failed + 1));
+      assert.deepEqual(calls, commands.slice(0, failed + 1).map(argv =>
+        argv[2] === null ? argv.with(2, reader) : argv));
     }
   }
 });
@@ -118,12 +126,99 @@ test('fixture setup validates ordered receipts and returns only the new identity
   ]) assert.throws(() => read(bad));
 });
 
+test('reader permissions require a distinct provisioned client and its final read-only receipt', async () => {
+  const writer = 'a'.repeat(22), reader = 'b'.repeat(22);
+  const commands = fixtureCommands('roles', '/fixture', writer);
+  for (const token of ['invalid', 'cr_mcp_' + writer + '.' + 'x'.repeat(43)]) {
+    let count = 0;
+    await assert.rejects(runFixtureCommands(commands, null, () => { count++; return 0; }, () => token),
+      /Invalid fixture reader/);
+    assert.equal(count, 3);
+  }
+  const rows = commands.map(([operation], i) => ({
+    type: 'context-router.local-mcp.admin', version: 1, operation,
+    result: { id: i < 2 ? writer : reader, label: i < 2 ? 'Codex — writer' : 'Claude Code — reader',
+      policy: { capabilities: ['preferences:read'], targets: ['*'], allowSensitive: false } },
+  }));
+  const read = records => readFixtureReceipts(records.map(row => JSON.stringify(row)).join('\n'), commands);
+  assert.deepEqual(read(rows), { id: reader, label: 'Claude Code — reader' });
+  assert.throws(() => read(rows.slice(0, -1)));
+  assert.throws(() => read(rows.with(3, rows[1])));
+  for (const change of [{ id: writer }, { id: 'other' }, { label: 'Codex — writer' }, { policy: {} }])
+    assert.throws(() => read(rows.with(3, { ...rows[3], result: { ...rows[3].result, ...change } })));
+  assert.throws(() => read(rows.map(row => ({ ...row, result: { ...row.result, id: writer } }))));
+});
+
 function uiChild() {
   const child = new EventEmitter();
   child.stdout = new PassThrough();
   child.stdio = [null, child.stdout, null, new PassThrough()];
   return child;
 }
+
+test('the spare UI belongs to only one test and file cleanup drains an unused spare', async () => {
+  const events = [];
+  const slot = prestartSlot(() => {
+    const id = events.length;
+    events.push('start ' + id);
+    return { id, async dispose() { await Promise.resolve(); events.push('stop ' + id); } };
+  });
+  assert.equal(slot.take(), undefined);
+  slot.fill(); slot.fill();
+  const first = slot.take();
+  assert.equal(slot.take(), undefined);
+  slot.fill();
+  assert.equal(first.id, 0);
+  await slot.close();
+  assert.deepEqual(events, ['start 0', 'start 1', 'stop 1']);
+});
+
+function monitoredChild() {
+  const child = uiChild();
+  child.pid = 42;
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kill = signal => {
+    child.signalCode = signal;
+    setImmediate(() => child.emit('close', null, signal));
+  };
+  return child;
+}
+
+test('a prestarted UI cannot open its store before the owning test finishes setup', async () => {
+  const child = monitoredChild();
+  const server = ownUiServer(child, false);
+  const gate = child.stdio[3];
+  const pending = Promise.withResolvers();
+  assert.equal(gate.writableEnded, false);
+  const claiming = server.claim(() => pending.promise);
+  assert.equal(gate.writableEnded, false);
+  pending.resolve();
+  const { ready } = await claiming;
+  await waitForStore(gate);
+  child.stdout.write('{"type":"context-router.local-ui.ready","version":1}\n');
+  await ready;
+  assert.throws(() => server.claim(() => assert.fail()), /already claimed/);
+  await server.stop();
+  assert.equal(child.signalCode, 'SIGTERM');
+});
+
+test('unused or failed prestarts never release the gate or hide child and egress failures', async () => {
+  for (const failure of ['unused', 'spawn', 'pipe', 'exit', 'egress', 'ready']) {
+    const child = monitoredChild();
+    if (failure === 'spawn') { child.pid = undefined; child.stdio = []; }
+    const server = ownUiServer(child, false);
+    if (failure === 'spawn') { child.emit('error', new Error('spawn')); child.emit('close', 1); }
+    if (failure === 'pipe') child.stdio[3].emit('error', new Error('broken'));
+    if (failure === 'exit') { child.exitCode = 1; child.emit('close', 1); }
+    if (failure === 'egress') child.stderr.write('LOCAL_UI_TEST_FORBIDDEN_EGRESS');
+    if (failure === 'ready') child.stdout.write('{"type":"context-router.local-ui.ready"}\n');
+    if (failure === 'unused') await server.stop();
+    else await assert.rejects(server.stop(), /before|egress|spawn|pipe/);
+    assert.equal(child.stdio[3]?.readableLength ?? 0, 0);
+  }
+});
 
 test('UI waits for successful store setup and a complete ready line while preserving stdout', async () => {
   const child = uiChild();

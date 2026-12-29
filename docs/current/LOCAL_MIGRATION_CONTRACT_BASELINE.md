@@ -259,11 +259,11 @@ Independent jobs run affected suites once:
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP and browser-boundary suites. Each Node suite runs up to two files at once. |
 | SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read, write HTTP and durable writes. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
-| Web | After Prisma generation, four Linux jobs each run both production builds and the pinned Chromium installation concurrently. All three commands must succeed before tests. One job runs Activity, OAuth and permissions. Another runs the demo dashboard, launch and session suites. A third runs MCP grants and HCP source browsers alongside all historical demo files except home and recovery. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files with historical demo home before checking generated-client determinism. [Both pairs](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. The frontend has ten minutes and historical demos share five minutes per job, including recovery. Each pair waits for both commands and requires both to succeed. Its expected tracked SDL hash comes from the immutable Git checkout before generation. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
+| Web | After Prisma generation, four Linux jobs each run both production builds and the pinned Chromium installation concurrently. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions when either finishes. The other starts HCP source, then MCP grants and the historical demos except home and recovery after the web build. A third job runs the demo dashboard, launch and session suites. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files with historical demo home before checking generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
 | Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
-| Developer tools | Orchestrator tests/lint/build, eval fixture verification and Harbor static checks have separate affected jobs. They do not run for unrelated application changes. |
+| Developer tools | Eval fixture verification, orchestrator tests/lint/build and Harbor static checks are selected and reported independently on one runner. The Node checks share one frozen install. Harbor alone needs only Python. |
 
 [The fixed selector](../../scripts/local-migration/ci-validation-policy.mjs) owns
 the exact mapping. Shared dependencies/toolchain, CI/gate/install/HCP helper
@@ -308,8 +308,29 @@ The governance job reports elapsed milliseconds per command and per paired
 HCP child suite. Each pair still settles before the next starts, including
 failures. Timing records contain only fixed suite names and durations.
 
+When all Linux suites are selected, `tooling` waits for contracts to finish
+so longer suites can get a runner first. A contract failure still allows the
+tooling checks to run. On narrower changes, `tooling-selective` starts after
+selection if any tooling check applies. A selection failure schedules all
+three immediately and still fails the verdict. Each suite has its own step
+and deadline. Failure of one suite does not suppress the others.
+
+The four web jobs restore a dedicated pnpm download store keyed by platform,
+toolchain, lockfile, workspace and cache configuration. Only the web build
+on a push to main can publish it, after a successful frozen install. The
+[cache helper](../../scripts/local-migration/ci-web-store.mjs) clears pnpm's
+file verification timestamps before publication. Restore reads the indexes
+without rewriting them and discards partial matches, unusable stores and
+indexes with cached timestamps. Every install rechecks file integrity. Strict package checks
+stay enabled and cached build side effects are disabled. The cache excludes
+installed modules and build outputs. Packaging and restart use separate stores. Every web job still performs the frozen install and builds
+both applications. See [browser setup](../useful/LOCAL_UI.md#automated-and-human-validation)
+for process prestart, scheduling and timing details.
+
 The six Product CI jobs that install Chromium can reuse downloaded Ubuntu font
-archives. Verification runs alongside the frozen workspace install. Each runner
+archives, including X font encodings, Cyrillic and scalable fonts. The
+hosted Ubuntu runners skip APT translation catalogs and still refresh signed
+package indexes. Verification runs alongside the frozen workspace install. Each runner
 checks the package name, version, architecture, size and
 SHA-256 against its APT index before copying the archive into APT's cache.
 The optional APT index lookup gets five seconds during restore alongside
@@ -336,16 +357,18 @@ and total milliseconds. The first two overlap. Compare total elapsed time
 across runners rather than adding the phases.
 
 The aggregate independently recomputes selection from Git and requires success
-from selection, contracts and every selected job; every unselected job must be
-skipped. Failure, cancellation, missing results or unexplained skips fail. It
+from selection, contracts and every selected job. It also verifies the scheduled
+tooling job and each individual suite outcome. Unselected jobs and suites
+must be skipped. Failure, cancellation, missing results or unexplained skips fail. It
 reports the checkout/base identities and selection binding. The PR head and actual
 test-merge SHA remain distinct; final PR reporting records both. Successful jobs
 from an earlier attempt of the same immutable Actions run may be retained by a
 failed-job rerun.
 
-The aggregate [reports Mac timing](../../scripts/local-migration/ci-mac-queue.mjs)
-from the current attempt's job metadata. Queue time starts at job creation,
-excluding selection. Execution starts at runner assignment. A cancelled job
+The aggregate [reports Linux and Mac timings](../../scripts/local-migration/ci-mac-queue.mjs)
+for each dependency from the current attempt's job metadata. Queue time starts
+at job creation, excluding the wait for prerequisites like selection or contracts.
+Execution starts at runner assignment. A cancelled job
 with no runner or steps reports unassigned time through cancellation. Skips
 and missing or retained results yield no timing sample. This diagnostic
 does not decide any check or retry.
@@ -368,10 +391,16 @@ default branch. It can request one rerun of `desktop-native` and its dependent
 aggregate when the first attempt never acquired a runner and GitHub recorded
 both hosted acquisition failure and macOS capacity constraints. For PRs the
 successful selection checkout identifies the tested merge even when no Mac
-started. Its ordered parents must match the original base and head, and the
-current same-repository PR must still have that base, head and merge. Pushes
-must still be the main tip. The workflow at the tested commit must match the
-trusted default-branch workflow. The retry checks other job outcomes and never
+started. The PR's recorded base can predate that merge. It must agree across
+the triggering event, the refreshed run and the current PR. The merge's
+ordered parents must match the retry workflow's pinned `main` commit and
+the PR head. The PR must remain open, ready for review and in the same
+repository with that head and merge. Because the PR can lag a push, the
+workflow checks `refs/heads/main` against the first parent immediately before
+requesting a retry. Push runs must still be at the tip of `main`.
+
+The workflow at the tested commit must match the trusted default-branch
+workflow. The retry checks other job outcomes and never
 executes PR code. A rejection logs a fixed reason code without including
 triggering payloads, step names or annotation text. A started job, another failed
 suite or ambiguous evidence requires manual investigation. The aggregate
@@ -678,10 +707,10 @@ at least four available CPUs, rechecks with all three payloads and a shared
 store delegate web to a fourth scanner. The coordinator retains the root,
 manifest and other entries. Otherwise it also walks web. The scanners share
 one root listing, read regular files synchronously and validate links against
-the whole stage. Each walks its assigned payload first. Only the
-local UI scanner contributes the pnpm store directory and its parents. All
-scanners then claim entries from one fresh store listing using a shared atomic
-cursor. They check ancestor identities before the fixed walk, immediately
+the whole stage. Each walks its assigned payload first, including its own
+pnpm store directory and parents. All scanners then claim entries from fresh
+backend and local UI store listings, each with an independent atomic cursor.
+They check ancestor identities before the fixed walk, immediately
 before claiming entries and after scanning. Smaller stores and other layouts
 use the normal traversal. The coordinator sorts all entries by path and hashes
 the same inventory format as the reference. Both checks settle and all workers

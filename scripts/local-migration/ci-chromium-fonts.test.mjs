@@ -41,6 +41,21 @@ test('a cold font cache stores only verified archives and restores exact APT epo
   assert.deepEqual(published, [[name, data]]);
 });
 
+test('X font archives require the same architecture and authenticated digest as other fonts', t => {
+  const { archives, sync, published } = fixture(t);
+  for (const pkg of ['xfonts-encodings', 'xfonts-cyrillic', 'xfonts-scalable']) {
+    const file = name.replace('fonts-unifont', pkg);
+    const metadata = record.replace('fonts-unifont', pkg);
+    writeFileSync(path.join(archives, file), data);
+    assert.equal(sync('save', metadata), 1);
+    assert.equal(sync('restore', metadata.replace('all', 'amd64')), 0);
+    assert.equal(sync('restore', metadata.replace(sha, '0'.repeat(64))), 0);
+    assert.equal(sync('restore', metadata), 1);
+    assert.deepEqual(published.pop(), [file, data]);
+  }
+  assert.equal(sync('save', record.replace('fonts-unifont', 'xfonts-utils')), 0);
+});
+
 test('cache misses, bad metadata, unrelated packages and corrupt archives never reach APT', t => {
   const { archives, cache, sync, published } = fixture(t);
   writeFileSync(path.join(archives, name), Buffer.alloc(data.length));

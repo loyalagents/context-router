@@ -17,6 +17,7 @@ const titles: Record<string, string> = {
   "context.recategorized": "Memory categories changed",
   "context.restricted": "Memory purposes changed",
   "context.withdrawn": "Memory withdrawn",
+  "context.logicalRemoval": "Memory removed from this fixture",
   "context.confirmed": "Memory confirmation recorded",
   "context.expired": "Memory expired",
   "context.exported": "Export attempt recorded",

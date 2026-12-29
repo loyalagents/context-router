@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const packages = ['fonts-ipafont-gothic', 'fonts-freefont-ttf', 'fonts-tlwg-loma-otf',
-  'fonts-unifont', 'fonts-wqy-zenhei'];
+  'fonts-unifont', 'fonts-wqy-zenhei', 'xfonts-encodings', 'xfonts-cyrillic', 'xfonts-scalable'];
 const aptArchives = '/var/cache/apt/archives';
 
 function publishArchive(name, bytes, digest) {

@@ -586,6 +586,27 @@
         "additionalFields": false
       }
     },
+    "localPreferenceRemoval": {
+      "mode": "local-ui",
+      "method": "POST",
+      "path": "/api/local/preferences/removal",
+      "auth": "browser-session",
+      "contentType": "application/json",
+      "availability": "Isolated synthetic composition only. Other runtimes return 404.",
+      "success": {
+        "status": 200
+      },
+      "sharedBoundary": "localBrowser",
+      "request": {
+        "required": ["action"],
+        "variants": {
+          "reviewRemoval": [],
+          "confirmRemoval": ["id"],
+          "cancelRemoval": ["id"]
+        },
+        "additionalFields": false
+      }
+    },
     "localMcpPreview": {
       "mode": "local-ui",
       "method": "POST",

@@ -9,7 +9,9 @@ import { promisify } from "node:util";
 import { parse } from "yaml";
 import './ci-test-partitions.test.mjs';
 import './ci-frontend-pair.test.mjs';
+import './ci-frontend-overlap.test.mjs';
 import './ci-prepare-web.test.mjs';
+import './ci-web-store.test.mjs';
 import './ci-packaging-scratch.test.mjs';
 import './ci-chromium-fonts.test.mjs';
 import './ci-retry-macos.test.mjs';
@@ -59,7 +61,7 @@ async function policyFixture(operation) {
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }
 
-import { CI_LANES, classifyChanges, validateSelectionResults } from './ci-validation-policy.mjs';
+import { CI_LANES, classifyChanges, toolingSchedule, validateSelectionResults, workflowOutcomes } from './ci-validation-policy.mjs';
 
 const changed = (file, extra = {}) => ({ file, status: 'M', oldMode: '100644', newMode: '100644', oldBlob: 'a'.repeat(40), newBlob: 'b'.repeat(40), ...extra });
 const selected = changes => Object.entries(classifyChanges(changes)).filter(([, value]) => value).map(([lane]) => lane).sort();
@@ -627,8 +629,10 @@ for (const scenario of ['backend', 'desktop', 'both', 'interrupt']) {
 test('main workflow routes every lane, binds immutable checkout and aggregates all outcomes', async () => {
   const workflow = parse(await readFile(dedicatedPath, 'utf8'));
   assert.deepEqual(workflow.on, { push: { branches: ['main'] }, pull_request: { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'], branches: ['main'] } });
-  assert.deepEqual(Object.keys(workflow.jobs).sort(), ['validation-selection', 'contracts', ...CI_LANES, 'local-migration-baseline'].sort());
-  for (const lane of CI_LANES) {
+  const direct = CI_LANES.filter(lane => !['orchestrator', 'eval', 'harbor'].includes(lane));
+  const jobs = ['validation-selection', 'contracts', ...direct, 'tooling', 'tooling-selective'];
+  assert.deepEqual(Object.keys(workflow.jobs).sort(), [...jobs, 'local-migration-baseline'].sort());
+  for (const lane of direct) {
     const job = workflow.jobs[lane];
     assert.equal(job.needs, 'validation-selection');
     assert.equal(job.if, "${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes)." + lane + ") }}");
@@ -646,7 +650,7 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   assert.equal(workflow['run-name'], "${{ " + draft + " && format('Draft preview {0}', github.ref) || 'Product CI' }}");
   assert.equal(aggregate.name, "${{ " + draft + " && 'draft-linux-preview' || 'local-migration-baseline' }}");
   assert.equal(aggregate.if, 'always()');
-  assert.deepEqual(aggregate.needs, ['validation-selection', 'contracts', ...CI_LANES]);
+  assert.deepEqual(aggregate.needs.sort(), jobs.sort());
   const verdict = aggregate.steps.find(step => step.run === 'node scripts/local-migration/ci-validation-policy.mjs --aggregate');
   assert.equal(verdict.env.NEEDS_JSON, '${{ toJSON(needs) }}');
   assert.deepEqual(workflow.permissions, { contents: 'read' });
@@ -666,6 +670,74 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   assert.deepEqual(maintenance.on.push.branches, ['hosted-v1-maintenance']);
   assert.deepEqual(maintenance.on.pull_request.branches, ['hosted-v1-maintenance']);
+});
+
+test('tooling shares one install, preserves every command and remains independent of prior failures', async () => {
+  const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
+  const full = jobs.tooling, narrow = jobs['tooling-selective'];
+  const failed = "needs.validation-selection.result != 'success'";
+  const lanes = 'fromJSON(needs.validation-selection.outputs.lanes).';
+  assert.equal(jobs['validation-selection'].outputs.tooling, '${{ steps.selection.outputs.tooling }}');
+  assert.deepEqual(full.needs, ['validation-selection', 'contracts']);
+  assert.equal(full.if, "${{ !cancelled() && needs.validation-selection.result == 'success' && needs.validation-selection.outputs.tooling == 'deferred' }}");
+  assert.equal(narrow.needs, 'validation-selection');
+  assert.equal(narrow.if, "${{ !cancelled() && (" + failed + " || needs.validation-selection.outputs.tooling == 'immediate') }}");
+  assert.deepEqual(narrow.steps, full.steps);
+  assert.deepEqual(narrow.outputs, full.outputs);
+  const steps = full.steps;
+  assert.deepEqual(steps.map(step => step.uses ?? step.run), [
+    'actions/checkout@v4', 'pnpm/action-setup@v6.0.8', 'actions/setup-node@v4',
+    'node scripts/check-toolchain.mjs', 'pnpm install --frozen-lockfile', 'pnpm eval:verify',
+    ['test', 'lint', 'build'].map(cmd => 'pnpm --filter local-orchestrator ' + cmd).join('\n'),
+    'actions/setup-python@v5', 'bash examples/eval-harbor/scripts/check_static.sh',
+  ]);
+  assert.equal(steps[0].id, 'checkout');
+  assert.equal(steps[4].id, 'install');
+  assert.equal(steps[7].id, 'python');
+  assert.equal(steps[7].with['python-version'], '3.12');
+  for (const step of steps.slice(1, 5)) {
+    assert.equal(step.if, '${{ ' + failed + ' || ' + lanes + 'orchestrator || ' + lanes + 'eval }}');
+  }
+  for (const [index, lane, prerequisite] of [[5, 'eval', 'install'], [6, 'orchestrator', 'install'], [7, 'harbor', 'checkout']]) {
+    assert.equal(steps[index].if, '${{ !cancelled() && steps.' + prerequisite + ".outcome == 'success' && (" + failed + ' || ' + lanes + lane + ') }}');
+    const suite = steps[lane === 'harbor' ? 8 : index];
+    assert.equal(suite.id, lane);
+    assert.equal(suite['timeout-minutes'], 5);
+    assert.equal(full.outputs[lane], '${{ steps.' + lane + '.outcome }}');
+  }
+  assert.equal(steps[8].if, "${{ !cancelled() && steps.python.outcome == 'success' }}");
+});
+
+test('aggregate checks exactly one scheduled tooling job and all three individual outcomes', () => {
+  const tools = ['eval', 'orchestrator', 'harbor'];
+  for (const desktop of [true, false]) for (const other of [true, false]) for (let mask = 0; mask < 8; mask++) {
+    const lanes = Object.fromEntries(CI_LANES.map(lane => [lane, lane === 'desktop' ? desktop
+      : tools.includes(lane) ? Boolean(mask & (1 << tools.indexOf(lane))) : other]));
+    const schedule = mask === 0 ? 'none' : other && mask === 7 ? 'deferred' : 'immediate';
+    assert.equal(toolingSchedule(lanes), schedule);
+    const selected = { lanes, binding: 'a'.repeat(64), profile: 'selective' };
+    const result = lane => lanes[lane] ? 'success' : 'skipped';
+    const needs = Object.fromEntries(CI_LANES.filter(lane => !tools.includes(lane)).map(lane => [lane, { result: result(lane) }]));
+    needs['validation-selection'] = needs.contracts = { result: 'success' };
+    const outputs = Object.fromEntries(tools.map(lane => [lane, result(lane)]));
+    needs.tooling = schedule === 'deferred' ? { result: 'success', outputs } : { result: 'skipped' };
+    needs['tooling-selective'] = schedule === 'immediate' ? { result: 'success', outputs } : { result: 'skipped' };
+    const verify = input => validateSelectionResults(selected, selected, workflowOutcomes(lanes, input));
+    verify(needs);
+    for (const id of ['tooling', 'tooling-selective', 'contracts', 'validation-selection']) {
+      for (const value of ['failure', 'cancelled', 'success', 'skipped', undefined]) {
+        if (needs[id].result !== value) assert.throws(() => verify({ ...needs, [id]: { result: value, outputs } }));
+      }
+    }
+    if (mask) for (const lane of tools) {
+      for (const value of ['failure', 'cancelled', 'success', 'skipped', undefined]) {
+        if (result(lane) === value) continue;
+        outputs[lane] = value;
+        assert.throws(() => verify(needs));
+        outputs[lane] = result(lane);
+      }
+    }
+  }
 });
 
 test('nightly and release checks run the entire required Mac job on the event commit', async () => {
@@ -800,43 +872,50 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     env: { ...process.env, ...scenario.env },
   });
   const browsers = '${{ runner.temp }}/playwright';
-  const web = lane => ['web', 'demo'].includes(lane) ? 'node scripts/local-migration/ci-frontend-pair.mjs ' + lane :
+  const overlap = lane => ['browser', 'demo'].includes(lane);
+  const web = lane => overlap(lane) ? 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane :
+    lane === 'web' ? 'node scripts/local-migration/ci-frontend-pair.mjs ' + lane :
     `pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs ${lane}`;
   const prepareWeb = 'bash scripts/local-migration/ci-prepare-web.sh';
   const installBrowserDeps = prepareWeb + ' dependencies';
   for (const lane of ['web', 'browser', 'dashboard', 'demo']) {
     const steps = jobs[lane].steps;
-    assert.ok(steps.every(step => !step.if));
+    assert.deepEqual(steps.filter(step => step.if).map(step => step.uses ?? step.run), lane === 'web'
+      ? ['node scripts/local-migration/ci-web-store.mjs --publish', 'actions/cache/save@v5'] : []);
     const builds = [installBrowserDeps, 'pnpm --filter backend prisma:generate',
-      prepareWeb, web(lane)];
+      ...(overlap(lane) ? [] : [prepareWeb]), web(lane)];
     assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
-    assert.equal(steps.find(step => step.run === prepareWeb)['timeout-minutes'], 11);
+    if (overlap(lane)) {
+      assert.ok(!commands(lane).includes(prepareWeb));
+      assert.equal(steps.at(-2)['timeout-minutes'], lane === 'browser' ? 21 : 22);
+      assert.equal(steps.at(-2).run, web(lane));
+    } else {
+      assert.equal(steps.find(step => step.run === prepareWeb)['timeout-minutes'], 11);
+    }
     assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(web(lane))), [lane]);
     assert.deepEqual(steps.find(step => step.run === web(lane)).env, {
-      PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1',
+      PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1',
     });
   }
-  assert.deepEqual(jobs.browser.steps.slice(0, -1), jobs.web.steps.filter(step =>
-    step.name !== 'Bind tracked schema before generation').slice(0, -2));
-  assert.equal(jobs.web.steps.at(-2).run, web('web'));
-  assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.browser.steps.slice(0, -1));
+  assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.web.steps.filter(step =>
+    step.name !== 'Bind tracked schema before generation' && step.name !== 'Prepare pnpm indexes for publication' &&
+    step.uses !== 'actions/cache/save@v5').slice(0, -2));
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
-  assert.deepEqual(jobs.demo.steps.slice(0, -1), jobs.browser.steps.slice(0, -1));
-  assert.equal(jobs.demo.steps.at(-1).run, web('demo'));
-  assert.equal(jobs.browser.steps.at(-1).run, web('browser'));
-  for (const [lane, offset] of [['web', -2], ['demo', -1]]) {
-    const step = jobs[lane].steps.at(offset);
-    assert.equal(step.run, web(lane));
-    assert.equal(step['working-directory'], undefined);
-    assert.equal(step['timeout-minutes'], lane === 'web' ? 16 : 11);
+  for (const lane of ['browser', 'demo']) {
+    assert.deepEqual(jobs[lane].steps.slice(0, -2), jobs.dashboard.steps.slice(0, -3));
+    assert.deepEqual(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
+  assert.equal(jobs.web.steps.at(-2).run, web('web'));
+  assert.equal(jobs.web.steps.at(-2)['timeout-minutes'], 16);
+  for (const lane of ['web', 'demo', 'browser']) assert.equal(jobs[lane].steps.at(-2)['working-directory'], undefined);
   const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
   const historicalCommands = Object.keys(jobs).flatMap(commands).filter(cmd =>
     cmd.startsWith('node scripts/local-migration/ci-test-partitions.mjs ') ||
+    cmd.startsWith('node scripts/local-migration/ci-frontend-overlap.mjs demo') ||
     cmd.startsWith('node scripts/local-migration/ci-frontend-pair.mjs ') || cmd.includes('examples/demo-10-2026/'));
-  assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web')]);
+  assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web')].sort());
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   const demo = maintenance.jobs['frontend-build'].steps.filter(step => step.run?.includes('examples/demo-10-2026/'));
   assert.deepEqual(demo.map(step => step.run), [demoCommand]);
@@ -889,7 +968,43 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.web.steps.at(-1).run, integrity);
 });
 
-test('all six Chromium jobs use only a font archive cache and always run the installer', async () => {
+test('only the four web jobs read the precise pnpm cache and only main can populate it', async () => {
+  const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
+  const cached = Object.entries(jobs).flatMap(([id, job]) => job.steps
+    .filter(step => step.uses?.startsWith('actions/cache/')).map(step => [id, step]));
+  assert.deepEqual(cached.map(([id, step]) => [id, step.uses]), [
+    ['web', 'actions/cache/restore@v5'], ['web', 'actions/cache/save@v5'],
+    ...['browser', 'dashboard', 'demo'].map(id => [id, 'actions/cache/restore@v5']),
+  ]);
+  const downloads = cached[0][1];
+  assert.equal(downloads.id, 'downloads');
+  assert.match(downloads.with.key, /^web-pnpm-v2-/);
+  assert.deepEqual(Object.keys(downloads.with).sort(), ['key', 'path']);
+  assert.equal(downloads.with.path, '${{ runner.temp }}/web-pnpm');
+  assert.match(downloads.with.key, /runner.os.*runner.arch.*24.21.0.*10.25.0.*hashFiles.*pnpm-lock.yaml.*pnpm-workspace.yaml.*\.npmrc/);
+  for (const [lane, step] of cached) {
+    const steps = jobs[lane].steps;
+    const install = steps.findIndex(s => s.run === 'bash scripts/local-migration/ci-prepare-web.sh dependencies');
+    assert.deepEqual(steps[install].env, { WEB_PNPM_CACHE: "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}" });
+    assert.equal(steps[install].if, undefined);
+    assert.equal(steps[install]['continue-on-error'], undefined);
+    if (step.uses === 'actions/cache/restore@v5') {
+      assert.ok(steps.indexOf(step) < install);
+      assert.deepEqual(step, downloads);
+    } else {
+      assert.equal(steps.indexOf(step), install + 2);
+      assert.equal(steps[install + 1].run, 'node scripts/local-migration/ci-web-store.mjs --publish');
+      assert.equal(steps[install + 1].if, step.if);
+      assert.equal(step.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'");
+      assert.deepEqual(step.with, downloads.with);
+    }
+  }
+  for (const lane of ['packaging', 'restart']) {
+    assert.ok(!JSON.stringify(jobs[lane].steps).includes('WEB_PNPM_CACHE'));
+  }
+});
+
+test('all six Chromium jobs keep their separate font cache and always run the installer', async () => {
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const lanes = ['web', 'browser', 'dashboard', 'demo', 'packaging', 'restart'];
   const cache = step => step.uses?.startsWith('actions/cache@');
@@ -900,7 +1015,12 @@ test('all six Chromium jobs use only a font archive cache and always run the ins
     assert.equal(steps[i].with.path, '${{ runner.temp }}/playwright-fonts');
     assert.match(steps[i].with.key, /runner.arch.*steps.fonts.outputs.image.*hashFiles.*pnpm-lock.yaml/);
     const prepare = 'bash scripts/local-migration/ci-prepare-web.sh';
-    const install = ['restart', 'packaging'].includes(lane) ? 'pnpm migration:smoke:' + lane : prepare;
+    assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
+    assert.equal(steps[i - 1].id, 'fonts');
+    assert.ok(steps[i - 1].run.includes('Acquire::Languages "none";'));
+    assert.ok(steps[i - 1].run.includes('Acquire::IndexTargets::deb::Translations::DefaultEnabled "false";'));
+    const install = ['restart', 'packaging'].includes(lane) ? 'pnpm migration:smoke:' + lane :
+      ['browser', 'demo'].includes(lane) ? 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane : prepare;
     const save = 'node scripts/local-migration/ci-chromium-fonts.mjs save';
     const required = [prepare + ' dependencies', install, save];
     assert.deepEqual(steps.flatMap(step => step.run?.split('\n') ?? []).filter(cmd => required.includes(cmd)), required);
@@ -908,7 +1028,11 @@ test('all six Chromium jobs use only a font archive cache and always run the ins
     assert.equal(steps[i + 1]['timeout-minutes'], 11);
     const j = steps.findIndex(step => step.run?.split('\n').includes(install));
     assert.equal(steps[j + 1].run, save);
-    for (const step of steps.slice(i, j + 2)) assert.equal(step.if, undefined);
+    for (const step of steps.slice(i, j + 2)) {
+      if (step.uses !== 'actions/cache/save@v5' && step.run !== 'node scripts/local-migration/ci-web-store.mjs --publish') {
+        assert.equal(step.if, undefined);
+      }
+    }
   }
 });
 
@@ -990,12 +1114,16 @@ test('selection CLI binds lane outputs and actual needs without exposing raw fil
       const eventPath = path.join(io, 'event.json'), output = path.join(io, 'output'), summary = path.join(io, 'summary');
       await writeFile(eventPath, JSON.stringify(f.event));
       const needs = { 'validation-selection': { result: 'success', outputs: { profile: selection.profile, lanes: JSON.stringify(selection.lanes), binding: selection.binding } }, contracts: { result: 'success' },
-        ...Object.fromEntries(CI_LANES.map(lane => [lane, { result: selection.lanes[lane] ? 'success' : 'skipped' }])) };
+        tooling: { result: 'success', outputs: { eval: 'success', orchestrator: 'success', harbor: 'success' } },
+        'tooling-selective': { result: 'skipped' },
+        ...Object.fromEntries(CI_LANES.filter(lane => !['eval', 'orchestrator', 'harbor'].includes(lane))
+          .map(lane => [lane, { result: selection.lanes[lane] ? 'success' : 'skipped' }])) };
       const run = (mode, extra = {}) => execFileAsync(process.execPath, [path.join(repositoryRoot, 'scripts/local-migration/ci-validation-policy.mjs'), mode], {
         cwd: f.cwd, timeout: 30000, encoding: 'utf8', env: { ...process.env, ...f.environment, GITHUB_EVENT_PATH: eventPath, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NEEDS_JSON: JSON.stringify(needs), ...extra },
       });
       assert.match((await run('--aggregate')).stdout, /Selected checks passed/);
       const exports = await readFile(output, 'utf8');
+      assert.match(exports, /tooling=deferred/);
       assert.match(exports, /profile=full/); assert.ok(exports.includes('lanes=' + JSON.stringify(selection.lanes)));
       for (const result of ['failure', 'cancelled', 'skipped']) {
         for (const job of ['backend', 'sqlite', 'hcp', 'governance', 'postgres', 'identity', 'web', 'browser', 'dashboard', 'demo']) {
@@ -1045,7 +1173,10 @@ test('CLI rechecks a native skip, but API recovery cannot replace a scheduled Ma
         const lanes = JSON.parse(outputs.lanes);
         assert.deepEqual(lanes, { ...normal.lanes, desktop: offline });
         const needs = { 'validation-selection': { result: 'success', outputs }, contracts: { result: 'success' },
-          ...Object.fromEntries(CI_LANES.map(lane => [lane, { result: lanes[lane] ? 'success' : 'skipped' }])) };
+          tooling: { result: 'skipped' }, 'tooling-selective': { result: 'skipped' },
+          ...Object.fromEntries(CI_LANES.filter(lane => !['eval', 'orchestrator', 'harbor'].includes(lane))
+            .map(lane => [lane, { result: lanes[lane] ? 'success' : 'skipped' }])) };
+        assert.equal(outputs.tooling, 'none');
         const verdict = await run('--aggregate', false, needs);
         if (offline) {
           needs.desktop.result = 'failure';

@@ -10,6 +10,7 @@ export interface LocalDatabasePaths {
   databaseRoot: string;
   identityRoot: string;
   expectedTarget?: string;
+  syntheticRemoval?: true;
 }
 export function validatePaths(options: LocalDatabasePaths): void {
   if (typeof process.getuid !== "function") unavailable();
