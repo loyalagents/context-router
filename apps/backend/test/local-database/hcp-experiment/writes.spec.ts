@@ -4,7 +4,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { SyntheticExperiment } from "../../../src/infrastructure/hcp-experiment/store";
+import { spawnSync } from "node:child_process";
+import {
+  resetSyntheticStore,
+  SyntheticExperiment,
+} from "../../../src/infrastructure/hcp-experiment/store";
 import {
   ACCESS_TYPE,
   PURPOSES,
@@ -2837,6 +2841,144 @@ describe("C4 durable person writes and original completion", () => {
         db.close();
       }
     });
+    it.each(["before-authorized-commit", "after-data-commit"])(
+      "recovers the pinned removal transaction after SIGKILL at %s",
+      (point) => {
+        const { id, token, body } = seed();
+        const other = {
+          ...body,
+          content: { ...body.content, value: "independent" },
+        };
+        const retryOther = () => release(commit(token, other, "unrelated"));
+        const receipt = retryOther();
+        const original = store.inspectEntry(id);
+        const bundle = authority.exportContext(human, { include: "versions" });
+        const sibling = bundle.entries.find(
+          (e: any) => e.id !== id && e.record.status === "active",
+        );
+        const neighbor = structuredClone(sibling);
+        const prior = authority.reviewLogicalRemoval(human, id);
+        store.close();
+        const child = spawnSync(
+          process.execPath,
+          [path.join(__dirname, "remove-child.cjs")],
+          {
+            env: {},
+            input: JSON.stringify({
+              paths: target(),
+              now,
+              config,
+              human,
+              id,
+              point,
+            }),
+            encoding: "utf8",
+            timeout: 10000,
+          },
+        );
+        expect(child.error).toBeUndefined();
+        expect(child.stdout).toBe(point);
+        expect(child.signal).toBe("SIGKILL");
+        // spawnSync has reaped the original owner. No journal manipulation.
+        openAgain();
+        expect(() => authority.confirmLogicalRemoval(human, prior)).toThrow(
+          AuthorityError,
+        );
+        const removals = () =>
+          store
+            .inspectAudit()
+            .filter(
+              (e) =>
+                e.eventType === "context.logicalRemoval" && e.entryId === id,
+            );
+        expect(store.inspectEntry(neighbor.id)).toEqual(neighbor);
+        expect(retryOther()).toEqual(receipt);
+        if (point === "before-authorized-commit") {
+          expect(store.inspectEntry(id)).toEqual(original);
+          expect(removals()).toHaveLength(0);
+          expect(release(commit(token, body, "key-canary")).bytes).toContain(
+            secret,
+          );
+          return;
+        }
+        const checkRemoved = () => {
+          expect(store.inspectEntry(id)).toBeFalsy();
+          expect(removals()).toHaveLength(1);
+          expect(() => commit(token, body, "key-canary")).toThrow(
+            AuthorityError,
+          );
+          expect(() => commit(token, other, "key-canary")).toThrow(
+            AuthorityError,
+          );
+          expect(
+            JSON.stringify(
+              authority.exportContext(human, { include: "versions,audit" }),
+            ),
+          ).not.toContain(secret);
+        };
+        checkRemoved();
+        sibling.id = "urn:uuid:" + randomUUID();
+        sibling.record.version = 1;
+        sibling.content.value = "new arrival";
+        bundle.entries = [
+          bundle.entries.find((e: any) => e.id === id),
+          sibling,
+        ];
+        bundle.versions = bundle.versions.filter((v: any) => v.id === id);
+        const mixed = authority.reviewImport(
+          human,
+          { export: bundle },
+          "browser",
+        );
+        const applied = authority.applyImport(
+          human,
+          mixed.reviewId,
+          mixed.csrf,
+          "browser",
+          mixed.subjects,
+        );
+        expect(applied.outcomes).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id, outcome: "rejected" }),
+            { id: sibling.id, outcome: "imported" },
+          ]),
+        );
+        openAgain();
+        expect(store.inspectEntry(sibling.id)!.content.value).toBe(
+          "new arrival",
+        );
+        checkRemoved();
+      },
+    );
+
+    it("keeps extended stores outside ordinary reset and refuses moved or substituted files", () => {
+      const { id } = seed();
+      authority.confirmLogicalRemoval(
+        human,
+        authority.reviewLogicalRemoval(human, id),
+      );
+      store.close();
+      expect(() => resetSyntheticStore(target())).toThrow(
+        /schema admission refused/,
+      );
+      const moved = path.join(sandbox, "moved");
+      fs.renameSync(target().root, moved);
+      expect(() =>
+        SyntheticExperiment.open({ sandbox, root: moved }, opts()),
+      ).toThrow();
+      fs.renameSync(moved, target().root);
+      openAgain();
+      expect(store.inspectEntry(id)).toBeFalsy();
+      store.close();
+      const file = path.join(target().root, "entries.sqlite");
+      const saved = path.join(sandbox, "original");
+      fs.renameSync(file, saved);
+      fs.copyFileSync(saved, file);
+      expect(() => SyntheticExperiment.open(target(), opts())).toThrow(
+        /ownership refused/,
+      );
+    });
+
     it("preserves policy and category history plus independent reviewed retries", () => {
       const { id } = seed();
       const person = authority.reviewPersonWrite(
