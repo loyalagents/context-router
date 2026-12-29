@@ -257,7 +257,7 @@ Independent jobs run affected suites once:
 | Job | Evidence and selection |
 | --- | --- |
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP and browser-boundary suites. Each Node suite runs up to two files at once. |
-| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read, write HTTP and durable writes. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
+| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. All three partition the same `test:local-database:tests-only` Jest discovery. The [HCP runner](../../scripts/local-migration/ci-hcp.mjs) runs write HTTP and durable writes concurrently in separate serial Jest processes. After both settle, it runs MCP, OAuth and read serially. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
 | Web | Four Linux jobs each start pinned Chromium installation alongside Prisma generation. Both production builds start together after generation succeeds. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions when either finishes. The other starts HCP source, then MCP grants and the historical demos except home and recovery after the web build. A third job runs the demo dashboard, launch and session suites. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files with historical demo home before checking generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
@@ -310,6 +310,12 @@ Native suites with identical driver inputs can [compile once per suite](../../ap
 Each case runs a separate executable copy in its private fixture. Different
 compiler inputs still require separate builds.
 
+The HCP job gives each Jest process a separate temporary directory and
+shares one ten-minute deadline across the job’s tests. A failing write suite
+still lets the other suites run within the deadline. Every group must pass.
+A [Jest reporter](../../scripts/local-migration/ci-hcp-timings.cjs) adds
+`hcp-timing` with a fixed suite name and elapsed milliseconds to the usual output.
+
 The governance job reports elapsed milliseconds per command and per paired
 HCP child suite. Each pair still settles before the next starts, including
 failures. Timing records contain only fixed suite names and durations.
@@ -321,7 +327,9 @@ selection if any tooling check applies. A selection failure schedules all
 three immediately and still fails the verdict. Each suite has its own step
 and deadline. Failure of one suite does not suppress the others.
 
-The four web jobs restore a dedicated pnpm download store keyed by platform,
+The dashboard job measures a cold install with a fresh private pnpm store.
+It still restores verified font archives. For comparison, the other three
+web jobs restore a dedicated pnpm download store keyed by platform,
 toolchain, lockfile, workspace and cache configuration. Only the web build
 on a push to main can publish it, after a successful frozen install. The
 [cache helper](../../scripts/local-migration/ci-web-store.mjs) clears pnpm's
@@ -354,7 +362,10 @@ browser binaries concurrently. Only the download defers host validation.
 Both must succeed before the final install with host validation enabled.
 Each job requires fresh validation markers for the pinned Chromium revision
 in a new private directory. Web jobs also require the headless shell. The
-real browser tests still run. Packaging and restart seed Corepack and Prisma
+real browser tests still run. The web build and dashboard jobs start only
+the Chromium installer under `/usr/bin/nice -n 10` to yield CPU to concurrent
+builds. The two jobs that can start browsers early keep the usual installer
+priority. Packaging and restart seed Corepack and Prisma
 first. Packaging installs Chromium from the checkout alongside the isolated
 backend and web builds, after the caller snapshot and before the built source
 snapshot. On Ubuntu, packaging starts only the installer under
@@ -369,8 +380,10 @@ The optional `chromium-install` line reports dependency, download, validation
 and total milliseconds. The first two overlap. Compare total elapsed time
 across runners. The mirror and font summaries include probe durations and
 metadata failures. The `chromium-apt` line measures the observed index
-refresh and installation separately. Archive download time is part of
-installation. A dash indicates missing output from APT.
+refresh and installation separately. Archive downloads, unpacking, setup and
+triggers are part of installation. The last three timings estimate elapsed time
+between visible dpkg phase changes, summing repeated phases and counting the
+last through process exit. A dash indicates missing output from APT.
 
 The aggregate independently recomputes selection from Git and requires success
 from selection, contracts and every selected job. It also verifies the scheduled

@@ -55,9 +55,10 @@ case "${1:-web}" in
   *) echo "Unknown browser setup phase" >&2; exit 1 ;;
 esac
 
-# Only the browser installer may overlap generation. Both builds need Prisma.
+# Both builds need Prisma. These two jobs also wait for Next before testing,
+# so only their installer yields CPU to the builds. Keep the same timeout group.
 PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright" \
-  timeout --kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs web &
+  timeout --kill-after=10s 10m /usr/bin/nice -n 10 node scripts/local-migration/ci-install-chromium.mjs web &
 install_pid=$!
 timeout --kill-after=10s 5m pnpm --filter backend prisma:generate &
 if ! wait "$!"; then
