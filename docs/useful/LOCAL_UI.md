@@ -5,6 +5,11 @@
 - Source of truth: `apps/web/local-ui.mjs`, `apps/backend/src/bootstrap/local-ui.ts`, `apps/backend/src/local-ui/`, `apps/web/components/local/`
 - Last reviewed: 2026-10-04
 
+Use this guide for the existing React dashboard and its local GraphQL session.
+For provider-rendered HCP pages use the [synthetic source runbook](HCP_SOURCE.md).
+The [shared React workflow](../plans/active/hcp-app-migration/README.md#p1-give-contributors-a-working-app)
+is planned for P1.
+
 The reused dashboard runs on literal IPv4 loopback with SQLite and one local
 principal. Browser and MCP requests enter the same application services and model
 admission owner. No Auth0 account, hosted database or hosted inference service is
@@ -13,10 +18,10 @@ remain available. This is a manual production launch, not an installer or deskto
 
 ## Build And Start Without A Model
 
-Use Node **24.21.0** and pnpm **10.25.0** from this checkout:
+Complete [contributor setup](../../README.md#contributor-start), then build
+the backend and web app from the same checkout.
 
 ```sh
-pnpm install --frozen-lockfile
 pnpm --filter backend prisma:generate
 pnpm --filter backend build
 pnpm --filter web build
@@ -412,10 +417,6 @@ qualification require their own evidence and applicable authorization.
 
 ## Installed Historical Demo
 
-The native app now owns a separate persistent historical demo store. Its
-**Demo setup…** panel provides packaged generation/endpoint-bound A/B login and
-launch commands plus C Desktop prepare/apply. No checkout or manual token/config
-construction is needed for that flow. The existing source/manual recipes above
-remain independent. See [installed demo mode](INSTALLED_MAC_APP.md#historical-demo-mode)
-for lifecycle, explicit provider login, stale-command refusal, durable C snapshots
-and the remaining human acceptance limits.
+For the native menu, persistent sample store and **Demo setup…** panel, use
+[installed demo mode](INSTALLED_MAC_APP.md#historical-demo-mode). Keep the
+manual dashboard's database and identity roots separate.

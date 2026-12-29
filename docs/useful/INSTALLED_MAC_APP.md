@@ -14,6 +14,15 @@ own-document use or a fresh download/quarantine route. The declared pilot is Mac
 18,2, M1 Max, 64 GiB, macOS 15.1.1 (24B91). Other Macs and native Windows/Linux
 remain unqualified. The source/manual modes remain available.
 
+## Choose a demo
+
+| Goal | Procedure and limits |
+| --- | --- |
+| Use the installed sample | [Historical demo mode](#historical-demo-mode) owns its persistent store and A/B/C setup. The [source example](../../examples/demo-10-2026/README.md) has its own launcher and state. |
+| Inspect editable HCP statements offline | Use the [source dashboard](HCP_SOURCE.md) in a fresh synthetic sandbox, separate from the app. |
+| Check the Mac HCP provider | [Isolated verification](#isolated-hcp-demo-verification) uses two fixed statements and a local reviewer. The [offline Desktop peer](#offline-desktop-mcp) and [pinned Code check](#repeating-the-pinned-offline-check) require their own test artifacts. |
+| Understand the earlier Claude Desktop trials | [Standalone and dashboard evidence](#separate-claude-desktop-profile-demo) covers local permission on staged developer builds. New client setup or live use requires separate approval. |
+
 ## Install And Use
 
 Obtain the complete `Context Router.app` and its build receipt from the trusted
@@ -775,12 +784,13 @@ reverify before attempting to reopen.
 
 ### Separate Claude Desktop profile demo
 
-For the standalone synthetic permission screen use the
-[profile runbook](../plans/active/hcp-alignment/c8d-demo-profiles.md#supervised-desktop-runbook)
-or its [offline SDK journey](../plans/active/hcp-alignment/c8d-demo-profiles.md#offline-verification).
-It has its own sample registry, private directories, transport and Activity.
-Never configure Claude to use a sealed fixture, an installed HCP instance or
-a personal store for this demonstration.
+The [standalone profile](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+and [supervised dashboard relay](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+used separate developer builds. Both used local permission. Neither gave Claude
+Desktop an HCP grant. The [offline SDK journey](../plans/active/hcp-alignment/c8d-demo-profiles.md#offline-verification)
+uses a simulated host. Preserve the original artifacts and their bound roots.
+Never point Claude at a sealed fixture, an installed HCP instance or a personal
+store for this demonstration.
 
 ### Offline Desktop MCP
 

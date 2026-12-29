@@ -4,7 +4,12 @@
 [supervised Claude Desktop trial](#checkpoint-2b-trial-evidence) on `85a68b5b`,
 the operator approved one fictional preference, checked the work denial
 while access was active, then revoked access and verified a fresh denial.
-Stop before further client setup, live use, personal data or release.
+This was a local permission. The one permitted read was already spent.
+[P2](../hcp-app-migration/README.md#p2-complete-the-shared-product-flows) and
+[P3](../hcp-app-migration/README.md#p3-connect-claude-desktop-and-claude-code)
+still need to show revocation with access remaining. The assignments and
+approvals here ended with their trials. Stop before further client setup,
+live use, personal data or release.
 
 | Question | Evidence | Limit |
 | --- | --- | --- |
@@ -15,7 +20,9 @@ Stop before further client setup, live use, personal data or release.
 
 ## Architecture and scope
 
-The following registry, controls and Desktop runbook describe checkpoints 1 and 2A. Use the [separate dashboard instructions](#phase-6-supervised-dashboard-relay) for 2B.
+The following registry, controls and Desktop runbook describe checkpoints 1 and 2A.
+Checkpoint 2B used a [two-tool offline peer](#checkpoint-2b-offline-dashboard)
+and later a [three-tool dashboard relay](#phase-6-supervised-dashboard-relay).
 
 - This is an opt-in CR Desktop trial composition. The ordinary Mac menu, historical demo, personal dashboard and [sealed HCP exercise](c8d-offline-recovery.md#desktop-mcp-rehearsal) are separate. This build never consumes their stores, identities, access tokens or results. There is no HCP conformance claim.
 - The [registry](../../../../apps/desktop/src/profiles/samples.mjs) seeds Marina and Rowan. Adding another fictional profile takes one independent entry and a fresh instance. Stable IDs select profiles. Labels and positions never confer authority. Registry or storage format changes are refused on reopen. Preserve checkpoint 1 roots with their original artifacts.
@@ -105,7 +112,9 @@ At `9d15395c` both connections discovered the three tools. The supervisor accept
 
 ## Supervised Desktop runbook
 
-Use this procedure only after a new decision to run the synthetic example. The offline tests below need no Desktop setup. The [supervisor](../../../../apps/desktop/src/profiles/supervision.mjs) is part of this staged build only. It enforces a single four-call budget in `supervise` mode. It cannot install a connector, roll back configuration or identify an assistant or chat. The ordinary `create`, `open` and `recover` modes are for local preparation and inspection. Never point Claude at those modes.
+**Historical procedure for checkpoints 1 and 2A.** A repeat requires a new
+decision on the exact build, client, scope and restoration. The [offline tests](#offline-verification)
+need no Desktop setup. The [supervisor](../../../../apps/desktop/src/profiles/supervision.mjs) is part of this staged build only. It enforces a single four-call budget in `supervise` mode. It cannot install a connector, roll back configuration or identify an assistant or chat. The ordinary `create`, `open` and `recover` modes are for local preparation and inspection. Never point Claude at those modes.
 
 ### Connection limits
 
@@ -233,13 +242,13 @@ Some startup interruptions leave no safe automatic recovery path. These include 
 ## Open alignment decisions
 
 1. **1A · Authenticated local access.** [Draft 4 §10.1](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/spec/2.0-draft-4/specification.md#101-scope) qualifies stdio only for First-Party. A bridge holds its own grant. Approval through the provider under §13.7 does not remove Provider Interop requirements for external operators. [Desktop may share configuration across surfaces](https://code.claude.com/docs/en/desktop#mcp-servers-from-the-claude-desktop-chat-app). The Claude label is descriptive. Scope approval to the selected connection. Revisit identity evidence, recipient disclosure, re-pairing and test coverage when the orchestrator settles 1A.
-2. **1B · External processing.** [Issue #56](https://github.com/loyalagents/hcp-spec/issues/56) covers external inference. The current HCP grant permits local use only. A separate consumer account does not prove an instructions-only processor relationship. A tool result can already cross operators. Revisit operator evidence, onward sharing, use deadlines, reporting, revocation notices and reapproval if #56 changes. Keep both pins unchanged. Never import these local approvals as HCP grants.
+2. **1B · External processing.** The [#56 resolution](https://github.com/loyalagents/hcp-spec/issues/56) leaves the pinned rules unchanged. The local HCP review grant permits local use only. A separate consumer account does not prove an instructions-only processor relationship. A tool result can already cross operators. [P3](../hcp-app-migration/README.md#p3-connect-claude-desktop-and-claude-code) tracks the pending #114 experiment. Review operator evidence, onward sharing, use deadlines, reporting, revocation notices and reapproval before external access. Never import these local approvals as HCP grants.
 
 Return to Lucas before any new Desktop setup or live prompts. Recheck the exact artifact, executable, host, destination, account, model, tools, time, data and retention, and how the temporary change will be reversed. The first discovery connection closed early for an unknown reason. A repeat stayed connected until normal quit after 20 seconds. Stop on loss of the selected connection or any mismatch and require fresh approval. Do not use the developer test runner as a live launcher. Preserve all previous artifacts and unrelated configuration.
 
 ## Checkpoint 1 review and integration boundary
 
-The coordinator is the sole writer. For the original profile implementation a separate plan reviewer and two fresh final reviewers covered authorization, persistence, UX, packaging and the Mac relay. All requested inherited models at extra-high effort. Effective settings were not independently exposed. The review led to distinct revoked-work and revoked-preference events, persistent invalid-code feedback, refusal of inherited network sockets, a control-screen watchdog, explicit cleanup on audit errors, and new transport ordering and isolation tests.
+The coordinator was the sole writer. For the original profile implementation a separate plan reviewer and two fresh final reviewers covered authorization, persistence, UX, packaging and the Mac relay. All requested inherited models at extra-high effort. Effective settings were not independently exposed. The review led to distinct revoked-work and revoked-preference events, persistent invalid-code feedback, refusal of inherited network sockets, a control-screen watchdog, explicit cleanup on audit errors, and new transport ordering and isolation tests.
 
 The consent update received a separate plan review and an independent review of the screen, browser test and this brief. Both roles requested inherited models with extra-high effort. Effective settings were not independently exposed. The review led to separate code entry and approval, narrow-screen checks and clearer guidance on expiry. The offline Mac run matched the previous discovery build’s staged files except for the consent document. The permission controller, relay and stored event format are unchanged.
 
@@ -273,9 +282,9 @@ The ordinary menu, distribution, human acceptance and further demo polish remain
 The original two-tool fixture below remains separate from the [three-tool relay](#phase-6-supervised-dashboard-relay).
 
 **Scope.** [#261](https://github.com/loyalagents/context-router/pull/261) at
-`6857b80f` is the starting point. The C8d owner integrates the local backend,
-dashboard, test fixtures and HTTP inventory in one isolated worktree on
-`codex/c8d-2b-synthetic`. Use the [validation policy](../../../useful/AGENT_WORKFLOW.md)
+`6857b80f` was the starting point. The C8d owner integrated the local backend,
+dashboard, test fixtures and HTTP inventory on `codex/c8d-2b-synthetic`.
+See the [validation policy](../../../useful/AGENT_WORKFLOW.md)
 and [local UI prerequisites](../../../useful/LOCAL_UI.md#automated-and-human-validation).
 The [HCP pins](../../../useful/HCP_INTEGRATION.md#reference-baseline) and
 [1A and 1B decisions](#open-alignment-decisions) are unchanged. This permission
@@ -308,7 +317,8 @@ profile registry, Mac relay and supervision script stay separate.
 
 - The [management route](../../../../apps/backend/src/local-ui/local-ui-http.ts)
   accepts authenticated same-origin browser POSTs to `/api/local/mcp/temporary`
-  only in this composition. Status, review, approve and revoke use distinct
+  when temporary sharing is enabled. The later supervised dashboard also
+  uses this route. Status, review, approve and revoke use distinct
   exact bodies. The reviewing browser session must approve. Logout, timeout,
   peer loss and shutdown end authority. Closing a tab alone is not logout.
 - The [controller](../../../../apps/backend/src/local-ui/temporary-sharing.ts)

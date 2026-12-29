@@ -1,13 +1,12 @@
 # Hosted And Contributor Development
 
-- Status: retained reference/developer composition, not the installed local app
-
-The hosted root uses NestJS, PostgreSQL/Prisma, Auth0 and Vertex AI. The commands
-below intentionally select it. For the local product use the [installed runbook](INSTALLED_MAC_APP.md)
-or explicit [local UI](LOCAL_UI.md), [MCP](MCP_LOCAL_SETUP.md) and [identity](LOCAL_IDENTITY_ADMIN.md)
-commands. Hosted credentials are not local-product prerequisites. Run shell examples
-from the repository root. Use [AGENTS.md](../../AGENTS.md#changes-and-verification)
-to choose checks and identify when to consult the validation matrix.
+Root `pnpm dev` starts the hosted NestJS and web servers. This guide covers
+PostgreSQL/Prisma, Auth0 and optional Vertex AI. For local work, choose the
+[synthetic HCP provider](HCP_SOURCE.md), the [installed Mac app](INSTALLED_MAC_APP.md)
+or the manual [dashboard](LOCAL_UI.md), [MCP](MCP_LOCAL_SETUP.md) and
+[identity](LOCAL_IDENTITY_ADMIN.md) commands. These paths need no hosted
+credentials. Run shell examples from the repository root. Use
+[AGENTS.md](../../AGENTS.md#changes-and-verification) to choose checks.
 
 ## Prerequisites
 
@@ -29,29 +28,16 @@ GitHub Actions. This reset changes no deployment settings or branch protections.
 
 ### Toolchain And Hosted Services
 
-- Node.js 24.21.0 exactly
-- pnpm 10.25.0 exactly, activated through Corepack
+Complete [contributor setup](../../README.md#contributor-start) first. Use the
+exact Node and pnpm versions there. The tracked `.nvmrc`, package metadata,
+CI, Docker stages, builds and migration gate require the same pair. Update
+them together under review.
+
+The hosted service has additional prerequisites.
+
 - Docker with `docker compose`
 - Auth0 issuer/audience values for the backend API and Auth0 credentials for the frontend web app
-- Optional: Google Cloud application default credentials if you want the
-  hosted composition's Vertex AI-backed features to work on your development
-  machine
-
-Install dependencies from the repo root:
-
-```bash
-nvm install 24.21.0
-nvm use 24.21.0
-corepack enable
-corepack prepare pnpm@10.25.0 --activate
-pnpm check:toolchain
-pnpm install --frozen-lockfile
-```
-
-The tracked `.nvmrc`, strict package metadata, CI, Docker stages, builds, and
-migration gate all use this exact pair. Other Node.js 24 patch releases and
-other pnpm versions are intentionally unsupported until a reviewed atomic
-toolchain update changes every source together.
+- Google Cloud application default credentials only for Vertex AI features
 
 The checked contributor and gate path currently covers macOS and Linux only.
 Windows remains analysis-only: common Corepack/npm pnpm shims are `.cmd` files,

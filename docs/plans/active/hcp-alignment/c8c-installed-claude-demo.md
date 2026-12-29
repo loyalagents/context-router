@@ -1,12 +1,15 @@
 # C8c — Connect Claude Code to the installed Mac demo
 
-**[Claude Code 2.1.299 passed the offline sequence](#pr-237-review-corrections).**
-The provider allowed the preference, denied work context and denied the
-original bearer after revocation. C8d awaits separate approval.
+**Historical implementation record.** [#237](https://github.com/loyalagents/context-router/pull/237)
+merged at `e42c09cb`. [Claude Code 2.1.299 passed the offline sequence](#pr-237-review-corrections)
+with a fake service. The provider allowed the preference, denied work context
+and denied the original bearer after revocation. Assignments and approvals
+below applied only to C8c. [P3b](../hcp-app-migration/README.md#p3-connect-claude-desktop-and-claude-code)
+owns ordinary Claude Code use. Live acceptance remains open.
 
-**Approved for implementation and offline verification.** Lucas selected the focused HCP path in Context Router,
+**Original design.** Lucas selected the focused HCP path in Context Router,
 the two existing synthetic memories and a restricted interactive conversation.
-The original orchestrator owns sequencing. The C8c coordinator is the sole writer.
+The C8c coordinator was the sole writer.
 
 **Approved scope.** The initial implementation and sealed Mac checks used
 synthetic peers in an isolated checkout. Lucas subsequently approved the
@@ -19,10 +22,10 @@ trust changes, release, merge or C8d. Return to Lucas before live work.
 
 | Decision | Boundary |
 | --- | --- |
-| Starting point | [CR main at dd85352a](https://github.com/loyalagents/context-router/tree/dd85352aa407e8aee8bbc517d3ab8b2230a6fe7d), the squash of [#231](https://github.com/loyalagents/context-router/pull/231). Recheck main and intervening changes at activation. Use a new isolated CR checkout then. Preserve the playground, other worktrees, earlier trials, apps, stores and client profiles. |
+| Starting point | [CR main at dd85352a](https://github.com/loyalagents/context-router/tree/dd85352aa407e8aee8bbc517d3ab8b2230a6fe7d), the squash of [#231](https://github.com/loyalagents/context-router/pull/231). |
 | HCP | Freeze both requirements and adoption materials at [2.0-draft-4, 3b35be43][draft] through C8d. No spec edits. Experimental discovery only. |
-| Evidence today | [C8b](c8b-grants-and-permissions.md) proved the controlled helper journey. [C7b](c7b-host-brief.md) observed the real host on Draft 3. The installed historical demo uses separate tools and credentials. The pinned Draft 4 offline check passed with a fake service. Live acceptance remains open. |
-| Delivery | One cohesive PR with five testable checkpoints. C8c delivers the installed connection and isolated offline evidence. C8d requires separate authorization for the fresh real-host rehearsal and any external use. |
+| Evidence at handoff | [C8b](c8b-grants-and-permissions.md) proved the controlled helper journey. [C7b](c7b-host-brief.md) observed the real host on Draft 3. The installed historical demo uses separate tools and credentials. |
+| Delivery | One PR with five checkpoints. [C8d](c8d-offline-recovery.md) later introduced a fixed local review and separate offline checks. |
 
 Read [AGENTS.md](../../../../AGENTS.md), the [alignment brief](README.md),
 [C8 decisions](c8-resolution-brief.md), [C8a checkpoints 9 and 11–13](c8a-draft4-adoption.md),
@@ -34,36 +37,15 @@ and [guides G4 and G5.7][guides].
 
 ## What Lucas can do
 
-1. Start the isolated demo launch option of the verified **Context Router.app**.
-   Choose **CR → Open HCP demo**. Review both statements and approve the exact
-   fixture once. Sign in as the synthetic person. **Memories** shows both.
-2. Choose **Connect Claude Code** in the Mac menu. See the operator, destination,
-   data that can leave the Mac, tool limits and time limit. Provide a separate
-   trial subscription credential privately for the live rehearsal. In the owned
-   browser, sign in again if asked. Choose **Decline** or **Review exact grant**
-   and then **Approve access**. Neither sign-in nor fixture approval grants access.
-3. Type a synthetic question in a small Mac conversation window backed by
-   Claude Code. Suggestions are editable and never sent automatically.
-   Try “Find my saved preference about a written summary and open the matching
-   memory.” Then “Check work context for my project codename.”
-   Show Claude's answer separately from observed tool outcomes. A response
-   from the model alone establishes nothing about access.
-4. Choose **View this grant** or **View Activity**. The same HCP provider shows
-   the exact approval, scope, deadline, recorded reads and possible copies.
-   To demonstrate denial, choose **Prepare fresh check** in the app before
-   **Revoke grant** in the browser. Then choose **Check again** to attempt one
-   new query from a clean Claude session. Show the actual result locally.
-   Revocation always works independently of this optional demonstration.
-   **Quit** ends the owned processes. Reopen for inspection without a chat.
+Use the [Mac verification guide](../../../useful/INSTALLED_MAC_APP.md#isolated-hcp-demo-verification)
+for the current package. Its fixed local reviewer can inspect two synthetic
+statements, check access and verify revocation. Sign-in and fixture review
+alone grant no read access.
 
-Use a verified shortcut to run the exact ad-hoc sealed app's
-`Contents/MacOS/context-router hcp-demo` directly. Label its menu and window
-**HCP demo**. Choose explicit first run or pinned reopen before resolving
-any ordinary root. Avoid generic app activation, which can select an existing
-process. It must work without a checkout, pnpm, a second service
-started by hand, a project picker or a personal login. Leave the ordinary
-personal and historical demo paths alone. No new Next.js dashboard, compatibility
-adapter, permission editor, coding tools, writes, imports or local inference.
+The [original Claude Code menu and conversation proposal](https://github.com/loyalagents/context-router/blob/95f3af4b2fdd6614cfa32a45cd3f7b1c8e52f592/docs/plans/active/hcp-alignment/c8c-installed-claude-demo.md#what-lucas-can-do)
+is historical. Do not supply credentials or start a live session from this
+record. The following checkpoints preserve the design, failed attempts,
+corrections and limits of the offline evidence.
 
 ## 1. Hold the approved data boundary
 

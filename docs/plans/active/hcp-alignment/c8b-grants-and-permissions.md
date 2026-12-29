@@ -1,9 +1,11 @@
 # C8b — Grants and permissions for the synthetic HCP demo
 
-Lucas agreed to the direction and requested a written plan and two independent
-reviews. Lucas then approved the revised plan and implementation in one PR. This
-plan covers the synthetic provider and its controlled consumers. It makes no
-claim about a running Mac app, a live Claude session or HCP conformance.
+**Historical implementation record.** [#231](https://github.com/loyalagents/context-router/pull/231)
+merged at `dd85352a`. Lucas approved the revised plan after two independent
+reviews. The assignments, sequence and approvals below applied to that work.
+The [results](#implementation-record) cover the synthetic provider and controlled
+consumers only. For exact memory permissions see [P2](../hcp-app-migration/README.md#p2-complete-the-shared-product-flows).
+A query result limit cannot restrict a grant to the reviewed version.
 
 | Boundary | Decision |
 | --- | --- |
@@ -20,6 +22,9 @@ and [workflow](../../../useful/AGENT_WORKFLOW.md). Follow root
 [AGENTS.md](../../../../AGENTS.md) at the implementation revision.
 
 ## Outcome and ownership
+
+This diagram shows the original sequence. [HCP alignment](README.md) tracks
+the current owners and remaining qualification work.
 
 ```text
 C8a  Draft 4 routes, OAuth, projections, experimental discovery   merged

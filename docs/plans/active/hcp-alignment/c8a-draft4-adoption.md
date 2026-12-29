@@ -1,19 +1,17 @@
 # C8a — Draft 4 specification adoption
 
-**Approved direction, 2026-12-25.** Lucas authorized the reviewed changes and
-local C8a implementation, then approved committing and pushing the branch
-and opening one draft PR against `main`. Merge, live client and model use,
-installed builds, personal data and configuration changes remain outside scope.
-One writer works on an isolated Context Router branch from the recorded base.
-The original orchestrator retains C8 sequencing. Preserve existing worktrees,
-stores, receipts and trials. Read upstream by committed object only.
+**Historical implementation record.** [#229](https://github.com/loyalagents/context-router/pull/229)
+merged at `1da45b9c`. The assignments, approvals and pending checks below
+applied to C8a only. For current obligations see [HCP alignment](README.md).
+Both [Draft 4 pins](../../../useful/HCP_INTEGRATION.md#reference-baseline)
+remain at `3b35be43`.
 
-**Local implementation.** Branch `codex/hcp-c8a-draft4` is isolated from
-the main checkout. Checkpoints 1–5 passed locally. The [checkpoint 6
-record](#local-validation-and-review) covers the controlled journey, both
-reviews and the remaining landing gates. Exact-candidate Product CI and
-human merge review remain pending. The installed demo and live Claude
-Code have not been switched. The [correction round](#checkpoint-7--return-oauth-failures-to-verified-clients)
+**Local implementation.** On 2026-12-25 Lucas approved local work and later
+publication of a draft PR from the isolated `codex/hcp-c8a-draft4` branch.
+Checkpoints 1–5 passed locally. The [checkpoint 6 record](#local-validation-and-review)
+covers the controlled journey, both reviews and the then-pending Product CI
+and human review. C8a left the installed demo and live Claude Code unchanged.
+The [correction round](#checkpoint-7--return-oauth-failures-to-verified-clients)
 for PR #229 passed its [local checks and re-review](#correction-round-evidence).
 The [OAuth follow-up](#checkpoint-11--distinguish-invalid-authorization-details)
 addresses both Claude Code reviews of `edf03e9e` and passed its

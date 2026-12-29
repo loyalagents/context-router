@@ -1,8 +1,9 @@
 # HCP application migration
 
-**Planning only · P0 is next.** The product owner chose a clean break. The HCP
-coordinator owns sequencing and will confirm the scope and writer for each step.
-This plan authorizes no cleanup, implementation, client setup, live use or release.
+**P0 cleanup is ready for owner review. P1 is on hold.** The product owner
+chose a clean break. The HCP coordinator will confirm the next scope, base and
+writer after the [P0 handoff](#p0-clean-up-before-building). Further cleanup,
+implementation, client setup, live use and release need separate decisions.
 The [portfolio](../../README.md) keeps the assisted pilot separate.
 
 Build one local application that contributors can run, change and test with
@@ -41,29 +42,43 @@ That brief retains protocol decisions, adoption findings, evidence and qualifica
 
 ## P0 Clean up before building
 
-Start with a read-only inventory, then agree on the exact cleanup list with
-the owner. Group items by **clean up now**,
-**keep with owner and reason** or **retire after replacement**. Do the approved
-housekeeping before P1. Keep local paths and private identifiers out of Git.
+After a read-only inventory, the product owner approved the documentation
+changes and two individual checkout removals below. The P0 writer used one
+isolated checkout on `codex/hcp-p0-cleanup` from
+[CR `95f3af4b`](https://github.com/loyalagents/context-router/commit/95f3af4b2fdd6614cfa32a45cd3f7b1c8e52f592)
+including [the merged plan](https://github.com/loyalagents/context-router/pull/289).
+The writer and independent plan and full-diff reviewers used inherited
+defaults. Exact model and effort settings were unverified.
 
-| Area | Review and action |
+| Disposition | Outcome and owner |
 | --- | --- |
-| Documentation | Trace contributor entry points, setup guides, plan indexes and old handoffs. Consolidate duplicate instructions, label historical trials and fix links. Check readers before moving anything. Preserve decisions, pinned evidence, failures and unresolved gates. |
-| Worktrees | Check registered CR worktrees, owners, current use, branch tips, unmerged or unique work, tracked edits, untracked and ignored files. Verify squash merges against the reviewed changes. Remove only individually approved, idle, recoverable worktrees with Git's normal safeguards. Keep uncertain or locked trees. Never force removal, prune broadly or delete branches as a side effect. |
-| Demos | Distinguish the [historical installed demo](../../../useful/INSTALLED_MAC_APP.md#historical-demo-mode), [HCP source dashboard](../../../useful/HCP_SOURCE.md), [offline checks](../hcp-alignment/c8d-offline-recovery.md) and [Desktop trials](../hcp-alignment/c8d-demo-profiles.md). Retire stale instructions and approved disposable leftovers. Identify reusable UI, connectors and regression fixtures. Schedule still-used launchers and code for replacement during P1–P4. |
+| Clean up now · D | P0 consolidated [contributor setup](../../../../README.md#contributor-start) and updated the hosted, [HCP source](../../../useful/HCP_SOURCE.md), local UI, MCP and [installed Mac](../../../useful/INSTALLED_MAC_APP.md#choose-a-demo) guides. The portfolio and this brief route application work. C8a–d retain earlier decisions, failures and limits. The [consumer inventory](../hcp-alignment/gap-analysis.md#p0-application-consumer-inventory) assigns replacements and isolation checks. |
+| Clean up now · W1 and W2 | The Mac retry owner released the [#271](https://github.com/loyalagents/context-router/pull/271) checkout at `c1315bc1`. The planning owner released the #289 checkout at `c450efc2`. P0 verified each tree against its squash merge (`0beadabc` and `a05733d2` respectively), checked activity, unique work, tracked, untracked and ignored files, then removed each with normal Git safeguards. Both branches retain their original tips for recovery. |
+| Keep with owner and reason | Checkout owners retain active or uncertain work, local plan copies and ignored files. The P0 writer retains the review checkout. Evidence owners keep the [offline checks](../hcp-alignment/c8d-offline-recovery.md), [Desktop trials](../hcp-alignment/c8d-demo-profiles.md), earlier builds and failed runs. Pilot, hosted and reference owners retain independent stores, supported clients and tests. None needs to move for a fresh synthetic profile. |
+| Retire after replacement | P1–P2 own the competing source launcher, dashboard dependencies and permission flows. P3a and P3b own their respective client harnesses. P4 checks remaining consumers and shared helpers. Keep working code and regression fixtures until the [mapped checks](../hcp-alignment/gap-analysis.md#p0-application-consumer-inventory) and applicable interface reviews pass. |
 
 Follow [synthetic test retention](../../../useful/INSTALLED_MAC_APP.md#synthetic-test-retention)
 and the [pilot reset policy](../colleague-pilot/README.md#pilot-reset-policy).
 Protect active checkouts, local plan copies, trial roots, failed runs, installed
 apps, client settings, personal data and sibling repositories. A clean Git status
-alone says nothing about retained evidence or an active process.
+alone says nothing about retained evidence or an active process. Keep uncertain
+or locked worktrees. Never force removal, prune broadly or delete branches as
+a side effect. Keep local paths and private identifiers out of Git.
 
-**Before P1**, verify links, documentation readers and remaining worktrees.
-Hand off a cleanup summary, retained exceptions and a refreshed
-[inventory of legacy consumers](../hcp-alignment/gap-analysis.md#c6-current-access-path-inventory-2026-11-15).
-Assign each flow a replacement step or an isolation boundary, owner and test.
-Resolve blocking cleanup decisions before starting P1. Record why any remaining
-item can safely wait and who owns it.
+**Verification.** Local checks passed for navigation from the root README,
+Markdown links, whitespace, documentation readers and the contract baseline.
+P0 rechecked remaining worktrees and the two retained branch tips. The handoff
+identifies the reviewed diff and final results. Publication still needs
+authorization. Qualification needs the applicable candidate CI. P0
+left code and retained receipts unchanged and repeated no trials.
+
+**Adoption finding.** The current provider requires a bearer even to list
+protected MCP tools. The Desktop trial had a separate local access request.
+P1 needs to define how an enrolled assistant requests access before a grant
+and test isolation against the [full legacy route list](../hcp-alignment/gap-analysis.md#keep-isolated-from-first-startup).
+This is a CR integration decision. New upstream work from P0 is **none**.
+Both pins stay at `3b35be43`. Return to the product owner and HCP coordinator
+before assigning P1.
 
 ## P1 Give contributors a working app
 
