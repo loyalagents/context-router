@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { buildDatabaseUrl, buildIsolatedGateEnvironment } from "./gate-runner.mjs";
 import {
   createIsolatedTestDatabase,
   dropIsolatedTestDatabase,
@@ -12,8 +13,9 @@ import {
   withVerifiedPostgresClient,
 } from "./test-database.mjs";
 
-function fakeClient(remoteAddress) {
+function fakeClient(remoteAddress, port = 5432) {
   return {
+    port,
     connection: { stream: { remoteAddress, destroy() {} } },
     connected: false,
     ended: false,
@@ -25,6 +27,80 @@ function fakeClient(remoteAddress) {
     },
   };
 }
+
+test("creation, migrations and cleanup reuse the verified administration endpoint", async () => {
+  const ipv6 = { address: "::1", family: 6 };
+  const ipv4 = { address: "127.0.0.2", family: 4 };
+  for (const addresses of [[ipv6, ipv4], [ipv4, ipv6]]) {
+    const expectedHost = addresses[0] === ipv6 ? "[::1]" : "127.0.0.2";
+    let lookups = 0;
+    let connected;
+    const client = fakeClient(addresses[0].address, 5439);
+    const administration = await prepareTestAdministration({
+      repositoryRoot: "/repository",
+      environment: {
+        MIGRATION_TEST_ADMIN_URL: "postgresql://admin@localhost:5439/postgres?sslmode=require",
+      },
+      lookup: async () => {
+        lookups++;
+        return addresses;
+      },
+      createClient: ({ connectionString }) => {
+        connected = connectionString;
+        return client;
+      },
+    });
+    assert.equal(lookups, 1);
+    assert.equal(client.ended, true);
+    assert.equal(administration.administrationUrl, connected);
+    const name = "context_router_12345678_test";
+    assert.equal(
+      buildDatabaseUrl(administration.administrationUrl, name),
+      `postgresql://admin@${expectedHost}:5439/${name}?sslmode=require`,
+    );
+  }
+});
+
+test("the isolated migration process keeps the verified TCP or socket port without PGPORT", async () => {
+  for (const [url, peer, port] of [
+    ["postgresql://127.0.0.1/postgres", "127.0.0.1", 6432],
+    ["postgresql://localhost/postgres?host=/tmp/pg-test", null, 5432],
+    ["postgresql:///postgres?host=/tmp/pg-test", null, 6432],
+  ]) {
+    const environment = { MIGRATION_TEST_ADMIN_URL: url, PGPORT: String(port) };
+    const child = buildIsolatedGateEnvironment(environment, "/home", "/cache");
+    assert.equal(child.PGPORT, undefined);
+    const administration = await prepareTestAdministration({
+      repositoryRoot: "/repository",
+      environment,
+      lookup: async () => assert.fail("unexpected DNS lookup"),
+      createClient: () => fakeClient(peer, port),
+    });
+    const target = new URL(
+      buildDatabaseUrl(administration.administrationUrl, "context_router_12345678_test"),
+    );
+    assert.equal(target.port, String(port));
+    if (peer) assert.equal(target.hostname, peer);
+    assert.deepEqual(target.searchParams.getAll("host"), peer ? [] : ["/tmp/pg-test"]);
+  }
+});
+
+test("an invalid effective port stops setup without disclosing the URL", async () => {
+  for (const port of [0, 65536, NaN, 5432.5]) {
+    const client = fakeClient("127.0.0.1", port);
+    await assert.rejects(
+      prepareTestAdministration({
+        repositoryRoot: "/repository",
+        environment: {
+          MIGRATION_TEST_ADMIN_URL: "postgresql://admin:canary@127.0.0.1/postgres",
+        },
+        createClient: () => client,
+      }),
+      { message: "Cannot pin the verified PostgreSQL administration port" },
+    );
+    assert.equal(client.ended, true);
+  }
+});
 
 test("PostgreSQL peer verification and admin callback share the exact connected client", async () => {
   const client = fakeClient("127.0.0.1");

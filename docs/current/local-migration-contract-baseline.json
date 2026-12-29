@@ -3525,6 +3525,15 @@
           ]
         },
         {
+          "path": "apps/desktop/src/profiles/dashboard.mjs",
+          "fingerprints": [
+            "chromium.launch({",
+            "serviceWorkers: \"block\"",
+            "url.origin !== ui.origin",
+            "app.mcpPort === 0"
+          ]
+        },
+        {
           "path": "apps/desktop/src/profiles/main.mjs",
           "fingerprints": [
             "chromium.launch({",
@@ -3545,7 +3554,7 @@
           ]
         }
       ],
-      "destination": "Opt-in private Mac installation for local synthetic profiles. The app launches an isolated Playwright browser and a local clock and Unix peer verifier. A confined stdio relay connects to the app socket. A denied outbound probe targets loopback port zero.",
+      "destination": "Opt-in private Mac installation for local synthetic profiles. The separate dashboard stage uses its own fresh model-free loopback dashboard with HTTP MCP disabled. The app launches an isolated Playwright browser and a local clock and Unix peer verifier. A confined stdio relay connects to the app socket. A denied outbound probe targets loopback port zero.",
       "payload": "Tool descriptions, pairing code before approval, fixed denials and the explicitly approved synthetic response preference. The host may send these to an external model. Require separate authorization before connecting it. The management view and Activity remain local. No HCP or personal stores.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
@@ -4798,6 +4807,18 @@
       "contract": "http",
       "kind": "route",
       "reference": "/graphql"
+    },
+    {
+      "path": "apps/desktop/src/profiles/dashboard.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/logout"
+    },
+    {
+      "path": "apps/desktop/src/profiles/dashboard.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/temporary"
     },
     {
       "path": "apps/web/.env.example",

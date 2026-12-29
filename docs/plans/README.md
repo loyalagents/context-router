@@ -8,7 +8,7 @@ its evidence. A row here grants no implementation, trial or release approval.
 | Priority and outcome | Decision owner | Next decision or blocker |
 | --- | --- | --- |
 | **First** · [Assisted colleague pilot](active/colleague-pilot/README.md) | Product owner with pilot and attribution owners | Resolve the rejected PDF and original attribution incident or approve a narrow exception. Select the participant, helper, exact kit and trusted delivery route for one synthetic read-only trial. |
-| Future capability · [HCP alignment](active/hcp-alignment/README.md) | Product owner and HCP coordinator | [C8d checkpoint 2B](active/hcp-alignment/c8d-demo-profiles.md#phase-4c2b-synthetic-recovery) tests recovery after synthetic removal. Actual restore, client setup, live use and personal data require separate decisions. C9 owns broader qualification. |
+| Future capability · [HCP alignment](active/hcp-alignment/README.md) | Product owner and HCP coordinator | [C8d checkpoint 2B](active/hcp-alignment/c8d-demo-profiles.md#phase-6-supervised-dashboard-relay) connects the dashboard to the Mac relay with synthetic SDK clients offline. Actual restore, client setup, live use and personal data require separate decisions. C9 owns broader qualification. |
 | Demo follow-up · [Assistant connections and Activity](active/demo-sidebar-redesign/README.md) | Demo owner | Decide whether to rehearse the merged changes on a specific build. The offline package checks have limited scope. |
 | Demo follow-up · [Sensitive reads and call details](active/demo-health-access/README.md) | Demo owner | Full documentation remains deferred. Human and release qualification are separate decisions. |
 

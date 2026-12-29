@@ -563,3 +563,28 @@ test("the work denial alone cannot arm the final step", (t) => {
   assert.ok(!f.output.includes("REVOCATION CONFIRMED"));
   assert.ok(!f.output.includes("ARMED 4"));
 });
+
+test("dashboard approval immediately followed by revoke before a heartbeat uses the paired ID", (t) => {
+  for (const matching of [true, false]) {
+    const f = fixture(t);
+    const peer = f.connect();
+    f.command(1);
+    f.view.pendingPermission = matching ? "private-id" : "other-id";
+    peer.call(1);
+    delete f.view.pendingPermission;
+    f.monitor.checkApproval(f.time);
+    f.show(1);
+    // No observe or render between the two committed browser actions.
+    revokeEarly(f);
+    if (!matching) {
+      assert.throws(() => f.monitor.revoked(), /stopped/);
+      continue;
+    }
+    assert.equal(f.monitor.revoked(), true);
+    peer.end();
+    assert.equal(f.stopped, undefined);
+    f.monitor.rendered(f.view);
+    assert.equal(f.output.at(-1), "EARLY REVOKE VERIFIED");
+    assert.equal(f.monitor.close().complete, false);
+  }
+});

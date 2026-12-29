@@ -10,7 +10,7 @@ import {
 } from '../infrastructure/storage/sqlite/sqlite-local-runtime';
 import { SqliteMcpCredentials } from '../infrastructure/storage/sqlite/sqlite-mcp-credentials';
 import { LocalUiApplicationModule } from '../composition/local-ui-application.module';
-import { TemporarySharing, type SyntheticConnector } from '../local-ui/temporary-sharing';
+import { TemporarySharing, type RelayControl, type SyntheticConnector } from '../local-ui/temporary-sharing';
 import { LocalUiSessions } from '../local-ui/local-ui-sessions';
 import { LocalUiManagement } from '../local-ui/local-ui-management';
 import { DemoSensitiveAccess, type DemoSensitiveBinding } from '../local-ui/demo-sensitive-access';
@@ -47,6 +47,8 @@ export async function createLocalUiApplication(
     demoSensitive?: DemoSensitiveBinding;
     /** Only the isolated, in-process synthetic fixture supplies this callback. */
     syntheticSharing?: SyntheticConnector;
+    /** Private dashboard launcher only. Never selected by config, CLI or HTTP. */
+    relay?: RelayControl & { attach(controller: TemporarySharing): void };
   },
 ) {
   for (const port of [options.port, options.mcpPort])
@@ -54,7 +56,9 @@ export async function createLocalUiApplication(
       throw new Error('Local UI startup failed');
   if (options.port !== 0 && options.port === options.mcpPort)
     throw new Error('Local UI startup failed');
-  if (options.syntheticSharing && (managedApplication() || options.model ||
+  if (options.relay && (options.syntheticSharing || options.demoClaude || options.demoCodex ||
+      options.demoSensitive)) throw new Error('Local UI startup failed');
+  if ((options.syntheticSharing || options.relay) && (managedApplication() || options.model ||
       options.port !== 0 || options.mcpPort !== 0)) throw new Error('Local UI startup failed');
   if (options.syntheticSharing) configuration = { ...configuration, syntheticRemoval: true };
   else if (configuration.syntheticRemoval) throw new Error('Local UI startup failed');
@@ -64,7 +68,8 @@ export async function createLocalUiApplication(
     identity.database,
     ready.state.principalId,
   );
-  credentials.list(); // Existing explicit v2 upgrade remains required.
+  const clients = credentials.list(); // Existing explicit v2 upgrade remains required.
+  if (options.relay && clients.length) throw new Error('Local UI startup failed');
   const managed = managedApplication() ? managedCapability() : undefined;
   const binding = options.demoSensitive;
   const sensitiveAccess = managed?.mode === 'demo' && binding &&
@@ -116,9 +121,9 @@ export async function createLocalUiApplication(
       application.get(AI_STRUCTURED_OUTPUT_PORT).capabilities,
       application.get(ConfigService),
     );
-    if (options.syntheticSharing) {
-      sharing = new TemporarySharing(identity.database, ready.state.principalId);
-      options.syntheticSharing(() => sharing.connect());
+    if (options.syntheticSharing || options.relay) {
+      sharing = new TemporarySharing(identity.database, ready.state.principalId, Date.now, options.relay);
+      options.syntheticSharing?.(() => sharing.connect());
     }
     boundary = new LocalUiBoundary(
       sessions,
@@ -139,23 +144,26 @@ export async function createLocalUiApplication(
     configureLocalIdentityPreview(application);
     await application.init();
     await identity.service.verifyReadyState();
-    mcp = new LocalMcpHttpServer(
-      application.get(McpService),
-      new LocalMcpAuthGuard(credentials, sensitiveAccess && (credential => sensitiveAccess.effectiveCredential(credential))),
-      ai.capabilities.strictExecutionControls,
-      exchanges,
-    );
-    await mcp.listen(options.mcpPort);
+    if (!options.relay) {
+      mcp = new LocalMcpHttpServer(
+        application.get(McpService),
+        new LocalMcpAuthGuard(credentials, sensitiveAccess && (credential => sensitiveAccess.effectiveCredential(credential))),
+        ai.capabilities.strictExecutionControls,
+        exchanges,
+      );
+      await mcp.listen(options.mcpPort);
+    }
     await application.listen(options.port, '127.0.0.1');
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error();
+    options.relay?.attach(sharing);
     return {
       application,
       server,
       sessions,
       credentials,
       port: address.port,
-      mcpPort: mcp.port,
+      mcpPort: mcp?.port ?? 0,
       issueUnlock: () => sessions.issue(),
       close,
     };

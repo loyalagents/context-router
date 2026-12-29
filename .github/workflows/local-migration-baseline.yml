@@ -162,7 +162,7 @@ jobs:
         env:
           NODE_ENV: production
       - name: SQLite persistence and workers
-        run: CI_SQLITE_PARTITION=sqlite pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs
+        run: node scripts/local-migration/ci-sqlite-suites.mjs sqlite
         timeout-minutes: 10
     name: sqlite-tests
   hcp:
@@ -199,7 +199,7 @@ jobs:
         env:
           NODE_ENV: production
       - name: SQLite HCP boundary suites
-        run: node scripts/local-migration/ci-hcp.mjs
+        run: node scripts/local-migration/ci-sqlite-suites.mjs hcp
         timeout-minutes: 10
     name: sqlite-hcp-tests
   governance:
@@ -359,6 +359,11 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
+      - name: Bind tracked schema before generation
+        run: |-
+          echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+          echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+        timeout-minutes: 1
       - &web-downloads
         name: Restore pnpm downloads
         uses: actions/cache/restore@v5
@@ -386,13 +391,17 @@ jobs:
           restore-keys: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-
           key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
         timeout-minutes: 2
-      - &web-dependencies
-        name: Install dependencies, probe Ubuntu mirrors and verify cached fonts
-        run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+      - name: Install dependencies, generate Prisma, build both apps and install pinned Chromium
+        run: node scripts/local-migration/ci-frontend-overlap.mjs web
         env:
           CI_APT_RUNNER: ${{ runner.environment }}
           WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
-        timeout-minutes: 11
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+        timeout-minutes: 22
+      - &font-save
+        name: Collect verified Ubuntu font archives
+        run: node scripts/local-migration/ci-chromium-fonts.mjs save
+        timeout-minutes: 1
       - name: Prepare pnpm indexes for publication
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'
         run: node scripts/local-migration/ci-web-store.mjs --publish
@@ -402,18 +411,6 @@ jobs:
         uses: actions/cache/save@v5
         with: *web-downloads-key
         timeout-minutes: 2
-      - name: Bind tracked schema before generation
-        run: |-
-          echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
-          echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-        timeout-minutes: 1
-      - name: Generate Prisma, build both apps and install pinned Chromium
-        run: bash scripts/local-migration/ci-prepare-web.sh
-        timeout-minutes: 11
-      - &font-save
-        name: Collect verified Ubuntu font archives
-        run: node scripts/local-migration/ci-chromium-fonts.mjs save
-        timeout-minutes: 1
       - name: AI, client names, browser helpers and historical home and recovery
         run: node scripts/local-migration/ci-frontend-pair.mjs web
         timeout-minutes: 16
@@ -450,11 +447,12 @@ jobs:
       - *web-downloads
       - *font-image
       - *font-cache
-      - *web-dependencies
-      - name: Generate Prisma, build both apps, install Chromium and run OAuth, Activity and permissions
+      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run OAuth, Activity and permissions
         run: node scripts/local-migration/ci-frontend-overlap.mjs browser
-        timeout-minutes: 21
+        timeout-minutes: 25
         env:
+          CI_APT_RUNNER: ${{ runner.environment }}
+          WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
           LOCAL_UI_TEST_PRESTART: "1"
@@ -485,15 +483,13 @@ jobs:
       - *font-image
       - *font-cache
       # Compare a cold, isolated pnpm store with the other three web jobs.
-      - name: Install dependencies, probe Ubuntu mirrors and verify cached fonts
-        run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+      - name: Install dependencies, generate Prisma, build both apps and install pinned Chromium
+        run: node scripts/local-migration/ci-frontend-overlap.mjs dashboard
         env:
           CI_APT_RUNNER: ${{ runner.environment }}
           WEB_PNPM_CACHE: miss
-        timeout-minutes: 11
-      - name: Generate Prisma, build both apps and install pinned Chromium
-        run: bash scripts/local-migration/ci-prepare-web.sh
-        timeout-minutes: 11
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+        timeout-minutes: 22
       - *font-save
       - name: Demo dashboard, launch and session browsers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs dashboard
@@ -528,11 +524,12 @@ jobs:
       - *web-downloads
       - *font-image
       - *font-cache
-      - *web-dependencies
-      - name: Generate Prisma, build both apps, install Chromium and run HCP source, MCP grants and historical demos
+      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants and historical demos
         run: node scripts/local-migration/ci-frontend-overlap.mjs demo
-        timeout-minutes: 22
+        timeout-minutes: 25
         env:
+          CI_APT_RUNNER: ${{ runner.environment }}
+          WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
           LOCAL_UI_TEST_PRESTART: "1"

@@ -6,7 +6,8 @@ import { createSignalAbortController, runCommand } from './gate-runner.mjs';
 const cwd = path.resolve(import.meta.dirname, '../..');
 
 export async function runFrontendOverlap(lane, signal, run = runCommand, now = () => performance.now()) {
-  if (lane !== 'browser' && lane !== 'demo') throw new Error('Unknown frontend overlap');
+  const setupOnly = lane === 'web' || lane === 'dashboard';
+  if (!setupOnly && lane !== 'browser' && lane !== 'demo') throw new Error('Unknown frontend overlap');
   // nice execs the same command in its existing process group. When source
   // yields to Next, give the later demo peers equal priority without sudo.
   let yieldToBuild = false;
@@ -42,8 +43,20 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       });
     }
     const build = app => prepare(app, ['pnpm', '--filter', app, 'build'], { NODE_ENV: 'production' }, 300_000);
-    const chrome = prepare('chromium', ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'],
-      { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, 600_000);
+    // Keep both prerequisites bounded and joined even when one fails. Only
+    // Chromium needs the verified font cache and a settled mirror decision.
+    const dependencies = (phase, timeout) => prepare(phase,
+      ['bash', 'scripts/local-migration/ci-prepare-web.sh', phase], {}, timeout);
+    const apt = dependencies('apt', 90_000);
+    if (!await dependencies('packages', 660_000)) {
+      await apt;
+      signal.throwIfAborted();
+      throw new AggregateError(errors, 'Frozen installation failed');
+    }
+    const installer = ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'];
+    if (setupOnly) installer.unshift('/usr/bin/nice', '-n', '10');
+    const chrome = apt.then(ready => ready && prepare('chromium', installer,
+      { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, 600_000));
 
     // The installer uses its private directory. Neither build may read a
     // partially generated Prisma client, even when Chromium finishes first.
@@ -56,8 +69,16 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     const next = build('web').finally(() => { nextFinished = true; });
     const backend = build('backend');
 
-    // Only HCP talks directly to the backend without consuming .next.
+    // Only the early OAuth and source suites can run before Next finishes.
     await Promise.all([backend, chrome]);
+    if (setupOnly) {
+      await next;
+      signal.throwIfAborted();
+      if (errors.length) throw new AggregateError(errors, 'Frontend preparation failed');
+      await reportBuildDiagnostics(run, options);
+      signal.throwIfAborted();
+      return;
+    }
     yieldToBuild = lane === 'demo' && !nextFinished;
     const deadline = now() + 600_000;
     const suite = (name, dir) => required(() => execute(name, dir, Math.floor(deadline - now())));

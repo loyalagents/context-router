@@ -348,6 +348,7 @@ async function prepareLocalIdentityTlsPostgres({
     DOCKER_HOST: routing.verifiedHost,
   };
   const image = "postgres:15-alpine";
+  const databaseName = "context_router_test";
   try {
     await commandRunner([...routing.commandPrefix, "image", "inspect", image], {
       cwd: repositoryRoot,
@@ -461,7 +462,7 @@ async function prepareLocalIdentityTlsPostgres({
             "--env",
             "POSTGRES_PASSWORD",
             "--env",
-            "POSTGRES_DB=postgres",
+            `POSTGRES_DB=${databaseName}`,
             "--entrypoint",
             "/bin/sh",
             image,
@@ -500,7 +501,7 @@ async function prepareLocalIdentityTlsPostgres({
     }
     if (!started || !port) throw fixedError("local identity PostgreSQL failed to start");
     const databaseUrl =
-      `postgresql://postgres:${encodeURIComponent(password)}@127.0.0.1:${port}/postgres`;
+      `postgresql://postgres:${encodeURIComponent(password)}@127.0.0.1:${port}/${databaseName}`;
     await waitForDatabase(repositoryRoot, databaseUrl, query, signal);
     await journal.acquired(resourceId, {
       identity: { tls: true, loopback: true },
