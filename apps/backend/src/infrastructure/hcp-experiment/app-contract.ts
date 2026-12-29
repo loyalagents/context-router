@@ -44,6 +44,7 @@ export interface Change {
 }
 type Empty = Record<string, never>;
 export interface Management {
+  instance: [Empty, { instance: string }];
   unlock: [{ code: string }, Session & Status];
   session: [Empty, Status];
   lock: [Empty, { locked: true }];

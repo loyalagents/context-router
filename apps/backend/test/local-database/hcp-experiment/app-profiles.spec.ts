@@ -108,6 +108,61 @@ it("publishes only complete generations and resets just a confirmed existing sam
   expect(original.authority.accountId()).toBe(otherId);
   original.close();
 });
+it("keeps the reviewed bundle and authority exclusive from staging through reopen", async () => {
+  function tryToChange(dir = generation()) {
+    const db = new DatabaseSync(path.join(dir, "entries.sqlite"), {
+      timeout: 0,
+    });
+    try {
+      expect(() =>
+        db.exec(
+          "UPDATE fixture_bootstrap SET bundle=replace(bundle,'Marina alone','Unreviewed')",
+        ),
+      ).toThrow(/locked/);
+      expect(() =>
+        db.exec("UPDATE authorization_settings SET configuration='{}'"),
+      ).toThrow(/locked/);
+    } finally {
+      db.close();
+    }
+  }
+  const first = await openProfile(base, marina, async () => {
+    tryToChange();
+    return "approve";
+  });
+  tryToChange();
+  first.close();
+  const second = await openProfile(base, marina, fail);
+  tryToChange();
+  expect(
+    JSON.stringify(second.authority.managementEntries(second.login().token)),
+  ).toContain("Marina alone");
+  second.close();
+  const original = generation();
+  const replaced = await openProfile(
+    base,
+    marina,
+    async (prompt) => {
+      if (prompt.includes("Reset Marina")) return "reset marina";
+      const staged = fs
+        .readdirSync(root)
+        .filter((f) => f.startsWith("marina-"))
+        .map((f) => path.join(root, f))
+        .find((f) => f !== original);
+      expect(staged).toBeDefined();
+      tryToChange(staged);
+      tryToChange(original);
+      return "approve";
+    },
+    true,
+  );
+  expect(
+    JSON.stringify(
+      replaced.authority.managementEntries(replaced.login().token),
+    ),
+  ).toContain("Marina alone");
+  replaced.close();
+});
 it("rejects fixture inspection/reset and legacy adapters even under a renamed database", async () => {
   (await openProfile(base, marina, agree)).close();
   const paths = { sandbox: root, root: generation() };
@@ -131,6 +186,9 @@ it.each([
   "selection",
   "sidecar",
   "settings",
+  "missingKey",
+  "changedKey",
+  "pseudonym",
   "subject",
   "mode",
   "journal",
@@ -164,13 +222,18 @@ it.each([
       fs.renameSync(dir, dir + ".saved");
       fs.symlinkSync(dir + ".saved", dir);
     }
-    if (problem === "settings" || problem === "subject") {
+    const damage = {
+      settings: "DELETE FROM authorization_settings",
+      missingKey: "UPDATE authorization_settings SET secrets='{}'",
+      changedKey:
+        "UPDATE authorization_settings SET secrets=json_object('cursorKey','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')",
+      pseudonym:
+        "UPDATE client_subjects SET pseudonym='wrong' WHERE client_id='a'",
+      subject: "UPDATE store_metadata SET subject_id='wrong'",
+    }[problem];
+    if (damage) {
       const db = new DatabaseSync(file);
-      db.exec(
-        problem === "settings"
-          ? "DELETE FROM authorization_settings"
-          : "UPDATE store_metadata SET subject_id='wrong'",
-      );
+      db.exec(damage);
       db.close();
     }
     const data = fs.readFileSync(file);

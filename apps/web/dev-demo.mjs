@@ -91,7 +91,7 @@ function boundary(server, api, render) {
     const origin = server.origin;
     if (!origin || !accepted(req, origin)) return refuse(403);
     const action =
-      /^\/manage\/app\/(unlock|lock|session|entries|entry|activity|review|cancel|approve)$/.exec(
+      /^\/manage\/app\/(instance|unlock|lock|session|entries|entry|activity|review|cancel|approve)$/.exec(
         req.url,
       )?.[1];
     if (action) {

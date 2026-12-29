@@ -123,7 +123,8 @@ publication authorization.
    `pnpm dev` still starts [hosted development](../../../useful/HOSTED_DEVELOPMENT.md).
 3. The [browser contract](../../../../apps/backend/src/infrastructure/hcp-experiment/app-contract.ts)
    lets FE and provider tests target the same operations. A single-use
-   unlock exchanges for an in-memory browser handle and CSRF. The server
+   unlock exchanges for an in-memory browser handle and CSRF. Before sending
+   a code the tab checks a public run identifier with no authority. The server
    enforces the origin and retains provider credentials, session and review
    secrets. The provider reviews the exact person revision. Approval uses
    the single pending handle and returns a commit acknowledgment. A fresh
@@ -148,6 +149,15 @@ UI. Only the approved client receives access through the provider's
 authorization channel. P3 must verify real operator and external processing
 details separately. P1 adds no client, request endpoint or protocol change.
 No upstream work or conformance claim follows from this integration.
+
+**Review and verification.** The initial local candidate passed the browser
+journey and supported dashboard regressions. Independent review found gaps
+in staged data exclusion, authorization settings validation, catalog ownership
+loss, draft refresh and disconnected tabs. Regression checks now cover those
+failures, changed bootstrap content, response loss and process interruption.
+Keep failed and successful synthetic runs private. The coordinator receives
+the reviewed revision and local results. Product CI, independent human
+acceptance and release qualification remain separate.
 
 **Exit:** From a clean checkout, a contributor follows the guide, sees a UI edit
 reload, reviews and saves a Marina memory, sees its Activity and verifies both

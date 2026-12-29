@@ -49,12 +49,12 @@ function Inspector({
     setPending(true);
     try {
       if (review) await call('cancel', { handle: review.handle });
+      setEditing(false);
     } catch {
       setNotice('Unable to confirm cancellation. Check the saved version before continuing.');
     } finally {
       setReview(undefined);
       setText(item.value);
-      setEditing(false);
       setPending(false);
     }
   }
@@ -72,8 +72,9 @@ function Inspector({
           : 'Save outcome unknown. Check the saved version and Activity before making another change.',
       );
     } finally {
+      // Keep an uncertain result visible until the person explicitly checks
+      // the saved version. A fresh list can already include this revision.
       setPending(false);
-      setEditing(false);
     }
   }
 
@@ -198,11 +199,14 @@ export default function Context() {
   const [selectedId, select] = useState('');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Memory>();
+  const editing = Boolean(draft);
   const [refresh, setRefresh] = useState(0);
   const [saved, setSaved] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    // A Fast Refresh or concurrent save must never rebase an open draft.
+    if (draft) return;
     let current = true;
     call('entries', {})
       .then((result) => {
@@ -214,12 +218,12 @@ export default function Context() {
     return () => {
       current = false;
     };
-  }, [call, refresh]);
+  }, [call, refresh, draft]);
   function reload(committed: boolean) {
     setSaved(committed);
     setEntries(undefined);
     setFailed(false);
-    setEditing(false);
+    setDraft(undefined);
     setSearch('');
     setCategory('');
     setRefresh((n) => n + 1);
@@ -233,7 +237,7 @@ export default function Context() {
       (!category || category === row.category) &&
       (row.category + ' ' + row.value).toLowerCase().includes(search.trim().toLowerCase()),
   );
-  const selected = filtered.find((row) => row.id === selectedId) ?? filtered[0];
+  const selected = draft ?? filtered.find((row) => row.id === selectedId) ?? filtered[0];
   return (
     <main className="demo-page demo-context-page">
       <header className="demo-page-header">
@@ -301,7 +305,7 @@ export default function Context() {
             <aside className="demo-inspector" aria-label="Memory details">
               {selected ? (
                 <Inspector
-                  key={selected.id}
+                  key={selected.id + ':' + selected.version}
                   item={selected}
                   editing={editing}
                   setEditing={(value) => {
@@ -309,7 +313,7 @@ export default function Context() {
                       select(selected.id);
                       setSaved(false);
                     }
-                    setEditing(value);
+                    setDraft(value ? selected : undefined);
                   }}
                   reload={reload}
                 />

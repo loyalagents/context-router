@@ -54,6 +54,29 @@ beforeEach(async () => {
   api = createManagement(profile, () => now);
 });
 afterEach(() => profile.close());
+it("identifies one launcher without disclosing profile data or accepting credentials", () => {
+  const a = unlock();
+  const run = call("instance");
+  expect(run).toEqual({ instance: expect.any(String) });
+  expect(run).toEqual(call("instance"));
+  expect(() => call("instance", {}, a)).toThrow();
+  expect(() => call("instance", { code: "bad" })).toThrow();
+  api = createManagement(profile);
+  expect(call("instance")).not.toEqual(run);
+});
+it("keeps admission closed when the same catalog path is restored after losing ownership", () => {
+  const a = unlock();
+  const { handle } = call("review", draft(a), a);
+  const file = path.join(base, ".cr-dev-demo", "profiles.sqlite");
+  fs.renameSync(file, file + ".saved");
+  try {
+    expect(() => call("session", {}, a)).toThrow();
+  } finally {
+    fs.renameSync(file + ".saved", file);
+  }
+  expect(() => call("approve", { handle }, a)).toThrow();
+  expect(() => api.issue()).toThrow();
+});
 it("requires a recent one-use unlock, exact per-session CSRF and explicit lock", () => {
   const expired = api.issue();
   now += 301000;

@@ -57,14 +57,21 @@ function catalog(checkout: string) {
     const owner = privateRoot(root);
     const file = path.join(root, "profiles.sqlite");
     const pin = fresh ? createFile(file) : regular(file);
+    let lost = false;
     function checkOwner() {
-      assertRoot(owner);
-      if (
-        !samePin(regular(file), pin) ||
-        exists(file + "-wal") ||
-        exists(file + "-shm")
-      )
-        refuse();
+      if (lost) refuse();
+      try {
+        assertRoot(owner);
+        if (
+          !samePin(regular(file), pin) ||
+          exists(file + "-wal") ||
+          exists(file + "-shm")
+        )
+          refuse();
+      } catch (error) {
+        lost = true;
+        throw error;
+      }
     }
     checkOwner();
     inspectJournal(file + "-journal");
@@ -215,10 +222,15 @@ export async function openProfile(
         authority.approveBootstrap(credential, review.reviewId, review.digest);
       }
       if (!authority.entryReadEnabled()) refuse();
-      selection = { name, identity: store.profileIdentity(), credential };
       // If interrupted before activation the old pointer wins. Incomplete and
       // retired generations stay unselectable, with no automatic repair.
-      previous?.profileIdentity();
+      if (previous)
+        previous.profileIdentity(configuration, selection.credential);
+      selection = {
+        name,
+        identity: store.profileIdentity(configuration, credential),
+        credential,
+      };
       registry.publish(sample.id, selection);
       previous?.close();
     } else store = previous;

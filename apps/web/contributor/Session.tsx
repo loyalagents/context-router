@@ -17,7 +17,7 @@ import type {
   Status,
 } from '../../backend/src/infrastructure/hcp-experiment/app-contract';
 
-type Call = <K extends Exclude<keyof Management, 'unlock'>>(
+type Call = <K extends Exclude<keyof Management, 'unlock' | 'instance'>>(
   action: K,
   body: Management[K][0],
 ) => Promise<Management[K][1]>;
@@ -36,6 +36,7 @@ async function request<K extends keyof Management>(
   const response = await fetch('/manage/app/' + action, {
     method: 'POST',
     credentials: 'omit',
+    keepalive: action === 'lock',
     mode: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
@@ -54,13 +55,59 @@ export default function Session({ children }: { children: ReactNode }) {
   const [access, setAccess] = useState<(BrowserSession & Status) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [ready, setReady] = useState(false);
+  const [disconnected, setDisconnected] = useState(false);
+  const instance = useRef('');
+  const attempt = useRef(0);
   const current = useRef<typeof access>(null);
-  const lock = useCallback(() => {
-    const previous = current.current;
+  const retire = useCallback((warning = '') => {
+    attempt.current++;
     current.current = null;
     setAccess(null);
-    if (previous) void request('lock', {}, previous).catch(() => {});
+    setError(warning);
+    setDisconnected(true);
   }, []);
+  const checkInstance = useCallback(async () => {
+    const result = await request('instance', {});
+    if (
+      !result.instance ||
+      typeof result.instance !== 'string' ||
+      (instance.current && instance.current !== result.instance)
+    )
+      throw new Error('Launcher changed');
+    instance.current = result.instance;
+  }, []);
+  useEffect(() => {
+    if (access || disconnected) return;
+    let active = true;
+    const check = () => {
+      void checkInstance()
+        .then(() => {
+          if (active) setReady(true);
+        })
+        .catch(() => {
+          if (active && !current.current) retire();
+        });
+    };
+    check();
+    window.addEventListener('focus', check);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', check);
+    };
+  }, [access, disconnected, checkInstance, retire]);
+  const lock = useCallback(() => {
+    const previous = current.current;
+    if (!previous) return;
+    const id = ++attempt.current;
+    current.current = null;
+    setReady(false);
+    setAccess(null);
+    void request('lock', {}, previous).catch((e) => {
+      if (id === attempt.current && e.message !== '401')
+        retire('Could not confirm lock. Stop the running command to end all sessions.');
+    });
+  }, [retire]);
   const call = useCallback<Call>(
     async (action, body) => {
       if (!access || current.current !== access) throw new Error('Locked');
@@ -69,20 +116,24 @@ export default function Session({ children }: { children: ReactNode }) {
         if (current.current !== access) throw new Error('Locked');
         return result;
       } catch (e) {
-        if (current.current === access && e instanceof Error && ['401', '403'].includes(e.message))
-          lock();
+        if (current.current === access && e instanceof Error) {
+          if (e.message === '401') lock();
+          else if (e.message === '403') retire();
+        }
         throw e;
       }
     },
-    [access, lock],
+    [access, lock, retire],
   );
   useEffect(() => {
     if (!access) return;
     const timeout = setTimeout(lock, access.remainingMs);
     const check = () => {
-      void call('session', {}).catch(() => {
-        if (current.current === access) lock();
-      });
+      void checkInstance()
+        .then(() => call('session', {}))
+        .catch(() => {
+          if (current.current === access) retire();
+        });
     };
     window.addEventListener('focus', check);
     window.addEventListener('pagehide', lock);
@@ -91,24 +142,48 @@ export default function Session({ children }: { children: ReactNode }) {
       window.removeEventListener('focus', check);
       window.removeEventListener('pagehide', lock);
     };
-  }, [access, call, lock]);
+  }, [access, call, lock, checkInstance, retire]);
 
   async function unlock(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || disconnected || !ready) return;
+    const id = ++attempt.current;
     const code = String(new FormData(e.currentTarget).get('code')).trim();
     e.currentTarget.reset();
     setBusy(true);
     setError('');
     try {
+      await checkInstance();
+      if (attempt.current !== id) return;
       const result = await request('unlock', { code });
+      if (attempt.current !== id) return;
       current.current = result;
       setAccess(result);
-    } catch {
-      setError('Unable to unlock. Type unlock in the running terminal for a fresh code.');
+    } catch (e) {
+      if (attempt.current !== id) return;
+      if (e instanceof Error && e.message === '401')
+        setError('Unable to unlock. Type unlock in the running terminal for a fresh code.');
+      else retire();
     } finally {
       setBusy(false);
     }
   }
+  if (disconnected)
+    return (
+      <main className="local-session-screen">
+        <section>
+          <h1>Dashboard disconnected</h1>
+          {error && <p role="alert">{error}</p>}
+          <p>Close this tab and open the current dashboard address from your terminal.</p>
+        </section>
+      </main>
+    );
+  if (!access && !ready)
+    return (
+      <main className="local-session-screen" role="status">
+        Checking launcher…
+      </main>
+    );
   if (!access)
     return (
       <main className="local-session-screen">

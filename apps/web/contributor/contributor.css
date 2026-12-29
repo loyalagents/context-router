@@ -43,7 +43,8 @@ button:disabled {
   color: #932a2a;
   margin-bottom: 1rem;
 }
-.local-session-screen form {
+.local-session-screen form,
+.local-session-screen section {
   width: min(420px, calc(100vw - 44px));
   display: grid;
   gap: 20px;

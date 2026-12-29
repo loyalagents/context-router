@@ -71,14 +71,47 @@ export interface ProfileIdentity {
   subject: string;
   provider: string;
   root: string;
+  authorization: string;
 }
-function profileIdentity(db: DatabaseSync): ProfileIdentity {
+function profileIdentity(
+  db: DatabaseSync,
+  configuration: AuthorizationConfiguration,
+  credential: string,
+): ProfileIdentity {
   const row = db.prepare("SELECT * FROM store_metadata").get();
+  const settings = db
+    .prepare(
+      "SELECT configuration,human_verifier,secrets FROM authorization_settings",
+    )
+    .get();
+  const bootstrap = db
+    .prepare("SELECT mode,state,authority_id FROM fixture_bootstrap")
+    .get();
+  const subjects = db
+    .prepare(
+      "SELECT client_id,pseudonym FROM client_subjects ORDER BY client_id",
+    )
+    .all();
+  const key = settings && JSON.parse(String(settings.secrets))?.cursorKey;
+  const expectedClients = configuration.clients.map((client) => client.id);
+  if (bootstrap?.authority_id) expectedClients.push("urn:context-router:synthetic-initializer");
+  if (
+    settings?.configuration !== JSON.stringify(configuration) ||
+    settings?.human_verifier !== hash(credential) ||
+    typeof key !== "string" ||
+    !/^[\w-]{32}$/.test(key) ||
+    JSON.stringify(subjects.map((s) => s.client_id)) !==
+      JSON.stringify(expectedClients.sort()) ||
+    bootstrap?.mode !== "approved" ||
+    bootstrap.state !== "closed"
+  )
+    throw new Error("Profile binding refused");
   return {
     store: String(row.store_id),
     subject: String(row.subject_id),
     provider: String(row.provider_id),
     root: String(row.root_id),
+    authorization: hash(JSON.stringify([settings.secrets, subjects])),
   };
 }
 const uuid = () => `urn:uuid:${randomUUID()}`;
@@ -87,12 +120,19 @@ const timestamp = (clock: () => number): string => {
   if (!Number.isSafeInteger(n)) throw new Error("Invalid experiment clock");
   return new Date(n).toISOString();
 };
-function dataConnection(lease: ExperimentLease, removal = false): DatabaseSync {
+function dataConnection(
+  lease: ExperimentLease,
+  removal = false,
+  app = false,
+): DatabaseSync {
   const file = path.join(lease.root.path, DATA_FILE);
   const expected = lease.dataPin();
   inspectJournal(file + "-journal");
   const db = driver(file);
   try {
+    // Hold the app data file across the terminal prompt and publication.
+    // A competing SQLite writer must not replace a staged bundle or settings.
+    if (app) db.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT");
     validateSchema(
       db,
       DATA_APPLICATION_ID,
@@ -270,7 +310,7 @@ export class SyntheticExperiment {
       syncClosedFile(file);
       syncDirectory(lease.root);
       lease.transition("ready", storeId, filePin);
-      db = dataConnection(lease, options.logicalRemoval);
+      db = dataConnection(lease, options.logicalRemoval, app);
       const result = new SyntheticExperiment(db, lease, options);
       result.reconcile();
       return result;
@@ -286,9 +326,12 @@ export class SyntheticExperiment {
   ): SyntheticExperiment {
     return this.reopen(paths, options);
   }
-  profileIdentity() {
+  profileIdentity(
+    configuration: AuthorizationConfiguration,
+    credential: string,
+  ) {
     this.#assert();
-    return profileIdentity(this.#db);
+    return profileIdentity(this.#db, configuration, credential);
   }
   static openProfile(
     paths: ExperimentPaths,
@@ -317,26 +360,15 @@ export class SyntheticExperiment {
       const state = lease.state();
       if (state.phase !== "ready" && state.phase !== "initializing")
         throw new Error("HCP store is not ready");
-      db = dataConnection(lease, options.logicalRemoval);
+      db = dataConnection(lease, options.logicalRemoval, Boolean(profile));
       // Admission precedes claiming, expiry reconciliation and construction
       // of the authority, which could otherwise initialize missing settings.
       if (profile) {
-        const settings = db
-          .prepare(
-            "SELECT configuration,human_verifier FROM authorization_settings",
-          )
-          .get();
-        const bootstrap = db
-          .prepare("SELECT mode,state FROM fixture_bootstrap")
-          .get();
         if (
           state.phase !== "ready" ||
-          JSON.stringify(profileIdentity(db)) !==
-            JSON.stringify(profile.identity) ||
-          settings?.configuration !== JSON.stringify(profile.configuration) ||
-          settings?.human_verifier !== hash(profile.credential) ||
-          bootstrap?.mode !== "approved" ||
-          bootstrap.state !== "closed"
+          JSON.stringify(
+            profileIdentity(db, profile.configuration, profile.credential),
+          ) !== JSON.stringify(profile.identity)
         )
           throw new Error("Profile binding refused");
       }

@@ -39,7 +39,8 @@ open. Stop with Ctrl-C before restarting or changing profiles.
    Undo the heading edit.
 2. Select the checklist memory. Choose **Edit memory**, enter a new fictional
    preference and choose **Review change**. Compare the versions and expand
-   **Exact change and restrictions**. Cancel to discard or choose
+   **Exact change and restrictions**. Cancel leaves the memory unchanged.
+   Reviewed drafts may remain in the private store. To commit, choose
    **Approve and save**. If the result is uncertain, check the saved version
    and Activity before reviewing any further change.
 3. Open **Activity**. Find **Memory revised** and inspect its version. Stop,
@@ -79,6 +80,8 @@ Keep this directory private and in place. If startup refuses ownership,
 check for another terminal serving the same checkout. Preserve the directory
 and journals for investigation if startup still fails. Never copy in data or
 keys from other stores, force a reset or edit the database to recover it.
+If a tab disconnects, close it and open the current address from the terminal.
+If locking cannot be confirmed, stop the command to invalidate all sessions.
 
 ## Focused browser check
 
@@ -92,7 +95,8 @@ CR_KEEP_TEST_ARTIFACTS=1 node --test apps/web/test/contributor-browser.test.mjs
 
 The test edits a private source copy, checks hot reload, cancellation,
 approval, response loss, Activity and isolated reopens. It also probes the
-legacy routes. It starts no legacy services. The private test copies remain
+legacy routes and interrupts a reset during review. The launcher test blocks
+outbound socket connections, including to other local services. Private test copies remain
 in the system temporary directory. Treat them as synthetic evidence.
 See [P1 scope and limits](../plans/active/hcp-app-migration/README.md#p1-give-contributors-a-working-app)
 for remaining work.

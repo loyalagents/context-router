@@ -35,7 +35,7 @@ function stage() {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.cpSync(path.join(repo, source), dest, {
       recursive: true,
-      filter: (f) => path.basename(f) !== '.next',
+      filter: (f) => !path.basename(f).startsWith('.'),
     });
   }
   fs.mkdirSync(path.join(root, 'apps/backend'));
@@ -49,7 +49,7 @@ async function run(t, fixture, args = [], approve = true) {
     [
       '--no-global-search-paths',
       '--require',
-      path.join(web, 'test/deny-egress.cjs'),
+      path.join(web, 'test/contributor-offline.cjs'),
       'apps/web/dev-demo.mjs',
       ...args,
     ],
@@ -66,6 +66,7 @@ async function run(t, fixture, args = [], approve = true) {
     },
   );
   const closed = once(child, 'close');
+  let confirmingReset = args.includes('--reset-sample');
   let text = '',
     error = '';
   child.stderr.on('data', (data) => {
@@ -73,7 +74,11 @@ async function run(t, fixture, args = [], approve = true) {
   });
   child.stdout.on('data', (data) => {
     text += data;
-    if (approve && text.includes('Type approve')) {
+    if (confirmingReset && text.includes('Type reset marina')) {
+      confirmingReset = false;
+      child.stdin.write('reset marina\n');
+    }
+    if (approve === true && text.includes('Type approve')) {
       approve = false;
       child.stdin.write('approve\n');
     }
@@ -92,12 +97,34 @@ async function run(t, fixture, args = [], approve = true) {
     if (child.exitCode === null && child.signalCode === null) await stop();
   });
   for (let i = 0; i < 600; i++) {
+    if (approve === 'interrupt' && text.includes('Type approve')) {
+      return {
+        interrupt: async () => {
+          child.kill('SIGKILL');
+          assert.deepEqual(await closed, [null, 'SIGKILL']);
+        },
+      };
+    }
     const ready = /Open (http:\/\/127\.0\.0\.1:\d+)\/dashboard\nUnlock file: (.+)\n/.exec(text);
     if (ready) {
       const code = fs.readFileSync(ready[2], 'utf8').trim();
       assert.equal(fs.statSync(ready[2]).mode & 0o777, 0o600);
       assert.ok(!text.includes(code));
-      return { origin: ready[1], code, stop, child };
+      return {
+        origin: ready[1],
+        code,
+        stop,
+        nextCode: async () => {
+          const offset = text.length;
+          child.stdin.write('unlock\n');
+          for (let n = 0; n < 200; n++) {
+            const file = /Unlock file: (.+)\n/.exec(text.slice(offset));
+            if (file) return fs.readFileSync(file[1], 'utf8').trim();
+            await delay(25);
+          }
+          assert.fail('No fresh unlock');
+        },
+      };
     }
     if (child.exitCode !== null || child.signalCode !== null) break;
     await delay(100);
@@ -118,21 +145,31 @@ test(
     assert.equal(new Set(legacy).size, 28, 'Review the live route inventory when registrations change');
     const fixture = stage();
     const { origin, code, stop } = await run(t, fixture);
-    const other = spawnSync(
-      process.execPath,
-      ['--no-global-search-paths', 'apps/web/dev-demo.mjs', '--profile', 'empty'],
-      {
-        cwd: fixture.root,
-        env: { PATH: process.env.PATH, HOME: fixture.root, TMPDIR: fixture.root, LANG: 'C' },
-        timeout: 10000,
-      },
-    );
-    assert.equal(other.status, 1);
-    assert.match(other.stderr.toString(), /Could not open/);
+    function refuseCompetingOwner() {
+      const other = spawnSync(
+        process.execPath,
+        ['--no-global-search-paths', 'apps/web/dev-demo.mjs', '--profile', 'empty'],
+        {
+          cwd: fixture.root,
+          env: { PATH: process.env.PATH, HOME: fixture.root, TMPDIR: fixture.root, LANG: 'C' },
+          timeout: 10000,
+        },
+      );
+      assert.equal(other.status, 1);
+      assert.match(other.stderr.toString(), /Could not open/);
+    }
+    refuseCompetingOwner();
+    // Exercise upgrades after Next has attached its own request listener.
+    assert.equal((await fetch(origin + '/dashboard')).status, 200);
     const { port, host } = new URL(origin);
     for (const [method, url, headers] of [
       ['GET', '/dashboard', 'Host: localhost:' + port],
       ['GET', '/dashboard', 'Host: ' + host + '\r\nHost: ' + host],
+      [
+        'GET',
+        '/unlisted',
+        'Host: ' + host + '\r\nOrigin: ' + origin + '\r\nConnection: Upgrade\r\nUpgrade: websocket',
+      ],
       [
         'GET',
         '/_next/webpack-hmr',
@@ -207,6 +244,25 @@ test(
     assert.deepEqual(await (await post(origin, 'activity', {}, auth)).json(), activity);
     assert.deepEqual(await (await post(origin, 'entries', {}, auth)).json(), entries);
     await stop();
+    const reset = ['--profile', 'marina', '--reset-sample'];
+    const paused = await run(t, fixture, reset, 'interrupt');
+    refuseCompetingOwner();
+    await paused.interrupt();
+    async function reopened(args, approve) {
+      const next = await run(t, fixture, args, approve);
+      const { session, csrf } = await (await post(next.origin, 'unlock', { code: next.code })).json();
+      const current = await (
+        await post(next.origin, 'entries', {}, { 'x-cr-session': session, 'x-cr-csrf': csrf })
+      ).json();
+      assert.equal((await post(next.origin, 'entries', {}, auth)).status, 401);
+      await next.stop();
+      return current;
+    }
+    assert.deepEqual(await reopened([], false), entries);
+    const replaced = await reopened(reset, true);
+    assert.equal(replaced.entries.length, 2);
+    assert.notEqual(replaced.entries[0].id, entries.entries[0].id);
+    assert.deepEqual(await reopened([], false), replaced);
   },
 );
 test(
@@ -278,8 +334,23 @@ test(
       .getByRole('complementary', { name: 'Version details' })
       .getByText(/Only Marina sees/)
       .waitFor();
-    await page.goto('about:blank');
+    const locked = await browser.newPage();
+    await locked.goto(first.origin + '/dashboard');
+    await locked.getByLabel('Unlock code').fill('no-code-should-be-sent');
+    let submitted = false;
+    locked.on('request', (request) => {
+      if (request.url().endsWith('/manage/app/unlock')) submitted = true;
+    });
     await first.stop();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await locked.getByRole('button', { name: 'Unlock dashboard' }).click();
+    for (const tab of [page, locked]) {
+      await tab.getByRole('heading', { name: 'Dashboard disconnected' }).waitFor({ timeout: 5000 });
+      assert.equal(await tab.getByLabel('Unlock code').count(), 0);
+    }
+    assert.equal(submitted, false);
+    await locked.close();
+    await page.goto('about:blank');
     for (const id of ['marina', 'rowan', 'empty']) {
       const server = await start(['--profile', id], id === 'rowan');
       if (id === 'marina') await page.getByRole('button', { name: /Only Marina sees/ }).waitFor();
@@ -308,12 +379,18 @@ test(
         await page.getByRole('button', { name: 'Review change' }).click();
         // Drop a real committed response. No automatic replay of an approval.
         let approvals = 0;
-        await page.route('**/manage/app/approve', async (route) => {
-          approvals++;
-          const response = await route.fetch();
-          assert.equal(response.status(), 200);
-          await route.abort();
+        page.on('request', (request) => {
+          if (request.url().endsWith('/manage/app/approve')) approvals++;
         });
+        await page.route(
+          '**/manage/app/approve',
+          async (route) => {
+            const response = await route.fetch();
+            assert.equal(response.status(), 200);
+            await route.abort();
+          },
+          { times: 1 },
+        );
         await page.getByRole('button', { name: 'Approve and save' }).click();
         await page.getByText(/Save outcome unknown/).waitFor();
         await page.getByRole('button', { name: 'Check saved version' }).click();
@@ -321,9 +398,48 @@ test(
         await activity();
         await page.getByText('Memory revised', { exact: true }).nth(1).waitFor();
         assert.equal(approvals, 1);
+        // Fast Refresh must never rebase an edit onto a competing version.
+        await page.getByRole('link', { name: 'Context', exact: true }).click();
+        await page.getByLabel('Search your context').fill('Check this once');
+        await page.getByRole('button', { name: 'Edit memory' }).click();
+        await page.getByLabel('New wording').fill('Keep this draft');
+        const peer = await (
+          await post(server.origin, 'unlock', { code: await server.nextCode() })
+        ).json();
+        const peerCall = async (action, data = {}) => {
+          const result = await post(server.origin, action, data, {
+            'x-cr-session': peer.session,
+            'x-cr-csrf': peer.csrf,
+          });
+          assert.equal(result.status, 200);
+          return result.json();
+        };
+        const memory = (await peerCall('entries')).entries.find((row) =>
+          row.value.startsWith('Check this once'),
+        );
+        const review = await peerCall('review', {
+          id: memory.id,
+          expectedVersion: memory.version,
+          purpose: memory.purpose.code,
+          value: 'Competing edit',
+        });
+        await peerCall('approve', { handle: review.handle });
+        fs.writeFileSync(target, original.replace('Your context', 'Edited context'));
+        await page.getByRole('heading', { name: 'Edited context' }).waitFor();
+        assert.equal(await page.getByLabel('New wording').inputValue(), 'Keep this draft');
+        await page.getByRole('button', { name: 'Review change' }).click();
+        await page.getByText(/Could not review this version/).waitFor({ timeout: 5000 });
+        await page.getByRole('button', { name: 'Check saved version' }).click();
+        await page.getByRole('button', { name: /Competing edit/ }).waitFor();
+        fs.writeFileSync(target, original);
+        await page.getByRole('heading', { name: 'Your context' }).waitFor();
       }
+      if (id === 'rowan') await page.route('**/manage/app/lock', (route) => route.abort(), { times: 1 });
       await page.getByRole('button', { name: 'Lock dashboard' }).click();
-      await page.getByLabel('Unlock code').waitFor();
+      if (id === 'rowan') {
+        await page.getByText(/Could not confirm lock/).waitFor({ timeout: 5000 });
+        assert.equal(await page.getByLabel('Unlock code').count(), 0);
+      } else await page.getByLabel('Unlock code').waitFor();
       await page.goto('about:blank');
       await server.stop();
     }

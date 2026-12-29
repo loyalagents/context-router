@@ -42,6 +42,7 @@ function memory(entry: any, currentVersion = entry.record.version): Memory {
 // Only a run-local handle is visible outside the provider process.
 export function createManagement(profile: AppProfile, now = Date.now) {
   const { authority } = profile;
+  const instance = random();
   const sessions = new Map<string, BrowserBinding>();
   let unlock: { code: string; deadline: number } | undefined;
   function issue() {
@@ -68,6 +69,15 @@ export function createManagement(profile: AppProfile, now = Date.now) {
     profile.check();
     for (const [key, value] of sessions)
       if (now() >= value.deadline) sessions.delete(key);
+    // A public run identifier lets an old tab check the launcher before
+    // submitting a code. It carries no profile, session or client authority.
+    if (action === "instance") {
+      keys(data, []);
+      if (session !== undefined || csrf !== undefined) denied();
+      return send(
+        JSON.stringify({ instance } satisfies Management["instance"][1]),
+      );
+    }
     if (action === "unlock") {
       keys(data, ["code"]);
       if (
