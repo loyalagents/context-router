@@ -30,6 +30,13 @@ test('all three CI filters cover the complete Jest local-database discovery exac
   const all = await list('');
   const workers = await list('sqlite');
   const hcp = await list('hcp');
+  const writes = await list('hcp-writes');
+  const http = await list('hcp-write-http');
+  const serial = await list('hcp-serial');
+  assert.deepEqual(writes, [wrapper('writes')]);
+  assert.deepEqual(http, [wrapper('write-http')]);
+  assert.deepEqual(serial, ['mcp', 'oauth', 'read'].map(wrapper));
+  assert.deepEqual([...writes, ...http, ...serial].sort(), hcp);
   const source = await list('governance');
   assert.deepEqual(hcp, boundaries);
   assert.deepEqual(source, governance);
