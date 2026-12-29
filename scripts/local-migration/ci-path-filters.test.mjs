@@ -202,7 +202,9 @@ test('nightly integration defers only Mac and never masks a direct native input'
   for (const source of ['domains/shared/ports/ai.tokens.ts', 'modules/permission-grant/grant-decision.ts',
     'modules/auth/local-identity-admin.cli.ts', 'modules/auth/local-identity-filesystem.ts', 'local-mcp.ts',
     'bootstrap/local-ui.ts', 'infrastructure/local-model/engine/pdf-process.mjs',
-    'domains/preferences/fixtures/shared.ts', 'infrastructure/managed/managed-prepare.ts',
+    'domains/preferences/fixtures/shared.ts', 'modules/auth/__fixtures__/native.json',
+    'modules/permissions/__fixtures__/helper.test.mjs', 'modules/preferences/worker.m',
+    'infrastructure/managed/managed-prepare.ts',
     'infrastructure/storage/sqlite/sqlite-schema.ts', 'new-owner/service.ts']) {
     assert.deepEqual(selected([...mixed, changed('apps/backend/src/' + source)]), [...CI_LANES].sort(), source);
   }

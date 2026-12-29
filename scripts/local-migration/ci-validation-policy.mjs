@@ -61,9 +61,10 @@ const linuxOnlyInputs = new Set([
 function nightlyIntegration(file) {
   // These application changes retain all Linux consumers. The scheduled
   // build exercises their integration with the Mac runtime on main.
-  if (file.includes('/fixtures/')) return false;
+  if (/\/(?:fixtures|__fixtures__)\//.test(file)) return false;
   if (!file.startsWith('apps/backend/src/')) return false;
   const source = file.slice('apps/backend/src/'.length);
+  if (source !== 'schema.gql' && !/\.(?:ts|json)$/.test(source)) return false;
   // Keep direct runtime imports, native fixture entrypoints and build inputs.
   if (/^(?:modules\/auth\/local-identity|modules\/permission-grant\/grant-decision\.|domains\/shared\/ports\/ai\.tokens\.)/.test(source)) return false;
   return /^(?:common|composition|config|domains|local-ui|mcp|modules|infrastructure\/(?:prisma|storage\/postgres|vertex-ai))\//.test(source) ||
@@ -77,7 +78,7 @@ function portableOnly(file) {
       file === 'apps/web/hcp-source-browser.mjs') return true;
   if (file.startsWith('examples/demo-10-2026/002_user_002/')) return true; // Workshop only. The app ships 001.
   if (/^apps\/desktop\/test\/[^/]+\.test\.mjs$/.test(file)) return true;
-  return /^apps\/backend\/(?:src|test)\/.*\.(?:spec\.ts|test\.[cm]js)$/.test(file) && !file.includes('/fixtures/');
+  return /^apps\/backend\/(?:src|test)\/.*\.(?:spec\.ts|test\.[cm]js)$/.test(file) && !/\/(?:fixtures|__fixtures__)\//.test(file);
 }
 const allLanes = () => Object.fromEntries(CI_LANES.map(lane => [lane, true]));
 // Maintained prose only: no hidden/traversal components, whitespace, control

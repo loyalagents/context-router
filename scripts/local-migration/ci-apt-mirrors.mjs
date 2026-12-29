@@ -30,9 +30,9 @@ function prioritize(before, after) {
   `, 'prefer-archive', digest(before), digest(after)], { timeout: 2000, stdio: 'pipe' });
 }
 
-export async function sampleIndex(url, signal, request = fetch) {
+export async function sampleIndex(url, signal, fetchImpl = fetch) {
   const start = performance.now();
-  const response = await request(url, { signal, redirect: 'error', credentials: 'omit' });
+  const response = await fetchImpl(url, { signal, redirect: 'error', credentials: 'omit' });
   if (response.status !== 200) throw new Error('Mirror unavailable');
   let size = 0;
   for await (const chunk of response.body) {
