@@ -188,14 +188,16 @@ test("restart diagnostics report independent intervals and forward only fixed nu
   start("untrusted")();
   assert.deepEqual(lines, ["restart-timing: phase=catalog-seed-1 elapsedMs=4", "restart-timing: phase=web-build elapsedMs=29"]);
   const chromium = "chromium-install: depsMs=66 downloadMs=4 validationMs=3 wallMs=70";
+  const apt = "chromium-apt: mirror=azure indexMs=42 indexKB=5870 installMs=20 archiveMs=- archiveKB=-";
   const forwarded = [];
   forwardRestartTimings([
     "[stdout] " + lines[0], lines[1], "[stdout] " + chromium,
+    "[stdout] " + apt, apt + " private", apt.replace("azure", "untrusted"), apt.replace("42", "-1"),
     lines[0] + " private", lines[1].replace("29", "-2"), chromium + " private",
     lines[1].replace("web-build", "untrusted"), "[stderr] " + lines[0],
     "##[error]untrusted", lines[0] + "000000000000000000000",
   ].join("\n"), line => forwarded.push(line));
-  assert.deepEqual(forwarded, [...lines, chromium]);
+  assert.deepEqual(forwarded, [...lines, chromium, apt]);
   const fail = () => { throw new Error("unavailable"); };
   assert.doesNotThrow(() => restartTimer(fail)("catalog-seed-1")());
   assert.doesNotThrow(() => restartTimer(fail, fail)("catalog-seed-1")());

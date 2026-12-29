@@ -2518,7 +2518,30 @@
         }
       ],
       "destination": "GitHub REST API for this repository from the default-branch Mac capacity retry workflow",
-      "payload": "Job-scoped Actions token with rerun permission and repository, workflow, commit, pull request, check and job identifiers. The sole write requests a rerun of an unassigned native job and its aggregate.",
+      "payload": "Job-scoped Actions token with rerun permission and repository, workflow, commit, pull request, check and job identifiers. The sole write requests a rerun of an unassigned Product CI native job and its aggregate or the single unassigned scheduled native qualification job.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
+      "id": "product-ci-apt-mirrors",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-apt-mirrors.mjs",
+          "fingerprints": [
+            "environment.CI_APT_RUNNER !== 'github-hosted'",
+            "fetchImpl(url, { signal, redirect: 'error', credentials: 'omit' })",
+            "'-updates/InRelease'",
+            "execFileSync('sudo', ['-n', 'sh', '-ec'",
+            "'prefer-archive', digest(before), digest(after)",
+            "sha256sum --check --status"
+          ]
+        }
+      ],
+      "destination": "Existing regional and archive Ubuntu mirrors and the local APT mirror list on disposable hosted Ubuntu Product CI runners",
+      "payload": "Two credential-free GET requests for the public updates InRelease index using the runner distribution codename. A fixed privileged command receives two expected digests to swap only the archive priorities while preserving all fallback URLs.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
@@ -2557,7 +2580,7 @@
         {
           "path": "scripts/local-migration/ci-install-chromium.mjs",
           "fingerprints": [
-            "spawn(process.execPath, [cli, ...args], { env, stdio: 'inherit' })",
+            "spawn(process.execPath, [cli, ...args], { env, stdio: apt ? ['inherit', 'pipe', 'inherit'] : 'inherit' })",
             "run(['install-deps', 'chromium'])",
             "const validationMs = await run(install)"
           ]
@@ -6285,6 +6308,13 @@
       "path": "scripts/local-migration/check-generated-integrity.mjs",
       "sinks": {
         "subprocess-wrapper": 4
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-apt-mirrors.mjs",
+      "sinks": {
+        "exec-file": 1,
+        "fetch": 1
       }
     },
     {

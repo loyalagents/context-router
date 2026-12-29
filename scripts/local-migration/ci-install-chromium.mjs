@@ -9,6 +9,52 @@ const playwright = web.resolve('playwright/package.json');
 const core = createRequire(playwright).resolve('playwright-core/package.json');
 const { browsers } = web(path.join(path.dirname(core), 'browsers.json'));
 
+// Observe the pinned CLI without supplying an alternative package list or
+// running APT twice. Keep only bounded numeric data and known mirror names.
+export function aptTimings(now = () => performance.now()) {
+  let pending = '', overflow = false, mirror = 'unknown';
+  let start, install, archives, archiveEnd, indexKB, archiveKB;
+  function observe(line) {
+    if (/^(?:Get|Hit|Ign):\d+ /.test(line)) {
+      start ??= now();
+      const host = /^(?:Get|Hit):\d+ http:\/\/([a-z0-9.-]+)\.ubuntu\.com\/ubuntu /.exec(line)?.[1];
+      if (host) {
+        const source = host === 'azure.archive' ? 'azure' : host.endsWith('.ec2.archive') ? 'ec2' :
+          host === 'archive' || host === 'security' ? host : 'unknown';
+        mirror = mirror === 'unknown' || mirror === source ? source : 'mixed';
+      }
+    }
+    if (line.startsWith('Reading package lists...')) install ??= now();
+    if (line.startsWith('Need to get ')) archives ??= now();
+    const fetched = /^Fetched (\d{1,6}(?:\.\d{1,3})?) (B|kB|MB) in /.exec(line);
+    if (fetched) {
+      const kb = Math.round(Number(fetched[1]) * ({ B: 0.001, kB: 1, MB: 1000 })[fetched[2]]);
+      if (install === undefined) indexKB = kb;
+      else { archiveKB = kb; archiveEnd = now(); }
+    }
+  }
+  const elapsed = (from, to) => from === undefined || to === undefined ? '-' : Math.round(to - from);
+  return {
+    consume(chunk) {
+      const parts = chunk.toString().split(/[\r\n]/);
+      for (const [i, part] of parts.entries()) {
+        if (pending.length + part.length > 512) overflow = true;
+        if (!overflow) pending += part;
+        if (i === parts.length - 1) break;
+        if (!overflow) observe(pending);
+        pending = '';
+        overflow = false;
+      }
+    },
+    report() {
+      if (start === undefined) return;
+      return 'chromium-apt: mirror=' + mirror + ' indexMs=' + elapsed(start, install) +
+        ' indexKB=' + (indexKB ?? '-') + ' installMs=' + elapsed(install, now()) +
+        ' archiveMs=' + elapsed(archives, archiveEnd) + ' archiveKB=' + (archiveKB ?? '-') + '\n';
+    },
+  };
+}
+
 export async function installChromium(mode, directory, signal, {
   cli = path.join(path.dirname(playwright), 'cli.js'),
   write = line => writeSync(process.stdout.fd, line),
@@ -26,13 +72,23 @@ export async function installChromium(mode, directory, signal, {
       const before = performance.now();
       const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: directory,
         PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS: prefetch ? '1' : '0' };
-      const child = spawn(process.execPath, [cli, ...args], { env, stdio: 'inherit' });
+      const apt = args[0] === 'install-deps' ? aptTimings() : null;
+      if (apt) env.LC_ALL = 'C';
+      const child = spawn(process.execPath, [cli, ...args], { env, stdio: apt ? ['inherit', 'pipe', 'inherit'] : 'inherit' });
+      if (apt) {
+        child.stdout.on('data', apt.consume);
+        child.stdout.pipe(process.stdout, { end: false });
+      }
       const stop = () => child.kill('SIGTERM');
       signal.addEventListener('abort', stop, { once: true });
       let failure;
       child.on('error', error => { failure = error; });
       child.once('close', (code, killed) => {
         signal.removeEventListener('abort', stop);
+        try {
+          const summary = apt?.report();
+          if (summary) write(summary);
+        } catch { /* Diagnostics cannot change the verdict. */ }
         if (signal.aborted) reject(signal.reason);
         else if (failure || code !== 0) reject(failure ?? new Error('Playwright ' + args[0] + ' failed: ' + (killed ?? code)));
         else resolve(Math.round(performance.now() - before));

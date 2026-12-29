@@ -23,6 +23,8 @@ case "$*" in
   '--kill-after=10s 10m pnpm install --frozen-lockfile')
     [[ -z "\${WEB_PNPM_CACHE:-}" ]]
     name=packages code=$PACKAGES ;;
+  '--kill-after=2s 8s node scripts/local-migration/ci-apt-mirrors.mjs')
+    name=mirrors code=$MIRRORS ;;
   '--kill-after=10s 1m node scripts/local-migration/ci-chromium-fonts.mjs restore')
     name=fonts code=$FONTS ;;
   '--kill-after=10s 5m pnpm --filter backend exec prisma --version')
@@ -33,19 +35,27 @@ case "$*" in
   '--kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs web')
     [[ "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" && -z "\${NODE_ENV:-}" ]]
     name=install code=$INSTALL ;;
+  '--kill-after=10s 5m pnpm --filter backend prisma:generate')
+    [[ -z "\${NODE_ENV:-}" && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
+    name=prisma code=$PRISMA ;;
   '--kill-after=10s 5m pnpm --filter web build')
-    [[ "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
+    [[ -f prisma.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
     name=build code=$BUILD ;;
   '--kill-after=10s 5m pnpm --filter backend build')
-    [[ "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
+    [[ -f prisma.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
     name=backend code=$BACKEND ;;
   *) exit 80 ;;
 esac
 trap 'echo stopped > "$name.done"; exit 1' TERM
 echo ready > "$name.ready"
 for _ in {1..300}; do
-  if [[ ( "$PHASE" == web && -f build.ready && -f backend.ready && -f install.ready ) ||
-        ( "$PHASE" == dependencies && -f packages.ready && -f fonts.ready ) ||
+  if [[ "$name" == prisma && -f install.ready ]]; then
+    echo "$code" > prisma.done
+    exit "$code"
+  fi
+  if [[ ( "$PHASE" == web && "$PRISMA" != 0 && -f prisma.done ) ||
+        ( "$PHASE" == web && -f build.ready && -f backend.ready && -f install.ready ) ||
+        ( "$PHASE" == dependencies && -f packages.ready && -f fonts.ready && -f mirrors.ready ) ||
         ( "$PHASE" == smoke && -f engine.ready && -f chromium.ready ) ]]; then
     if [[ "$CANCEL" == yes ]]; then
       echo ready
@@ -71,12 +81,23 @@ exit 9
 `, { mode: 0o700 });
   const result = run('bash', phase === 'web' ? [prepare] : [prepare, phase], {
     cwd: root, timeout: 10000,
-    env: { PATH: root + ':/usr/bin:/bin', RUNNER_TEMP: root, PHASE: phase, CANCEL: 'no', BACKEND: '0', ...scenario },
+    env: { PATH: root + ':/usr/bin:/bin', RUNNER_TEMP: root, PHASE: phase, CANCEL: 'no', BACKEND: '0', PRISMA: '0', MIRRORS: '0', ...scenario },
   });
   if (scenario.CANCEL === 'yes') result.child.stdout.once('data', () => result.child.kill('SIGTERM'));
   const done = async name => (await readFile(path.join(root, name + '.done'), 'utf8')).trim();
   return { result, done };
 }
+
+test('a failed optional mirror probe is joined without masking a frozen install failure', async t => {
+  for (const code of ['0', '1']) {
+    const { result, done } = await start(t, { PACKAGES: code, FONTS: '0', MIRRORS: '124' }, 'dependencies');
+    if (code === '0') await result;
+    else await assert.rejects(result, { code: 1 });
+    assert.equal(await done('mirrors'), '124');
+    assert.equal(await done('packages'), code);
+    assert.equal(await done('fonts'), '0');
+  }
+});
 
 test('web cache hits and misses keep the frozen install and content verification mandatory', async t => {
   for (const match of ['hit', 'miss']) {
@@ -89,6 +110,14 @@ test('web cache hits and misses keep the frozen install and content verification
       assert.equal(await done('fonts'), '0');
     }
   }
+});
+
+test('generation timeout drains the installer and prevents both builds', async t => {
+  const { result, done } = await start(t, { PRISMA: '124', INSTALL: '0', BUILD: '0' });
+  await assert.rejects(result, { code: 1 });
+  assert.equal(await done('prisma'), '124');
+  assert.equal(await done('install'), '0');
+  for (const file of ['build', 'backend', 'diagnostic']) await assert.rejects(done(file), { code: 'ENOENT' });
 });
 
 test('web setup overlaps three bounded commands, waits for all and propagates any failure', async t => {
@@ -138,6 +167,7 @@ for (const [phase, first, second] of [['dependencies', 'packages', 'fonts'], ['s
     await assert.rejects(result, { code: 1 });
     assert.equal(await done(first), 'stopped');
     assert.equal(await done(second), 'stopped');
+    if (phase === 'dependencies') assert.equal(await done('mirrors'), 'stopped');
   });
 }
 
@@ -162,6 +192,12 @@ async function installer(t, mode, scenario = '') {
     const phase = args === 'install-deps chromium' ? 'deps' : skip === '1' ? 'download' : 'validate';
     if (phase !== 'deps') assert.equal(args, '${mode === 'web' ? 'install chromium' : 'install --no-shell chromium'}');
     if (phase !== 'download') assert.equal(skip, '0');
+    if (phase === 'deps' && scenario === 'apt') {
+      assert.equal(process.env.LC_ALL, 'C');
+      console.log('Get:1 http://archive.ubuntu.com/ubuntu resolute-updates InRelease');
+      console.log('Fetched 5.87 MB in 1s (5.87 MB/s)');
+      console.log('Reading package lists...');
+    }
     process.on('SIGTERM', () => { writeFileSync(phase + '.stopped', ''); process.exit(1); });
     writeFileSync(phase + '.ready', '');
     if (phase !== 'validate') {
@@ -185,6 +221,34 @@ async function installer(t, mode, scenario = '') {
   const file = name => readFile(path.join(browsers, name), 'utf8');
   return { start, file, lines, controller };
 }
+
+test('APT diagnostics measure split lines, distinguish archives from indexes and discard unknown data', async () => {
+  const { aptTimings } = await import('./ci-install-chromium.mjs');
+  let clock = 0;
+  const apt = aptTimings(() => clock);
+  assert.equal(apt.report(), undefined);
+  apt.consume('Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]\nGet:3 http://azure.ar');
+  apt.consume('chive.ubuntu.com/ubuntu resolute-updates InRelease\r\n');
+  clock = 83000;
+  apt.consume('Fetched 5870 kB in 1min 23s (70.9 kB/s)\nReading pack');
+  apt.consume('age lists...\n');
+  clock += 100;
+  apt.consume('Reading package lists...\nNeed to get 416 kB/22.2 MB of archives.\n');
+  clock += 5000;
+  apt.consume('Fetched 416 kB in 5s (75.6 kB/s)\n');
+  apt.consume('private'.repeat(5000));
+  apt.consume('Fetched 99 MB in 1min\n');
+  clock += 1500;
+  assert.equal(apt.report(), 'chromium-apt: mirror=azure indexMs=83000 indexKB=5870 installMs=6600 archiveMs=5000 archiveKB=416\n');
+});
+
+test('real installer forwards bounded APT diagnostics before the validated result', async t => {
+  const { start, lines } = await installer(t, 'smoke', 'apt');
+  await start();
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /^chromium-apt: mirror=archive indexMs=\d+ indexKB=5870 installMs=\d+ archiveMs=- archiveKB=-\n$/);
+  assert.match(lines[1], /^chromium-install: /);
+});
 
 test('Chromium phases overlap, join before host validation and reject reused directories', async t => {
   for (const mode of ['web', 'smoke']) {

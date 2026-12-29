@@ -259,16 +259,16 @@ Independent jobs run affected suites once:
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP and browser-boundary suites. Each Node suite runs up to two files at once. |
 | SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. Each runs a serial partition of the same `test:local-database:tests-only` Jest discovery. One runs MCP, OAuth, read, write HTTP and durable writes. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs all remaining SQLite suites, including new ones. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
-| Web | After Prisma generation, four Linux jobs each run both production builds and the pinned Chromium installation concurrently. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions when either finishes. The other starts HCP source, then MCP grants and the historical demos except home and recovery after the web build. A third job runs the demo dashboard, launch and session suites. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files with historical demo home before checking generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
+| Web | Four Linux jobs each start pinned Chromium installation alongside Prisma generation. Both production builds start together after generation succeeds. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions when either finishes. The other starts HCP source, then MCP grants and the historical demos except home and recovery after the web build. A third job runs the demo dashboard, launch and session suites. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files with historical demo home before checking generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Desktop runtime, native tests, shared backend code and fixtures, web launchers/configuration and shipped demo inputs select it. |
+| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Desktop runtime, native tests, direct backend runtime inputs and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Eval fixture verification, orchestrator tests/lint/build and Harbor static checks are selected and reported independently on one runner. The Node checks share one frozen install. Harbor alone needs only Python. |
 
 [The fixed selector](../../scripts/local-migration/ci-validation-policy.mjs) owns
-the exact mapping. Shared dependencies/toolchain, CI/gate/install/HCP helper
-scripts, frozen evidence, unknown inputs and uncertain comparisons select all
-jobs. Evaluation inputs also select backend tests because model and package
+the exact mapping. Shared dependencies and toolchains, workflows, gate and
+installation scripts, HCP helpers, frozen evidence, unknown inputs and
+uncertain comparisons select all jobs. Evaluation inputs also select backend tests because model and package
 closure fixtures consume them. The I-9 PDF additionally selects both smokes;
 Maya corpus validation reports select Harbor. Direct source-smoke contract/SDL
 and model fixtures select restart. Edits confined to web `test/*.test.mjs`
@@ -281,7 +281,13 @@ files, Docker and web build tools, standalone backend test helpers and offline
 profile drivers. These exclusions affect only the native job. Shared fixtures
 such as the pilot loss proxy, the desktop peer's recovery helper, HCP helpers and
 the shipped `001_user_001` demo retain native coverage. Mixed changes take the union.
-Review these exclusions when adding a native dependency.
+Application changes in the listed backend source areas and the Linux-only
+CI helpers for browser setup, test routing and packaging scratch space keep
+their full Linux selection. The daily Mac run
+checks their integration on the latest default branch. Intermediate commits
+may never run on a Mac. Direct runtime inputs such as managed admission,
+SQLite, local identity, native entrypoints and shared fixtures still require
+the Mac on ready PRs. Review the selector when adding a native dependency.
 
 Each job checks out the same immutable `github.sha` and owns separate runner
 resources. Node jobs use pinned Node 24.21.0; jobs using packages select pnpm
@@ -333,10 +339,17 @@ hosted Ubuntu runners skip APT translation catalogs and still refresh signed
 package indexes. Verification runs alongside the frozen workspace install. Each runner
 checks the package name, version, architecture, size and
 SHA-256 against its APT index before copying the archive into APT's cache.
-The optional APT index lookup gets five seconds during restore alongside
+The optional APT index lookup gets ten seconds during restore alongside
 dependency installation and two seconds during save. A timeout, missing file
-or invalid archive falls back to normal installation. After both commands
-finish, the pinned Playwright CLI installs system dependencies and downloads
+or invalid archive falls back to normal installation. An older cache key on
+the same runner image can supply downloads subject to the same checks.
+
+During dependency setup a [bounded probe](../../scripts/local-migration/ci-apt-mirrors.mjs)
+compares the updates index from the runner's regional and Ubuntu archive
+mirrors. Only a clear win can swap their priorities on a recognized hosted
+runner. All original mirrors remain available. Unrecognized configuration
+or an inconclusive probe leaves APT unchanged. Once setup finishes, the
+pinned Playwright CLI installs system dependencies and downloads
 browser binaries concurrently. Only the download defers host validation.
 Both must succeed before the final install with host validation enabled.
 Each job requires fresh validation markers for the pinned Chromium revision
@@ -354,7 +367,10 @@ smokes still require an already installed browser.
 
 The optional `chromium-install` line reports dependency, download, validation
 and total milliseconds. The first two overlap. Compare total elapsed time
-across runners rather than adding the phases.
+across runners. The mirror and font summaries include probe durations and
+metadata failures. The `chromium-apt` line measures the observed index
+refresh and installation separately. Archive download time is part of
+installation. A dash indicates missing output from APT.
 
 The aggregate independently recomputes selection from Git and requires success
 from selection, contracts and every selected job. It also verifies the scheduled
@@ -398,6 +414,11 @@ the PR head. The PR must remain open, ready for review and in the same
 repository with that head and merge. Because the PR can lag a push, the
 workflow checks `refs/heads/main` against the first parent immediately before
 requesting a retry. Push runs must still be at the tip of `main`.
+
+The latest scheduled Mac qualification on `main` is also eligible for
+one retry of its sole job with the same capacity evidence. The retry
+uses the original scheduled commit even if main has advanced. A newer
+schedule supersedes that sample. Tag and manual qualifications are excluded.
 
 The workflow at the tested commit must match the trusted default-branch
 workflow. The retry checks other job outcomes and never
