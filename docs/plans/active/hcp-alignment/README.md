@@ -1,15 +1,14 @@
 # HCP alignment plan
 
-**C8d checkpoint 2B connects the synthetic dashboard to a staged Mac relay offline.**
-[Phase 6](c8d-demo-profiles.md#phase-6-supervised-dashboard-relay) uses
-simulated MCP clients. [PR #278](https://github.com/loyalagents/context-router/pull/278)
-records verification and review. The [4C.3 recovery decision](c8d-demo-profiles.md#phase-4c3-recovery-decision)
-closes the synthetic exercise in [#275](https://github.com/loyalagents/context-router/pull/275).
-Activating an old backup and permanent deletion remain open.
-[PR #261](https://github.com/loyalagents/context-router/pull/261) merged the
-[supervised 2A follow-up](c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence).
-[The dashboard exercise](c8d-demo-profiles.md#checkpoint-2b-offline-dashboard)
-uses an in-memory MCP peer in a disposable application. The HCP coordinator
+**C8d checkpoint 2B is complete for the synthetic dashboard demo.**
+After [PR #278](https://github.com/loyalagents/context-router/pull/278)
+merged, the [supervised Claude Desktop trial](c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+on `85a68b5b` verified one approved preference read, a work denial while
+access was active and a fresh denial after manual revocation. The dashboard
+retained all five events on clean reopen. The [offline recovery decision](c8d-demo-profiles.md#phase-4c3-recovery-decision)
+leaves backup activation and permanent erasure open.
+
+The HCP coordinator
 (`01a1b827-ae7c-7b23-9160-d7b69d0ee2b0`) owns sequencing and assigns one
 writer per checkout at activation. The assisted pilot remains first priority.
 
@@ -25,7 +24,7 @@ adoption of CR-Q9. No HCP conformance or distribution claim is established.
 | --- | --- |
 | Which requirements apply? | [Integration reference](../../../useful/HCP_INTEGRATION.md#reference-baseline) and [C8a adoption](c8a-draft4-adoption.md). Both the normative and adoption pins select [Draft 4 at `3b35be43`](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad). Read the affected pinned sections before changing a mapping. |
 | Which gaps and decisions remain? | [Draft 4 requirements matrix](gap-analysis.md#draft-4-adoption), [C8 resolution and ownership](c8-resolution-brief.md), [questions and dispositions][questions]. The earlier Draft 3 analysis and December 18 target are historical. |
-| What did the Desktop trial establish? | The [trial record](c8d-demo-profiles.md#supervised-evidence) separates [#248](https://github.com/loyalagents/context-router/pull/248), the offline work in #252 and the later Claude Desktop read of an edited synthetic preference. The local permission blocked work and a fresh read after revocation. Claude received no HCP grant. |
+| Which Desktop path was tested? | The [standalone profile trials](c8d-demo-profiles.md#supervised-evidence), [in-memory dashboard fixture](c8d-demo-profiles.md#checkpoint-2b-offline-dashboard) and [supervised dashboard relay](c8d-demo-profiles.md#phase-6-supervised-dashboard-relay) have separate evidence. Claude Desktop received no HCP grant. |
 | What exercised HCP itself? | [C8b grant and revocation](c8b-grants-and-permissions.md), [C8c offline Mac trial](c8c-installed-claude-demo.md#pr-237-review-corrections) and [C8d sealed offline checks](c8d-offline-recovery.md). Use the [synthetic source runbook](../../../useful/HCP_SOURCE.md) for the source dashboard with fresh version 5 data and lease files. Preserve prior stores. The API route is parked. |
 
 C8a through C8c merged in [#229](https://github.com/loyalagents/context-router/pull/229),

@@ -1,12 +1,14 @@
 # C8d · Profile permissions in the Desktop demo
 
-**[Checkpoint 2B · Phase 6](#phase-6-supervised-dashboard-relay) connects the dashboard to the Mac relay offline.**
-The standalone [2A trial](#checkpoint-2a-follow-up-evidence) on `ef56ba4e`
-used Claude Desktop. The new exercise uses a simulated connection. Stop before
-further client setup, live use, personal data or release.
+**Checkpoint 2B is complete for the synthetic dashboard demo.** In one
+[supervised Claude Desktop trial](#checkpoint-2b-trial-evidence) on `85a68b5b`,
+the operator approved one fictional preference, checked the work denial
+while access was active, then revoked access and verified a fresh denial.
+Stop before further client setup, live use, personal data or release.
 
 | Question | Evidence | Limit |
 | --- | --- | --- |
+| Can the Permissions dashboard control a real Claude Desktop connection? | [Checkpoint 2B trial](#checkpoint-2b-trial-evidence) with five events under one permission | Staged developer build, one fictional store and one read |
 | Can a person share an edited preference and revoke access in Claude Desktop? | [Checkpoint 2A follow-up](#checkpoint-2a-follow-up-evidence) with one selected stdio connection | One fictional preference on one Mac |
 | Can we isolate multiple profiles and show what revocation does? | [Offline SDK journey](#offline-verification) with Marina and Rowan | Staged Mac build and simulated host |
 | Does the installed HCP path authorize, deny, recover and preserve history? | [Sealed HCP exercises](c8d-offline-recovery.md) with local fixtures | Separate grant, provider and test artifact |
@@ -251,12 +253,18 @@ editable fictional examples, including the staged Mac journey. This was
 offline work. The supervised trial in #248 remains bound to its earlier
 build. Neither the HCP pin nor the ordinary installed app changed.
 
-The follow-up integrates [the documentation cleanup in #259](https://github.com/loyalagents/context-router/pull/259)
+The [follow-up in #261](https://github.com/loyalagents/context-router/pull/261)
+integrated [the documentation cleanup in #259](https://github.com/loyalagents/context-router/pull/259)
 at `7e5f9b95`. The [trial receipt](#checkpoint-2a-follow-up-evidence) belongs
 to the staged build. The follow-up PR records the integrated source, independent
-reviews, focused Mac checks and CI results. A merge or release needs a separate decision.
+reviews, focused Mac checks and CI results.
 
-The product owner approved the offline synthetic exercises through [Phase 6](#phase-6-supervised-dashboard-relay). Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
+The product owner separately approved the offline exercises through
+[Phase 6](#phase-6-supervised-dashboard-relay) and one subsequent
+[dashboard trial](#checkpoint-2b-trial-evidence). Neither approval carries
+forward. Require D3 erasure before personal expansion and CR-Q9 before
+sensitive real data. See the [open alignment decisions](#open-alignment-decisions)
+before treating any external party as an HCP recipient.
 
 The ordinary menu, distribution, human acceptance and further demo polish remain separate. Keep sharing reports, damaged-policy export, portability and remaining Activity work with their owners. C9 owns formal discovery and Provider Interop qualification. Revisit the local permission design when 1A and 1B are resolved. No grant migration, API-key path or new Claude Code trial is part of this checkpoint.
 
@@ -542,12 +550,15 @@ A local removal cannot recall an earlier disclosure. No personal expansion.
 
 ## Phase 6 supervised dashboard relay
 
-**Scope.** One fresh fictional Marina store per run. No profile selector,
-personal identity, installed launcher, managed model, Claude configuration or
-host launch. The existing dashboard is the only permission authority.
+**Scope.** The developer launcher creates a fresh fictional Marina store
+without a profile selector, personal identity, installed launcher or managed
+model. It neither configures nor launches Claude. The existing dashboard
+is the only permission authority. Offline verification in 6C
+uses SDK clients. The [supervised trial](#checkpoint-2b-trial-evidence)
+used a separately configured Claude Desktop connection.
 [1A and 1B](#open-alignment-decisions) still apply. This local approval
 confers no HCP grant, recipient assurance or onward-sharing permission.
-Both HCP pins stay on Draft 4. No live trial is authorized.
+Both HCP pins stay on Draft 4. Any new trial needs separate approval.
 
 ### 6A · Release and denial
 
@@ -643,11 +654,51 @@ separately forces the exact ordering with no intervening heartbeat.
 No assistant participates. Use a separate artifact and return to Lucas before
 any setup, discovery in Claude, live prompt or use of personal data.
 
-The C8d integrator owns `codex/c8d-2b-dashboard-relay` from `b69b898e`.
-The original journey passed on `8cc12aa7` after the pairing timing fix.
-The follow-up adds retry and early-revocation coverage on separate stages.
-[PR #278](https://github.com/loyalagents/context-router/pull/278) tracks
-the exact candidate, independent plan and full-diff review, staged receipt,
-focused Mac checks and applicable Product CI. Reviewers requested inherited
-settings. Effective model and effort are unverified. No changes to native
-C or Swift code, CI policy, installed package or HCP mapping are proposed.
+[PR #278](https://github.com/loyalagents/context-router/pull/278) merged
+as `85a68b5b`. The original offline journey passed on `8cc12aa7` after the
+pairing timing fix. The final PR head `08221503` passed the full and early
+revocation journeys on separate stages. The PR records the independent
+reviews, focused Mac checks and CI status. Reviewers requested inherited
+settings. Effective model and effort are unverified.
+
+### Checkpoint 2B trial evidence
+
+On 28 December 2026 the operator completed one continuous synthetic trial
+on the development Mac. A fresh stage from clean merged source
+[`85a68b5b`](https://github.com/loyalagents/context-router/commit/85a68b5b66b04b75d6e27095d0ff17e18609eaa6)
+used Node 24.21.0, pnpm 10.25.0 and the frozen lockfile. The verified
+dashboard receipt SHA-256 was
+`81616525765d34c743d014a56a75310438cd553f5c2173adf0011f76fcd2d0f1`.
+The operator used an Incognito Chat in signed Claude Desktop 20.3155.2
+and reported the displayed label **Opus 5.6 Medium**.
+
+| Step | Operator observation and local evidence |
+| --- | --- |
+| Save and connect | The operator saved Marina’s prefilled Beacon 27 response format. Permissions showed **No access** and empty Activity. Two verified relay connections each listed three tools. One connection handled all four calls. |
+| Pair and read | The operator reviewed the exact value and approved one read. The tool result matched the saved sentence. Activity showed **Access approved** followed by **Read admitted**. |
+| Check work | The third call returned a denial without work details. The operator saw **Work context denied** as event three while access remained active. |
+| Revoke separately | The operator clicked **Revoke access** and saw **No access** and **Access revoked** as event four. The supervisor matched the display to committed Activity and reported **REVOCATION CONFIRMED** before the final call was armed. |
+| Read again | The operator saw a fresh tool denial. The supervisor recorded a fourth request and reply. **Preference denied after revocation** was event five under the same permission. |
+
+The supervisor exited successfully with **CLOSED 4 4 COMPLETE REOPEN VERIFIED**.
+A fresh controller reopened the same SQLite store and verified all five events,
+no active access and no provisioned MCP credentials. No staged process,
+listener or ownership marker remained. This check covers a clean local reopen.
+Installed restart, backup activation and permanent erasure remain separate.
+
+**Client setup and cleanup.** With Claude closed, the setup helper made a
+private, byte-verified backup and temporarily replaced the local MCP server
+list with one entry. A timestamp precision mismatch stopped the launch check
+before Claude opened. The helper rechecked the backup and configuration
+and preserved full timestamp precision for later checks. After Claude quit, the
+original three server entries matched the backup and the temporary entry
+was absent. Unrelated settings had changed and were preserved.
+
+**Limits.** The controller attributed the fresh denial to revocation.
+The first read had already consumed the allowance, so this run cannot
+show whether revocation alone would have blocked an unused read.
+The [controller test](../../../../apps/backend/test/local-ui/temporary-sharing.test.mjs)
+separately checks revocation before release. Claude received no HCP grant.
+The relay cannot authenticate a chat or remote model.
+Claude may send results to Anthropic. Retention, deletion and recall of
+earlier replies were outside this trial.

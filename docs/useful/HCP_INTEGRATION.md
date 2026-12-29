@@ -163,12 +163,12 @@ may precede application admission.
 
 [C8d HCP verification](../plans/active/hcp-alignment/c8d-offline-recovery.md)
 uses a fixed local client or an offline Desktop rehearsal registration.
-The [separate profile demo](../plans/active/hcp-alignment/c8d-demo-profiles.md)
-pairs a local stdio connection with permission to read one reviewed version
-of a fictional preference. The [checkpoint 2A follow-up](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
-verified that Claude Desktop could read the approved edit and that a fresh
-read after revocation was denied. Recovery testing used offline fixtures.
-The demo has no HCP token, HCP grant or access to the provider store. Keep
+The [standalone profile](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+and [dashboard trial](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+each paired one local stdio connection with permission to read a reviewed
+fictional preference. Claude Desktop received the approved value and a
+fresh denial after manual revocation. Recovery testing used offline fixtures.
+The demos used no HCP token, grant or provider store. Keep
 [local client authorization and external processing](../plans/active/hcp-alignment/c8d-demo-profiles.md#open-alignment-decisions)
 separate when evaluating interoperability. Neither pin changes.
 
