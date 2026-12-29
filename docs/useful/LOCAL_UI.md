@@ -283,13 +283,24 @@ font verification continues. Chromium waits for both.
   When HCP source starts before Next finishes, it runs at nice level 10 to
   yield CPU to the build. The later grants and historical commands inherit
   the same scheduling priority so they compete equally with HCP source.
-- `frontend-build` runs historical recovery on its own to protect the real
-  importer checkpoint. The manifest case requires 96 and 192 completed writes
-  and a published manifest in order, with a 20-second stall limit and a
-  30-second total timeout. The job then runs historical home alongside AI, client names
+- `frontend-build` runs historical recovery on its own. The manifest case checks
+  the first completed record and every 32nd record through 192. Each record
+  requires two validated MCP mutations. Each half of the import, manifest
+  publication and signal acknowledgement still has a 20-second limit.
+  Intermediate counts never restart those timers. Only this case can take
+  up to 45 seconds, and only if record 128 arrives within 30 seconds of test
+  start, including prior home setup. The job then runs historical home alongside AI, client names
   and the remaining web files before checking generated clients. Four delayed
   saved snapshot cases run in their own file so a free worker can start them
   while the other AI cases finish.
+
+For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between
+checkpoints. Write and publication `elapsedMs` start at child launch. The
+first write includes startup and publication includes verification and
+provisioning. At records 32 and 128, `scratchWriteSyncMs` measures a separate
+4 KiB write and flush on the fixture filesystem. It approximates filesystem
+latency. SQLite commit times may differ. A dash means the sample was
+unavailable. The probes run asynchronously and never touch the database.
 
 [Paired commands](../../scripts/local-migration/ci-frontend-pair.mjs) use
 isolated temporary directories. Historical commands run from the repository
