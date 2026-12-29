@@ -382,12 +382,15 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/playwright-fonts
+          # Older keys on this exact runner image are also untrusted downloads.
+          restore-keys: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-
           key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
         timeout-minutes: 2
       - &web-dependencies
-        name: Install dependencies and verify cached Ubuntu font archives
+        name: Install dependencies, probe Ubuntu mirrors and verify cached fonts
         run: bash scripts/local-migration/ci-prepare-web.sh dependencies
         env:
+          CI_APT_RUNNER: ${{ runner.environment }}
           WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
         timeout-minutes: 11
       - name: Prepare pnpm indexes for publication
@@ -404,10 +407,7 @@ jobs:
           echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
           echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
         timeout-minutes: 1
-      - name: Generate backend Prisma client
-        run: pnpm --filter backend prisma:generate
-        timeout-minutes: 5
-      - name: Build both apps and install pinned Chromium
+      - name: Generate Prisma, build both apps and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
       - &font-save
@@ -451,10 +451,7 @@ jobs:
       - *font-image
       - *font-cache
       - *web-dependencies
-      - name: Generate backend Prisma client
-        run: pnpm --filter backend prisma:generate
-        timeout-minutes: 5
-      - name: Build both apps, install Chromium and run OAuth, Activity and permissions
+      - name: Generate Prisma, build both apps, install Chromium and run OAuth, Activity and permissions
         run: node scripts/local-migration/ci-frontend-overlap.mjs browser
         timeout-minutes: 21
         env:
@@ -489,10 +486,7 @@ jobs:
       - *font-image
       - *font-cache
       - *web-dependencies
-      - name: Generate backend Prisma client
-        run: pnpm --filter backend prisma:generate
-        timeout-minutes: 5
-      - name: Build both apps and install pinned Chromium
+      - name: Generate Prisma, build both apps and install pinned Chromium
         run: bash scripts/local-migration/ci-prepare-web.sh
         timeout-minutes: 11
       - *font-save
@@ -530,10 +524,7 @@ jobs:
       - *font-image
       - *font-cache
       - *web-dependencies
-      - name: Generate backend Prisma client
-        run: pnpm --filter backend prisma:generate
-        timeout-minutes: 5
-      - name: Build both apps, install Chromium and run HCP source, MCP grants and historical demos
+      - name: Generate Prisma, build both apps, install Chromium and run HCP source, MCP grants and historical demos
         run: node scripts/local-migration/ci-frontend-overlap.mjs demo
         timeout-minutes: 22
         env:
@@ -677,8 +668,10 @@ jobs:
       - *font-image
       - *font-cache
       - &browser-dependencies
-        name: Install dependencies and verify cached Ubuntu font archives
+        name: Install dependencies, probe Ubuntu mirrors and verify cached fonts
         run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+        env:
+          CI_APT_RUNNER: ${{ runner.environment }}
         timeout-minutes: 11
       - uses: actions/setup-python@v5
         with:

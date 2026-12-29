@@ -28,16 +28,23 @@ function aptIndex(timeout) {
     { encoding: 'utf8', timeout, killSignal: 'SIGKILL', stdio: 'pipe' });
 }
 
-export function syncFonts(mode, { cache, archives = aptArchives, metadata, publish = publishArchive, lookup = aptIndex }) {
+export function syncFonts(mode, { cache, archives = aptArchives, metadata, publish = publishArchive, lookup = aptIndex, stats = {} }) {
   const save = mode === 'save';
   if (!save && mode !== 'restore') throw new Error('Unexpected Chromium font cache operation');
+  Object.assign(stats, { missing: 0, invalid: 0, errors: 0, metadataMs: 0 });
   const directory = fs.lstatSync(cache, { throwIfNoEntry: false });
-  if (directory ? !directory.isDirectory() : !save) return 0;
+  if (directory ? !directory.isDirectory() : !save) {
+    stats[directory ? 'invalid' : 'missing']++;
+    return 0;
+  }
 
   // The runner's authenticated APT index is the only source of package
   // versions, names and checksums. Never use metadata from a restored cache.
   // Only restore overlaps the frozen install. Save is on the critical path.
-  const index = metadata ?? lookup(save ? 2000 : 5000);
+  const start = performance.now();
+  let index;
+  try { index = metadata ?? lookup(save ? 2000 : 10_000); }
+  finally { stats.metadataMs = Math.round(performance.now() - start); }
   let count = 0;
   for (const record of index.trim().split(/\n\n+/)) {
     const fields = Object.fromEntries([...record.matchAll(/^([A-Za-z0-9-]+): (.+)$/gm)]
@@ -53,9 +60,9 @@ export function syncFonts(mode, { cache, archives = aptArchives, metadata, publi
     try {
       fd = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
       const info = fs.fstatSync(fd);
-      if (!info.isFile() || info.size !== Number(size)) continue;
+      if (!info.isFile() || info.size !== Number(size)) { stats.invalid++; continue; }
       const bytes = fs.readFileSync(fd);
-      if (createHash('sha256').update(bytes).digest('hex') !== digest) continue;
+      if (createHash('sha256').update(bytes).digest('hex') !== digest) { stats.invalid++; continue; }
       if (save) {
         fs.mkdirSync(cache, { recursive: true, mode: 0o700 });
         fs.writeFileSync(path.join(cache, name), bytes, { flag: 'wx', mode: 0o600 });
@@ -63,8 +70,9 @@ export function syncFonts(mode, { cache, archives = aptArchives, metadata, publi
         publish(name, bytes, digest);
       }
       count++;
-    } catch {
-      // Missing, unusable or already cached. Normal APT installation is mandatory.
+    } catch (error) {
+      if (error.code === 'ENOENT') stats.missing++;
+      else if (error.code !== 'EEXIST') stats.errors++;
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
@@ -74,10 +82,18 @@ export function syncFonts(mode, { cache, archives = aptArchives, metadata, publi
 
 if (import.meta.main) {
   const mode = process.argv[2];
+  if (!['restore', 'save'].includes(mode)) throw new Error('Invalid font operation');
+  const start = performance.now();
+  const stats = {};
+  let count = 0, result = 'ok';
   try {
-    const count = syncFonts(mode, { cache: path.join(process.env.RUNNER_TEMP, 'playwright-fonts') });
+    count = syncFonts(mode, { cache: path.join(process.env.RUNNER_TEMP, 'playwright-fonts'), stats });
+    if (!count) result = 'miss';
     console.log(`Chromium fonts ${mode}: ${count} verified archives`);
-  } catch {
+  } catch (error) {
+    result = error.code === 'ETIMEDOUT' ? 'timeout' : 'unavailable';
     console.log('Chromium font cache unavailable. Using normal APT installation.');
   }
+  console.log(`chromium-fonts: mode=${mode} result=${result} verified=${count} metadataMs=${stats.metadataMs}` +
+    ` missing=${stats.missing} invalid=${stats.invalid} errors=${stats.errors} wallMs=${Math.round(performance.now() - start)}`);
 }

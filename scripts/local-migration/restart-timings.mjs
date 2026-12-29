@@ -33,6 +33,7 @@ export function forwardRestartTimings(tail, write = output) {
     const line = row.replace(/^\[stdout\] /, "");
     const match = /^restart-timing: phase=([a-z0-9-]+) elapsedMs=\d{1,9}$/.exec(line);
     if ((match && phases.has(match[1])) ||
+        /^chromium-apt: mirror=(?:azure|ec2|archive|security|mixed|unknown) indexMs=(?:\d{1,9}|-) indexKB=(?:\d{1,9}|-) installMs=(?:\d{1,9}|-) archiveMs=(?:\d{1,9}|-) archiveKB=(?:\d{1,9}|-)$/.test(line) ||
         /^chromium-install: depsMs=\d{1,9} downloadMs=\d{1,9} validationMs=\d{1,9} wallMs=\d{1,9}$/.test(line)) {
       try { write(line); } catch { return; }
     }

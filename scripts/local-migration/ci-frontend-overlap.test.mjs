@@ -3,11 +3,11 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { runFrontendOverlap } from './ci-frontend-overlap.mjs';
 
-function launch(lane) {
+function launch(lane, holdGeneration = false) {
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'source', 'demo', 'historical']) {
+  for (const name of ['prisma:generate', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'source', 'demo', 'historical']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
@@ -26,6 +26,7 @@ function launch(lane) {
     await finish.get(name).promise;
   };
   const done = runFrontendOverlap(lane, controller.signal, run, () => time);
+  if (!holdGeneration) finish.get('prisma:generate').resolve();
   return {
     controller, calls, done,
     wait: (...names) => Promise.all(names.map(name => started.get(name).promise)),
@@ -33,6 +34,26 @@ function launch(lane) {
     fail: name => finish.get(name).reject(new Error(name)),
     advance: ms => { time += ms; },
   };
+}
+
+for (const lane of ['demo', 'browser']) {
+  test(lane + ' starts Chromium alongside generation and drains both failures without building', async () => {
+    const { calls, done, wait, fail } = launch(lane, true);
+    await wait('chromium', 'prisma:generate');
+    const prisma = calls.get('prisma:generate');
+    assert.deepEqual(prisma.argv, ['pnpm', '--filter', 'backend', 'prisma:generate']);
+    assert.equal(prisma.timeoutMs, 300_000);
+    assert.equal(prisma.env.PLAYWRIGHT_BROWSERS_PATH, undefined);
+    assert.equal(prisma.env.LOCAL_UI_TEST_TIMING, undefined);
+    fail('prisma:generate');
+    await new Promise(resolve => setImmediate(resolve));
+    fail('chromium');
+    await assert.rejects(done, error => {
+      assert.deepEqual(error.errors.map(e => e.message), ['prisma:generate', 'chromium']);
+      return true;
+    });
+    assert.equal(calls.size, 2);
+  });
 }
 
 for (const [lane, early, first] of [
@@ -55,10 +76,10 @@ for (const [lane, early, first] of [
     assert.equal(install.env.PLAYWRIGHT_BROWSERS_PATH, process.env.PLAYWRIGHT_BROWSERS_PATH);
     pass(lane === 'browser' ? 'backend' : 'chromium');
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.size, 3);
+    assert.equal(calls.size, 4);
     pass(lane === 'browser' ? 'chromium' : 'backend');
     await wait(early);
-    assert.equal(calls.size, 4);
+    assert.equal(calls.size, 5);
     assert.equal(calls.get(early).timeoutMs, 600_000);
     if (first === early) pass(early);
     advance(12_000);
@@ -81,13 +102,13 @@ for (const [lane, early, first] of [
       pass('permissions', first === 'browser' ? 'oauth' : 'browser');
     }
     await done;
-    assert.equal(calls.size, 6);
+    assert.equal(calls.size, 7);
     const dirs = new Set();
     for (const [name, { env, argv, signal, echo, lowered }] of calls) {
       assert.equal(lowered, ['source', 'demo', 'historical'].includes(name), name);
       assert.equal(signal, controller.signal);
       assert.equal(echo, true);
-      if (['backend', 'web', 'chromium'].includes(name)) continue;
+      if (['prisma:generate', 'backend', 'web', 'chromium'].includes(name)) continue;
       if (name !== 'historical') {
         assert.deepEqual(argv, ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/ci-test-partitions.mjs', name]);
         assert.equal(env.LOCAL_UI_TEST_TIMING, process.env.LOCAL_UI_TEST_TIMING);
@@ -122,7 +143,7 @@ for (const failed of ['backend', 'chromium', 'web', 'interrupt']) {
     assert.equal(settled, false);
     pass(late ? 'source' : failed === 'backend' ? 'chromium' : 'backend');
     await rejected;
-    assert.equal(calls.size, late ? 4 : 3);
+    assert.equal(calls.size, late ? 5 : 4);
   });
 }
 
@@ -179,5 +200,5 @@ test('elapsed web budget cannot be reset by starting a later partition', async (
   advance(600_000);
   pass('oauth', 'web');
   await assert.rejects(done, error => error.errors.some(e => /deadline expired/.test(e.message)));
-  assert.equal(calls.size, 4);
+  assert.equal(calls.size, 5);
 });

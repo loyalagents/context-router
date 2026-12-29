@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 
 const workflow = 'local-migration-baseline.yml';
 const path = '.github/workflows/' + workflow;
+const nightlyWorkflow = 'native-qualification.yml';
+const nightlyPath = '.github/workflows/' + nightlyWorkflow;
 const id = value => Number.isSafeInteger(value) && value > 0;
 const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) && !/^0+$/.test(value);
 
@@ -22,9 +24,13 @@ export function githubClient(repository, token, fetchImpl = fetch) {
 
 function runRejection(run, repository) {
   if (!id(run?.id) || !id(run.workflow_id) || !id(run.check_suite_id) || !sha(run.head_sha) ||
-      run.name !== 'Product CI' || run.path !== path || run.run_attempt !== 1 ||
-      run.status !== 'completed' || run.conclusion !== 'failure' ||
+      run.run_attempt !== 1 || run.status !== 'completed' ||
       run.repository?.full_name !== repository || run.head_repository?.full_name !== repository) return 'ineligible-run';
+  if (run.event === 'schedule') {
+    return run.name === 'Mac native qualification' && run.path === nightlyPath && run.head_branch === 'main' &&
+      ['cancelled', 'failure'].includes(run.conclusion) ? null : 'ineligible-run';
+  }
+  if (run.name !== 'Product CI' || run.path !== path || run.conclusion !== 'failure') return 'ineligible-run';
   if (run.event === 'push' && run.head_branch === 'main') return null;
   if (run.event !== 'pull_request') return 'ineligible-run';
   const prs = run.pull_requests;
@@ -57,9 +63,22 @@ function unassignedMac({ jobs, total_count }, run) {
   if (![...results.values()].every(result => ['success', 'skipped'].includes(result))) return { reason: 'other-failure' };
   if (results.get('tooling') === 'success' && results.get('tooling-selective') === 'success') return { reason: 'job-outcomes' };
   const mac = jobs.find(job => job.name === 'desktop-native');
-  if (mac.labels?.length === 1 && mac.labels[0] === 'macos-15' && mac.runner_id === 0 &&
+  return unassigned(mac);
+}
+
+function unassigned(mac) {
+  if (Array.isArray(mac.labels) && mac.labels.length === 1 && mac.labels[0] === 'macos-15' && mac.runner_id === 0 &&
       mac.runner_name === '' && Array.isArray(mac.steps) && mac.steps.length === 0) return { mac };
   return { reason: 'runner-assigned' };
+}
+
+function unassignedNightly({ jobs, total_count }, run) {
+  if (total_count !== 1 || !Array.isArray(jobs) || jobs.length !== 1) return { reason: 'job-inventory' };
+  const [mac] = jobs;
+  if (!id(mac?.id) || mac.name !== 'native-qualification' || mac.run_id !== run.id ||
+      mac.run_attempt !== 1 || mac.head_sha !== run.head_sha || mac.status !== 'completed' ||
+      mac.conclusion !== 'cancelled') return { reason: 'job-outcomes' };
+  return unassigned(mac);
 }
 
 async function capacityRejection(github, repository, run, mac) {
@@ -112,7 +131,8 @@ export async function retryMac({ repository, trustedSha, run, github, onReject }
   const ineligible = runRejection(run, repository);
   if (ineligible) return reject(ineligible);
   const attempt = await github(`actions/runs/${run.id}/attempts/1/jobs?per_page=100`);
-  const { mac, reason } = unassignedMac(attempt, run);
+  const nightly = run.event === 'schedule';
+  const { mac, reason } = nightly ? unassignedNightly(attempt, run) : unassignedMac(attempt, run);
   if (!mac) return reject(reason);
   const failure = await capacityRejection(github, repository, run, mac);
   if (failure) return reject(failure);
@@ -131,22 +151,32 @@ export async function retryMac({ repository, trustedSha, run, github, onReject }
     }
   }
 
-  // GitHub reruns dependents too. Only allow the reviewed Product CI graph,
-  // where the aggregate is the sole dependent. Compare blobs without executing PR code.
-  const trusted = await github(`contents/${path}?ref=${trustedSha}`);
-  const candidate = await github(`contents/${path}?ref=${tested}`);
+  // GitHub reruns dependents too. Only the reviewed graphs are eligible.
+  // runRejection has bound the workflow path to the event.
+  const trusted = await github(`contents/${run.path}?ref=${trustedSha}`);
+  const candidate = await github(`contents/${run.path}?ref=${tested}`);
   if (!sha(trusted.sha) || trusted.sha !== candidate.sha) return reject('workflow-changed');
 
-  // A stale PR retry could cancel a newer run in the same concurrency group.
-  const runs = await github(`actions/workflows/${workflow}/runs?event=${run.event}&head_sha=${run.head_sha}&per_page=2`);
-  const qualified = await qualificationRun(runs, github, repository, run.head_sha, pr?.number);
-  if (qualified?.id !== run.id) return reject('ambiguous-run');
+  if (nightly) {
+    // A newer main push does not supersede the scheduled sample. A newer
+    // schedule does, even when both schedules refer to the same commit.
+    const runs = await github(`actions/workflows/${nightlyWorkflow}/runs?event=schedule&per_page=1`);
+    const [current] = Array.isArray(runs.workflow_runs) ? runs.workflow_runs : [];
+    if (runs.workflow_runs?.length !== 1 || !id(runs.total_count) || runRejection(current, repository) ||
+        current.event !== 'schedule' || current.id !== run.id || current.head_sha !== run.head_sha ||
+        current.workflow_id !== run.workflow_id || current.check_suite_id !== run.check_suite_id) return reject('ambiguous-run');
+  } else {
+    // A stale PR retry could cancel a newer run in the same concurrency group.
+    const runs = await github(`actions/workflows/${workflow}/runs?event=${run.event}&head_sha=${run.head_sha}&per_page=2`);
+    const qualified = await qualificationRun(runs, github, repository, run.head_sha, pr?.number);
+    if (qualified?.id !== run.id) return reject('ambiguous-run');
+  }
   const latest = await github('actions/runs/' + run.id);
   if (runRejection(latest, repository) || latest.id !== run.id || latest.workflow_id !== run.workflow_id ||
       latest.check_suite_id !== run.check_suite_id || latest.event !== run.event || latest.head_sha !== run.head_sha ||
       (pr && (latest.pull_requests[0].number !== pr.number ||
         latest.pull_requests[0].base?.sha !== pr.base.sha))) return reject('superseded');
-  if (!await currentTarget(github, repository, run, tested)) return reject('target-changed');
+  if (!nightly && !await currentTarget(github, repository, run, tested)) return reject('target-changed');
   if (pr) {
     // The PR's merge pointer can lag a main push while this workflow is running.
     const main = await github('git/ref/heads/main');
@@ -163,5 +193,5 @@ if (import.meta.main) {
   const { workflow_run: run } = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
   const sent = await retryMac({ repository, trustedSha, run, github: githubClient(repository, GH_TOKEN),
     onReject: reason => console.log(`Mac retry declined (${reason}).`) });
-  if (sent) console.log('Requested one desktop-native retry and its aggregate.');
+  if (sent) console.log(run.event === 'schedule' ? 'Requested one nightly native-qualification retry.' : 'Requested one desktop-native retry and its aggregate.');
 }

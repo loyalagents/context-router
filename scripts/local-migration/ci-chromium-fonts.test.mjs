@@ -102,7 +102,7 @@ test('only the overlapping restore gets extra time to verify APT metadata', t =>
       return '';
     } }), 0);
   }
-  assert.deepEqual(timeouts, [5000, 2000]);
+  assert.deepEqual(timeouts, [10_000, 2000]);
 });
 
 test('a stalled optional APT index query falls back to the mandatory installer', async t => {
@@ -111,7 +111,8 @@ test('a stalled optional APT index query falls back to the mandatory installer',
   writeFileSync(path.join(root, 'apt-cache'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o700 });
   const { stdout } = await promisify(execFile)(process.execPath,
     [path.join(import.meta.dirname, 'ci-chromium-fonts.mjs'), 'restore'], {
-      env: { RUNNER_TEMP: root, PATH: root + ':/usr/bin:/bin' }, timeout: 8000,
+      env: { RUNNER_TEMP: root, PATH: root + ':/usr/bin:/bin' }, timeout: 15000,
     });
+  assert.match(stdout, /chromium-fonts: mode=restore result=timeout verified=0 metadataMs=\d+ missing=0 invalid=0 errors=0 wallMs=\d+/);
   assert.match(stdout, /Chromium font cache unavailable.*normal APT installation/);
 });
