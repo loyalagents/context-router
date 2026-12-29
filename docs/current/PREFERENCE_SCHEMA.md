@@ -7,7 +7,10 @@
 
 ## Definitions Model
 
-Preference definitions live in the database, not only in static code. Core definitions are still seeded from `src/config/preferences.catalog.ts`, but runtime behavior is driven by the `preference_definitions` table and the repository and service layer around it.
+The [seed script](../../apps/backend/prisma/seed.ts) loads core definitions
+from the [catalog](../../apps/backend/src/config/preferences.catalog.json)
+through [preferences-catalog-data.ts](../../apps/backend/src/config/preferences-catalog-data.ts).
+At runtime, the preference repository and service use the `preference_definitions` table.
 
 Important fields:
 

@@ -45,11 +45,10 @@ DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma migrate dev
 
 To create a migration while changing the schema, add `--name <change_name>`.
 Seeding writes catalog entries and sample users. Run it only when the local
-fixture needs it. On this branch, prefer TypeScript extensions so the seed
-loads the catalog wrapper instead of the adjacent JSON data.
+fixture needs it.
 
 ```bash
-TS_NODE_PREFER_TS_EXTS=true DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma db seed
+DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma db seed
 DATABASE_URL="${LOCAL_DB:?}" pnpm exec prisma studio
 ```
 
