@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { after } from 'node:test';
 import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
-import { launchUiServer, prestartSlot } from './fixture-server.mjs';
+import { launchUiServer, prepareSpareStore, prestartSlot } from './fixture-server.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin.mjs';
@@ -55,14 +56,45 @@ const slot = prestartSlot(() => {
     throw error;
   }
 });
+const run = promisify(execFile);
+async function prepareExchangeStore({ root, env }) {
+  async function execute(file, mode, timeout) {
+    const { stdout, stderr } = await run(process.execPath, [
+      '--no-global-search-paths', path.join(import.meta.dirname, file), mode,
+    ], { cwd: root, env, timeout });
+    assert.ok(!stderr.includes('LOCAL_UI_TEST_FORBIDDEN_EGRESS'), 'external egress during demo preparation');
+    return stdout;
+  }
+  const start = performance.now();
+  const receipts = await execute('fixture-admin.mjs', 'before-seed', 15000);
+  readFixtureReceipts(receipts, fixtureCommands('before-seed', root));
+  const imported = performance.now();
+  await execute('demo-seed.mjs', 'prepare-full', 90000);
+  return { adminMs: Math.round(imported - start), seedMs: Math.round(performance.now() - imported) };
+}
+
+const exchange = prestartSlot(() => prepareSpareStore(createWorkspace(), prepareExchangeStore,
+  root => fs.rmSync(root, { recursive: true, force: true })));
+
+export function prepareNextExchange() {
+  if (prestart) exchange.fill();
+}
+
 after(async () => {
-  try { await slot.close(); }
-  finally { removeCache?.(); }
+  try { await exchange.close(); }
+  finally {
+    try { await slot.close(); }
+    finally { removeCache?.(); }
+  }
 });
 
-export async function browserFixture(t, { model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false } = {}) {
+export async function browserFixture(t, {
+  model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false,
+  anotherExchange = false,
+} = {}) {
   if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
+  if (anotherExchange && (!healthDemo || model)) throw new Error('Expected an isolated exchange fixture');
   if (demoSample !== 'full' && (!demo || model || healthDemo)) throw new Error('Compact seed is only for basic demo UI fixtures');
   const timing = createFixtureTiming({
     enabled: timed, model, demo,
@@ -70,7 +102,8 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   });
   const eligible = prestart && !demo && !model && !sharing;
   const spare = eligible ? slot.take() : undefined;
-  const workspace = spare?.workspace ?? createWorkspace();
+  const prepared = healthDemo && !model ? exchange.take() : undefined;
+  const workspace = prepared?.workspace ?? spare?.workspace ?? createWorkspace();
   const { root, env } = workspace;
   const runNode = (entry, ...args) => {
     const result = spawnSync(
@@ -113,7 +146,9 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
         await peerCleanup?.();
       } finally {
         try {
-          fs.rmSync(root, { recursive: true, force: true });
+          // Launch or claim may have failed before prepareStore was called.
+          if (prepared) await prepared.dispose();
+          else fs.rmSync(root, { recursive: true, force: true });
         } finally {
           if (server && timed) timing.recordStartup(server.startup());
           timing.finish();
@@ -123,23 +158,25 @@ export async function browserFixture(t, { model = false, demo = false, healthDem
   });
   let initialClient;
   async function prepareStore() {
-    const adminDone = timing.start('adminMs');
-    initialClient = batch(demo || sharing ? 'before-seed' : 'manual');
-    adminDone();
+    if (prepared) {
+      const waited = timing.start('seedWaitMs');
+      timing.recordSeed(await prepared.ready);
+      waited();
+    } else {
+      const adminDone = timing.start('adminMs');
+      initialClient = batch(demo || sharing ? 'before-seed' : 'manual');
+      adminDone();
+      if (demo) {
+        const seedDone = timing.start('seedMs');
+        const { seedBrowserStore } = await import('./demo-seed.mjs');
+        await seedBrowserStore(root, demoSample);
+        seedDone();
+      }
+    }
     if (demo) {
-      const seedDone = timing.start('seedMs');
-      const { seedDemo } = await import('../../backend/scripts/demo/domain.mjs');
-      const { loadBrowserDemoSeed } = await import('./demo-seed.mjs');
-      const { configuration } = await import('../../../examples/demo-10-2026/runtime.mjs');
-      const directory=path.join(root,'demo');fs.mkdirSync(directory,{mode:0o700});fs.mkdirSync(path.join(directory,'exports'),{mode:0o700});
-      await seedDemo({
-        configuration: configuration(root),
-        directory,
-        seed: await loadBrowserDemoSeed({ sample: demoSample }),
-        storeId: 'b'.repeat(32),
-        installationId: 'a'.repeat(32),
-      });
-      seedDone();
+      // The current importer has exited. Overlap the next one with this
+      // test's remaining provisioning, UI startup and browser interactions.
+      if (anotherExchange) prepareNextExchange();
       // Seed importer and demo agents must still precede the synthetic peer.
       const provisionDone = timing.start('provisionMs');
       initialClient = provision(peerLabel, path.join(root, 'mcp.token'));

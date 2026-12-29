@@ -1886,7 +1886,7 @@ test("balanced stage workers recheck every store partition, metadata and new ent
 });
 
 test("backend and local UI stores share scanners but keep independent listings, cursors and identities", async () => {
-  const { parallelStageDigest, scanStageEntries, stageTreeDigest, verifyTreeInWorker } = await import("./packaging-tree.mjs");
+  const { parallelStageDigest, scanStageEntries, stageTreeDigest, verificationBatch, verifyTreeInWorker } = await import("./packaging-tree.mjs");
   const fs = await import("node:fs");
   await temporaryDirectory("two-stores-", async root => {
     const stage = await realpath(root);
@@ -1901,6 +1901,14 @@ test("backend and local UI stores share scanners but keep independent listings, 
     }
     const baseline = await stageTreeDigest(stage);
     for (const cores of [3, 4]) assert.equal(await verifyTreeInWorker(stage, undefined, cores), baseline);
+    const batch = verificationBatch();
+    async function prestartedCheck() {
+      try {
+        batch.warm();
+        return await verifyTreeInWorker(stage, () => {}, 4, batch.take);
+      } finally { await batch.close(); }
+    }
+    assert.equal(await prestartedCheck(), baseline);
     const lists = [];
     const record = (_, name, stores) => { lists.push(structuredClone(stores)); return []; };
     await parallelStageDigest(stage, record, record, undefined, 4);
@@ -1915,10 +1923,12 @@ test("backend and local UI stores share scanners but keep independent listings, 
     await writeFile(path.join(backend, "1/file"), "changed");
     await writeFile(path.join(backend, "new"), "new");
     const updated = await verifyTreeInWorker(stage, undefined, 4);
+    assert.equal(await prestartedCheck(), updated);
     assert.notEqual(updated, baseline);
     assert.equal(updated, await stageTreeDigest(stage));
     await symlink("../../../../escape", path.join(backend, "escape"));
     await assert.rejects(verifyTreeInWorker(stage), /escapes the stage/);
+    await assert.rejects(prestartedCheck(), /escapes the stage/);
     await rename(backend, backend + "-old");
     await mkdir(backend);
     for (const stores of lists) {
@@ -2280,6 +2290,61 @@ test("stage inventory transfers preserve exact sorted bytes and reject missing o
   for (const packets of [[], [packet, packet], [new Uint8Array([255])], [packet.slice(0, -1)],
     [encodeInventory([])], [encodeInventory([extra])]]) {
     assert.throws(() => digestInventory([root], ["backend"], packets));
+  }
+});
+
+test("prestarted stage workers take only fresh plans and exit even after a smaller or missing tree", async () => {
+  const { verificationBatch, verifyTreeInWorker, stageTreeDigest } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("stage-prestart-", async root => {
+    const file = path.join(root, "backend", "a");
+    await mkdir(path.dirname(file));
+    await writeFile(file, "before");
+    const before = await stageTreeDigest(root);
+    const batch = verificationBatch();
+    try {
+      batch.warm();
+      await writeFile(file, "after!");
+      await writeFile(path.join(root, "new"), "new");
+      const after = await verifyTreeInWorker(root, undefined, 4, batch.take);
+      assert.notEqual(after, before);
+      assert.equal(after, await stageTreeDigest(root));
+    } finally { await batch.close(); }
+    try {
+      batch.warm();
+      await assert.rejects(verifyTreeInWorker(path.join(root, "missing"), undefined, 4, batch.take), { code: "ENOENT" });
+    } finally { await batch.close(); }
+  });
+});
+
+test("prestarted stage workers retain idle failures and drain partial launches before cleanup", async () => {
+  const { verificationBatch } = await import("./packaging-tree.mjs");
+  for (const fault of ["spawn", "exit", "error", "message", "handoff"]) {
+    const idle = new EventEmitter();
+    const stopped = Promise.withResolvers();
+    idle.terminate = () => { stopped.resolve(); };
+    idle.postMessage = () => { throw Error("handoff failed"); };
+    let calls = 0;
+    const batch = verificationBatch(data => {
+      assert.deepEqual(data, { operation: "prestart" });
+      if (calls++ === 0) return idle;
+      throw Error("spawn failed");
+    });
+    assert.throws(() => batch.warm(), /spawn failed/);
+    if (fault === "exit") idle.emit("exit", 0);
+    if (fault === "error") idle.emit("error", Error("early failure"));
+    if (fault === "message") idle.emit("message", "unexpected");
+    if (fault !== "spawn") assert.throws(() => batch.take({ operation: "verify" }),
+      { exit: /exited/, error: /early failure/, message: /unexpected/, handoff: /handoff failed/ }[fault]);
+    let finished = false;
+    const closing = batch.close().finally(() => { finished = true; });
+    const checked = ["exit", "error", "message"].includes(fault) ? assert.rejects(closing) : closing;
+    if (fault !== "exit") {
+      await stopped.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(finished, false);
+      idle.emit("exit", 1);
+    }
+    await checked;
   }
 });
 

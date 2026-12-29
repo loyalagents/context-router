@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import path from "node:path";
-import { parentPort, workerData } from "node:worker_threads";
+import { parentPort, workerData as initial } from "node:worker_threads";
 import { createVerificationReader, digestInventory, encodeInventory, normalizedRelative, recordScan, recordStartup,
   scanSealInventory, scanStageEntries, sealFields } from "./packaging-tree.mjs";
 
@@ -78,7 +78,15 @@ function prepareRemoval(directory, identity) {
   }
 }
 
+// A prestarted worker has no stage path or plan until the next recheck.
+const workerData = initial.operation !== "prestart" ? initial : await new Promise((resolve, reject) => {
+  parentPort.once("messageerror", reject);
+  parentPort.once("message", resolve);
+});
 const { operation, root, metadata, name, times } = workerData;
+if (initial.operation === "prestart" && operation !== "verify" && operation !== "verify-scan") {
+  throw new Error("invalid stage verification operation");
+}
 if (operation === "verify" || operation === "verify-scan") {
   io.readStageFile = createVerificationReader(fs);
   recordStartup(times, name, workerData.launched);

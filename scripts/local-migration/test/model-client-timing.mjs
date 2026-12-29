@@ -11,7 +11,9 @@ const cancelWatchdog = clearTimeout;
 export function registerModelTimingTests({ fixture, admission, chunk, terminal, send }) {
   function scenario(name, run) {
     test(name, { timeout: 5000 }, async t => {
-      let now = performance.now();
+      // A fractional real origin can make (now + 180) - now exceed 180.
+      // Keep the mock clock on the same integer ticks as MockTimers.
+      let now = 1000;
       t.mock.method(performance, 'now', () => now);
       t.mock.timers.enable({ apis: ['setTimeout'] });
       const clock = {
@@ -184,25 +186,37 @@ export function registerModelTimingTests({ fixture, admission, chunk, terminal, 
     const abort = new AbortController();
     const { client, state } = await fixture(t, async (_, res) => admit(res),
       { statusTimeoutMs: 1500, settleMs: 180 });
-    let count = 0, started;
-    state.statusHook = async () => {
+    const guard = Promise.withResolvers();
+    let count = 0, started, held, timer;
+    state.statusHook = async (_, response) => {
       if (++count !== 2) return false;
+      held = response;
       started = realNow();
+      timer = watchdog(() => guard.reject(new Error('poll drainage stalled after abort')), 500);
       abort.abort();
       return true; // Leave the active poll outstanding through the settlement deadline.
     };
-    await assert.rejects(client.complete('synthetic', {
-      signal: abort.signal, onProgress: pollAfterAdmission(clock),
-    }), /Local model cancelled/);
-    assert.equal(client.state, 'cancel-pending');
-    clock.advance(179);
-    assert.ok(!client.controlEvidence.records.some(r => r.event === 'deadline'));
-    clock.advance(1);
-    await client.settled();
-    assert.ok(client.controlEvidence.records.some(r => r.phase === 'settlement' && r.event === 'deadline'));
-    assert.equal(client.state, 'unavailable');
-    assert.equal(count, 2);
-    assert.ok(realNow() - started < 500, 'drain must be bounded by settlement, not the old request timeout');
+    try {
+      const cancelled = assert.rejects(client.complete('synthetic', {
+        signal: abort.signal, onProgress: pollAfterAdmission(clock),
+      }), /Local model cancelled/);
+      await Promise.race([cancelled, guard.promise]);
+      assert.equal(client.state, 'cancel-pending');
+      clock.advance(179);
+      assert.ok(!client.controlEvidence.records.some(r => r.event === 'deadline'));
+      clock.advance(1);
+      assert.ok(client.controlEvidence.records.some(r => r.phase === 'settlement' && r.event === 'deadline'));
+      await Promise.race([client.settled(), guard.promise]);
+      assert.ok(client.controlEvidence.records.some(r => r.phase === 'settlement' && r.event === 'deadline'));
+      assert.equal(client.state, 'unavailable');
+      assert.equal(count, 2);
+      assert.ok(realNow() - started < 500, 'drain must be bounded by settlement, not the old request timeout');
+    } finally {
+      cancelWatchdog(timer);
+      // Release the deliberately unanswered poll before fixture teardown
+      // awaits client.close(), including on a broken deadline assertion.
+      held?.destroy();
+    }
   });
 
   scenario('control evidence distinguishes a settlement timeout without retaining response or credential data', async (t, clock) => {

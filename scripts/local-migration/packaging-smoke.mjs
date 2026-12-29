@@ -11,7 +11,7 @@ import { createPackagingOperationTimer, createPackagingProgressReporter } from '
 import assert from "node:assert/strict";
 import {
   assertNoSharedRegularFiles, copyPayloadInWorker, normalizedRelative, pathIsWithin, prepareRemovalInWorker,
-  sha256, sealInWorker, verifyTreeInWorker,
+  sha256, sealInWorker, verificationBatch, verifyTreeInWorker,
 } from "./packaging-tree.mjs";
 import { execFile, spawn } from "node:child_process";
 import {
@@ -267,11 +267,11 @@ export async function sealAndDescribeStage(stageRoot, metadata, recordWorker) {
   return sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata, recordWorker);
 }
 
-export async function verifySealedStage(stageRoot, expected, recordWorker) {
+export async function verifySealedStage(stageRoot, expected, recordWorker, createWorker) {
   const stage = validateAbsoluteDirectory(stageRoot, "stage root");
   return verifyStageContents(expected,
     () => readFile(path.join(stage, "manifest.json")),
-    () => verifyTreeInWorker(stage, recordWorker));
+    () => verifyTreeInWorker(stage, recordWorker, undefined, createWorker));
 }
 
 // The tree digest independently covers manifest.json as well. Always drain the
@@ -3627,6 +3627,8 @@ async function runPackagingSmokeWithPrivateUmask({
   reportCpuModel();
   const cpu = createCpuMonitor();
   const { measure, recordWorker } = operationTimer;
+  const workers = process.platform === "linux" && environment.GITHUB_ACTIONS === "true" &&
+    environment.PACKAGING_RUNNER === "github-hosted" ? verificationBatch() : undefined;
   const requestedDiagnostics =
     diagnosticsDirectory ?? environment.MIGRATION_PACKAGING_SMOKE_DIAGNOSTICS_DIR;
   const protectedStoreRoot = await readObservedPnpmStore(repositoryRoot);
@@ -3835,14 +3837,20 @@ async function runPackagingSmokeWithPrivateUmask({
         stageTreeSha256: stage.sealed.stageTreeSha256,
       },
     });
-    const verifyArtifact = () => measure('stage-verify', async () => {
+    const checkStage = () => measure('stage-verify', async () => {
       const finishVerify = cpu.begin('verify');
       try {
-        return await verifySealedStage(stage.stageRoot, stage.sealed, recordWorker);
+        return await verifySealedStage(stage.stageRoot, stage.sealed, recordWorker, workers?.take);
       } finally {
         finishVerify();
+        await workers?.close();
       }
     });
+    const verifyArtifact = async () => {
+      const verified = await checkStage();
+      if (!signal?.aborted) workers?.warm();
+      return verified;
+    };
     await verifyArtifact();
     progress('stage-sealed');
 
@@ -4133,7 +4141,7 @@ async function runPackagingSmokeWithPrivateUmask({
       localDatabase.compileOptionsDigest,
       stage.native.sqlite.compileOptionsDigest,
     );
-    await verifyArtifact();
+    await checkStage();
     await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { sourceRoot: context.sourceRoot, signal }));
     assert.equal(
       await readFile(path.join(hostileCwd, "src/schema.gql"), "utf8"),
@@ -4204,6 +4212,8 @@ async function runPackagingSmokeWithPrivateUmask({
     };
   } finally {
     progress('cleanup-started');
+    try { await workers?.close(); }
+    catch (error) { cleanupErrors.push(error); }
     const cleanupSignal = getCleanupSignal();
     if (database && administration && context) {
       let error;

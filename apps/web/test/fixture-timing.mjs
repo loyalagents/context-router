@@ -1,10 +1,11 @@
 // Diagnostics only: no test names, paths, URLs, state or failure text.
 export function createFixtureTiming({ enabled, model = false, demo = false, now = () => performance.now(), report }) {
   const noop = () => {};
-  const disabled = { recordStartup: noop, start: () => noop, setupComplete: noop, cleanupStarted: noop, finish: noop };
+  const disabled = { recordStartup: noop, recordSeed: noop, start: () => noop, setupComplete: noop, cleanupStarted: noop, finish: noop };
   if (!enabled) return disabled;
   const mode = demo ? model ? 'demo-model' : 'demo' : model ? 'model' : 'manual';
   const phases = {
+    ...(demo && { seedWaitMs: null }),
     adminMs: null, seedMs: null, provisionMs: null, modelMs: null,
     prestartMs: null, nextPrepareMs: null, backendLoadMs: null, storeWaitMs: null, backendInitMs: null,
     uiReadyMs: null, chromiumMs: null, pageMs: null, finalizeMs: null, rolesMs: null,
@@ -18,6 +19,11 @@ export function createFixtureTiming({ enabled, model = false, demo = false, now 
   const elapsed = (from, to) => from === undefined || to === undefined
     ? null : Math.max(0, Math.round(to - from));
   return {
+    recordSeed(row) {
+      for (const key of ['adminMs', 'seedMs']) {
+        if (Number.isSafeInteger(row?.[key]) && row[key] >= 0) phases[key] = row[key];
+      }
+    },
     recordStartup(raw) {
       try {
         const row = JSON.parse(raw);

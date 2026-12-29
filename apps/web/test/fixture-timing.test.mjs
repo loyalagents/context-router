@@ -69,6 +69,22 @@ test('prestart lead is separate from fixture setup and readiness still starts at
   assert.equal(rows[1].uiReadyMs, 1300);
 });
 
+test('preparing a full demo store reports actual work separately from time waiting for it', () => {
+  const rows = [];
+  let clock = 800;
+  const timer = createFixtureTiming({ enabled: true, demo: true, now: () => clock, report: row => rows.push(row) });
+  const wait = timer.start('seedWaitMs');
+  clock += 50;
+  wait();
+  timer.recordSeed({ adminMs: 80, seedMs: 770, privateData: 'never emit' });
+  timer.setupComplete(); timer.finish();
+  assert.equal(rows[0].setupMs, 50);
+  assert.equal(rows[1].adminMs, 80);
+  assert.equal(rows[1].seedMs, 770);
+  assert.equal(rows[1].seedWaitMs, 50);
+  assert.equal('privateData' in rows[1], false);
+});
+
 test('invalid or partial server records cannot leak output or overwrite parent timings', () => {
   for (const raw of ['bad', 'null', '{"nextPrepareMs":1}',
     '{"nextPrepareMs":14,"backendLoadMs":-1,"storeWaitMs":"private","backendInitMs":8,"uiReadyMs":88}']) {

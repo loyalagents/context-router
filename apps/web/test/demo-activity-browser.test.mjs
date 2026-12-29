@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {browserFixture} from './browser-fixture.mjs';
+import {browserFixture, prepareNextExchange} from './browser-fixture.mjs';
 import {demoClientsFixture, demoConnectionsFixture, openDemo} from './demo-browser-fixture.mjs';
 
 test('demo sidebar clears the Activity client filter and Back restores it', {timeout:60000},async t=>{
@@ -77,6 +77,8 @@ function deferredActivityReply(t) {
 }
 
 test('activity reveal waits for both streams, marks unloaded gaps, and preserves collapse on focus', {timeout:60000},async t=>{
+ // The remaining permission journeys have independent manual stores.
+ prepareNextExchange();
  const f=await permissionActivityFixture(t),gate=deferredActivityReply(t),changes=deferredActivityReply(t),now=Date.now();let historyReads=0,permissionReads=0,failChanges=false,failRequests=false;
  const request=(n,time)=>({id:'synthetic-request-'+n,occurredAt:new Date(time).toISOString(),clientKey:'local:'+f.id,surface:'TOOLS_CALL',operationName:n===0?'listPreferenceSlugs':'searchPreferences',outcome:'SUCCESS',correlationId:'synthetic',latencyMs:1,requestMetadata:null,responseMetadata:null,errorMetadata:null});
  await f.page.route('**/api/local/mcp/changes',async route=>{permissionReads++;if(failChanges)return route.fulfill({status:503,json:{}});const response=await route.fetch(),body=await response.json();body.items[0].occurredAt=new Date(now-86400000).toISOString();body.items.push({...body.items[0],id:'f'.repeat(32),changes:[...body.items[0].changes,{kind:'sensitive',before:'Allowed',after:'Blocked'}],occurredAt:new Date(now-90000000).toISOString()});await route.fulfill({response,json:body});changes.seen();});
@@ -163,8 +165,8 @@ test('live Activity pauses for permission details and aborts a poll when they re
  await advanceActivityPoll(f.page);assert.equal(polls,1);assert.equal(await row.getAttribute('open'),'','in-flight reply must not remove reopened details');
 });
 
-async function exchangeBrowserFixture(t) {
- const f=await browserFixture(t,{demo:true,healthDemo:true});f.page.setDefaultTimeout(10000);
+async function exchangeBrowserFixture(t, anotherExchange) {
+ const f=await browserFixture(t,{demo:true,healthDemo:true,anotherExchange});f.page.setDefaultTimeout(10000);
  const {connect}=await import('../../backend/scripts/demo/mcp-import.mjs');
  const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-b.token');t.after(()=>peer.close());
  const args={query:'home.demo001.'};const wire=await peer.callTool({name:'searchPreferences',arguments:args});
@@ -175,7 +177,7 @@ async function exchangeBrowserFixture(t) {
 }
 
 test('demo exchange panels show actual JSON, copy both sides, stack on narrow screens and show errors', {timeout:90000},async t=>{
- const f=await exchangeBrowserFixture(t);await f.latest().click();
+ const f=await exchangeBrowserFixture(t,true);await f.latest().click();
  const request=f.panel.getByLabel('Request JSON',{exact:true}),response=f.panel.getByLabel('Response JSON',{exact:true});await response.waitFor();
  const sent=JSON.parse(await request.innerText()),received=JSON.parse(await response.innerText());
  assert.equal(sent.method,'tools/call');assert.deepEqual(sent.params,{name:'searchPreferences',arguments:f.args});assert.deepEqual(received.result,f.wire);
@@ -197,7 +199,7 @@ test('demo exchange panels show actual JSON, copy both sides, stack on narrow sc
 });
 
 for(const action of ['collapse','clear','lock'])test('delayed demo exchange cannot reappear after '+action,{timeout:90000},async t=>{
- const f=await exchangeBrowserFixture(t),gate=deferredActivityReply(t);let finished;const settled=new Promise(resolve=>finished=resolve);
+ const f=await exchangeBrowserFixture(t,action!=='lock'),gate=deferredActivityReply(t);let finished;const settled=new Promise(resolve=>finished=resolve);
  await f.page.route('**/api/local/mcp/exchange',async route=>{try{const response=await route.fetch();gate.seen();await gate.hold;await route.fulfill({response});}catch{}finally{finished();}});
  await f.latest().click();await gate.waiting;
  if(action==='collapse')await f.latest().click();

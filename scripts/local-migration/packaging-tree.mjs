@@ -269,6 +269,60 @@ function startWorker(workerData) {
   });
 }
 
+// Overlap module startup only. Each worker is used once and receives the
+// current plan from verifyPlan, including newly allocated store cursors.
+export function verificationBatch(create = startWorker) {
+  const idle = [];
+  function warm() {
+    if (idle.length) throw new Error("previous verification batch still pending");
+    const count = availableParallelism() >= 4 ? 4 : 3;
+    for (let i = 0; i < count; i++) {
+      const worker = create({ operation: "prestart" });
+      let failure, stopping = false, exited = false;
+      const fail = error => { failure ??= error; };
+      const unexpected = () => fail(new Error("unexpected idle verification result"));
+      worker.on("error", fail);
+      worker.on("messageerror", unexpected);
+      worker.on("message", unexpected);
+      const closed = new Promise(resolve => worker.once("exit", () => {
+        exited = true;
+        if (!stopping) fail(new Error("idle verification worker exited"));
+        resolve();
+      }));
+      idle.push({
+        take(data) {
+          if (failure) throw failure;
+          worker.postMessage(data);
+          // From here waitForWorkerResult owns all errors, messages and exit.
+          worker.off("message", unexpected);
+          worker.off("messageerror", unexpected);
+          worker.off("error", fail);
+          stopping = true;
+          return worker;
+        },
+        async close() {
+          stopping = true;
+          if (!exited) await worker.terminate();
+          await closed;
+          if (failure) throw failure;
+        },
+      });
+    }
+  }
+  function take(data) {
+    if (!idle.length) return create(data);
+    const worker = idle[0].take(data);
+    idle.shift();
+    return worker;
+  }
+  async function close() {
+    const results = await Promise.allSettled(idle.splice(0).map(entry => entry.close()));
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+  return { warm, take, close };
+}
+
 export async function assertNoSharedRegularFiles(root, referenceRoots, { signal, recordWorker } = {}) {
   signal?.throwIfAborted();
   const start = performance.now();
