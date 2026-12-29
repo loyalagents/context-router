@@ -6,30 +6,12 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, fork } from "node:child_process";
+import { fork } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { stage } from "../../src/profiles/build.mjs";
+import { checkSession, runProfile } from "./profile-run.mjs";
 
-if (process.argv.length === 2) {
-  const { root, digest } = stage();
-  console.log("Private offline artifact", root, digest);
-  execFileSync(
-    path.join(root, "node"),
-    ["--no-global-search-paths", import.meta.filename, root, digest],
-    {
-      cwd: root,
-      env: {
-        PATH: "/usr/bin:/bin",
-        LANG: "C",
-        HOME: root,
-        TMPDIR: root,
-        DO_NOT_TRACK: "1",
-      },
-      timeout: 90000,
-      stdio: "inherit",
-    },
-  );
-} else if (process.argv[2] === "host") await runHost(process.argv[3]);
+if (process.argv.length === 2) runProfile(import.meta.filename, "journey");
+else if (process.argv[2] === "host") await runHost(process.argv[3]);
 else await journey(process.argv[2], process.argv[3]);
 
 // Run the simulated assistant separately from the application. It uses the
@@ -310,7 +292,7 @@ async function journey(root, digest) {
   const capture = async (name) =>
     page.screenshot({ path: path.join(root, name + ".png"), fullPage: true });
   let revokedPermission;
-  try {
+  await checkSession(session, hostClients, true, async () => {
     page.setDefaultTimeout(4500);
     await checkLocked();
     await checkConsent(samples[0], { idle: true });
@@ -461,14 +443,10 @@ async function journey(root, digest) {
     console.log(
       "Second profile: distinct result, isolated Activity and both switch directions verified.",
     );
-  } finally {
-    await session.stop();
-    await Promise.all([...hostClients].map((c) => c.close()));
-    hostClients.clear();
-  }
+  });
   const next = await start("open", digest, { headless: true });
   page = next.page;
-  try {
+  await checkSession(next, hostClients, false, async () => {
     page.setDefaultTimeout(4500);
     await checkLocked();
     await wait("Access ended on shutdown");
@@ -509,10 +487,7 @@ async function journey(root, digest) {
     await new Promise((resolve) => setTimeout(resolve, 3300));
     await assert.rejects(read(last), /Disconnected/);
     assert.equal(await next.closed, false);
-  } finally {
-    await next.stop();
-    await Promise.all([...hostClients].map((c) => c.close()));
-  }
+  });
   const history = (s) => {
     const db = new DatabaseSync(
       path.join(root, "profiles", s.id, "profile.sqlite"),
@@ -570,7 +545,6 @@ async function journey(root, digest) {
   console.log(
     "Reopened locked. Exact revoked permission matched. Stalled management screen retired access. No listener remains.",
   );
-  hostClients.clear();
   const edited = {
     ...samples[0],
     preference: "Give two steps for the <fictional> lighthouse & stop.",
@@ -622,7 +596,7 @@ async function journey(root, digest) {
   }
   const editor = await start("open", digest, { headless: true });
   page = editor.page;
-  try {
+  await checkSession(editor, hostClients, true, async () => {
     page.setDefaultTimeout(4500);
     await checkLocked();
     // A rejected draft must never look saved, even if the preview changes.
@@ -784,14 +758,10 @@ async function journey(root, digest) {
     assert.ok(await page.isEnabled("#profile"));
     assert.ok(await page.isEnabled("#edit"));
     assert.equal(await saveStatus(), "");
-  } finally {
-    await editor.stop();
-    await Promise.all([...hostClients].map((c) => c.close()));
-    hostClients.clear();
-  }
+  });
   const confirm = await start("open", digest, { headless: true });
   page = confirm.page;
-  try {
+  await checkSession(confirm, hostClients, true, async () => {
     page.setDefaultTimeout(4500);
     await checkLocked();
     await wait(edited.preference);
@@ -829,10 +799,7 @@ async function journey(root, digest) {
     assert.equal(await page.locator("#activity li").count(), second.length);
     await switchTo(edited);
     await wait("Access expired");
-  } finally {
-    await confirm.stop();
-    await Promise.all([...hostClients].map((c) => c.close()));
-  }
+  });
   assert.deepEqual(history(samples[1]), second);
   const after = history(samples[0]);
   assert.deepEqual(
@@ -868,4 +835,5 @@ async function journey(root, digest) {
   console.log(
     "Edited, blocked, deleted and recreated one example. Fresh consent, expired and ended peer denials, isolation, narrow editor and locked reopen verified.",
   );
+  fs.writeSync(3, digest);
 }

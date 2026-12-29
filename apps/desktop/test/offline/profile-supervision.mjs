@@ -1,6 +1,5 @@
 // Actual staged controller and local relay pair. Only SDK fixtures connect.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -9,34 +8,20 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
-import { stage } from "../../src/profiles/build.mjs";
+import {
+  assertProfileStopped,
+  checkSession,
+  runProfile,
+} from "./profile-run.mjs";
 
 if (process.argv.length === 2) {
-  run("early");
-  run("supervised");
-  run("unconfirmed");
-  run("failures");
-} else await journey(process.cwd(), process.argv[2], process.argv[3]);
-
-function run(suite) {
-  const { root, digest } = stage();
-  console.log("Private offline artifact", root, digest);
-  execFileSync(
-    root + "/node",
-    ["--no-global-search-paths", import.meta.filename, digest, suite],
-    {
-      cwd: root,
-      env: {
-        HOME: root,
-        TMPDIR: root,
-        PATH: "/usr/bin:/bin",
-        LANG: "C",
-        DO_NOT_TRACK: "1",
-      },
-      stdio: "inherit",
-      timeout: 90000,
-    },
-  );
+  for (const suite of ["early", "supervised", "unconfirmed", "failures"])
+    runProfile(import.meta.filename, suite);
+} else {
+  const [, , root, digest, suite] = process.argv;
+  assert.equal(process.cwd(), root);
+  await journey(root, digest, suite);
+  fs.writeSync(3, digest);
 }
 
 async function journey(root, digest, suite) {
@@ -50,19 +35,16 @@ async function journey(root, digest, suite) {
   const {
     StdioClientTransport,
   } = require("@modelcontextprotocol/sdk/client/stdio.js");
-  const clients = [];
+  const clients = new Set();
   const open = (mode, extra) =>
     start(mode, digest, { headless: true, ...extra });
-  const clear = () => {
-    assert.ok(!fs.existsSync(root + "/endpoint"));
-    assert.ok(!fs.existsSync(root + "/profiles/running"));
-  };
+  const clear = () => assertProfileStopped(root);
   async function discover() {
     const client = new Client(
       { name: "offline", version: "1" },
       { capabilities: {} },
     );
-    clients.push(client);
+    clients.add(client);
     await client.connect(
       new StdioClientTransport({
         command: "/usr/bin/env",
@@ -93,8 +75,9 @@ async function journey(root, digest, suite) {
       const session = await open(fault === "rejected" ? "create" : "open");
       const p = session.page;
       p.setDefaultTimeout(4500);
-      const client = await discover();
-      try {
+      const expected = !["rejected", "missing commit"].includes(fault);
+      await checkSession(session, clients, expected, async () => {
+        const client = await discover();
         const pair = await call(client, "request_demo_access");
         await p.fill("#code", pair.content[0].text);
         await p.click("#allow");
@@ -139,7 +122,7 @@ async function journey(root, digest, suite) {
             assert.equal(await p.innerText("#status"), "Approval requested");
             await other.close();
           } else assert.equal(await p.innerText("#accessMode"), "No access");
-          continue;
+          return;
         }
         await p.getByText(/Revocation not confirmed/).waitFor();
         assert.ok(await p.isHidden("#revoked"));
@@ -159,11 +142,8 @@ async function journey(root, digest, suite) {
         } else {
           assert.equal(await session.closed, false);
         }
-      } finally {
-        await session.stop();
-        await client.close();
-        clear();
-      }
+      });
+      clear();
     }
     const db = new DatabaseSync(root + "/profiles/marina/profile.sqlite", {
       readOnly: true,
@@ -206,10 +186,10 @@ async function journey(root, digest, suite) {
     clear();
   }
   const original = await open("create");
-  assert.ok(await original.stop());
+  await checkSession(original, clients, true, async () => {});
   await checkEmpty();
   const edit = await open("open");
-  try {
+  await checkSession(edit, clients, true, async () => {
     const p = edit.page;
     p.setDefaultTimeout(5000);
     await p.click("#edit");
@@ -230,9 +210,7 @@ async function journey(root, digest, suite) {
     await p.evaluate(() => window.acknowledge());
     await p.getByText("Saved", { exact: true }).waitFor();
     assert.ok(await p.isHidden("#editor"));
-  } finally {
-    assert.ok(await edit.stop());
-  }
+  });
   clear();
   console.log(
     "Unsaved preflight refused. Saved confirmation needed both the refresh and the acknowledgement.",
@@ -258,7 +236,8 @@ async function journey(root, digest, suite) {
       control.write(n + "\n");
       await wait("ARMED " + n);
     }
-    try {
+    const complete = scenario === "complete";
+    await checkSession(session, clients, complete, async () => {
       assert.deepEqual(log, ["READY"]);
       assert.equal(await p.textContent("#preference"), trialPreference);
       assert.ok(
@@ -400,7 +379,7 @@ async function journey(root, digest, suite) {
             console.log(
               "Early revoke kept the confirmation visible and stopped both relays.",
             );
-            continue;
+            return;
           }
           const work = await call(second, "check_demo_work");
           assert.ok(
@@ -424,7 +403,7 @@ async function journey(root, digest, suite) {
             console.log(
               "Premature step 4 stopped with revocation unconfirmed.",
             );
-            continue;
+            return;
           }
           await p.click("#revoke");
           assert.equal(await p.innerText("#status"), "Revoking…");
@@ -489,7 +468,6 @@ async function journey(root, digest, suite) {
           control.write("x\n");
         }
       }
-      const complete = scenario === "complete";
       assert.equal(await session.closed, complete);
       assert.equal(
         log.at(-1),
@@ -515,15 +493,12 @@ async function journey(root, digest, suite) {
         ),
       );
       console.log("Verified", scenario, log.at(-1));
-    } finally {
-      await session.stop();
-      await Promise.all(clients.splice(0).map((c) => c.close()));
-      clear();
-    }
+    });
+    clear();
   }
   await checkEmpty();
   const reopened = await open("open");
-  try {
+  await checkSession(reopened, clients, true, async () => {
     assert.equal(await reopened.page.innerText("#status"), "Awaiting request");
     assert.equal(await reopened.page.innerText("#accessMode"), "No access");
     assert.ok(await reopened.page.isHidden("#earlyEnd"));
@@ -531,9 +506,7 @@ async function journey(root, digest, suite) {
       await reopened.page.textContent("#preference"),
       trialPreference,
     );
-  } finally {
-    assert.ok(await reopened.stop());
-  }
+  });
   clear();
   for (const id of ["marina", "rowan"]) {
     const db = new DatabaseSync(root + "/profiles/" + id + "/profile.sqlite", {

@@ -627,6 +627,27 @@ Quit/reopen/reset. It never opens actual Terminal, accesses provider login or ed
 personal Desktop configuration. The full installed demo and replacement checks
 remain separate; this narrower check does not replace them or human acceptance.
 
+### Installed smoke deadlines
+
+The [installed smoke](../../scripts/local-migration/installation/installed-smoke.mjs)
+uses a trusted local test build and fresh synthetic state. It checks four
+stages in order. Finishing early never extends the next stage's time limit.
+
+| Stage | Limit | Work covered |
+| --- | --- | --- |
+| Staging | 3 minutes | Verify the source, save its inventory and verify the first copy |
+| Functional | 6 minutes | Exercise the browser, CLI, MCP, permissions, backup and restore |
+| Replacement | 3 minutes | Refuse an interrupted replacement, then install and verify a compatible copy |
+| Reinstall | 3 minutes | Remove the temporary app, verify durable state, reinstall, reopen and stop |
+
+Shorter operation limits still apply. The runner waits for an in-flight
+filesystem operation to settle, then rejects a late result before proceeding.
+It never starts a new stage to recover from a timeout. Shutdown and evidence
+preservation still run on failure. Inspect `timings` in `receipt.json` for
+each stage's limit and elapsed milliseconds. On a test error, `failure.stage`
+identifies the stage. The existing `elapsedMs` starts after staging.
+Successful [retention](#synthetic-test-retention) runs after the receipt is saved.
+
 ## Isolated HCP demo verification
 
 The [C8d plan](../plans/active/hcp-alignment/c8d-offline-recovery.md)
@@ -703,6 +724,55 @@ fake messages service. It exercised preference retrieval, work denial,
 revocation and a fresh denial with the original bearer. Keep that evidence
 separate from the local client. **Do not supply real credentials.**
 
+### Synthetic test retention
+
+Routine offline runs keep a private record of what passed. A runner may
+remove **only its own fresh, verified copies** after all assertions pass,
+children exit cleanly and the evidence has been written. This is permanent
+teardown of disposable test outputs. No runner scans old directories.
+If no runner below supports a one-off check, keep the whole directory for
+separate review.
+
+| Runner | Removed on success | Kept in the private run directory |
+| --- | --- | --- |
+| [Profile journey](../../apps/desktop/test/offline/profile-journey.mjs) | Staged Node and Playwright dependencies | Receipt, result, scripts, screenshots and both histories |
+| [Profile supervision](../../apps/desktop/test/offline/profile-supervision.mjs) | Each passing suite’s staged Node and Playwright dependencies | Receipt, suite result, scripts and both histories for each of the four runs |
+| [Offline recovery](../../apps/desktop/test/offline/recovery/run.mjs) | Sealed rehearsal app | Inputs, manifest, sealed byte receipt, results and the bound instance at its original path |
+| [Fresh recovery batch](../../apps/desktop/test/offline/recovery/fresh.mjs) | Both staged dependency trees once all requested scenarios pass | Deployment metadata and each scenario’s evidence |
+| [Installed smoke](../../scripts/local-migration/installation/installed-smoke.mjs) | Temporary previous and reinstalled apps | Original source app at its original path, source inventory, receipt, screenshots, backups and managed state |
+
+Set **`CR_KEEP_TEST_ARTIFACTS=1` before launch** for qualification, named
+evidence, manual follow-up or any run that must reopen. Each command prints
+its private directory. Before removing anything, the runner saves
+`retention-started.json` with the intended targets. This record stays in
+the directory. On success, `retention.json` lists the removed targets and
+reports `compact`. A run with the keep setting writes only the final
+`retention.json` with status `kept` and an empty list of removals.
+A compact run supports inspection.
+Use a fresh run for replay. Temporary directories can expire independently.
+Keep required records in approved private storage and only share sanitized
+results and digests.
+
+Keep failed and interrupted attempts, uncertain shutdowns and changed
+payloads for diagnosis. A failed later scenario preserves batch staging
+and the failed attempt. Earlier successes may already be compact. Stop on
+a nonzero exit, a missing or invalid completion record or any
+`retention-failure.json`, even if the test result says it passed. A start
+record without confirmed completion means some files may already be gone.
+The failure record lists only fully removed targets. Preserve the directory
+as found. Never resume teardown or clear a guard or journal to finish cleanup.
+The lower-level runner leaves caller-supplied deployments alone.
+
+Review older runs separately. Preserve current, cited, live, active and
+unresolved runs, original packages, sources, profiles, backups, models and
+all recovery state. For a superseded success, verify the sealed inventory
+and shutdown first. Preserve its manifest outside the app, receipts and
+bound instance. Use Trash with a private list of original paths. Age or a
+screenshot alone cannot establish success. An exception for an unknown
+result requires explicit approval and a verified duplicate with a complete
+retained copy. Restore missing runtime files to their original paths and
+reverify before attempting to reopen.
+
 ### Separate Claude Desktop profile demo
 
 For the standalone synthetic permission screen use the
@@ -715,12 +785,11 @@ a personal store for this demonstration.
 ### Offline Desktop MCP
 
 Use the [C8d Desktop procedure](../plans/active/hcp-alignment/c8d-offline-recovery.md#desktop-mcp-rehearsal)
-only with fresh offline dependencies and the private work directory
-prepared below. For this scenario replace the last two runner commands
-with the following single invocation.
+with the [offline prerequisites and checks](#offline-callback-loss) below.
+Replace the final batch command with this invocation for Desktop alone.
 
 ```sh
-node "$driver/run.mjs" "$work" desktop
+node "$driver/fresh.mjs" desktop
 ```
 
 This scenario uses the sealed static plan and the bundled MCP SDK.
@@ -761,13 +830,12 @@ pnpm --filter desktop build:native
 driver=apps/desktop/test/offline/recovery
 export PATH="/opt/homebrew/Cellar/openssl@3/3.6.0/bin:$PATH"
 node --test --test-concurrency=1 "$driver/planner.test.mjs" "$driver/deadlines.test.mjs" "$driver/network.test.mjs"
-work="$(mktemp -d /private/tmp/cr-c8d-work.XXXXXXXX)"
-umask 077
-pnpm --offline --filter web deploy --prod --ignore-scripts "$work/web"
-pnpm --offline --filter desktop deploy --prod --ignore-scripts "$work/desktop"
-node "$driver/run.mjs" "$work" review
-node "$driver/run.mjs" "$work" loss
+node "$driver/fresh.mjs" review loss
 ```
+
+The batch creates a new private work directory and deploys web and desktop
+dependencies offline with lifecycle scripts disabled. Follow the
+[retention policy](#synthetic-test-retention) before running it.
 
 For review and loss, the [runner](../../apps/desktop/test/offline/recovery/run.mjs)
 first contacts a disposable loopback planner with a fixed request. The service
@@ -782,6 +850,8 @@ Never force a reopen or copy browser data to a different trial.
 Keep only sanitized milestones and digests in shared notes. A missing
 `result.json` means the full sequence was not verified.
 
+For older runs without a separate manifest, use the original
+`HCP Recovery Test.app/Contents/Resources/package-manifest.json` in the trial.
 For independent verification, set `evidence` to the fresh evidence directory
 printed by the runner. Compare the file hashes below to its reported source,
 manifest and sealed digests in that order. The selected inputs include
@@ -790,7 +860,7 @@ executable. Stop if a hash or the expected source diff changes.
 
 ```sh
 shasum -a 256 "$evidence/inputs.json" \
-  "$evidence/HCP Recovery Test.app/Contents/Resources/package-manifest.json" \
+  "$evidence/package-manifest.json" \
   "$evidence/sealed.json"
 ```
 
