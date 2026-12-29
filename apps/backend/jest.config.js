@@ -1,7 +1,7 @@
 // Jest Configuration with Projects
 //
 // Three test layers:
-// - unit: Fast, parallel tests in src/**/*.spec.ts (no DB, no app boot)
+// - unit: Fast, parallel tests in src and test/contracts (no DB, no app boot)
 // - integration: DB + DI tests in test/integration/**/*.spec.ts (serial)
 // - e2e: Full HTTP boundary tests in test/e2e/**/*.e2e-spec.ts (serial)
 
@@ -32,7 +32,10 @@ module.exports = {
       ...baseConfig,
       displayName: 'unit',
       rootDir: '.',
-      testMatch: ['<rootDir>/src/**/*.spec.ts'],
+      testMatch: [
+        '<rootDir>/src/**/*.spec.ts',
+        '<rootDir>/test/contracts/**/*.spec.ts',
+      ],
       collectCoverageFrom: ['src/**/*.(t|j)s'],
       coverageDirectory: './coverage/unit',
     },

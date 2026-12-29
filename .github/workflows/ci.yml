@@ -110,7 +110,7 @@ jobs:
       - name: Run database migrations
         run: npx prisma migrate deploy
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5433/context_router_test
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
 
       - name: Run unit tests
         run: pnpm test:unit
@@ -118,12 +118,12 @@ jobs:
       - name: Run integration tests
         run: pnpm test:integration
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5433/context_router_test
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
 
       - name: Run e2e tests
         run: pnpm test:e2e:tests-only
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5433/context_router_test
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
 
   local-orchestrator-checks:
     needs: changes

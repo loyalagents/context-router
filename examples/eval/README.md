@@ -415,10 +415,11 @@ fields.
 **Every `eval:run` resets database tables.** First follow the
 [isolated test database setup](../../docs/useful/PRISMA_COMMANDS.md#test-database)
 through Prisma client generation and migration. Confirm that the disposable
-Compose service owns port 5433, no proxy is forwarding it and `TEST_DB`
-points to `context_router_test` there. The migration command uses a fixed
-URL, but the harness inherits `DATABASE_URL`. `${TEST_DB:?}` only checks
-that the value is nonempty.
+Compose service owns `127.0.0.1:5433` and no tunnel redirects it.
+The harness requires `NODE_ENV=test` and rejects an inherited `DATABASE_URL`
+outside the [supported test target](../../apps/backend/test/setup/test-database-target.ts)
+before resetting `context_router_test`. A forwarded connection to another
+server with the same database name can still pass these checks.
 
 Return to the repository root in the same shell. Set test mode and override
 any inherited URL for each command.

@@ -235,12 +235,12 @@ Backend tests live under `apps/backend` and are split into:
 
 Test database details:
 
-- `apps/backend/docker-compose.test.yml` starts PostgreSQL on `localhost:5433`
+- `apps/backend/docker-compose.test.yml` publishes PostgreSQL on host port 5433
 - `pnpm --filter backend test:db:migrate` runs migrations against `context_router_test`
 - Follow the [isolated test procedure](docs/useful/PRISMA_COMMANDS.md#test-database)
   before running any database suite. Jest and the [eval harness](examples/eval/README.md#automated-smoke-check)
-  can truncate tables in an inherited `DATABASE_URL` even when migrations ran
-  against the correct test database.
+  verify the local test target and truncate tables. Check that `127.0.0.1:5433`
+  reaches the disposable container and rule out a competing listener.
 
 CI currently validates:
 
