@@ -277,6 +277,32 @@ function monitoredChild() {
   return child;
 }
 
+test('a prepared manual store stays gated across intervening fixtures and is claimed only once', async () => {
+  const child = monitoredChild();
+  const gate = child.stdio[3];
+  const removed = [];
+  let preparations = 0;
+  const slot = prestartSlot(() => spareUi({ root: 'manual' }, () => ownUiServer(child, false),
+    root => removed.push(root), async () => { preparations++; return { client: 'next' }; }));
+  slot.fill();
+  await new Promise(resolve => setImmediate(resolve));
+  slot.fill();
+  assert.equal(preparations, 1);
+  assert.equal(gate.writableEnded, false);
+  const spare = slot.take();
+  assert.equal(slot.take(), undefined);
+  const { ready } = await spare.server.claim(async () => {
+    assert.deepEqual(await spare.admin.ready, { client: 'next' });
+    assert.equal(gate.writableEnded, false);
+  });
+  await waitForStore(gate);
+  child.stdout.write('{"type":"context-router.local-ui.ready","version":1}\n');
+  await ready;
+  await spare.dispose();
+  await slot.close();
+  assert.deepEqual(removed, ['manual']);
+});
+
 test('a prestarted UI cannot open its store before the owning test finishes setup', async () => {
   const child = monitoredChild();
   const server = ownUiServer(child, false);

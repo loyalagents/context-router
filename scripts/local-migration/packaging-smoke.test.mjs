@@ -142,6 +142,34 @@ test("CPU diagnostics aggregate stage samples and never expose host details or a
   }
 });
 
+test("PSI windows omit idle gaps, keep throttle independent and reject unsafe records", async () => {
+  const { createCpuMonitor } = await import("./build-diagnostics.mjs");
+  function render(pressures) {
+    let total = 0, text = "";
+    const monitor = createCpuMonitor(() => ({
+      total: ++total, idle: 0, cpu: total, pressure: pressures.shift(),
+      throttle: { group: "/private", counters: [total, total, total] },
+    }));
+    for (const phase of ["build", "verify", "verify"]) monitor.begin(phase)();
+    monitor.report(line => { text += line; });
+    return text;
+  }
+  const parse = text => packagingProgress.parsePackagingTimings(Buffer.from(text));
+  const samples = [100, 5100, 20500, 23100, 40000, 42600];
+  const report = render([...samples]);
+  assert.deepEqual(parse(report).pressure, { buildPressureMs: 5, verifyPressureMs: 5 });
+  const row = report.split("\n").find(line => line.startsWith("packaging-smoke: pressure ")) + "\n";
+  assert.doesNotMatch(report, /private/);
+  for (const corrupt of [row + row, row.trimEnd(), row.replace("=5", "=-1"), row.replace("=5", "=private")]) {
+    assert.equal(parse(corrupt).pressure, undefined);
+  }
+  for (const last of [undefined, 39999, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+    const failed = parse(render([...samples.slice(0, -1), last]));
+    assert.equal(failed.pressure, undefined);
+    assert.equal(failed.throttle.verifyPeriods, 2);
+  }
+});
+
 test("cgroup v2 throttling measures build and repeated verify windows without exposing membership", async () => {
   const { createCpuMonitor, readCpuThrottle } = await import("./build-diagnostics.mjs");
   const sample = (periods, throttled, usec, group = "/private/secret") => readCpuThrottle(file => {
@@ -975,6 +1003,28 @@ const ciPackaging = {
   HOME: "/home", PATH: "/bin", LANG: "C", DATABASE_URL: "private", MIGRATION_TEST_ADMIN_URL: "private",
   GITHUB_TOKEN: "private", PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS: "1",
 };
+
+test("only validated direct hosted Linux packaging lowers backend build priority", async () => {
+  const { preparePackagingBuild } = await import("./packaging-smoke.mjs");
+  const backend = ["pnpm", "--filter", "backend", "build"];
+  const lowered = ["/usr/bin/nice", "-n", "5", ...backend];
+  for (const [env, mode, platform, expected] of [
+    [ciPackaging, "direct", "linux", true], [ciPackaging, "aggregate-gate", "linux", false],
+    [ciPackaging, "direct", "darwin", false], [{}, "direct", "linux", false],
+  ]) {
+    let calls = 0;
+    await preparePackagingBuild(env, "/diagnostics", undefined, async (signal, yieldToWeb) => {
+      calls++;
+      assert.equal(yieldToWeb, expected);
+      assert.deepEqual(approvedPackagingChildArgv("backend-build", { yieldToWeb }), expected ? lowered : backend);
+      assert.deepEqual(approvedPackagingChildArgv("web-build", { yieldToWeb }), ["pnpm", "--filter", "web", "build"]);
+      for (const bad of [expected ? backend : lowered, ["/usr/bin/nice", "-n", "-1", ...backend], [...lowered, "--extra"]]) {
+        assert.throws(() => assertApprovedPackagingChildCommand("backend-build", bad, { yieldToWeb }), /allowlist/);
+      }
+    }, { mode, platform, install: async () => ({ outputTail: "" }), probe: () => ({ executable: "/test" }) });
+    assert.equal(calls, 1);
+  }
+});
 
 test("packaging overlaps builds with private Chromium and checks its version before continuing", { timeout: 5000 }, async () => {
   const { preparePackagingBuild } = await import("./packaging-smoke.mjs");
@@ -1854,6 +1904,14 @@ test("balanced stage workers recheck every store partition, metadata and new ent
     const timings = new Map();
     const digest = await stageTreeDigest(root);
     assert.equal(await verifyTreeInWorker(root, (name, ms) => timings.set(name, ms), 4), digest);
+    const { readSizeFields } = await import("./packaging-tree.mjs");
+    assert.equal(timings.get("smallFiles"), entries.length);
+    assert.equal(timings.get("smallBytes"), entries.length * 8);
+    assert.equal(timings.get("smallReadMs"), timings.get("readMs"));
+    for (const field of readSizeFields) {
+      if (!field.startsWith("small")) assert.equal(timings.get(field), 0);
+      timings.delete(field);
+    }
     assert.deepEqual([...timings.keys()].sort(), [
       "decodeMs", "encodeMs", "finalDigestMs", "handoffMs", "hashMs", "messageBytes", "readMs", "sortMs",
       "stageBackendMs", "stageLocalUiMs", "stageRootMs", "stageWebMs", "startupMs", "transferMs",
@@ -2244,13 +2302,31 @@ test("verification reuses only fully read bytes, checks EOF and closes every ope
       assert.deepEqual(value, bytes);
       assert.equal(value.buffer === content.buffer, size <= 65_536);
     }
-    assert.equal(fallback, 1);
+    assert.equal(fallback, 0);
     assert.throws(() => read(file, 65_538), /size changed/);
-    assert.equal(closes, 9);
+    assert.equal(closes, 11);
     const link = path.join(root, "link");
     await symlink("fixture", link);
     // The target has the expected length, so following it would pass.
     assert.throws(() => read(link, 65_537), { code: "ELOOP" });
+    const large = 4 * 1024 * 1024;
+    const medium = read(file, 65_537);
+    await writeFile(file, Buffer.alloc(large, 31));
+    const normal = createVerificationReader(fs);
+    const atLimit = normal(file, large);
+    assert.deepEqual(atLimit, Buffer.alloc(large, 31));
+    assert.throws(() => normal(file, large - 1), /size changed/);
+    assert.throws(() => normal(file, large + 1), /size changed/);
+    await writeFile(file, Buffer.alloc(70_001, 37));
+    assert.equal(normal(file, 70_001).buffer, atLimit.buffer);
+    assert.equal(read(file, 70_001).buffer, medium.buffer);
+    assert.notEqual(medium.buffer, atLimit.buffer);
+    await writeFile(file, Buffer.alloc(large + 1, 41));
+    assert.equal(read(file, large + 1).length, large + 1);
+    assert.equal(fallback, 1);
+    assert.throws(() => normal(file, large), /size changed/);
+    assert.throws(() => normal(file, large + 2), /size changed/);
+    assert.throws(() => normal(link, large + 1), { code: "ELOOP" });
     await writeFile(file, original);
     assert.throws(() => read(link, original.length), { code: "ELOOP" });
   });
@@ -2260,12 +2336,19 @@ test("small and large files match the independent stage walk on every recheck", 
   const { verifyTreeInWorker, stageTreeDigest } = await import("./packaging-tree.mjs");
   await temporaryDirectory("stage-recheck-bytes-", async root => {
     await mkdir(path.join(root, "backend"));
-    for (const size of [0, 1, 65_535, 65_536, 65_537]) {
+    const large = 4 * 1024 * 1024;
+    for (const size of [0, 1, 65_535, 65_536, 65_537, large - 1, large, large + 1]) {
       await writeFile(path.join(root, "backend", String(size)), Buffer.alloc(size, 23));
     }
     const first = await stageTreeDigest(root);
-    assert.equal(await verifyTreeInWorker(root), first);
-    for (const size of [1, 65_536, 65_537]) {
+    const metrics = new Map();
+    assert.equal(await verifyTreeInWorker(root, (key, value) => metrics.set(key, value)), first);
+    for (const [bucket, count, bytes] of [["small", 4, 131072], ["medium", 3, 65536 + large * 2], ["large", 1, large + 1]]) {
+      assert.equal(metrics.get(bucket + "Files"), count);
+      assert.equal(metrics.get(bucket + "Bytes"), bytes);
+      assert.ok(metrics.get(bucket + "ReadMs") > 0);
+    }
+    for (const size of [1, 65_536, 65_537, large - 1, large, large + 1]) {
       const file = path.join(root, "backend", String(size));
       await writeFile(file, Buffer.alloc(size, 42));
       const changed = await verifyTreeInWorker(root);
@@ -2275,6 +2358,15 @@ test("small and large files match the independent stage walk on every recheck", 
     }
     assert.equal(await verifyTreeInWorker(root), first);
   });
+});
+
+test("verification paths preserve canonical joins and literal names without changing the seal walk", async () => {
+  const { verificationChildren } = await import("./packaging-tree.mjs");
+  for (const parent of ["/", "/stage", "/stage/", "/stage/../dir", "relative"]) {
+    for (const name of ["", ".", "..", "a/b", "a/../file", ".pnpm", "file\\name", "日本語\n🦉"]) {
+      assert.equal(verificationChildren(parent)(name), path.join(parent, name));
+    }
+  }
 });
 
 test("stage inventory transfers preserve exact sorted bytes and reject missing or corrupt packets", async () => {
@@ -2539,6 +2631,29 @@ test("parallel seal walks re-list every entry and match the independent referenc
     await symlink("../../../../outside", path.join(store, "escape"));
     await assert.rejects(scan(), /escapes the stage/);
   });
+});
+
+test("size records count repeated physical reads and reject malformed or incomplete totals", () => {
+  const lines = [];
+  const timer = packagingProgress.createPackagingOperationTimer({ write: line => lines.push(line) });
+  for (let i = 0; i < 38; i++) {
+    for (const tier of ["small", "medium", "large"]) {
+      timer.recordWorker(tier + "Files", 2);
+      timer.recordWorker(tier + "Bytes", 100);
+      timer.recordWorker(tier + "ReadMs", 1.5);
+    }
+  }
+  timer.finish();
+  const row = lines.find(line => line.startsWith("packaging-smoke: reads "));
+  const parse = line => packagingProgress.parsePackagingTimings(Buffer.from(line)).readSizes;
+  assert.ok(row);
+  assert.deepEqual(parse(row), {
+    smallFiles: 76, smallBytes: 3800, smallReadMs: 57,
+    mediumFiles: 76, mediumBytes: 3800, mediumReadMs: 57,
+    largeFiles: 76, largeBytes: 3800, largeReadMs: 57,
+  });
+  for (const bad of [row + row, row.trimEnd(), row.replace("3800", "-2"), row.replace("76", "private"),
+    row.replace("57", "9007199254740992")]) assert.equal(parse(bad), undefined);
 });
 
 test("verification totals project all repeated checks without changing the digest verdict", () => {

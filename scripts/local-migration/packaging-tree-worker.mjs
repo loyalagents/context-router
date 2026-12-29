@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData as initial } from "node:worker_threads";
-import { createVerificationReader, digestInventory, encodeInventory, normalizedRelative, recordScan, recordStartup,
+import { createVerificationReader, digestInventory, encodeInventory, normalizedRelative, readSizeFields, recordScan, recordStartup,
   scanSealInventory, scanStageEntries, sealFields } from "./packaging-tree.mjs";
 
 // Avoid thread-pool round trips for each small file without blocking the
@@ -94,7 +94,7 @@ if (operation === "verify" || operation === "verify-scan") {
 
 async function scan(stage, entries, stores) {
   const start = performance.now();
-  const profile = times && { readMs: 0, hashMs: 0 };
+  const profile = times && { readMs: 0, hashMs: 0, sizes: new Float64Array(readSizeFields.length) };
   const rows = await scanStageEntries(stage, entries, operation === "verify", io, stores, profile);
   if (times) recordScan(times, name, performance.now() - start, profile);
   return rows;

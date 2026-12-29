@@ -259,9 +259,10 @@ to close before deleting it. Chromium gets no cache path. Coverage runs and
 In Product CI, `LOCAL_UI_TEST_PRESTART=1` lets a plain manual fixture start
 [one spare UI process](../../apps/web/test/fixture-server.mjs) in a fresh
 directory while its test body runs. The next eligible fixture takes it once.
-Grant tests also initialize, upgrade and provision that spare store in a
-fresh child. Its UI stays gated until the next test claims it and the child
-exits successfully with validated receipts. Other manual fixtures prepare
+Grant, Activity and permissions tests also initialize, upgrade and provision
+that spare store in a fresh child. Its UI stays gated until the next eligible
+test claims it and the child exits successfully with validated receipts.
+The claiming test still sets up its own demo roles. Other manual fixtures prepare
 their own stores after claiming the UI. Demo, model and temporary sharing fixtures
 start their own processes. File teardown stops any unused process and removes
 its directory before removing the compile cache. Disabling the compile cache
@@ -354,7 +355,7 @@ startup record measures administration, demo import, separate provisioning,
 model setup, UI readiness, Chromium launch, page setup and final fixture reads.
 UI readiness runs from process launch through the ready line. For an early
 launch, `prestartMs` measures the lead before fixture setup began. For
-prepared grants, `adminMs` covers the full batch and `adminWaitMs` measures
+prepared manual stores, `adminMs` covers the full batch and `adminWaitMs` measures
 the portion the next fixture waited for. Compare
 `setupMs` to measure the wait seen by the test. A dedicated
 fixture pipe reports four intervals within it. `nextPrepareMs` includes Next

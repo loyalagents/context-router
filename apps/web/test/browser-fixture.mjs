@@ -41,7 +41,7 @@ function createWorkspace() {
 const remove = root => fs.rmSync(root, { recursive: true, force: true });
 const slot = prestartSlot(next => spareUi(createWorkspace(),
   workspace => launchUiServer(workspace, workspace.env, { timed }),
-  remove, next === 'grant' ? prepareGrantStore : undefined));
+  remove, next === 'prepared' ? prepareManualStore : undefined));
 
 const run = promisify(execFile);
 async function execute({ root, env }, file, mode, timeout) {
@@ -52,7 +52,7 @@ async function execute({ root, env }, file, mode, timeout) {
   return stdout;
 }
 
-async function prepareGrantStore(workspace) {
+async function prepareManualStore(workspace) {
   const start = performance.now();
   const receipts = await execute(workspace, 'fixture-admin.mjs', 'manual', 15000);
   const client = readFixtureReceipts(receipts, fixtureCommands('manual', workspace.root));

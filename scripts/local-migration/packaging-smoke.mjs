@@ -151,7 +151,7 @@ export const PACKAGING_CHILD_COMMAND_IDS = Object.freeze([
 
 export function approvedPackagingChildArgv(
   id,
-  { repositoryRoot, sourceRoot, stageBackend, stageLocalUi } = {},
+  { repositoryRoot, sourceRoot, stageBackend, stageLocalUi, yieldToWeb } = {},
 ) {
   switch (id) {
     case "source-clone":
@@ -174,6 +174,7 @@ export function approvedPackagingChildArgv(
     case "chromium-install":
       return ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"];
     case "backend-build":
+      if (yieldToWeb === true) return ["/usr/bin/nice", "-n", "5", "pnpm", "--filter", "backend", "build"];
       return ["pnpm", "--filter", "backend", "build"];
     case "web-build":
       return ["pnpm", "--filter", "web", "build"];
@@ -1336,12 +1337,13 @@ export function strictToolEnvironment(
 // Only the hosted packaging job installs a browser. Run from the checkout,
 // outside the offline source copy, with no database or build credentials.
 export async function preparePackagingBuild(environment, diagnostics, signal, build, {
+  mode, platform = process.platform,
   install = (argv, options) => runCommand(argv, options), probe = localUiBrowserPrerequisite,
 } = {}) {
   const { GITHUB_ACTIONS, GITHUB_JOB, RUNNER_OS, RUNNER_TEMP, PACKAGING_RUNNER,
     PLAYWRIGHT_BROWSERS_PATH, LOCAL_UI_BROWSER_EXECUTABLE, PATH, HOME, LANG } = environment;
   if (PACKAGING_RUNNER === undefined && !(GITHUB_ACTIONS === "true" && GITHUB_JOB === "packaging")) {
-    await build(signal);
+    await build(signal, false);
     return environment;
   }
   if (PACKAGING_RUNNER !== "github-hosted" || GITHUB_ACTIONS !== "true" || GITHUB_JOB !== "packaging" ||
@@ -1349,8 +1351,10 @@ export async function preparePackagingBuild(environment, diagnostics, signal, bu
       PLAYWRIGHT_BROWSERS_PATH !== path.join(RUNNER_TEMP, "playwright") || LOCAL_UI_BROWSER_EXECUTABLE) {
     throw new Error("Invalid CI packaging browser configuration");
   }
-  // Only the Ubuntu installer and its descendants yield CPU to the concurrent build.
-  await runPairedTasks(signal, "packaging build and Chromium", build, async stop => {
+  // The web build normally finishes last. Let it lead the shorter Nest
+  // build and the installer only on the validated standalone Linux job.
+  const yieldToWeb = platform === "linux" && mode === "direct";
+  await runPairedTasks(signal, "packaging build and Chromium", stop => build(stop, yieldToWeb), async stop => {
     const result = await install(assertApprovedPackagingChildCommand(
       "chromium-install", ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"],
     ), {
@@ -3784,11 +3788,12 @@ async function runPackagingSmokeWithPrivateUmask({
       canaries: commandCanaries,
       signal,
     }));
-    const build = async stop => {
+    const build = async (stop, yieldToWeb) => {
       const finishBuild = cpu.begin('build');
       await buildPackagingOutputs(runtimeRoot, toolEnvironment, stop,
         (env, childSignal) => measure('backend-build', () => runCommand(assertApprovedPackagingChildCommand(
-          "backend-build", ["pnpm", "--filter", "backend", "build"],
+          "backend-build", [...(yieldToWeb ? ["/usr/bin/nice", "-n", "5"] : []),
+            "pnpm", "--filter", "backend", "build"], { yieldToWeb },
         ), {
           cwd: context.sourceRoot, env, timeoutMs: 300_000,
           logPath: path.join(diagnostics, "backend-build.log"),
@@ -3804,7 +3809,7 @@ async function runPackagingSmokeWithPrivateUmask({
       );
       finishBuild();
     };
-    const browserEnvironment = await preparePackagingBuild(environment, diagnostics, signal, build);
+    const browserEnvironment = await preparePackagingBuild(environment, diagnostics, signal, build, { mode: context.mode });
     await reportNextBuild(path.join(context.sourceRoot, "apps/web/.next"));
     sourceSnapshot = await measure('source-snapshot', () => captureCallerIntegrity(
       [context.sourceRoot, context.corepackHome],

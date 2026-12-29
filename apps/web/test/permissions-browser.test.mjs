@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { browserFixture } from "./browser-fixture.mjs";
+import { browserFixture as createFixture } from "./browser-fixture.mjs";
 import { demoClientsFixture, openDemo } from "./demo-browser-fixture.mjs";
+// Only plain manual fixtures can claim the next isolated store.
+const browserFixture = (t, options) => createFixture(t, { nextManual: "prepared", ...options });
 const clients = (f) => JSON.parse(f.cli("local-mcp.js", "list").stdout).result;
 async function open(f, id = f.initialClient.id) {
   f.page.setDefaultTimeout(10000);
@@ -1109,7 +1111,7 @@ test("temporary sharing from a dashboard edit through a simulated MCP connection
 });
 
 test('demo session permission change links to Activity without requests, survives reload, and interleaves a real denied request', {timeout:60000},async t=>{
- const f=await demoClientsFixture(t);await openDemo(f);
+ const f=await demoClientsFixture(t,{nextManual:'prepared'});await openDemo(f);
  const id=f.b;
  // Use the dashboard to create a searchable record without putting a request
  // in the reader's timeline before the permission change.
@@ -1138,7 +1140,7 @@ test('demo session permission change links to Activity without requests, survive
 });
 
 test('demo session permission rows respect client and request filters and remain after a lost Save response', {timeout:60000},async t=>{
- const f=await demoClientsFixture(t);await openDemo(f);
+ const f=await demoClientsFixture(t,{nextManual:'none'});await openDemo(f);
  const id=f.b;
  await f.page.route('**/api/local/mcp/save',async route=>{await route.fetch();await route.abort();});
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();await f.page.getByRole('button',{name:'Edit permissions '+id,exact:true}).click();const editor=f.page.getByRole('region',{name:'Edit permissions',exact:true});

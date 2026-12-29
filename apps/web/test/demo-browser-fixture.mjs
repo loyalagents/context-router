@@ -26,10 +26,10 @@ export async function openDemo(f) {
 // journeys that need historical content or the original demo identities.
 export async function demoClientsFixture(
   t,
-  { demoSample, controlPolling = false } = {},
+  { demoSample, controlPolling = false, nextManual } = {},
 ) {
   const seeded = demoSample !== undefined;
-  const f = await browserFixture(t, { demo: seeded, demoSample });
+  const f = await browserFixture(t, { demo: seeded, demoSample, nextManual });
   f.page.setDefaultTimeout(10000);
   if (controlPolling) await f.page.clock.install();
   if (seeded) {

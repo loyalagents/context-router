@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { browserFixture as createFixture } from './browser-fixture.mjs';
 
 // Each case claims a different store. Do not provision an unused final peer.
-const browserFixture = (t, last = false) => createFixture(t, { nextManual: last ? 'none' : 'grant' });
+const browserFixture = (t, last = false) => createFixture(t, { nextManual: last ? 'none' : 'prepared' });
 
 for (const kind of ['grant', 'revoke'])
   for (const outcome of ['confirmed', 'lost-response'])
