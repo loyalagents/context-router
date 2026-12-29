@@ -453,10 +453,10 @@ test('an Activity insert that cannot commit admits nothing and requires reapprov
 });
 
 const sample = 'Give two numbered steps and finish with a lighthouse example labeled Beacon 27.';
-function supervised(t) {
+function supervised(t, now = Date.now) {
   const { db, user, writer } = fixture(t);
   const control = { deadline: () => Date.now() + 600_000, checkApproval() {}, revoked() {} };
-  const app = new TemporarySharing(db, user, Date.now, control);
+  const app = new TemporarySharing(db, user, now, control);
   t.after(() => app.close());
   const save = text => writer.run("UPDATE user_preferences SET value=? WHERE id='mine'", [JSON.stringify(text)]);
   const peer = app.connect();
@@ -530,5 +530,70 @@ test('the supervised allowance and pairing cannot be reused even without the ope
   assert.equal(read(peer), undefined);
   assert.equal(status(app).activity[0].event, 'denied');
   app.manage({ action: 'revoke', id }, human);
+  assert.equal(app.connect().request(), null);
+});
+
+test('supervised pairing lets the person correct a typo without renewing or granting access', t => {
+  let now = Date.now();
+  const { app, peer, save } = supervised(t, () => now);
+  save(sample);
+  const code = peer.request();
+  const pending = status(app);
+  const wrong = (code[0] === '0' ? '1' : '0') + code.slice(1);
+  now += 30_000;
+  assert.throws(() => app.manage({ action: 'review', code: 'INVALID!' }, human));
+  assert.throws(() => app.manage({ action: 'review', code: wrong, extra: true }, human));
+  const refusal = app.manage({ action: 'review', code: wrong }, human);
+  assert.deepEqual(refusal, { ...pending, codeMismatch: true });
+  assert.equal(refusal.stage, 'pending');
+  assert.ok(!('code' in refusal) && !('value' in refusal) && !('field' in refusal));
+  assert.deepEqual(refusal.activity, []);
+  assert.deepEqual(status(app), pending);
+  assert.throws(() => app.manage({ action: 'approve', id: pending.id }, human));
+  const reviewed = app.manage({ action: 'review', code }, human);
+  assert.equal(reviewed.stage, 'review');
+  assert.equal(reviewed.id, pending.id);
+  assert.equal(reviewed.expires, pending.expires);
+  assert.equal(reviewed.value, sample);
+  assert.ok(!reviewed.codeMismatch);
+  assert.deepEqual(reviewed.activity, []);
+});
+
+test('supervised pairing refuses a corrected code after the original deadline', t => {
+  let now = Date.now();
+  const { app, peer, save } = supervised(t, () => now);
+  save(sample);
+  const code = peer.request();
+  now += 59_000;
+  const wrong = code === '00000000' ? 'FFFFFFFF' : '00000000';
+  assert.equal(app.manage({ action: 'review', code: wrong }, human).codeMismatch, true);
+  now += 1_000;
+  assert.throws(() => app.manage({ action: 'review', code }, human));
+  assert.throws(() => app.manage({ action: 'review', code: wrong }, human));
+  assert.equal(status(app).stage, 'idle');
+  assert.deepEqual(status(app).activity.map(e => e.event), ['expired']);
+  assert.equal(peer.request(), null);
+});
+
+test('a failed revoke commit stops reads without claiming a recorded revocation', t => {
+  const { app, peer, control, allow, writer } = supervised(t);
+  const { id } = allow();
+  let notified = false;
+  control.revoked = () => { notified = true; };
+  // In DELETE journal mode this reader allows the INSERT but prevents
+  // the exclusive lock needed by COMMIT. Release it before the next read.
+  writer.exec('BEGIN');
+  try {
+    writer.get('SELECT count(*) FROM mcp_access_events');
+    assert.throws(() => app.manage({ action: 'revoke', id }, human),
+      { name: 'StorageConflictError', kind: 'serialization' });
+  } finally { writer.exec('ROLLBACK'); }
+  assert.equal(notified, false);
+  assert.equal(read(peer), undefined);
+  const view = app.inspectRelay();
+  assert.equal(view.stage, 'idle');
+  assert.equal(view.historyGap, true);
+  assert.deepEqual(view.activity.map(e => e.event), ['denied', 'approved']);
+  assert.ok(view.activity.every(e => e.id === id));
   assert.equal(app.connect().request(), null);
 });

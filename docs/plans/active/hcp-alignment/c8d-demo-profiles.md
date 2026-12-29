@@ -551,9 +551,14 @@ Both HCP pins stay on Draft 4. No live trial is authorized.
 
 The [controller](../../../../apps/backend/src/local-ui/temporary-sharing.ts)
 requires the exact Beacon 27 sentence in a manually saved global text field.
-One connection can request once. Enter its eight hexadecimal characters within
-one minute, then approve the displayed value in that same browser session.
-The launcher limits the session to 12 minutes from arming the first request.
+One connection can request once. Enter its eight hexadecimal characters and
+approve the displayed value in the same browser session within one minute.
+A mistyped code can be corrected while that request is still pending. The
+dashboard confirms the mismatch without returning a code or preference,
+extending the deadline or granting access. The supervisor still stops if
+it observes unknown access. The session ends within 12 minutes of arming
+the first request.
+
 The [adapter](../../../../apps/desktop/src/profiles/dashboard-access.mjs)
 shares the existing three parameterless tool names. It never opens the 2A
 profile registry. The fixed work probe records a scope denial without
@@ -566,9 +571,16 @@ backpressured write can already have handed off bytes. The monitor checks the
 committed events outside that transaction. Admission, a local write and an
 observed client result are distinct evidence. A storage failure, timeout or
 missing event cannot stand in for a new denial after explicit revocation.
-The successful read already consumed the allowance. The interrupted handoff
-test separately demonstrates that revocation can stop an otherwise eligible
-read before its release.
+The staged journey verifies a fresh denial after revocation. The first read
+has already consumed the allowance. A separate [controller test](../../../../apps/backend/test/local-ui/temporary-sharing.test.mjs)
+inserts revocation between admission and release and verifies that the
+controller withholds an otherwise eligible read. The relay performs both
+steps synchronously. A browser click cannot interrupt that sequence or
+recall a reply already handed off.
+
+Access ends immediately on revoke. The controller attributes later denials
+to revocation only after SQLite commits the event. If the commit fails,
+access stays off, Activity is marked incomplete and supervision stops.
 
 ### 6B · Private launcher and supervision
 
@@ -596,8 +608,8 @@ Owner loss, a stalled or missing control surface, unexpected calls, permission
 changes or evidence mismatch stop the run. A pending revoke suspends transport.
 Bind the permission ID at pairing so an immediate revoke can be verified
 even before the next screen refresh. Early revocation ends the exercise
-without a completion claim. Preserve failed
-stages. Use a fresh stage for any retry. Inspect the closed database through
+without a completion claim. Preserve failed stages. Use a fresh stage
+to restart a stopped exercise. Inspect the closed database through
 a fresh controller for the same five events, no clients and no active access.
 Do not reuse this evidence as proof of an installed restart or backup recovery.
 
@@ -618,14 +630,20 @@ node apps/desktop/test/offline/profile-supervision.mjs
 node scripts/local-migration/check-contract-baseline.mjs
 ```
 
-The [continuous journey](../../../../apps/desktop/test/offline/dashboard-journey.mjs)
-uses SDK clients and headless Chromium. It verifies the actual tool results,
-one permission across five events, shutdown and a fresh local reopen. No
-assistant participates. Use a separate artifact and return to Lucas before
+The [offline script](../../../../apps/desktop/test/offline/dashboard-journey.mjs)
+uses SDK clients and headless Chromium on two fresh stages. The full
+journey corrects a wrong code after a status refresh, then verifies the four
+tool results, one permission across five events, shutdown and a fresh local
+reopen. The second stage clicks Revoke as soon as approval renders. Expect
+only approval and revocation, a disconnected relay, a visible confirmation
+and `CLOSED 1 1 STOP` on exit. The [supervisor test](../../../../apps/desktop/test/profile-supervision.test.mjs)
+separately forces the exact ordering with no intervening heartbeat.
+No assistant participates. Use a separate artifact and return to Lucas before
 any setup, discovery in Claude, live prompt or use of personal data.
 
 The C8d integrator owns `codex/c8d-2b-dashboard-relay` from `b69b898e`.
-The offline journey passed on `8cc12aa7` after the pairing timing fix.
+The original journey passed on `8cc12aa7` after the pairing timing fix.
+The follow-up adds retry and early-revocation coverage on separate stages.
 [PR #278](https://github.com/loyalagents/context-router/pull/278) tracks
 the exact candidate, independent plan and full-diff review, staged receipt,
 focused Mac checks and applicable Product CI. Reviewers requested inherited

@@ -19,6 +19,7 @@ const labels = {
 };
 type View = {
   supervised?: true;
+  codeMismatch?: true;
   stage: 'idle' | 'pending' | 'review' | 'active';
   id?: string;
   expires?: number;
@@ -36,6 +37,7 @@ export default function TemporarySharingPanel() {
   const [updates, setUpdates] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mismatchId, setMismatchId] = useState<string>();
   const [unknown, setUnknown] = useState(false);
   const operation = useRef<AbortController | null>(null);
   const saving = useRef(false);
@@ -49,12 +51,14 @@ export default function TemporarySharingPanel() {
       saving.current = true;
       setBusy(true);
       setError('');
+      setMismatchId(undefined);
     }
     try {
       const route = action.endsWith('Removal') ? '/api/local/preferences/removal' : '/api/local/mcp/temporary';
       const next = await localJson<View>(route, { action, ...details },
         AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]));
       if (operation.current !== controller) return;
+      if (next.codeMismatch) setMismatchId(next.id);
       setView(next);
       setUpdates(n => n + 1);
       setUnknown(false);
@@ -89,6 +93,7 @@ export default function TemporarySharingPanel() {
     };
   }, [run, supervised]);
 
+  const mismatch = !!mismatchId && mismatchId === view?.id;
   const active = view?.stage === 'active';
   const request = view?.stage === 'pending' || view?.stage === 'review';
   return (
@@ -129,8 +134,12 @@ export default function TemporarySharingPanel() {
             }}>
               <label className="block">Connection code
                 <input className="mt-1 block w-full rounded border p-2 font-mono" name="code" required
+                  aria-invalid={mismatch} aria-describedby={mismatch ? 'pairing-error' : undefined}
                   maxLength={8} pattern="[A-Fa-f0-9]{8}" autoComplete="off" />
               </label>
+              {mismatch && <p id="pairing-error" role="alert" className="text-red-800">
+                That code didn’t match. Check the eight characters and try again.
+              </p>}
               <button disabled={busy} className={primary}>Review preference</button>
             </form>
           )}

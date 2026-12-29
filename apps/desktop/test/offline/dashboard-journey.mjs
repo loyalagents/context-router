@@ -1,4 +1,4 @@
-// One continuous dashboard journey through the staged Apple Silicon pair.
+// A continuous dashboard journey and one independent early-revoke exercise.
 // No assistant, model, client configuration or real user profile.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,12 +8,12 @@ import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { stage } from "../../src/profiles/build.mjs";
 
-if (process.argv.length === 2) {
+function run(scenario) {
   const { root, digest } = stage({ dashboard: true });
-  console.log("Offline stage", root, digest);
+  console.log("Offline stage", scenario, root, digest);
   const child = spawnSync(
     root + "/node",
-    ["--no-global-search-paths", import.meta.filename, digest],
+    ["--no-global-search-paths", import.meta.filename, digest, scenario],
     {
       cwd: root,
       timeout: 90000,
@@ -24,7 +24,14 @@ if (process.argv.length === 2) {
   );
   assert.equal(child.status, 0);
   assert.ok(!fs.existsSync(root + "/endpoint"));
+}
+
+if (process.argv.length === 2) {
+  run("full");
+  run("early");
 } else {
+  const scenario = process.argv[3];
+  assert.ok(scenario === "full" || scenario === "early");
   process.exitCode = 1; // Next installs exception handlers. Require explicit success.
   const root = process.cwd();
   assert.equal(process.execPath, root + "/node");
@@ -119,44 +126,127 @@ if (process.argv.length === 2) {
     }
     const code = await call(1, tools[0]);
     assert.ok(/^[A-F0-9]{8}$/.test(code));
-    await page.getByLabel("Connection code").fill(code);
+    await wait("DISPLAYED pending 0");
+    const panel = page.getByRole("region", { name: "Temporary sharing" });
+    const request = await panel.getAttribute("data-request");
+    assert.ok(request);
+    const input = page.getByLabel("Connection code");
+    if (scenario === "full") {
+      const wrong = (code[0] === "0" ? "1" : "0") + code.slice(1);
+      await input.fill(wrong);
+      await button("Review preference").click();
+      const retry =
+        "That code didn’t match. Check the eight characters and try again.";
+      await visible(retry);
+      // Let a real status refresh finish before correcting the typo.
+      const updates = Number(await panel.getAttribute("data-updates"));
+      await page.waitForFunction(
+        (n) =>
+          Number(
+            document.querySelector("[data-relay-stage]")?.dataset.updates,
+          ) > n,
+        updates,
+      );
+      await visible(retry);
+      assert.ok((await panel.getAttribute("data-request")) === request);
+      assert.equal(await panel.getAttribute("data-relay-stage"), "pending");
+      await visible("No access");
+      assert.equal(await panel.locator("[data-event], blockquote").count(), 0);
+      assert.equal(await button("Allow one demo read").count(), 0);
+      assert.ok(!messages.some((line) => line.includes(wrong)));
+    }
+    await input.fill(code);
     await button("Review preference").click();
     await visible(trialPreference);
+    assert.ok((await panel.getAttribute("data-request")) === request);
+    assert.equal(await panel.getByRole("alert").count(), 0);
     await page.getByText(/Anthropic/).waitFor();
+    // Exercise the real DOM click, HTTP handler and transport shutdown as
+    // soon as approval renders. The unit test fixes exact heartbeat ordering.
+    let disconnected;
+    if (scenario === "early") {
+      disconnected = new Promise((resolve) => {
+        owner.onclose = resolve;
+      });
+      await page.evaluate(() => {
+        const observer = new MutationObserver(() => {
+          const revoke = document.querySelector("[data-revoke]:enabled");
+          if (revoke) {
+            observer.disconnect();
+            revoke.click();
+          }
+        });
+        observer.observe(document.body, {
+          childList: true,
+          attributes: true,
+          subtree: true,
+        });
+      });
+    }
     await button("Allow one demo read").click();
-    await wait("DISPLAYED active 1");
-    assert.equal(await call(2, tools[1]), trialPreference);
-    await wait("DISPLAYED active 2");
-    await visible("Read admitted");
-    assert.equal(
-      await call(3, tools[2]),
-      "Work context is outside the approved scope.",
-    );
-    await wait("DISPLAYED active 3");
-    await visible("Work context denied");
-    await visible("Access active");
-    await button("Revoke access").click();
-    await wait("REVOCATION CONFIRMED");
-    await visible("Access revoked");
-    await visible("No access");
-    const denied = await call(4, tools[1]);
-    assert.match(denied, /^Access was revoked in Context Router\./);
-    assert.doesNotMatch(denied, /Beacon|project 73/);
-    await wait("DISPLAYED idle 5");
-    await visible("Preference denied after revocation");
-    await visible("No access");
-    const ids = await page
-      .locator("[data-event]")
-      .evaluateAll((list) => list.map((e) => e.dataset.permission));
-    assert.equal(ids.length, 5);
-    assert.equal(new Set(ids).size, 1);
-    assert.ok(ids[0]);
-    control.write("x\n");
-    assert.equal(await session.closed, true);
-    assert.ok(messages.includes("CLOSED 4 4 COMPLETE REOPEN VERIFIED"));
+    if (scenario === "early") {
+      await wait("EARLY REVOKE VERIFIED");
+      await disconnected;
+      assert.ok(!fs.existsSync(root + "/endpoint"));
+      await visible("Access revoked");
+      await visible("No access");
+      const events = await panel
+        .locator("[data-event]")
+        .evaluateAll((rows) =>
+          rows.map((r) => ({
+            event: r.dataset.event,
+            id: r.dataset.permission,
+          })),
+        );
+      assert.deepEqual(
+        events.map((e) => e.event),
+        ["revoked", "approved"],
+      );
+      assert.ok(events.every((e) => e.id === request));
+      control.write("x\n");
+      assert.equal(await session.closed, false);
+      assert.ok(messages.includes("CLOSED 1 1 STOP"));
+      assert.ok(
+        !messages.some(
+          (line) => line.includes("COMPLETE") || line.startsWith("ARMED 2"),
+        ),
+      );
+    } else {
+      await wait("DISPLAYED active 1");
+      assert.equal(await call(2, tools[1]), trialPreference);
+      await wait("DISPLAYED active 2");
+      await visible("Read admitted");
+      assert.equal(
+        await call(3, tools[2]),
+        "Work context is outside the approved scope.",
+      );
+      await wait("DISPLAYED active 3");
+      await visible("Work context denied");
+      await visible("Access active");
+      await button("Revoke access").click();
+      await wait("REVOCATION CONFIRMED");
+      await visible("Access revoked");
+      await visible("No access");
+      const denied = await call(4, tools[1]);
+      assert.match(denied, /^Access was revoked in Context Router\./);
+      assert.doesNotMatch(denied, /Beacon|project 73/);
+      await wait("DISPLAYED idle 5");
+      await visible("Preference denied after revocation");
+      await visible("No access");
+      const ids = await page
+        .locator("[data-event]")
+        .evaluateAll((list) => list.map((e) => e.dataset.permission));
+      assert.equal(ids.length, 5);
+      assert.equal(new Set(ids).size, 1);
+      assert.ok(ids[0]);
+      control.write("x\n");
+      assert.equal(await session.closed, true);
+      assert.ok(messages.includes("CLOSED 4 4 COMPLETE REOPEN VERIFIED"));
+      assert.ok(ids[0] === request);
+    }
     assert.ok(
       !messages.some((s) =>
-        [code, trialPreference, ids[0], "project 73"].some((value) =>
+        [code, trialPreference, request, "project 73"].some((value) =>
           s.includes(value),
         ),
       ),

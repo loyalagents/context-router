@@ -82,10 +82,7 @@ export class TemporarySharing {
   private retire(event: SharingEvent) {
     const p = this.permission;
     this.permission = undefined;
-    if (p) {
-      this.store.record(p.id, event);
-      if (this.relay && event === 'revoked') p.peer.revoked = true;
-    }
+    if (p) this.store.record(p.id, event);
   }
 
   private expired(p: Permission) {
@@ -127,9 +124,10 @@ export class TemporarySharing {
     if (!session.current()) throw new Error('Session unavailable');
     if (this.relay && typeof body.action === 'string' && body.action.endsWith('Removal'))
       throw new Error('Removal unavailable');
-    let revoked = false;
+    let revokedPeer: Peer | undefined;
     const view = this.locked(() => {
       const row = this.validate();
+      let codeMismatch = false;
       const p = this.permission;
       if (body.action === 'reviewRemoval' && fields(body)) {
         const candidate = this.store.removalCandidate();
@@ -149,10 +147,16 @@ export class TemporarySharing {
               performance.now() - r.tick >= 60_000) throw new Error('Review expired');
         }
       } else if (body.action === 'review' && fields(body, 'code') && p?.stage === 'pending' &&
-          typeof body.code === 'string' && body.code === p.code) {
-        p.stage = 'review';
-        p.code = undefined;
-        p.session = session;
+          typeof body.code === 'string' && /^[A-F0-9]{8}$/.test(body.code)) {
+        if (body.code === p.code) {
+          p.stage = 'review';
+          p.code = undefined;
+          p.session = session;
+        } else if (this.relay) {
+          // A definite refusal with a fresh pending view. Keep both clocks,
+          // the original code and the request ID. Never echo either input.
+          codeMismatch = true;
+        } else return null;
       } else if (body.action === 'approve' && fields(body, 'id') && p?.stage === 'review' &&
                  p.id === body.id && p.session.key === session.key) {
         this.relay?.checkApproval();
@@ -162,8 +166,8 @@ export class TemporarySharing {
         p.tick = performance.now();
         p.session = session;
       } else if (body.action === 'revoke' && fields(body, 'id') && p && p.id === body.id) {
-        revoked = p.stage === 'active';
-        this.retire(revoked ? 'revoked' : 'declined');
+        if (p.stage === 'active') revokedPeer = p.peer;
+        this.retire(revokedPeer ? 'revoked' : 'declined');
       } else if (body.action !== 'status' || !fields(body)) return null;
 
       const current = this.permission;
@@ -172,6 +176,7 @@ export class TemporarySharing {
         id: current?.id,
         expires: current && Math.min(current.started + lifetime(current), this.relay?.deadline() ?? Infinity),
         ...(this.relay ? { supervised: true } : {}),
+        ...(codeMismatch ? { codeMismatch: true } : {}),
         ...(current?.stage === 'review' && current.session.key === session.key ?
           { field: row.field, value: row.value } : {}),
         removal: this.reviewed(session),
@@ -181,7 +186,12 @@ export class TemporarySharing {
       };
     });
     if (!view) throw new Error('Refresh the request');
-    if (revoked) this.relay?.revoked();
+    // Access ends in retire(), even on rollback. Only a committed event
+    // can justify a subsequent denial attributed to explicit revocation.
+    if (revokedPeer && this.relay) {
+      revokedPeer.revoked = true;
+      this.relay.revoked();
+    }
     return view;
   }
 
