@@ -12,7 +12,7 @@ disposable. A loopback port can also forward to a remote database.
 
 ```bash
 LOCAL_DB='postgresql://postgres:postgres@localhost:5432/context_router?schema=public'
-TEST_DB='postgresql://postgres:postgres@localhost:5433/context_router_test?schema=public'
+TEST_DB='postgresql://postgres:postgres@127.0.0.1:5433/context_router_test?schema=public'
 ```
 
 [Prisma configuration](../../apps/backend/prisma.config.ts) reads `DATABASE_URL`
@@ -60,19 +60,33 @@ Use the
 [isolated test service](../../apps/backend/docker-compose.test.yml) exclusively.
 Set `TEST_DB` from [Connection strings](#connection-strings). Run
 `pnpm test:db:up` and wait for the test container to be healthy.
-Verify that it owns port 5433 and that `TEST_DB` names `context_router_test`
-there. The migration script uses that fixed target. Jest and the standalone
-eval harness inherit `DATABASE_URL` and [check the target](../../apps/backend/test/setup/test-database-target.ts)
-before loading application settings. They require `NODE_ENV=test` and a
-PostgreSQL URL for `context_router_test` on `localhost:5433` or
-`127.0.0.1:5433`. Only the optional `?schema=public` query is supported.
+Before migrating or resetting, confirm that `127.0.0.1:5433` reaches this
+container. A tunnel listening on loopback can take precedence over a Docker
+mapping on all interfaces. Check both the mapping and the host listeners.
+On macOS, run these commands from `apps/backend/`.
+
+```bash
+docker compose -f docker-compose.test.yml port postgres-test 5432
+lsof -nP -iTCP:5433 -sTCP:LISTEN
+```
+
+Expect host port 5433 and a single owner for the IPv4 loopback endpoint.
+Stop if you see a competing listener, a tunnel to another server or cannot
+verify ownership. Use equivalent host networking tools on other platforms.
+
+The migration script targets `context_router_test` at `127.0.0.1:5433`.
+Jest and the standalone eval harness inherit `DATABASE_URL` and
+[check the target](../../apps/backend/test/setup/test-database-target.ts)
+before loading application settings. They require `NODE_ENV=test` and the
+same PostgreSQL target. The guard pins `localhost` to `127.0.0.1` and
+permits only the optional `?schema=public` query.
 
 The [reset helper](../../apps/backend/test/setup/test-db.ts) pins the client
 to that URL and checks the connected database name in the same transaction
 as the reset. Disconnect a cached client before changing URLs. If you see
 `Unsafe test database target`, check the shell and `.env.test`. Neither the
 URL nor the database name can rule out forwarding to another server with
-the same database name. Confirm the port belongs to your disposable service.
+the same database name.
 
 Generate the Prisma client for this checkout before running tests. Applying
 migrations alone leaves a fresh checkout without the generated module.

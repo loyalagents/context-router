@@ -21,7 +21,7 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:db:up": "docker compose -f docker-compose.test.yml up -d",
     "test:db:down": "docker compose -f docker-compose.test.yml down",
-    "test:db:migrate": "DATABASE_URL=postgresql://postgres:postgres@localhost:5433/context_router_test npx prisma migrate deploy",
+    "test:db:migrate": "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/context_router_test npx prisma migrate deploy",
     "typecheck:seed": "tsc -p tsconfig.seed.json",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "pnpm prisma:generate && docker compose exec app npx prisma migrate dev",
