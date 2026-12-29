@@ -3,11 +3,11 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { runFrontendOverlap } from './ci-frontend-overlap.mjs';
 
-function launch(lane, holdGeneration = false, holdSetup = false) {
+function launch(lane, holdGeneration = false, holdSetup = false, holdGraphql = false) {
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['packages', 'apt', 'prisma:generate', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'source', 'demo', 'historical', 'historical-desktop']) {
+  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'source', 'demo', 'historical', 'historical-desktop']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
@@ -16,10 +16,11 @@ function launch(lane, holdGeneration = false, holdSetup = false) {
     if (argv[1]?.endsWith('/build-diagnostics.mjs')) throw new Error('optional');
     const lowered = argv[0] === '/usr/bin/nice';
     if (lowered) {
-      assert.deepEqual(argv.slice(0, 3), ['/usr/bin/nice', '-n', '10']);
+      assert.deepEqual(argv.slice(0, 3), ['/usr/bin/nice', '-n', argv.at(-1) === 'build' ? '5' : '10']);
       argv = argv.slice(3);
     }
-    const name = argv.at(-1) === 'build' ? argv[2] :
+    const name = argv.at(-1).endsWith('/build-next.mjs') ? 'web' :
+      argv.at(-1) === 'build' ? argv[2] :
       argv[1]?.endsWith('/ci-install-chromium.mjs') ? 'chromium' : argv.at(-1);
     assert.equal(calls.has(name), false);
     calls.set(name, { argv, lowered, ...options });
@@ -27,6 +28,7 @@ function launch(lane, holdGeneration = false, holdSetup = false) {
     await finish.get(name).promise;
   };
   const done = runFrontendOverlap(lane, controller.signal, run, () => time);
+  if (!holdGraphql) finish.get('prebuild').resolve();
   if (!holdGeneration) finish.get('prisma:generate').resolve();
   return {
     controller, calls, done,
@@ -53,7 +55,8 @@ for (const lane of ['demo', 'browser']) {
       assert.deepEqual(error.errors.map(e => e.message), ['prisma:generate', 'chromium']);
       return true;
     });
-    assert.equal(calls.size, 2);
+    assert.equal(calls.size, 3);
+    assert.ok(calls.has('prebuild'));
   });
 }
 
@@ -65,7 +68,9 @@ for (const [lane, early, first] of [
     await wait('backend', 'web', 'chromium');
     for (const app of ['backend', 'web']) {
       const build = calls.get(app);
-      assert.deepEqual(build.argv, ['pnpm', '--filter', app, 'build']);
+      assert.deepEqual(build.argv, app === 'web'
+        ? ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/build-next.mjs']
+        : ['pnpm', '--filter', 'backend', 'build']);
       assert.equal(build.timeoutMs, 300_000);
       assert.equal(build.env.NODE_ENV, 'production');
       assert.equal(build.env.LOCAL_UI_TEST_TIMING, undefined);
@@ -77,10 +82,10 @@ for (const [lane, early, first] of [
     assert.equal(install.env.PLAYWRIGHT_BROWSERS_PATH, process.env.PLAYWRIGHT_BROWSERS_PATH);
     pass(lane === 'browser' ? 'backend' : 'chromium');
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.size, 4);
+    assert.equal(calls.size, 5);
     pass(lane === 'browser' ? 'chromium' : 'backend');
     await wait(early);
-    assert.equal(calls.size, 5);
+    assert.equal(calls.size, 6);
     assert.equal(calls.get(early).timeoutMs, 600_000);
     if (first === early) pass(early);
     advance(12_000);
@@ -102,21 +107,18 @@ for (const [lane, early, first] of [
       await wait('permissions');
       assert.equal(calls.get('permissions').timeoutMs, first === 'browser' ? 558_000 : 588_000);
       assert.equal(calls.has('snapshots'), false);
-      advance(2000);
-      const other = first === 'browser' ? 'oauth' : 'browser';
-      pass(first === 'browser' ? other : 'permissions');
-      await wait('snapshots');
-      assert.equal(calls.get('snapshots').timeoutMs, first === 'browser' ? 556_000 : 586_000);
-      pass('snapshots', first === 'browser' ? 'permissions' : other);
+      pass('permissions', first === 'browser' ? 'oauth' : 'browser');
     }
     await done;
-    assert.equal(calls.size, 8);
+    assert.equal(calls.size, lane === 'demo' ? 9 : 8);
+    assert.equal(calls.has('snapshots'), false);
     const dirs = new Set();
     for (const [name, { env, argv, signal, echo, lowered }] of calls) {
-      assert.equal(lowered, lane === 'demo' && ['chromium', 'source', 'demo', 'historical', 'historical-desktop'].includes(name), name);
+      assert.equal(lowered, ['chromium', 'backend'].includes(name) ||
+        lane === 'demo' && ['source', 'demo', 'historical', 'historical-desktop'].includes(name), name);
       assert.equal(signal, controller.signal);
       assert.equal(echo, true);
-      if (['prisma:generate', 'backend', 'web', 'chromium'].includes(name)) continue;
+      if (['prisma:generate', 'prebuild', 'backend', 'web', 'chromium'].includes(name)) continue;
       if (!name.startsWith('historical')) {
         assert.deepEqual(argv, ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/ci-test-partitions.mjs', name]);
         assert.equal(env.LOCAL_UI_TEST_TIMING, process.env.LOCAL_UI_TEST_TIMING);
@@ -126,9 +128,41 @@ for (const [lane, early, first] of [
       assert.equal(existsSync(env.TMPDIR), false);
       dirs.add(env.TMPDIR);
     }
-    assert.equal(dirs.size, 4);
+    assert.equal(dirs.size, lane === 'demo' ? 4 : 3);
   });
 }
+
+for (const first of ['prebuild', 'prisma:generate']) {
+  test('charge only active web work when ' + first + ' finishes first', { timeout: 5000 }, async () => {
+    const { calls, done, wait, pass, advance } = launch('web', true, false, true);
+    await wait('prisma:generate', 'prebuild', 'chromium');
+    const graphql = calls.get('prebuild');
+    assert.deepEqual(graphql.argv, ['pnpm', '--filter', 'web', 'run', 'prebuild']);
+    assert.equal(graphql.timeoutMs, 300_000);
+    assert.equal(graphql.env.NODE_ENV, 'production');
+    assert.equal(graphql.env.CR_CI_WEBPACK_CACHE, undefined);
+    advance(2000);
+    pass(first);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.size, 3);
+    advance(3000);
+    pass(first === 'prebuild' ? 'prisma:generate' : 'prebuild');
+    await wait('web', 'backend');
+    assert.equal(calls.get('web').timeoutMs, first === 'prebuild' ? 298_000 : 295_000);
+    assert.equal(calls.get('backend').timeoutMs, 300_000);
+    pass('web', 'backend', 'chromium');
+    await done;
+  });
+}
+
+test('an exhausted web build budget prevents both builds', { timeout: 5000 }, async () => {
+  const { calls, done, wait, pass, advance } = launch('web', false, false, true);
+  await wait('prebuild', 'chromium');
+  advance(300_000);
+  pass('prebuild', 'chromium');
+  await assert.rejects(done, error => error.errors.some(e => /deadline expired/.test(e.message)));
+  assert.equal(calls.size, 3);
+});
 
 for (const failed of ['backend', 'chromium', 'web', 'interrupt']) {
   test('failed ' + failed + ' prevents dependent launches and drains running children', async () => {
@@ -151,7 +185,7 @@ for (const failed of ['backend', 'chromium', 'web', 'interrupt']) {
     assert.equal(settled, false);
     pass(late ? 'source' : failed === 'backend' ? 'chromium' : 'backend');
     await rejected;
-    assert.equal(calls.size, late ? 5 : 4);
+    assert.equal(calls.size, late ? 6 : 5);
   });
 }
 
@@ -164,10 +198,9 @@ test('an early test rejection cannot go green or suppress independent tests when
   await wait('permissions');
   pass('browser');
   fail('permissions');
-  await wait('snapshots');
-  fail('snapshots');
+
   await assert.rejects(done, error => {
-    assert.deepEqual(error.errors.map(e => e.message).sort(), ['oauth', 'permissions', 'snapshots']);
+    assert.deepEqual(error.errors.map(e => e.message).sort(), ['oauth', 'permissions']);
     return true;
   });
 });
@@ -181,7 +214,7 @@ test('demo workers keep normal priority when Next has already finished', { timeo
   await wait('source', 'demo', 'historical', 'historical-desktop');
   pass('source', 'demo', 'historical', 'historical-desktop');
   await done;
-  for (const [name, call] of calls) assert.equal(call.lowered, name === 'chromium');
+  for (const [name, call] of calls) assert.equal(call.lowered, name === 'chromium' || name === 'backend');
 });
 
 test('source, grant and historical failures are all retained after early source failure', { timeout: 5000 }, async () => {
@@ -211,7 +244,7 @@ test('elapsed web budget cannot be reset by starting a later partition', async (
   advance(600_000);
   pass('oauth', 'web');
   await assert.rejects(done, error => error.errors.some(e => /deadline expired/.test(e.message)));
-  assert.equal(calls.size, 5);
+  assert.equal(calls.size, 6);
 });
 
 for (const lane of ['browser', 'demo', 'web', 'dashboard']) {
@@ -226,11 +259,11 @@ for (const lane of ['browser', 'demo', 'web', 'dashboard']) {
     assert.equal(calls.size, 2);
     pass('packages');
     await wait('backend', 'web');
-    assert.equal(calls.size, 5);
+    assert.equal(calls.size, 6);
     pass('backend', 'web');
     fail('apt');
     await assert.rejects(done, error => error.errors[0].message === 'apt');
-    assert.equal(calls.size, 5);
+    assert.equal(calls.size, 6);
   });
 }
 test('failed frozen install drains APT without starting generation, Chromium or tests', { timeout: 5000 }, async () => {
@@ -247,7 +280,7 @@ test('failed frozen install drains APT without starting generation, Chromium or 
 });
 
 for (const lane of ['web', 'dashboard']) {
-  test(lane + ' only lowers Chromium priority and joins all builds without scheduling tests', { timeout: 5000 }, async () => {
+  test(lane + ' lowers Chromium and backend priority and joins all builds without scheduling tests', { timeout: 5000 }, async () => {
     const { calls, done, wait, pass } = launch(lane, true, true);
     await wait('packages', 'apt');
     pass('apt');
@@ -259,9 +292,9 @@ for (const lane of ['web', 'dashboard']) {
     await wait('backend', 'web');
     pass('chromium', 'backend', 'web');
     await done;
-    assert.equal(calls.size, 6);
+    assert.equal(calls.size, 7);
     assert.deepEqual(calls.get('chromium').argv, ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web']);
     assert.equal(calls.get('chromium').timeoutMs, 600000);
-    for (const [name, options] of calls) assert.equal(options.lowered, name === 'chromium');
+    for (const [name, options] of calls) assert.equal(options.lowered, name === 'chromium' || name === 'backend');
   });
 }

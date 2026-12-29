@@ -84,11 +84,16 @@ case "$*" in
   'pnpm --filter backend prisma:generate')
     [[ -z "\${NODE_ENV:-}" && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
     name=prisma code=$PRISMA ;;
-  'pnpm --filter web build')
-    [[ -f prisma.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
+  'pnpm --filter web run prebuild')
+    [[ -f packages.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" && -z "\${CR_CI_WEBPACK_CACHE:-}" ]]
+    name=graphql code=$GRAPHQL ;;
+  'pnpm --filter web exec node ../../scripts/local-migration/build-next.mjs')
+    [[ "$CR_CI_WEBPACK_CACHE" == memory ]]
+    [[ -f prisma.done && -f graphql.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
     name=build code=$BUILD ;;
   'pnpm --filter backend build')
-    [[ -f prisma.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
+    [[ -f prisma.done && -f graphql.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
+    [[ -z "\${CR_CI_WEBPACK_CACHE:-}" ]]
     name=backend code=$BACKEND ;;
   *) exit 80 ;;
 esac
@@ -100,11 +105,11 @@ for _ in {1..300}; do
     echo "$code" > "$name.done"
     exit "$code"
   fi
-  if [[ "$name" == prisma && -f install.ready ]]; then
-    echo "$code" > prisma.done
+  if [[ ( "$name" == prisma || "$name" == graphql ) && -f install.ready && -f prisma.ready && -f graphql.ready ]]; then
+    echo "$code" > "$name.done"
     exit "$code"
   fi
-  if [[ ( "$PHASE" == web && "$PRISMA" != 0 && -f prisma.done ) ||
+  if [[ ( "$PHASE" == web && ( "$PRISMA" != 0 || "$GRAPHQL" != 0 ) && -f prisma.done && -f graphql.done ) ||
         ( "$PHASE" == web && -f build.ready && -f backend.ready && -f install.ready ) ||
         ( "$PHASE" == dependencies && -f packages.ready && -f fonts.ready && -f mirrors.ready ) ||
         ( "$PHASE" == smoke && -f engine.ready && -f chromium.ready ) ]]; then
@@ -144,7 +149,8 @@ exit 9
     cwd: root, timeout: 10000,
     env: { PATH: root + ':/usr/bin:/bin', RUNNER_TEMP: root, PHASE: phase, CANCEL: 'no', BACKEND: '0', PRISMA: '0', MIRRORS: '0',
       ...(web && { PLAYWRIGHT_BROWSERS_PATH: path.join(root, 'playwright'), CI_APT_RUNNER: 'github-hosted',
-        RUNNER_OS: 'Linux', WEB_PNPM_CACHE: 'hit', PACKAGES: '0', FONTS: '0', WARM: '124' }), ...scenario },
+        RUNNER_OS: 'Linux', CI: 'true', CR_CI_WEBPACK_CACHE: 'inherited', GRAPHQL: '0',
+        WEB_PNPM_CACHE: 'hit', PACKAGES: '0', FONTS: '0', WARM: '124' }), ...scenario },
   });
   if (scenario.CANCEL === 'yes') cancelOnReady(result.child);
   const done = async name => (await readFile(path.join(root, name + '.done'), 'utf8')).trim();
@@ -175,12 +181,15 @@ test('web cache hits and misses keep the frozen install and content verification
   }
 });
 
-test('generation timeout drains the installer and prevents both builds', async t => {
-  const { result, done } = await start(t, { PRISMA: '124', INSTALL: '0', BUILD: '0' });
-  await assert.rejects(result, { code: 1 });
-  assert.equal(await done('prisma'), '124');
-  assert.equal(await done('install'), '0');
-  for (const file of ['build', 'backend', 'diagnostic']) await assert.rejects(done(file), { code: 'ENOENT' });
+test('generation failures drain both generators and the installer and prevent both builds', async t => {
+  for (const [PRISMA, GRAPHQL] of [['124', '0'], ['0', '1'], ['1', '124']]) {
+    const { result, done } = await start(t, { PRISMA, GRAPHQL, INSTALL: '0', BUILD: '0' });
+    await assert.rejects(result, { code: 1 });
+    assert.equal(await done('prisma'), PRISMA);
+    assert.equal(await done('graphql'), GRAPHQL);
+    assert.equal(await done('install'), '0');
+    for (const file of ['build', 'backend', 'diagnostic']) await assert.rejects(done(file), { code: 'ENOENT' });
+  }
 });
 
 test('web setup overlaps three bounded commands, waits for all and propagates any failure', async t => {

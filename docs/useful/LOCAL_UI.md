@@ -282,19 +282,21 @@ All four jobs are required together. Each runs up to two web files at once.
 [OAuth and HCP source](../../scripts/local-migration/ci-frontend-overlap.mjs) can start
 as soon as the backend build and validated Chromium installation finish.
 Other suites also wait for the production web build. All three prerequisites
-must pass in each job. A frozen install allows Prisma generation to start while
-font verification continues. Chromium waits for both.
+must pass in each job. After the frozen install, Prisma and GraphQL
+generation run together while font verification continues. Both generators
+must finish before either build. Chromium waits for the install and font
+verification. The installer runs at nice level 10 and the backend build at
+level 5. The four disposable hosted Linux builds use memory-only Webpack
+caching with the same tracing, compilation and standalone output checks.
 
 - `frontend-browser-tests` starts OAuth and Activity as their prerequisites
   finish. After the web build, the next available slot runs permissions,
   including both demo session permission changes and their Activity checks.
-  The next free slot runs all four delayed saved snapshot cases.
 - `frontend-dashboard-tests` runs the demo dashboard, launch, session and
   five uncertain refresh cases.
 - `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
   historical demo files other than home and recovery, including new files.
-  The Chromium installer runs at nice level 10. When HCP source starts
-  before Next finishes, it also runs at nice level 10 to
+  When HCP source starts before Next finishes, it runs at nice level 10 to
   yield CPU to the build. The later grants and historical commands inherit
   the same scheduling priority so they compete equally with HCP source.
 - `frontend-build` runs historical recovery on its own. The manifest case checks
@@ -304,8 +306,8 @@ font verification continues. Chromium waits for both.
   Intermediate counts never restart those timers. Only this case can take
   up to 45 seconds, and only if record 128 arrives within 30 seconds of test
   start, including prior home setup. The job then runs historical home
-  alongside AI, client names and the remaining web files before checking
-  generated clients.
+  alongside AI, client names, all four delayed saved snapshot cases and the
+  remaining web files before checking generated clients.
 
 For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between
 checkpoints. Write and publication `elapsedMs` start at child launch. The
@@ -323,7 +325,11 @@ historical browser, durable integration and all remaining files in this job.
 The local web umbrella still runs every web file.
 
 Compare `frontend-timing` with `frontend-pressure` for each setup phase and
-suite. `cpuPressureMs` measures time that runnable work waited for host CPU.
+suite. `setup=graphql` includes the prebuild toolchain check and code
+generation. `setup=next` covers the Next command. `setup=web` measures wall
+time from prebuild through Next, including any wait for Prisma. Only active
+prebuild and Next time consume the shared five-minute build budget.
+`cpuPressureMs` measures time that runnable work waited for host CPU.
 `throttledMs` measures cgroup throttling. A dash means unavailable. Windows
 overlap across workers, so compare them individually. The demo job sets
 `CR_HISTORICAL_TIMING=1` only for the two historical workers. Their

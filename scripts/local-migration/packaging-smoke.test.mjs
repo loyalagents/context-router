@@ -243,6 +243,39 @@ test("Next trace build diagnostics select only bounded phase numbers from the cu
         ? { ...parse(records[0]).nextBuild, traceCollectionMs: 12, traceWaitMs: 4 } : parse(records[0]).nextBuild;
       assert.deepEqual(parse(out[0]).nextBuild, expected);
     }
+    // Workers reuse span IDs. Require unique names inside the right worker
+    // window and project only the known numbers, never arbitrary tags.
+    const compilers = ["server", "edge-server", "client"].flatMap((name, index) => {
+      const start = [2, 5, 6][index];
+      return ["webpack-compilation", "webpack-close"].map((phase, i) => ({
+        ...span(phase, i ? 0.2 : [2, 0.7, 1.5][index], i ? [4, 5.8, 7.5][index] : start),
+        id: 20 + i, parentId: 17, tags: { name, path: "private" },
+      }));
+    });
+    const plugin = { ...span("node-file-trace-plugin", 1, 2), tags: { traceEntryCount: "28" } };
+    const shutdown = span("ci-trace-shutdown", 1, 17);
+    const details = async (extra, tag = "frontend-build: next") => {
+      const out = [];
+      await writeFile(file, JSON.stringify([...rows, collection, wait, ...extra]));
+      await reportNextBuild(root, line => out.push(line.trim()), tag);
+      assert.equal(out[0], tag + records[0].trim().slice("packaging-smoke: next".length) + " traceCollectionMs=12 traceWaitMs=4");
+      return out.slice(1);
+    };
+    const webpack = "webpack serverCompileMs=2 serverCloseMs=0 edgeCompileMs=1 edgeCloseMs=0 clientCompileMs=2 clientCloseMs=0";
+    const tracing = "file-trace pluginMs=1 collectMs=0 assetsMs=0 entries=28";
+    const worker = "trace-worker traceWorkMs=11 shutdownMs=1";
+    const files = [span("collect-traced-files", 0.2, 3), span("create-trace-assets", 0.2, 3.5)];
+    for (const tag of ["frontend-build: next", "packaging-smoke: next", "restart-next:"]) {
+      assert.deepEqual(await details([...compilers, { ...compilers[0], traceId: "old" },
+        { ...compilers[1], timestamp: 9000 }, plugin, ...files, shutdown], tag),
+      [webpack, tracing, worker].map(line => tag.replace("next", line.split(" ")[0]) + line.slice(line.indexOf(" "))));
+    }
+    for (const invalid of [[...compilers, compilers[0]], compilers.slice(1),
+      [...compilers.slice(1), { ...compilers[0], tags: { name: "bogus" } }],
+      [plugin, ...files, plugin], [{ ...plugin, tags: { traceEntryCount: "28 private" } }, ...files],
+      [shutdown, shutdown], [{ ...shutdown, timestamp: 18000 }]]) {
+      assert.deepEqual(await details(invalid), []);
+    }
     for (const bad of [records[0].repeat(2), records[0].replace("=20", "=-1"), records[0].trimEnd()]) {
       assert.equal(parse(bad).nextBuild, undefined);
     }

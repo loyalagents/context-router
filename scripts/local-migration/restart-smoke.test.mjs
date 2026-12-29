@@ -227,14 +227,18 @@ test("restart contention windows and Next spans forward only complete bounded re
   assert.deepEqual(records, [pressure]);
   const next = "restart-next: nextMs=500 serverMs=90 edgeMs=20 clientMs=70 lintMs=3 typesMs=50 staticMs=48 postStaticMs=2 standaloneMs=12";
   const traced = next + " traceCollectionMs=64 traceWaitMs=8";
+  const webpack = "restart-webpack: serverCompileMs=20 serverCloseMs=5 edgeCompileMs=7 edgeCloseMs=1 clientCompileMs=8 clientCloseMs=0";
+  const files = "restart-file-trace: pluginMs=12 collectMs=1 assetsMs=3 entries=28";
+  const worker = "restart-trace-worker: traceWorkMs=60 shutdownMs=4";
   const forwarded = [];
   forwardRestartTimings([
-    pressure, "[stdout] " + next, traced,
+    pressure, "[stdout] " + next, traced, webpack, files, worker,
+    webpack + " private", files.replace("28", "1234567890"), worker.replace("=4", "=-1"),
     pressure + " private", pressure.replace("=14", "=1234567890"), pressure.replace("web-build", "secret"),
     next + " private", traced.replace("=90", "=-1"), traced.replace("=500", "=1234567890"),
     traced.replace("traceWaitMs", "secret"), "[stderr] " + next,
   ].join("\n"), line => forwarded.push(line));
-  assert.deepEqual(forwarded, [pressure, next, traced]);
+  assert.deepEqual(forwarded, [pressure, next, traced, webpack, files, worker]);
   const fail = () => { throw new Error("unavailable"); };
   restartTimer(line => records.push(line), () => now, fail)("tls")();
   assert.equal(records.at(-1), "restart-timing: phase=tls elapsedMs=0");

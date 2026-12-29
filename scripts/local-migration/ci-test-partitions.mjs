@@ -53,7 +53,11 @@ export function webArguments(lane) {
   assert.ok(lane === 'web' || Object.hasOwn(webGroups, lane));
   const files = readdirSync(webRoot).filter(name => name.endsWith('.test.mjs')).sort()
     .map(name => path.join(webRoot, name));
-  return ['--unhandled-rejections=strict', '--test', '--test-concurrency=2', ...partition(files, lane)];
+  const selected = partition(files, lane);
+  // Keep snapshots pinned and individually runnable, but share the two
+  // frontend-build file slots with the shorter web tests in CI.
+  if (lane === 'web') selected.push(...partition(files, 'snapshots'));
+  return ['--unhandled-rejections=strict', '--test', '--test-concurrency=2', ...selected];
 }
 
 export function historicalArguments(lane) {
