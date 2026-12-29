@@ -28,24 +28,40 @@ doesn't package together.
 
 On `main`, the checked-in Prisma config checks the target before
 `migrate deploy`, `migrate dev` (including `--create-only`) and `migrate reset`.
-Use the explicit `DATABASE_URL` examples above. The guard rejects `--url`
-overrides. Client generation and `migrate status` do not grant clearance
-to apply migrations.
+Use the explicit `DATABASE_URL` examples above. Percent-encode special
+characters in credentials. The guard rejects `--url` overrides, which can
+also expose credentials in command logs. A successful `migrate status`
+does not mean the guard will allow a write.
 
-- Development uses `context_router` on port 5432. Tests use
-  `context_router_test` on an explicit port (normally 5433, dynamically
-  assigned for isolated TLS containers). Use a loopback address or
-  `localhost`, which the guard pins to `127.0.0.1`. The only optional URL
-  parameter for these targets is `schema=public`.
+- Development migrations require `context_router` on host port 5432.
+  Compose accepts custom `DATABASE_NAME` and `DATABASE_PORT` values, but
+  the guard requires the [development defaults](../../docker-compose.env.example).
+- Tests use `context_router_test` on an explicit port, normally 5433.
+  Isolated TLS containers use dynamic ports. For both development and
+  tests, use a loopback address or `localhost`, which the guard pins to
+  `127.0.0.1`. The only optional URL parameter is `schema=public`.
 - The migration gate also uses generated `context_router_<hex>_test`
-  databases. It verifies ownership separately and can use a local Unix
-  socket in a system temporary or PostgreSQL run directory.
+  databases and verifies ownership separately. Its initial connection
+  check accepts more URLs than the [migration guard](../../apps/backend/prisma.config.ts).
+  For TCP, set `MIGRATION_TEST_ADMIN_URL` to a numeric loopback address
+  with an explicit port after the hostname. The gate reuses the address
+  and port it verified for creation, migration and cleanup, even when
+  the parent process inherited `PGPORT`. The guard rejects
+  a `port` query parameter. For these fixtures only, it permits `sslmode`
+  (`disable`, `prefer` or `require`), a simple `application_name` and
+  a Unix socket under a supported temporary or PostgreSQL run directory.
 
 If you see `Unsafe Step 03 migration target`, stop and check the branch,
-container, port and effective URL. A port forward or socket proxy can still
-reach a shared database with a matching name. A different Prisma config
-or direct SQL can bypass this check. Never use either to override a refusal.
-For hosted work, follow [shared or cloud database](#shared-or-cloud-database).
+container, port and effective URL. Verify who owns the listener. A port
+forward or socket proxy can still reach a shared database with a matching
+name, even on loopback.
+
+The guard runs only when Prisma loads this checkout's config. A different
+or missing config can bypass it. The guard does not cover `prisma db push`
+(`--force-reset` destroys data), `prisma db execute` (which can run a
+migration file directly) or SQL clients. Never use these paths to override
+a refusal. For hosted work, follow
+[shared or cloud database](#shared-or-cloud-database).
 
 ## Local development
 

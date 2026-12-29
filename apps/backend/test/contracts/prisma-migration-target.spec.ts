@@ -142,41 +142,66 @@ it("leaves generation, validation and migration inspection alone", () => {
   expect(datasource(["migrate", "diff"], remote)).toBe(remote);
 });
 
-// Exercise the installed CLI loader. A missing schema also prevents engine
-// work if the guard regresses. Never inherit a developer's .env or URL.
-it.each([
-  ["deploy", "postgresql://canary@127.0.0.1:1/postgres", []],
-  ["dev", dev, ["--url=postgresql://canary@127.0.0.1:1/postgres"]],
-  ["dev", dev, ["--url", "postgresql://canary@127.0.0.1:1/postgres"]],
-] as const)("refuses %s before loading the schema", (command, url, flags) => {
+// Inspect the config only. Never run these unguarded write commands.
+it.each(["push", "execute"])(
+  "keeps db %s outside the Step 03 guard",
+  (command) => {
+    expect(datasource(["db", command], remote)).toBe(remote);
+  },
+);
+
+// Let the installed CLI resolve the datasource, but replace its database
+// engine with an executable that only exits. Never load a developer's .env.
+function runMigrationCli(url: string, ...args: string[]) {
   const cli = join(
     dirname(require.resolve("prisma/package.json")),
     "build/index.js",
   );
-  const result = spawnSync(
-    process.execPath,
-    [
-      cli,
-      "migrate",
+  const result = spawnSync(process.execPath, [cli, "migrate", ...args], {
+    cwd: join(__dirname, "../.."),
+    env: {
+      PATH: process.env.PATH,
+      CHECKPOINT_DISABLE: "1",
+      PRISMA_HIDE_UPDATE_MESSAGE: "1",
+      PRISMA_SCHEMA_ENGINE_BINARY: "/usr/bin/false",
+      DOTENV_CONFIG_PATH: "/dev/null",
+      DATABASE_URL: url,
+    },
+    timeout: 15_000,
+    encoding: "utf8",
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
+  expect(result.stdout + result.stderr).not.toContain("canary");
+  return result;
+}
+
+const unsafe = "postgresql://canary@127.0.0.1:1/postgres";
+it.each([
+  ["deploy", unsafe, []],
+  ["reset", unsafe, []],
+  ["dev", unsafe, ["--create-only"]],
+  ["dev", dev, [`--url=${unsafe}`]],
+  ["dev", dev, ["--url", unsafe]],
+] as const)(
+  "refuses %s before loading the schema (%#)",
+  (command, url, flags) => {
+    const result = runMigrationCli(
+      url,
       command,
       ...flags,
       "--schema=missing-guard-fixture.prisma",
-    ],
-    {
-      cwd: join(__dirname, "../.."),
-      env: {
-        PATH: process.env.PATH,
-        CHECKPOINT_DISABLE: "1",
-        PRISMA_HIDE_UPDATE_MESSAGE: "1",
-        DOTENV_CONFIG_PATH: "/dev/null",
-        DATABASE_URL: url,
-      },
-      timeout: 15_000,
-      encoding: "utf8",
-    },
+    );
+    expect(result.stderr).toContain(refusal);
+  },
+);
+
+it("passes the pinned IPv4 target to Prisma before engine startup", () => {
+  const result = runMigrationCli(
+    "postgresql://fixture:canary@localhost:1/context_router_test",
+    "deploy",
   );
-  expect(result.error).toBeUndefined();
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain(refusal);
-  expect(result.stdout + result.stderr).not.toContain("canary");
+  expect(result.stdout).toContain('"context_router_test"');
+  expect(result.stdout).toContain('"127.0.0.1:1"');
+  expect(result.stderr).toContain("/usr/bin/false");
 });
