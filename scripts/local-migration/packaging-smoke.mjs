@@ -264,8 +264,21 @@ export async function assertNoStageAncestorNodeModules(
   assert.equal(foundPrivateRoot, true, "private root must be a stage ancestor");
 }
 
+// Only cache the expected side of an owned, worker-cloned seal. Freezing a
+// Date or another object with internal state would not make it immutable.
+const expectedManifests = new WeakMap();
+function freezeSeal(value) {
+  if (value === null || typeof value !== "object") return true;
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (!Object.values(value).every(freezeSeal)) return false;
+  Object.freeze(value);
+  return true;
+}
+
 export async function sealAndDescribeStage(stageRoot, metadata, recordWorker) {
-  return sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata, recordWorker);
+  const sealed = await sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata, recordWorker);
+  if (freezeSeal(sealed)) expectedManifests.set(sealed, JSON.stringify(sealed.manifest));
+  return sealed;
 }
 
 export async function verifySealedStage(stageRoot, expected, recordWorker, createWorker) {
@@ -283,7 +296,7 @@ export async function verifyStageContents(expected, readManifest, scanTree) {
       const bytes = await readManifest();
       const parsed = JSON.parse(bytes.toString("utf8"));
       return sha256(bytes) === expected.manifestSha256 &&
-        JSON.stringify(parsed) === JSON.stringify(expected.manifest);
+        JSON.stringify(parsed) === (expectedManifests.get(expected) ?? JSON.stringify(expected.manifest));
     })(),
     Promise.resolve().then(scanTree),
   ]);
@@ -410,6 +423,8 @@ export function buildPackagedRuntimeEnvironment(
   return environment;
 }
 
+const backendReadyType = "context-router.backend.ready";
+
 export function parseBackendReadinessLine(line) {
   let value;
   try {
@@ -417,7 +432,7 @@ export function parseBackendReadinessLine(line) {
   } catch {
     return null;
   }
-  if (value?.type !== "context-router.backend.ready") return null;
+  if (value?.type !== backendReadyType) return null;
   if (
     value.version !== 1 ||
     !isLoopbackAddress(value.address) ||
@@ -1968,6 +1983,24 @@ export async function startManagedChild({
     error: null,
     abortSignalError: null,
   };
+  // Record when the parent first observes readiness, not when the child
+  // emitted it. The diagnostic tail can roll over before shutdown finishes.
+  function observeReady() {
+    status.readinessObserved ??= status.shutdownRequested ? "after" : "before";
+  }
+  function watchOutput(output) {
+    let suffix = "";
+    return chunk => {
+      // Preserve detection on both streams, including split, malformed and
+      // unterminated records. Never store the line in the lifecycle journal.
+      if (readinessParser && !status.readinessObserved) {
+        const text = suffix + chunk;
+        if (text.includes(backendReadyType)) observeReady();
+        suffix = text.slice(1 - backendReadyType.length);
+      }
+      output.write(chunk);
+    };
+  }
   let lineBuffer = "";
   let resolveReady;
   let rejectReady;
@@ -1983,8 +2016,8 @@ export async function startManagedChild({
   readyPromise?.catch(() => {});
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
+  child.stdout.on("data", watchOutput(stdout));
   child.stdout.on("data", (chunk) => {
-    stdout.write(chunk);
     if (!readinessParser) return;
     lineBuffer += chunk;
     const lines = lineBuffer.split(/\r?\n/);
@@ -1993,6 +2026,7 @@ export async function startManagedChild({
       try {
         const ready = readinessParser(line);
         if (ready) {
+          observeReady();
           resolveReady?.(ready);
           resolveReady = null;
           rejectReady = null;
@@ -2004,7 +2038,7 @@ export async function startManagedChild({
       }
     }
   });
-  child.stderr.on("data", (chunk) => stderr.write(chunk));
+  child.stderr.on("data", watchOutput(stderr));
   const closePromise = new Promise((resolve) => {
     child.once("error", (error) => {
       status.exited = true;
@@ -2025,6 +2059,7 @@ export async function startManagedChild({
     });
   });
   const abort = () => {
+    if (status.groupExited) return;
     try {
       signalProcessTree(child, "SIGTERM");
     } catch (error) {
@@ -2079,6 +2114,7 @@ export async function stopManagedChild(
   const errors = [];
   let escalated = false;
   let signalDelivered = false;
+  managed.status.shutdownRequested = true;
   try {
     signalDelivered = signalProcessTree(managed.child, signalName);
   } catch (error) {
@@ -2097,12 +2133,14 @@ export async function stopManagedChild(
   }
   try {
     await waitForProcessGroupExit(managed.child.pid, timeoutMs);
+    managed.status.groupExited = true;
   } catch (error) {
     escalated = true;
     errors.push(error);
     try {
       signalProcessTree(managed.child, "SIGKILL");
       await waitForProcessGroupExit(managed.child.pid, 2_000);
+      managed.status.groupExited = true;
       if (!managed.status.exited) {
         await waitWithTimeout(
           managed.closePromise,
@@ -2120,13 +2158,16 @@ export async function stopManagedChild(
     errors.push(error);
   }
   if (managed.status.abortSignalError) errors.push(managed.status.abortSignalError);
+  // A failed probe assertion (e.g. wrong exit code) need not imply an
+  // outstanding resource. Keep delivery, exit and escalation checks strict.
+  managed.status.cleanupComplete = managed.status.exited && managed.status.groupExited &&
+    !managed.status.error && errors.length === 0;
+  let assertionError;
   if (requireRunning && alreadyExited) {
-    errors.push(new Error(`${managed.name} exited before shutdown was requested`));
+    assertionError = new Error(`${managed.name} exited before shutdown was requested`);
   }
   if (requireRunning && !alreadyExited && !signalDelivered) {
-    errors.push(
-      new Error(`${managed.name} exited before ${signalName} could be delivered`),
-    );
+    assertionError = new Error(`${managed.name} exited before ${signalName} could be delivered`);
   }
   const signalNumber = os.constants.signals[signalName];
   const exitedForRequestedSignal =
@@ -2142,10 +2183,8 @@ export async function stopManagedChild(
     managed.status.exitCode !== 0 &&
     !exitedForRequestedSignal
   ) {
-    errors.push(
-      new Error(
-        `${managed.name} exited unexpectedly (${managed.status.exitCode ?? managed.status.signal ?? managed.status.error ?? "unknown"})`,
-      ),
+    assertionError = new Error(
+      `${managed.name} exited unexpectedly (${managed.status.exitCode ?? managed.status.signal ?? managed.status.error ?? "unknown"})`,
     );
   }
   if (managed.status.error) {
@@ -2154,7 +2193,7 @@ export async function stopManagedChild(
   if (escalated) {
     errors.push(new Error(`${managed.name} required SIGKILL escalation`));
   }
-  const combined = combineFailures(null, errors, `${managed.name} shutdown`);
+  const combined = combineFailures(assertionError, errors, `${managed.name} shutdown`);
   if (combined) throw combined;
   return { exitCode: managed.status.exitCode, signal: managed.status.signal };
 }
@@ -2896,6 +2935,69 @@ async function probeGeneration({
   return result;
 }
 
+const startupSignalId = (childType, signalName) => `startup-${childType}-${signalName.toLowerCase()}`;
+
+export async function runStartupSignalProbe({ childType, signalName, journal, start, signal }) {
+  const id = startupSignalId(childType, signalName);
+  await journal.acquiring({
+    id,
+    type: `staged-${childType}-startup-process`,
+    owned: true,
+    identity: { signal: signalName },
+    recovery: `Verify the recorded PID belongs to ${id}, then signal only its owned process group.`,
+  });
+  let managed;
+  let primaryError;
+  const cleanupErrors = [];
+  try {
+    managed = await start(id);
+    // The intent is already durable. Signal in the same turn as the PID
+    // write, then join both before making any subsequent journal update.
+    const [saved, stopped] = await Promise.allSettled([
+      Promise.try(() => journal.acquired(id, { identity: { pid: managed.child.pid } })),
+      stopManagedChild(managed, signalName),
+    ]);
+    const observed = managed.status.readinessObserved;
+    if (childType === "backend" && observed) {
+      primaryError = new Error(`${id} readiness observed ${observed} requesting ${signalName}`);
+    }
+    if (stopped.status === "rejected") {
+      if (!primaryError && managed.status.cleanupComplete) primaryError = stopped.reason;
+      else cleanupErrors.push(stopped.reason);
+    }
+    if (saved.status === "rejected") cleanupErrors.push(saved.reason);
+  } catch (error) {
+    primaryError = error;
+  }
+  // Never signal a group again after its exit was verified. This includes
+  // readiness and journal errors reported after successful shutdown.
+  if (managed && !managed.status.groupExited) {
+    try {
+      await stopManagedChild(managed, "SIGTERM", { requireRunning: false });
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+  }
+  const resource = journal.state.resources.find(item => item.id === id);
+  if (resource?.status === "acquiring") {
+    try {
+      await journal.acquired(id, { identity: { pid: managed?.child.pid ?? null } });
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+  }
+  try {
+    await journal.cleanupFinished(id, managed?.status.cleanupComplete
+      ? { status: "exited" }
+      : { status: "failed", error: cleanupErrors[0] ?? primaryError });
+  } catch (error) {
+    cleanupErrors.push(error);
+  }
+  const failure = combineFailures(primaryError, cleanupErrors, id);
+  if (failure) throw failure;
+  throwIfAborted(signal);
+}
+
 async function runStartupSignalMatrix({
   stage,
   hostileCwd,
@@ -2911,7 +3013,7 @@ async function runStartupSignalMatrix({
   const evidence = [];
   for (const childType of ["web", "backend"]) {
     for (const signalName of ["SIGINT", "SIGTERM"]) {
-      const id = `startup-${childType}-${signalName.toLowerCase()}`;
+      const id = startupSignalId(childType, signalName);
       const home = path.join(runtimeRoot, id);
       const temp = path.join(home, "tmp");
       await mkdir(temp, { recursive: true, mode: 0o700 });
@@ -2937,17 +3039,10 @@ async function runStartupSignalMatrix({
               PORT: String(webPort),
             }
           : runtimeEnvironment;
-      await journal.acquiring({
-        id,
-        type: `staged-${childType}-startup-process`,
-        owned: true,
-        identity: { signal: signalName },
-        recovery: `Verify the recorded PID belongs to ${id}, then signal only its owned process group.`,
-      });
-      let managed;
-      try {
-        managed = await startManagedChild({
-          name: id,
+      await runStartupSignalProbe({
+        childType, signalName, journal, signal,
+        start: name => startManagedChild({
+          name,
           entrypoint,
           cwd: hostileCwd,
           environment: childEnvironment,
@@ -2956,46 +3051,9 @@ async function runStartupSignalMatrix({
           readinessParser:
             childType === "backend" ? parseBackendReadinessLine : undefined,
           signal,
-        });
-        managed.readyPromise?.catch(() => {});
-        await journal.acquired(id, { identity: { pid: managed.child.pid } });
-        await stopManagedChild(managed, signalName);
-        if (
-          childType === "backend" &&
-          managed.outputTail().includes("context-router.backend.ready")
-        ) {
-          throw new Error(`${id} reached readiness before the startup signal`);
-        }
-        await journal.cleanupFinished(id, { status: "exited" });
-        evidence.push({ childType, signal: signalName, escalated: false });
-      } catch (error) {
-        const cleanupErrors = [];
-        if (managed) {
-          try {
-            await stopManagedChild(managed, "SIGTERM", {
-              requireRunning: false,
-            });
-          } catch (cleanupError) {
-            cleanupErrors.push(cleanupError);
-          }
-        }
-        const resource = journal.state.resources.find((item) => item.id === id);
-        if (resource?.status === "acquiring") {
-          try {
-            await journal.acquired(id, {
-              identity: { pid: managed?.child.pid ?? null },
-            });
-          } catch (journalError) {
-            cleanupErrors.push(journalError);
-          }
-        }
-        try {
-          await journal.cleanupFinished(id, { status: "failed", error });
-        } catch (journalError) {
-          cleanupErrors.push(journalError);
-        }
-        throw combineFailures(error, cleanupErrors, `${id} cleanup`);
-      }
+        }),
+      });
+      evidence.push({ childType, signal: signalName, escalated: false });
     }
   }
   return evidence;
@@ -3084,7 +3142,7 @@ async function runOccupiedPortFailure({
       signal,
     );
     await managed.finishLog();
-    if (managed.status.exitCode === 0 || managed.outputTail().includes("context-router.backend.ready")) {
+    if (managed.status.exitCode === 0 || managed.status.readinessObserved) {
       throw new Error("occupied-port backend unexpectedly reached readiness or exited zero");
     }
     await requireTcpConnection({

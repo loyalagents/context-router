@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { copyEvalRepo } from './fixture-repo.mjs';
 import { runPromotePreview } from './promote-preview.mjs';
 import { runValidation } from './validate.mjs';
 
@@ -304,22 +305,8 @@ function validPromoteBody() {
   ].join('\n');
 }
 
-async function copyRepo(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-promote-'));
-  t.after(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-  await mkdir(path.join(root, 'apps/backend/src/config'), { recursive: true });
-  await cp(
-    path.join(repoRoot, 'examples/eval'),
-    path.join(root, 'examples/eval'),
-    { recursive: true },
-  );
-  await cp(
-    path.join(repoRoot, 'apps/backend/src/config/preferences.catalog.json'),
-    path.join(root, 'apps/backend/src/config/preferences.catalog.json'),
-  );
-  return root;
+function copyRepo(t) {
+  return copyEvalRepo(t, repoRoot, 'eval-promote-');
 }
 
 async function writeJson(filePath, value) {

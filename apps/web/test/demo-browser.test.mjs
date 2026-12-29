@@ -10,7 +10,7 @@ const navigation=[
 ];
 
 test('selected-agent drawer grants sensitive reads, preserves drafts and shows session audit events', {timeout:90000}, async t => {
-  const f = await browserFixture(t, { demo: true, healthDemo: true }); f.page.setDefaultTimeout(10000);
+  const f = await browserFixture(t, { demo: true, healthDemo: true, nextDashboard: true }); f.page.setDefaultTimeout(10000);
   const fs = await import('node:fs/promises'), path = await import('node:path');
   const { connect, call } = await import('../../backend/scripts/demo/mcp-import.mjs');
   const { seedManifest } = await import('../../backend/scripts/demo/seed.mjs');
@@ -104,7 +104,7 @@ test('demo plain-text editor preserves string type, pending draft identity and p
 });
 
 test('demo structured editor validates JSON and a session lock clears a pending editor', {timeout:60000},async t=>{
- const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);
+ const f=await browserFixture(t,{demo:true,demoSample:'categories',nextDashboard:true});f.page.setDefaultTimeout(10000);
  const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
  const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-a.token'),slug='home.demo001.boolean_trial';
  try{await call(peer,'mutatePreferences',{operation:'CREATE_DEFINITION',definition:{slug,description:'Synthetic boolean editor fixture',valueType:'BOOLEAN',scope:'GLOBAL',isSensitive:false}});await call(peer,'mutatePreferences',{operation:'SET_PREFERENCE',preference:{slug,value:'false'}});}finally{await peer.close();}
@@ -204,7 +204,7 @@ test('seeded demo client rename preserves historical attribution and exact activ
 });
 
 test('demo uses the installed local model for smart search while keeping historical identity visible', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true,model:true});f.page.setDefaultTimeout(10000);
+ const f=await browserFixture(t,{demo:true,model:true,nextDashboard:true});f.page.setDefaultTimeout(10000);
  await f.page.route('**/api/local/capabilities',async route=>{
   const response=await route.fetch(),body=await response.json();
   if(response.status()===200)body.runtime={mode:'demo',launcher:'native',generation:'c'.repeat(32),storeId:'b'.repeat(32)};

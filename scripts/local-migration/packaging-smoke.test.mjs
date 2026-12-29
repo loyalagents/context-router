@@ -70,6 +70,7 @@ import {
   parseDarwinLsofListenerRows,
   preparePackagingDiagnosticsDirectory,
   requireTcpConnection,
+  runStartupSignalProbe,
   sanitizeDiagnostics,
   sealAndDescribeStage,
   startManagedChild,
@@ -1689,7 +1690,12 @@ test("sealed stage inventory excludes only its manifest and external hashes cove
       appRelativePath: "apps/web",
       serverEntrypoint: "web/apps/web/server.js",
       publicPresent: false,
+      nested: { labels: ["synthetic"] },
     });
+    assert.throws(() => { sealed.manifest = {}; }, TypeError);
+    assert.throws(() => { sealed.manifest.nested.labels[0] = "changed"; }, TypeError);
+    assert.throws(() => { sealed.manifest.inventory[0].mode = 0; }, TypeError);
+    assert.throws(() => { sealed.manifest.inventory.pop(); }, TypeError);
     assert.deepEqual(sealed.manifest.inventoryExcludes, ["manifest.json"]);
     assert.equal(
       sealed.manifest.inventory.some(({ path: entry }) => entry === "manifest.json"),
@@ -1725,6 +1731,11 @@ test("sealed stage inventory excludes only its manifest and external hashes cove
       0o444,
     );
     assert.deepEqual(await verifySealedStage(stageRoot, sealed), sealed);
+    assert.equal(await verifySealedStage(stageRoot, sealed), sealed);
+    const supplied = structuredClone(sealed);
+    assert.equal(await verifySealedStage(stageRoot, supplied), supplied);
+    supplied.manifest.inventory[0].mode = 0;
+    await assert.rejects(verifySealedStage(stageRoot, supplied), /stage integrity changed/);
 
     await chmod(stageRoot, 0o755);
     await chmod(path.join(stageRoot, "backend"), 0o755);
@@ -2275,7 +2286,7 @@ test("verification reuses only fully read bytes, checks EOF and closes every ope
     const original = Buffer.from("abcdef");
     await writeFile(file, original);
     let reads = 0, closes = 0, fallback = 0, fail = false;
-    const read = createVerificationReader({
+    const { read } = createVerificationReader({
       ...fs,
       readSync(fd, buffer, offset, length) {
         reads++;
@@ -2312,23 +2323,62 @@ test("verification reuses only fully read bytes, checks EOF and closes every ope
     const large = 4 * 1024 * 1024;
     const medium = read(file, 65_537);
     await writeFile(file, Buffer.alloc(large, 31));
-    const normal = createVerificationReader(fs);
+    const { read: normal, hashLarge } = createVerificationReader(fs);
     const atLimit = normal(file, large);
     assert.deepEqual(atLimit, Buffer.alloc(large, 31));
     assert.throws(() => normal(file, large - 1), /size changed/);
-    assert.throws(() => normal(file, large + 1), /size changed/);
+    assert.throws(() => hashLarge(file, large + 1), /size changed/);
     await writeFile(file, Buffer.alloc(70_001, 37));
     assert.equal(normal(file, 70_001).buffer, atLimit.buffer);
     assert.equal(read(file, 70_001).buffer, medium.buffer);
     assert.notEqual(medium.buffer, atLimit.buffer);
     await writeFile(file, Buffer.alloc(large + 1, 41));
-    assert.equal(read(file, large + 1).length, large + 1);
-    assert.equal(fallback, 1);
+    assert.equal(hashLarge(file, large + 1).digest, createHash("sha256").update(Buffer.alloc(large + 1, 41)).digest("hex"));
+    assert.equal(fallback, 0);
     assert.throws(() => normal(file, large), /size changed/);
-    assert.throws(() => normal(file, large + 2), /size changed/);
-    assert.throws(() => normal(link, large + 1), { code: "ELOOP" });
+    assert.throws(() => hashLarge(file, large + 2), /size changed/);
+    assert.throws(() => hashLarge(link, large + 1), { code: "ELOOP" });
     await writeFile(file, original);
     assert.throws(() => read(link, original.length), { code: "ELOOP" });
+  });
+});
+
+test("large verification reads stream through one bounded buffer and close on every outcome", async () => {
+  const { createVerificationReader } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  const chunk = 1024 * 1024;
+  const data = Buffer.alloc(5 * chunk);
+  for (let i = 0; i < 5; i++) data.fill(i, i * chunk, (i + 1) * chunk);
+  const expected = createHash("sha256").update(data).digest("hex");
+  await temporaryDirectory("stage-stream-", async root => {
+    const file = path.join(root, "file");
+    await writeFile(file, data);
+    let scratch, reads = 0, closes = 0, limit = chunk;
+    const { hashLarge } = createVerificationReader({
+      ...fs,
+      readFileSync() { assert.fail("unexpected whole-file allocation"); },
+      readSync(fd, buffer, offset, length) {
+        scratch ??= buffer;
+        assert.equal(buffer, scratch);
+        assert.equal(buffer.length, chunk);
+        assert.ok(length > 0 && length <= chunk);
+        reads++;
+        if (!limit) throw new Error("read failed");
+        return fs.readSync(fd, buffer, offset, Math.min(limit, length));
+      },
+      closeSync(fd) { closes++; fs.closeSync(fd); },
+    });
+    const result = hashLarge(file, data.length, true);
+    assert.equal(result.digest, expected);
+    assert.ok(result.hashMs > 0);
+    assert.equal(reads, 6); // Five exact chunks and a separate EOF probe.
+    limit = chunk - 7;
+    assert.equal(hashLarge(file, data.length).digest, expected);
+    assert.throws(() => hashLarge(file, data.length - 1), /size changed/);
+    assert.throws(() => hashLarge(file, data.length + 1), /size changed/);
+    limit = 0;
+    assert.throws(() => hashLarge(file, data.length), /read failed/);
+    assert.equal(closes, 5);
   });
 });
 
@@ -3433,6 +3483,209 @@ test("web retry retains an immediately registered handle when start later throws
   );
   assert.deepEqual(stopped, [9301]);
   assert.equal(recorded.started.managed.child.pid, 9301);
+});
+
+function startupChild({ exitCode, logError } = {}) {
+  const signals = [];
+  const closed = Promise.withResolvers();
+  const status = { exited: false, exitCode: null };
+  const managed = {
+    name: "fixture", status,
+    child: {
+      kill(signal) {
+        signals.push(signal);
+        status.signal = exitCode === undefined ? signal : null;
+        status.exitCode = exitCode ?? null;
+        status.exited = true;
+        closed.resolve();
+        return true;
+      },
+    },
+    closePromise: closed.promise,
+    async finishLog() { if (logError) throw logError; },
+  };
+  return { managed, signals };
+}
+
+for (const signalName of ["SIGINT", "SIGTERM"]) {
+  test(`startup ${signalName} does not wait on the PID write but joins it before cleanup`, async () => {
+    await temporaryDirectory("startup-pid-", async root => {
+      const journal = await createResourceLifecycleJournal(root);
+      const persist = journal.acquired.bind(journal);
+      const pending = Promise.withResolvers();
+      const writing = Promise.withResolvers();
+      const { managed, signals } = startupChild();
+      journal.acquired = async (...args) => {
+        writing.resolve();
+        await pending.promise;
+        return persist(...args);
+      };
+      const probe = runStartupSignalProbe({
+        childType: "web", signalName, journal,
+        start: async () => {
+          const saved = JSON.parse(await readFile(journal.filePath, "utf8"));
+          assert.equal(saved.resources[0].status, "acquiring");
+          return managed;
+        },
+      });
+      try {
+        await Promise.race([writing.promise, probe]);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(signals, [signalName]);
+        assert.equal(journal.state.resources[0].cleanup.status, "pending");
+      } finally {
+        pending.resolve();
+        await probe;
+      }
+      const saved = JSON.parse(await readFile(journal.filePath, "utf8"));
+      assert.equal(saved.resources[0].cleanup.status, "exited");
+      assert.equal(saved.resources[0].identity.signal, signalName);
+      assert.deepEqual(signals, [signalName]);
+    });
+  });
+}
+
+test("startup retains simultaneous PID persistence and cleanup failures", async () => {
+  await temporaryDirectory("startup-errors-", async root => {
+    const journal = await createResourceLifecycleJournal(root);
+    const persist = journal.acquired.bind(journal);
+    journal.acquired = async (...args) => {
+      await persist(...args);
+      throw new Error("PID persistence failed");
+    };
+    const { managed, signals } = startupChild({ logError: new Error("log close failed") });
+    await assert.rejects(runStartupSignalProbe({
+      childType: "backend", signalName: "SIGINT", journal, start: () => managed,
+    }), error => {
+      assert.match(error.message, /PID persistence failed/);
+      assert.match(error.message, /log close failed/);
+      return true;
+    });
+    assert.deepEqual(signals, ["SIGINT"]);
+    const record = journal.state.resources[0];
+    assert.equal(record.cleanup.status, "failed");
+    assert.equal(record.recoveryRequired, true);
+  });
+});
+
+test("a synchronous PID journal failure cannot strand a startup child or pass the probe", async () => {
+  await temporaryDirectory("startup-write-", async root => {
+    const journal = await createResourceLifecycleJournal(root);
+    const persist = journal.acquired.bind(journal);
+    journal.acquired = () => {
+      journal.acquired = persist;
+      throw new Error("PID rejected");
+    };
+    const { managed, signals } = startupChild();
+    await assert.rejects(runStartupSignalProbe({
+      childType: "backend", signalName: "SIGINT", journal, start: () => managed,
+    }), /PID rejected/);
+    assert.deepEqual(signals, ["SIGINT"]);
+    assert.equal(journal.state.resources[0].cleanup.status, "exited");
+  });
+});
+
+test("cancelling during a startup PID write still records verified exit and rejects the probe", async () => {
+  await temporaryDirectory("startup-cancel-", async root => {
+    const journal = await createResourceLifecycleJournal(root);
+    const controller = new AbortController();
+    const persist = journal.acquired.bind(journal);
+    const { managed, signals } = startupChild();
+    journal.acquired = async (...args) => {
+      await persist(...args);
+      controller.abort(new Error("probe cancelled"));
+    };
+    await assert.rejects(runStartupSignalProbe({
+      childType: "web", signalName: "SIGTERM", journal, signal: controller.signal, start: () => managed,
+    }), /probe cancelled/);
+    assert.deepEqual(signals, ["SIGTERM"]);
+    assert.equal(journal.state.resources[0].cleanup.status, "exited");
+  });
+});
+
+test("a wrong startup exit code fails the assertion without re-signalling a drained group", async () => {
+  await temporaryDirectory("startup-exit-", async root => {
+    const journal = await createResourceLifecycleJournal(root);
+    const { managed, signals } = startupChild({ exitCode: 130 });
+    await assert.rejects(runStartupSignalProbe({
+      childType: "web", signalName: "SIGTERM", journal, start: () => managed,
+    }), { message: "fixture exited unexpectedly (130)" });
+    assert.deepEqual(signals, ["SIGTERM"]);
+    assert.equal(journal.state.resources[0].cleanup.status, "exited");
+  });
+});
+
+for (const [order, signalName] of [["before", "SIGINT"], ["after", "SIGTERM"]]) {
+  test(`startup fails on readiness observed ${order} requesting ${signalName}, even outside the tail`, async () => {
+    if (process.platform === "win32") return;
+    await temporaryDirectory("startup-order-", async root => {
+      const entrypoint = path.join(root, "startup.mjs");
+      const journal = await createResourceLifecycleJournal(root);
+      await writeFile(entrypoint, `
+        const ready = () => console.log(JSON.stringify({
+          type: "context-router.backend.ready", version: 1, address: "127.0.0.1", port: 4321
+        }));
+        const timer = setInterval(() => {}, 1000);
+        process.on("${signalName}", () => {
+          if ("${order}" === "after") ready();
+          process.stdout.write(("x".repeat(1023) + "\\n").repeat(256));
+          clearInterval(timer);
+        });
+        if ("${order}" === "before") ready();
+        console.log("armed");
+      `);
+      let managed;
+      try {
+        await assert.rejects(runStartupSignalProbe({
+          childType: "backend", signalName, journal,
+          async start(name) {
+            const armed = Promise.withResolvers();
+            managed = await startManagedChild({
+              name, entrypoint, cwd: root, environment: {}, diagnostics: root, canaries: [],
+              readinessParser(line) {
+                if (line === "armed") armed.resolve();
+                return parseBackendReadinessLine(line);
+              },
+            });
+            await waitWithTimeout(armed.promise, 5000, "fixture did not arm");
+            return managed;
+          },
+        }), new RegExp("readiness observed " + order + " requesting " + signalName));
+        assert.equal(managed.outputTail().includes("context-router.backend.ready"), false);
+        const record = journal.state.resources[0];
+        assert.equal(record.identity.pid, managed.child.pid);
+        assert.equal(record.cleanup.status, "exited");
+        assert.equal(record.recoveryRequired, false);
+        await journal.finish("failed");
+        assertCompletedLifecycle(JSON.parse(await readFile(journal.filePath, "utf8")));
+      } finally {
+        if (managed && !managed.status.exited) await stopManagedChild(managed, "SIGTERM", { requireRunning: false });
+      }
+    });
+  });
+}
+
+test("startup recognizes a split, unterminated stderr marker independently of stdout", async () => {
+  await temporaryDirectory("startup-split-", async root => {
+    const entrypoint = path.join(root, "pending.mjs");
+    await writeFile(entrypoint, "setInterval(() => {}, 1000);\n");
+    const journal = await createResourceLifecycleJournal(root);
+    await assert.rejects(runStartupSignalProbe({
+      childType: "backend", signalName: "SIGINT", journal,
+      async start(name) {
+        const managed = await startManagedChild({
+          name, entrypoint, cwd: root, environment: {}, diagnostics: root, canaries: [],
+          readinessParser: parseBackendReadinessLine,
+        });
+        // Force chunk boundaries without depending on OS pipe buffering.
+        managed.child.stderr.emit("data", "context-router.");
+        managed.child.stdout.emit("data", "unrelated\n");
+        managed.child.stderr.emit("data", "backend.ready");
+        return managed;
+      },
+    }), /readiness observed before requesting SIGINT/);
+    assert.equal(journal.state.resources[0].cleanup.status, "exited");
+  });
 });
 
 test("managed child readiness rejection is observed before delayed journal work", async () => {

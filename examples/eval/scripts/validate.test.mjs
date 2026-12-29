@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { copyEvalRepo } from './fixture-repo.mjs';
 import { formatResult, parseArgs, runValidation } from './validate.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2432,28 +2433,9 @@ test('unsupported CLI combinations return usage errors', async () => {
 });
 
 async function copyRepo(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-validator-'));
-  t.after(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-  await copyFixtureRepoForTest(repoRoot, root);
+  const root = await copyEvalRepo(t, repoRoot, 'eval-validator-');
+  await writeElenaRealisticTestCorpus(root);
   return root;
-}
-
-async function copyFixtureRepoForTest(sourceRoot, targetRoot) {
-  await mkdir(path.join(targetRoot, 'apps/backend/src/config'), {
-    recursive: true,
-  });
-  await cp(
-    path.join(sourceRoot, 'examples/eval'),
-    path.join(targetRoot, 'examples/eval'),
-    { recursive: true },
-  );
-  await cp(
-    path.join(sourceRoot, 'apps/backend/src/config/preferences.catalog.json'),
-    path.join(targetRoot, 'apps/backend/src/config/preferences.catalog.json'),
-  );
-  await writeElenaRealisticTestCorpus(targetRoot);
 }
 
 async function writeElenaRealisticTestCorpus(root) {
