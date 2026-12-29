@@ -149,6 +149,7 @@ export class ExperimentLease {
   static acquire(
     options: ExperimentPaths,
     allowCreate = false,
+    kind: "cr-hcp-synthetic-c1" | "cr-hcp-app" = "cr-hcp-synthetic-c1",
   ): ExperimentLease {
     checkPaths(options);
     if (heldRoots.has(options.root)) refused();
@@ -173,7 +174,7 @@ export class ExperimentLease {
         syncClosedFile(file);
         syncDirectory(root);
         const manifest = {
-          kind: "cr-hcp-synthetic-c1",
+          kind,
           version: 1,
           rootId,
           root: options.root,
@@ -202,7 +203,7 @@ export class ExperimentLease {
       const manifestText = fs.readFileSync(manifestFile, "utf8");
       const m = JSON.parse(manifestText);
       if (
-        m.kind !== "cr-hcp-synthetic-c1" ||
+        m.kind !== kind ||
         m.version !== 1 ||
         m.root !== options.root ||
         typeof m.rootId !== "string" ||

@@ -3480,6 +3480,27 @@
       ]
     },
     {
+      "id": "isolated-hcp-contributor",
+      "sources": [
+        {
+          "path": "apps/web/contributor/Session.tsx",
+          "fingerprints": [
+            "'/manage/app/'",
+            "mode: 'same-origin'",
+            "credentials: 'omit'",
+            "redirect: 'error'"
+          ]
+        }
+      ],
+      "destination": "The explicitly started contributor dashboard's own ephemeral IPv4 loopback origin, limited to its private management API.",
+      "payload": "Synthetic profile data, a single-use unlock or run-local browser session and CSRF, review input and one-use handles. Provider, OAuth and MCP credentials remain outside React.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "09"
+      ]
+    },
+    {
       "id": "demo-claude-profile-auth-status",
       "sources": [
         {
@@ -6189,6 +6210,12 @@
       "path": "apps/web/app/dashboard/preferences/PreferencesClient.tsx",
       "sinks": {
         "apollo-http-link": 1
+      }
+    },
+    {
+      "path": "apps/web/contributor/Session.tsx",
+      "sinks": {
+        "fetch": 1
       }
     },
     {

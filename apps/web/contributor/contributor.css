@@ -1,0 +1,152 @@
+/* The isolated development entry does not load the hosted Tailwind build. */
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+body {
+  background: #fff;
+  color: #222934;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+button {
+  cursor: pointer;
+}
+a {
+  text-decoration: none;
+  color: inherit;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+[role='alert'] {
+  color: #932a2a;
+  margin-bottom: 1rem;
+}
+.local-session-screen form {
+  width: min(420px, calc(100vw - 44px));
+  display: grid;
+  gap: 20px;
+  box-shadow: 0 8px 28px #24324908;
+}
+.local-session-screen h1 {
+  font-size: 24px;
+  letter-spacing: -0.7px;
+  margin-bottom: -14px;
+}
+.profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+.local-session-screen label {
+  display: grid;
+  gap: 5px;
+  font-weight: 500;
+}
+.local-session-screen input {
+  background: white;
+  padding: 10px 12px;
+  width: 100%;
+  font-family: monospace;
+}
+.local-session-screen .demo-primary {
+  color: white;
+  font-size: 15px;
+}
+.profile-details {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.profile-details strong {
+  font-size: 16px;
+  color: #27303b;
+}
+.hint {
+  color: #626f80;
+  font-size: 13px;
+}
+.saved {
+  margin: 0 0 16px;
+  color: #1f6a46;
+}
+.saved a {
+  text-decoration: underline;
+}
+.demo-inspector h2 {
+  font-size: 19px;
+}
+.demo-detail-meta dd {
+  max-width: 70%;
+}
+.revision {
+  padding: 15px;
+  margin: 14px 0;
+  background: white;
+  border: 1px solid #e3e7ed;
+  border-radius: 8px;
+}
+.revision h3 {
+  font-size: 12px;
+  margin-bottom: 6px;
+  color: #526174;
+}
+.revision p,
+.review-details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.revision.proposed {
+  background: #eff8f1;
+  border-color: #bddfc3;
+}
+.review-details {
+  margin-bottom: 20px;
+}
+.review-details dt {
+  font-weight: 600;
+  margin-top: 10px;
+}
+.review-details pre {
+  font-size: 12px;
+}
+.profile-events {
+  list-style: none;
+  max-width: 820px;
+  border-top: 1px solid #e3e7ed;
+}
+.profile-events li {
+  padding: 20px 0;
+  border-bottom: 1px solid #e3e7ed;
+}
+.profile-events .demo-history-row {
+  align-items: center;
+}
+.profile-events .demo-button {
+  flex-shrink: 0;
+}
+.profile-events .revision {
+  background: #f8f9fb;
+}

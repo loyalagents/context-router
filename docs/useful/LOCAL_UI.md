@@ -7,8 +7,7 @@
 
 Use this guide for the existing React dashboard and its local GraphQL session.
 For provider-rendered HCP pages use the [synthetic source runbook](HCP_SOURCE.md).
-The [shared React workflow](../plans/active/hcp-app-migration/README.md#p1-give-contributors-a-working-app)
-is planned for P1.
+For React work with the HCP provider, start the [contributor app](CONTRIBUTOR_APP.md).
 
 The reused dashboard runs on literal IPv4 loopback with SQLite and one local
 principal. Browser and MCP requests enter the same application services and model

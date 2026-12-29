@@ -1,0 +1,174 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+  openProfile,
+  type AppProfile,
+} from "../../../src/infrastructure/hcp-experiment/app-profiles";
+import { createManagement } from "../../../src/infrastructure/hcp-experiment/app-management";
+
+const marina = {
+  id: "marina",
+  label: "Marina",
+  preference: "Original text",
+  work: "Work text",
+} as const;
+const rowan = {
+  id: "rowan",
+  label: "Rowan",
+  preference: "Other",
+  work: "Other work",
+} as const;
+let base: string,
+  profile: AppProfile,
+  api: ReturnType<typeof createManagement>,
+  now: number;
+function call(action: string, data: any = {}, session?: any) {
+  let result;
+  api.handle(action, data, session?.session, session?.csrf, (json: string) => {
+    result = JSON.parse(json);
+  });
+  return result;
+}
+function unlock() {
+  return call("unlock", { code: api.issue() });
+}
+function draft(session: any, id?: string, expectedVersion = 1) {
+  const memory = call("entries", {}, session).entries.find(
+    (e) => e.value === "Original text",
+  );
+  return {
+    id: id ?? memory.id,
+    expectedVersion,
+    value: "A private marker",
+    purpose: memory.purpose.code,
+  };
+}
+beforeEach(async () => {
+  base = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "cr-management-")),
+  );
+  fs.chmodSync(base, 0o700);
+  profile = await openProfile(base, marina, async () => "approve");
+  now = Date.now();
+  api = createManagement(profile, () => now);
+});
+afterEach(() => profile.close());
+it("requires a recent one-use unlock, exact per-session CSRF and explicit lock", () => {
+  const expired = api.issue();
+  now += 301000;
+  expect(() => call("unlock", { code: expired })).toThrow();
+  const code = api.issue();
+  const a = call("unlock", { code });
+  expect(() => call("unlock", { code })).toThrow();
+  const b = unlock();
+  for (const session of [
+    undefined,
+    { session: a.session },
+    { ...a, csrf: "" },
+    { ...a, csrf: b.csrf },
+    profile.login(),
+  ]) {
+    expect(() => call("entries", {}, session)).toThrow();
+  }
+  expect(call("session", {}, a).label).toBe("Marina");
+  call("lock", {}, a);
+  expect(() => call("session", {}, a)).toThrow();
+  expect(call("entries", {}, b).entries).toHaveLength(2);
+  now += 3600001;
+  expect(() => call("entries", {}, b)).toThrow();
+});
+it("enforces version, purpose and the exact pending review, without bearer or raw audit data", () => {
+  const a = unlock(),
+    b = unlock(),
+    d = draft(a);
+  for (const invalid of [
+    { ...d, expectedVersion: 2 },
+    { ...d, value: " " },
+    { ...d, purpose: "invalid" },
+    { ...d, grant: "yes" },
+  ])
+    expect(() => call("review", invalid, a)).toThrow();
+  const old = call("review", d, a);
+  const view = call("review", d, a);
+  expect(view.before.value).toEqual("Original text");
+  expect(view.request.content.value).toEqual(d.value);
+  expect(view.request.expectedVersion).toBe(1);
+  expect(view.purpose.code).toBe(d.purpose);
+  expect(JSON.stringify(view)).not.toMatch(
+    /csrf|operationKey|reviewId|human_verifier/,
+  );
+  expect(() => call("approve", { handle: old.handle }, a)).toThrow();
+  expect(() => call("approve", { handle: view.handle }, b)).toThrow();
+  expect(() =>
+    call("approve", { handle: view.handle, value: "other" }, a),
+  ).toThrow();
+  call("cancel", { handle: view.handle }, a);
+  expect(() => call("approve", { handle: view.handle }, a)).toThrow();
+  expect(JSON.stringify(call("entries", {}, a))).not.toContain(d.value);
+  const competing = call("review", d, b);
+  const { handle } = call("review", d, a);
+  expect(call("approve", { handle }, a)).toEqual({ committed: true });
+  expect(() => call("approve", { handle }, a)).toThrow();
+  expect(() => call("approve", { handle: competing.handle }, b)).toThrow();
+  expect(() => call("review", d, a)).toThrow();
+  const events = call("activity", {}, a).events;
+  expect(events.filter((e) => e.type === "context.revised")).toHaveLength(1);
+  expect(events[0]).toMatchObject({
+    type: "context.revised",
+    version: 2,
+    id: d.id,
+  });
+  expect(JSON.stringify(events)).not.toMatch(
+    /A private marker|Original text|reason|token/,
+  );
+  expect(call("entry", { id: d.id, version: 1 }, a).value).toBe(
+    "Original text",
+  );
+  expect(call("entry", { id: d.id }, a)).toMatchObject({
+    value: d.value,
+    version: 2,
+  });
+});
+it("clears stale reviews on expiry and lock", () => {
+  const a = unlock(),
+    d = draft(a);
+  const { handle } = call("review", d, a);
+  now += 601000;
+  expect(() => call("approve", { handle }, a)).toThrow();
+  const r = call("review", d, a);
+  call("lock", {}, a);
+  expect(() => call("approve", { handle: r.handle }, a)).toThrow();
+});
+it("retains a single revision across reply loss and reopen without transferring authority or events", async () => {
+  const a = unlock(),
+    d = draft(a);
+  const r = call("review", d, a);
+  expect(() =>
+    api.handle("approve", { handle: r.handle }, a.session, a.csrf, () => {
+      throw new Error("lost reply");
+    }),
+  ).toThrow("lost reply");
+  expect(() => call("approve", { handle: r.handle }, a)).toThrow();
+  profile.close();
+  for (const sample of [rowan, marina]) {
+    profile = await openProfile(base, sample, async () => "approve");
+    api = createManagement(profile);
+    expect(() => call("session", {}, a)).toThrow();
+    const b = unlock();
+    expect(() => call("approve", { handle: r.handle }, b)).toThrow();
+    if (sample === rowan)
+      expect(() => call("entry", { id: d.id }, b)).toThrow();
+    else
+      expect(call("entry", { id: d.id }, b)).toMatchObject({
+        value: d.value,
+        version: 2,
+      });
+    expect(
+      call("activity", {}, b).events.filter(
+        (e) => e.type === "context.revised",
+      ),
+    ).toHaveLength(sample === rowan ? 0 : 1);
+    profile.close();
+  }
+});

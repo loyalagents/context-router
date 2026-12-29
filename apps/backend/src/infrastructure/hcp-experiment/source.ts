@@ -1,3 +1,4 @@
+import { controlledConfiguration } from "./controlled-configuration";
 /** Synthetic admission. No personal roots, migration, repair or reset. */
 import { InstalledSession } from "./installed";
 import { DESKTOP_REHEARSAL, LOCAL_CLIENT } from "./policy";
@@ -126,20 +127,7 @@ export function sourceConfiguration(port: number, profile: SourceProfile = {}) {
       ],
     };
   }
-  const issuer = `https://as.hcp.test:${port}`;
-  return {
-    issuer,
-    resource: issuer,
-    clients: ["a", "b"].map((id) => ({
-      id,
-      name: `Controlled client ${id.toUpperCase()}`,
-      operator: {
-        id: "https://example.test/operators/synthetic",
-        name: "Synthetic fixture operator",
-      },
-      redirectUri: `https://client-${id}.hcp.test:${port}/callback`,
-    })),
-  };
+  return controlledConfiguration(port);
 }
 function certificates(
   directory: string,

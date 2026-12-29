@@ -1,9 +1,9 @@
 # HCP application migration
 
-**P0 cleanup is ready for owner review. P1 is on hold.** The product owner
-chose a clean break. The HCP coordinator will confirm the next scope, base and
-writer after the [P0 handoff](#p0-clean-up-before-building). Further cleanup,
-implementation, client setup, live use and release need separate decisions.
+**P0 merged in [#293](https://github.com/loyalagents/context-router/pull/293). P1 is active.**
+Lucas approved the [P1 contributor journey](#p1-give-contributors-a-working-app).
+The HCP coordinator retains sequencing. Publication, client setup, live use,
+P2 and release need separate decisions.
 The [portfolio](../../README.md) keeps the assisted pilot separate.
 
 Build one local application that contributors can run, change and test with
@@ -77,27 +77,77 @@ protected MCP tools. The Desktop trial had a separate local access request.
 P1 needs to define how an enrolled assistant requests access before a grant
 and test isolation against the [full legacy route list](../hcp-alignment/gap-analysis.md#keep-isolated-from-first-startup).
 This is a CR integration decision. New upstream work from P0 is **none**.
-Both pins stay at `3b35be43`. Return to the product owner and HCP coordinator
-before assigning P1.
+Both pins stay at `3b35be43`. Lucas subsequently authorized P1.
 
 ## P1 Give contributors a working app
 
-1. Agree on profile identity, the management interface, startup and the way
-   an enrolled assistant can request access **before** a grant exists. Today's
-   [Desktop tools](../../../../apps/desktop/src/profiles/protocol.mjs) include an
-   access request. The [HCP provider](../../../../apps/backend/src/infrastructure/hcp-experiment/mcp.ts)
-   requires a token even to list protected tools. Keep requests separate from reads.
-2. Add **`pnpm dev:demo`** after standard dependency setup. This command is
-   planned. Today `pnpm dev` starts [hosted development](../../../useful/HOSTED_DEVELOPMENT.md).
-   Start React with hot reload and a real local provider. Require no installed
-   Mac app, Claude account, model download, hosted credentials or sibling checkout.
-3. Seed fictional Marina and Rowan and support an empty synthetic profile.
-   Use one active profile at a time, with separate SQLite stores, credentials,
-   connections and history. Make sample reset explicit and limited to the
-   selected disposable profile. Ordinary startup preserves edits.
-4. Reuse the [React shell](../../../../apps/web/components/local/DemoShell.tsx).
-   Document setup, where to edit each screen, how to reset a sample and the
-   smallest browser check. Remove legacy dependencies from each migrated screen.
+**Assignment.** The dedicated P1 chat is the sole writer and integrator in an
+isolated worktree on `codex/hcp-p1-contributor-app` from
+`48cc81d71636e48c3996d05e4d62b4b00ecd56f8`. It owns the root command,
+HCP storage and management composition, React entry and shared components,
+their tests and contributor docs. The portfolio, integration reference,
+P0 inventory, source and local UI runbooks, pinned Draft 4 sections
+3.2.3, 5.2.4, 5.4.2, 6.1, 8, 9.6, 10, 13.7 and 18.3 and validation
+matrix govern this step. Both pins stay at `3b35be43`.
+
+Independent storage and browser/authority reviewers approved the plan before
+implementation. Adopt their requirements for manifest separation, binding checks
+before reconciliation, atomic selection, guarded hot reload and one-use reviews.
+Use inherited defaults for the writer and reviewers. Exact model and effort
+are unverified. Write backend tests first. Check runtime, persistence, process,
+browser, documentation and composition changes on isolated fixtures. Review
+the frozen full diff independently before handoff. Candidate CI needs separate
+publication authorization.
+
+**Checkpoints and decisions.**
+
+1. [Profile ownership](../../../../apps/backend/src/infrastructure/hcp-experiment/app-profiles.ts)
+   uses one checkout lock across review, selection and serving. Each
+   generation owns a directory, immutable identity, authorization settings
+   and provider store. One private SQLite catalog selects complete generations.
+   Ordinary startup validates the existing binding before reconciliation.
+   Empty creates no initializer authority or events. Reset stages a new
+   sample under a fresh identity, confirms its exact contents and activates
+   it atomically. Interruptions before activation leave the old pointer intact.
+   Inactive generations stay private. This is local synthetic storage only.
+   [D3](../hcp-alignment/c8d-demo-profiles.md#phase-4c3-recovery-decision)
+   still requires durable deletion across data, history, results, journals,
+   retries and recovery before personal use. No backup, restore, device
+   transfer or erasure claim. CR-Q9 remains open before sensitive data.
+2. The [launcher](../../../../apps/web/dev-demo.mjs) serves the
+   [shared React shell](../../../../apps/web/components/local/DemoShell.tsx)
+   and a private API at one ephemeral loopback origin. `pnpm dev:demo`
+   handles generation, build and startup. See the
+   [contributor guide](../../../useful/CONTRIBUTOR_APP.md) for Fast Refresh,
+   review, reopen, explicit reset and the focused browser check. Root
+   `pnpm dev` still starts [hosted development](../../../useful/HOSTED_DEVELOPMENT.md).
+3. The [browser contract](../../../../apps/backend/src/infrastructure/hcp-experiment/app-contract.ts)
+   lets FE and provider tests target the same operations. A single-use
+   unlock exchanges for an in-memory browser handle and CSRF. The server
+   enforces the origin and retains provider credentials, session and review
+   secrets. The provider reviews the exact person revision. Approval uses
+   the single pending handle and returns a commit acknowledgment. A fresh
+   read supplies the result. Activity projects memory changes only.
+   [Isolation checks](../hcp-alignment/gap-analysis.md#keep-isolated-from-first-startup)
+   cover the full legacy route list. The HTML source launcher, installed
+   two-memory harness and hosted, pilot and reference consumers remain.
+
+**Access request before a grant, design only.** The
+[Desktop trial](../../../../apps/desktop/src/profiles/protocol.mjs) had a local
+request tool. The [provider](../../../../apps/backend/src/infrastructure/hcp-experiment/mcp.ts)
+allows public `server/discover`. Both `tools/list` and `tools/call` require a
+bearer. Keep those rules and the separate OAuth path. Under Draft 4 §13.7,
+P2 can accept a narrowly authenticated request from an enrolled connector
+bound to its registered profile. Resolve client, operator and recipient
+from the registration. Reject unknown, disconnected, blocked or wrong-profile
+callers. Limit repeat requests and allow the person to block them.
+Return only an opaque request reference and status to that enrollment.
+A request grants no read, token or management rights. The person reviews
+the exact scope, versions, purpose, processing and lifetime in the provider
+UI. Only the approved client receives access through the provider's
+authorization channel. P3 must verify real operator and external processing
+details separately. P1 adds no client, request endpoint or protocol change.
+No upstream work or conformance claim follows from this integration.
 
 **Exit:** From a clean checkout, a contributor follows the guide, sees a UI edit
 reload, reviews and saves a Marina memory, sees its Activity and verifies both

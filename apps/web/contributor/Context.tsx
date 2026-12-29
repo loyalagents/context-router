@@ -1,0 +1,331 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { ContextFilters, ContextList } from '../components/local/ContextList';
+import { DemoIcon } from '../components/local/DemoShell';
+import { useDemoDraft } from '../components/local/DemoDrafts';
+import type { Memory, Review } from '../../backend/src/infrastructure/hcp-experiment/app-contract';
+import { useManagement } from './Session';
+
+import { categoryName } from './categories';
+
+function Inspector({
+  item,
+  editing,
+  setEditing,
+  reload,
+}: {
+  item: Memory;
+  editing: boolean;
+  setEditing: (active: boolean) => void;
+  reload: (saved: boolean) => void;
+}) {
+  const call = useManagement();
+  const [text, setText] = useState(item.value);
+  const [review, setReview] = useState<Review>();
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState('');
+  useDemoDraft(editing, pending);
+
+  async function prepare() {
+    setPending(true);
+    try {
+      setReview(
+        await call('review', {
+          id: item.id,
+          expectedVersion: item.version,
+          value: text,
+          purpose: item.purpose.code,
+        }),
+      );
+    } catch {
+      setNotice('Could not review this version. Refresh it before editing again.');
+    } finally {
+      setPending(false);
+    }
+  }
+  async function cancel() {
+    setPending(true);
+    try {
+      if (review) await call('cancel', { handle: review.handle });
+    } catch {
+      setNotice('Unable to confirm cancellation. Check the saved version before continuing.');
+    } finally {
+      setReview(undefined);
+      setText(item.value);
+      setEditing(false);
+      setPending(false);
+    }
+  }
+  async function approve() {
+    if (!review || pending) return;
+    setPending(true);
+    setReview(undefined);
+    try {
+      await call('approve', { handle: review.handle });
+      reload(true);
+    } catch (e) {
+      setNotice(
+        e instanceof Error && e.message === '409'
+          ? 'This review is no longer current. Check the saved version and review again.'
+          : 'Save outcome unknown. Check the saved version and Activity before making another change.',
+      );
+    } finally {
+      setPending(false);
+      setEditing(false);
+    }
+  }
+
+  if (notice)
+    return (
+      <>
+        <p role="alert">{notice}</p>
+        <button className="demo-button" onClick={() => reload(false)}>
+          Check saved version
+        </button>
+      </>
+    );
+  if (pending) return <p role="status">Working…</p>;
+  if (review)
+    return (
+      <>
+        <h2>Review change</h2>
+        <div className="revision">
+          <h3>Version {review.before.version}</h3>
+          <p>{review.before.value}</p>
+        </div>
+        <div className="revision proposed">
+          <h3>Proposed version {review.before.version + 1}</h3>
+          <p>{review.request.content.value}</p>
+        </div>
+        <p className="demo-edit-notice">
+          Approve this exact wording as your own fictional statement. The synthetic person editor may
+          revise this memory for “{review.purpose.description}” until{' '}
+          {new Date(review.expiresAt).toLocaleString()}.
+        </p>
+        <p className="demo-edit-notice">
+          This replaces the assertion and removes {review.evidenceCount} evidence items. Prior
+          confirmations, basis and validity deadline do not carry over. Categories and purpose
+          restrictions stay in place.
+        </p>
+        <details className="review-details">
+          <summary>Exact change and restrictions</summary>
+          <dl>
+            <dt>Memory</dt>
+            <dd>{item.id}</dd>
+            <dt>Subject</dt>
+            <dd>{review.subject}</dd>
+            <dt>Categories</dt>
+            <dd>{review.before.categories.join(', ')}</dd>
+            <dt>Principal purposes</dt>
+            <dd>
+              {review.before.restrictions === null
+                ? 'Unrestricted'
+                : review.before.restrictions.join(', ') || 'None'}
+            </dd>
+          </dl>
+          <pre>{JSON.stringify(review.request, null, 2)}</pre>
+        </details>
+        <div className="demo-editor-actions">
+          <button className="demo-button demo-primary" onClick={approve}>
+            Approve and save
+          </button>
+          <button className="demo-button" onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      </>
+    );
+  return (
+    <>
+      <div className="demo-detail-heading">
+        <span>{categoryName(item.categories[0])}</span>
+        <span>Version {item.version}</span>
+      </div>
+      {editing ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void prepare();
+          }}
+        >
+          <label>
+            New wording
+            <textarea
+              autoFocus
+              required
+              maxLength={4000}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </label>
+          <p className="demo-edit-notice">
+            Use fictional details only. You’ll review the change before saving.
+          </p>
+          <div className="demo-editor-actions">
+            <button className="demo-button demo-primary" disabled={!text.trim() || text === item.value}>
+              Review change
+            </button>
+            <button type="button" className="demo-button" onClick={cancel}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="demo-detail-value">{item.value}</p>
+          {item.editable && (
+            <button className="demo-button" onClick={() => setEditing(true)}>
+              Edit memory
+            </button>
+          )}
+          <dl className="demo-detail-meta">
+            <div>
+              <dt>Purpose</dt>
+              <dd>{item.purpose.description}</dd>
+            </div>
+          </dl>
+        </>
+      )}
+    </>
+  );
+}
+
+export default function Context() {
+  const call = useManagement();
+  const [entries, setEntries] = useState<Memory[]>();
+  const [selectedId, select] = useState('');
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [saved, setSaved] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    call('entries', {})
+      .then((result) => {
+        if (current) setEntries(result.entries);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [call, refresh]);
+  function reload(committed: boolean) {
+    setSaved(committed);
+    setEntries(undefined);
+    setFailed(false);
+    setEditing(false);
+    setSearch('');
+    setCategory('');
+    setRefresh((n) => n + 1);
+  }
+  const rows = (entries ?? [])
+    .map((entry) => ({ ...entry, category: categoryName(entry.categories[0]) }))
+    .sort((a, b) => a.category.localeCompare(b.category));
+  const categories = [...new Set(rows.map((r) => r.category))];
+  const filtered = rows.filter(
+    (row) =>
+      (!category || category === row.category) &&
+      (row.category + ' ' + row.value).toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const selected = filtered.find((row) => row.id === selectedId) ?? filtered[0];
+  return (
+    <main className="demo-page demo-context-page">
+      <header className="demo-page-header">
+        <div>
+          <h1>Your context</h1>
+          <p>Review and edit the memories in this fictional profile.</p>
+        </div>
+      </header>
+      {saved && (
+        <p className="saved" role="status">
+          Memory saved.{' '}
+          <Link href="/dashboard/history" prefetch={false}>
+            View activity
+          </Link>
+        </p>
+      )}
+      {failed ? (
+        <p role="alert">
+          Could not load memories.{' '}
+          <button className="demo-button" onClick={() => reload(saved)}>
+            Refresh
+          </button>
+        </p>
+      ) : !entries ? (
+        <p role="status">Loading memories…</p>
+      ) : (
+        <>
+          <div className="demo-toolbar">
+            <ContextFilters
+              search={search}
+              category={category}
+              categories={categories}
+              interacting={editing}
+              setSearch={(v) => {
+                setSearch(v);
+                select('');
+              }}
+              setCategory={(v) => {
+                setCategory(v);
+                select('');
+              }}
+            />
+          </div>
+          <div className="demo-library">
+            <ContextList
+              categories={categories}
+              filtering={Boolean(search.trim() || category)}
+              ordered={filtered}
+              selected={selected}
+              interacting={editing}
+              choose={(id) => {
+                if (!editing) select(id);
+              }}
+              empty={
+                <div className="demo-empty">
+                  <h2>{rows.length ? 'No matching memories' : 'No memories yet'}</h2>
+                  <p>
+                    {rows.length
+                      ? 'Try another search or category.'
+                      : 'This synthetic profile starts empty.'}
+                  </p>
+                </div>
+              }
+            />
+            <aside className="demo-inspector" aria-label="Memory details">
+              {selected ? (
+                <Inspector
+                  key={selected.id}
+                  item={selected}
+                  editing={editing}
+                  setEditing={(value) => {
+                    if (value) {
+                      select(selected.id);
+                      setSaved(false);
+                    }
+                    setEditing(value);
+                  }}
+                  reload={reload}
+                />
+              ) : (
+                <p className="hint">Select a memory to see its details.</p>
+              )}
+            </aside>
+          </div>
+          <div className="demo-context-footer">
+            <span>Stored locally · Synthetic data only</span>
+            <Link href="/dashboard/history" prefetch={false}>
+              View activity <DemoIcon name="arrow" />
+            </Link>
+          </div>
+        </>
+      )}
+    </main>
+  );
+}

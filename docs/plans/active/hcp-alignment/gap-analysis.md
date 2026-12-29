@@ -96,9 +96,11 @@ probes 16 of the 28 API routes registered in [local UI HTTP](../../../../apps/ba
 The other 12 cover Claude and Codex open and status (4), temporary sharing
 and preference removal (2), exchange lookup (1), changes list and clear (2)
 and sensitive access status, start and end (3). This counts test cases only.
-P1 should check all registrations against the new server with anonymous,
-session and legacy credentials. Verify refusal and no profile disclosure.
-Repeat against the actual registrations at P4.
+The [P1 browser suite](../../../../apps/web/test/contributor-browser.test.mjs)
+extracts all 28 registrations, tries GET and POST with anonymous, current
+session and legacy credentials, checks empty refusal responses and compares
+entries and Activity before and after. Repeat against actual registrations
+at P4. The original source harness retains its narrower coverage.
 
 ## Baseline And Method
 
