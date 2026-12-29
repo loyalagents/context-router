@@ -4,12 +4,12 @@ A local-first preference/context application: import documents, review suggested
 preferences, manage scoped access, and share context with MCP clients. The managed
 Apple Silicon Mac candidate runs its database, dashboard and selected model locally.
 
-Context Router is intended to adopt the
-[Human Context Protocol (HCP)](https://github.com/loyalagents/hcp-spec), an open
-interface for person-governed memory and context. Alignment is planned; current
-HCP conformance has not been established. See the
-[HCP integration reference](docs/useful/HCP_INTEGRATION.md) for the relationship,
-draft baseline, source gap analysis, proposed alignment plan, and open spec questions.
+The [HCP application migration](docs/plans/active/hcp-app-migration/README.md)
+will bring the React dashboard and the synthetic provider together in one
+local app. The [Human Context Protocol (HCP)](https://github.com/loyalagents/hcp-spec)
+defines an open interface for person-governed memory and context. See the
+[integration reference](docs/useful/HCP_INTEGRATION.md) for the pinned draft
+and open requirements. HCP conformance remains unverified.
 
 The assisted Mac kit is available for a bounded pilot. See
 [current support and safety limits](docs/IMPORTANT/CURRENT_STATE.md) and
@@ -18,17 +18,19 @@ before planning a trial. General distribution remains unqualified.
 
 ## Use Or Work On The App
 
-- [Installed Mac runbook](docs/useful/INSTALLED_MAC_APP.md): menu, model download,
-  unlock, installed CLI, restart, backup/restore and removal. The current candidate
-  has no Developer ID or notarization; broader hardware and distribution still need qualification.
-- [Local dashboard](docs/useful/LOCAL_UI.md) and [MCP setup](docs/useful/MCP_LOCAL_SETUP.md):
-  explicit manual/developer paths. Local MCP uses `http://127.0.0.1:8787/mcp`;
-  the installed dashboard opens at its current loopback address.
-- [Work portfolio](docs/plans/README.md): colleague pilot, parallel stabilization,
-  wanted future features. Active briefs are not blanket implementation approval.
-- [Contributor/hosted development](docs/useful/HOSTED_DEVELOPMENT.md) covers
-  branch ownership, toolchain, setup and testing. Root **`pnpm dev` starts the
-  hosted backend and web dev servers**. The installed Mac app runs separately.
+For source work, complete [contributor setup](#contributor-start) first.
+
+| Goal | Where to start |
+| --- | --- |
+| Exercise HCP offline | The [synthetic source dashboard](docs/useful/HCP_SOURCE.md) serves HTML from the provider. Use `hcp-source` with a fresh synthetic sandbox. |
+| Work on the current local React dashboard | The [manual dashboard](docs/useful/LOCAL_UI.md) uses the existing SQLite application. [Local MCP](docs/useful/MCP_LOCAL_SETUP.md) defaults to `http://127.0.0.1:8787/mcp`. |
+| Run the hosted service | Root `pnpm dev` starts the hosted backend and web dev servers. See [hosted development](docs/useful/HOSTED_DEVELOPMENT.md) for configuration, branches and tests. |
+| Use the installed Mac app | The [Mac runbook](docs/useful/INSTALLED_MAC_APP.md) covers the menu, dashboard, historical demo, model and administration. It runs separately and lacks Developer ID signing and notarization. |
+
+The shared React and HCP command `pnpm dev:demo` is
+[planned for P1](docs/plans/active/hcp-app-migration/README.md#p1-give-contributors-a-working-app).
+It isn't available yet. See the [work portfolio](docs/plans/README.md) for
+priorities and decisions that still need approval.
 
 ## Architecture
 
@@ -54,7 +56,8 @@ For a quick overview, run `./print-repo-structure.sh --depth 2` if needed.
 Read [Current State](docs/IMPORTANT/CURRENT_STATE.md) for local app or pilot
 work and the [Docs Guide](docs/README.md) for documentation changes.
 
-Use **Node 24.21.0 and pnpm 10.25.0 exactly**:
+From the repository root, install **Node 24.21.0 and pnpm 10.25.0 exactly**
+and the locked workspace dependencies.
 
 ```sh
 nvm install 24.21.0

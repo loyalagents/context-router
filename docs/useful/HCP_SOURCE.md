@@ -1,7 +1,10 @@
 # Synthetic HCP Source Dashboard
 
-Follow the [alignment plan](../plans/active/hcp-alignment/README.md) for the
-current checkpoint, stopping points and product owner's next decision.
+Use `hcp-source` to run the provider and its HTML management pages today.
+The [application plan](../plans/active/hcp-app-migration/README.md) covers
+the future React workflow. The [alignment brief](../plans/active/hcp-alignment/README.md)
+tracks protocol decisions and qualification.
+
 **Use this dashboard only for offline work with synthetic data.** Stop before
 further host or client setup, live use or personal data. Earlier trial
 approvals do not carry forward.
@@ -46,13 +49,16 @@ remain consumed, while unrelated requests remain usable. The browser
 continues to require an explicit action and never automatically resends a save.
 MCP exposes query and get only. Hard deletion remains unavailable.
 
-Use Node **24.21.0**, pnpm **10.25.0**, the repository's frozen dependencies,
-OpenSSL, and the existing Playwright **1.63.0 / Chromium 153.0.8010.12** prerequisite.
-The commands never download dependencies or a browser. Build the backend once from
-the source you intend to test:
+Complete [contributor setup](../../README.md#contributor-start) and have
+OpenSSL and [Playwright 1.63.0 / Chromium 153.0.8010.12](LOCAL_UI.md#automated-and-human-validation)
+available. The source launcher never downloads dependencies or a browser.
+The backend build needs the generated Prisma client even for this SQLite
+workflow. Generate it from the checked-in schema first. This step needs no
+PostgreSQL server or database migration.
 
 ```sh
 pnpm check:toolchain
+pnpm --filter backend prisma:generate
 pnpm --filter backend build
 ```
 
@@ -212,7 +218,8 @@ instances are not converted. The owned browser permits only the exact registered
 callback's POST beyond the provider origin; provider cookies must stay on localhost.
 
 C8b exercises the loopback helper under test. Any fresh real-host rehearsal
-requires separate C8d approval, an isolated source and a reviewed credential path.
+requires separate approval, an isolated source and a reviewed credential path.
+Follow the [P3 decisions and client checks](../plans/active/hcp-app-migration/README.md#p3-connect-claude-desktop-and-claude-code).
 The ordinary `serve`/`open` commands do not start a host or model. Offline probes
 are preparation evidence; they do not authorize or attest live subscription use.
 
@@ -226,13 +233,12 @@ TLS connections as well as HTTP sessions. Live consent deadlines are unchanged.
 
 ## UI Contributor Handoff
 
-Start with the initialization/serve/open commands above; **do not use `pnpm dev`**.
-The source dashboard is provider-rendered HTML at `/manage/entries`, not the Next.js
-app. Only the backend build is needed for these views. Keep `serve` and `open` in
-separate terminals; after a source edit, stop the owned provider, rebuild, and
-serve the same explicitly selected sandbox. Do not initialize it again. A closed
-browser can be reopened with the same `open --sandbox` command. These are manual
-source commands, not installed-app controls.
+Start with the initialization, serve and open commands above. Root `pnpm dev`
+starts [hosted development](HOSTED_DEVELOPMENT.md). Only the backend build
+is needed for the provider's `/manage/entries` pages. Keep `serve` and `open`
+in separate terminals. After a source edit, stop the owned provider, rebuild
+and serve the same sandbox. Do not initialize it again. Reopen a closed
+browser with the same `open --sandbox` command.
 
 The first demo keeps the existing correction flow:
 
@@ -359,11 +365,10 @@ in expandable full documents, without acquiring assurance.
 owned by the integrator for route/body validation, eligibility enforcement,
 session/origin/CSRF checks, exact request construction, authority calls and final
 render/release checks. The presentation eligibility flag only controls a link;
-it cannot authorize an edit. No route/API framework, shared client cache or legacy
-GraphQL adapter is needed. Coordinate changes to these contracts before overlapping
-UI and future C7 work; keep one writer for shared routes/authority and separate
-resources for independent runtime work. `authority.ts`, schema, launcher and browser
-ownership are outside presentation-only ownership.
+it cannot authorize an edit. Coordinate changes to these contracts with the
+[application integrator](../plans/active/hcp-app-migration/README.md#ownership-and-handoffs).
+Keep one writer for shared routes and authority. Presentation changes alone
+leave `authority.ts`, schema, launcher and browser ownership unchanged.
 
 Focused verification after a backend build uses the existing tests:
 
