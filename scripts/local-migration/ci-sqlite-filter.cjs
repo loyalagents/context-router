@@ -13,7 +13,7 @@ module.exports = async function filter(files) {
     const selected = lane === 'sqlite-files' ? pinned : workers.filter(file => !pinned.includes(file));
     return { filtered: selected.map(test => ({ test })) };
   }
-  if (['hcp-writes', 'hcp-write-http', 'hcp-read', 'hcp-serial'].includes(lane)) {
+  if (['hcp-writes', 'hcp-write-http', 'hcp-read', 'hcp-oauth', 'hcp-serial'].includes(lane)) {
     // Always check the complete discovery before dividing the HCP partition.
     const wrappers = partition(files, 'hcp');
     const group = file => {
@@ -21,6 +21,7 @@ module.exports = async function filter(files) {
         case 'writes.spec.ts': return 'hcp-writes';
         case 'write-http.spec.ts': return 'hcp-write-http';
         case 'read.spec.ts': return 'hcp-read';
+        case 'oauth.spec.ts': return 'hcp-oauth';
         default: return 'hcp-serial';
       }
     };

@@ -814,6 +814,7 @@ test('parallel file runners keep all cases and each SQLite process runs Jest in 
   assert.equal((await scripts('desktop')).test, 'node --test --test-concurrency=2 test/*.test.mjs');
 });
 
+const boundaryRunner = 'node scripts/local-migration/ci-backend-pair.mjs';
 const governanceRunner = 'node scripts/local-migration/ci-governance.mjs';
 const setupWeb = lane => 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane;
 const webSetupEnv = lane => ({
@@ -825,6 +826,48 @@ const webSetupEnv = lane => ({
 const sqliteRunner = lane => 'node scripts/local-migration/ci-sqlite-suites.mjs ' + lane;
 const portable = 'pnpm --filter desktop test';
 const sqlite = lane => `CI_SQLITE_PARTITION=${lane} pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs`;
+
+for (const failure of ['none', 'test:local-model', 'test:local-mcp', 'both', 'interrupt']) {
+  test('both isolated local backend suites are required and joined on ' + failure, { timeout: 5000 }, async () => {
+    const { runBoundaries } = await import('./ci-backend-pair.mjs');
+    const controller = new AbortController();
+    const calls = [], release = Promise.withResolvers(), started = Promise.withResolvers();
+    let done = false;
+    const result = runBoundaries(controller.signal, async (argv, options) => {
+      calls.push({ argv, ...options });
+      if (calls.length === 2) started.resolve();
+      if (argv[3] !== failure) await release.promise;
+      options.signal.throwIfAborted();
+      if ([argv[3], 'both'].includes(failure)) throw new Error(argv[3]);
+    }, { DATABASE_URL: 'forbidden', MIGRATION_TEST_ADMIN_URL: 'forbidden',
+      CR_DATABASE_EVIDENCE: 'forbidden', CI_SQLITE_PARTITION: 'other' }).finally(() => { done = true; });
+    await started.promise;
+    if (failure === 'interrupt') controller.abort(new Error('stop'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(done, false);
+    assert.deepEqual(calls.map(c => c.argv.join(' ')), ['pnpm --filter backend test:local-model',
+      'pnpm --filter backend test:local-mcp']);
+    assert.notEqual(calls[0].env.TMPDIR, calls[1].env.TMPDIR);
+    for (const { env, signal, echo, timeoutMs } of calls) {
+      assert.equal(signal, controller.signal);
+      assert.equal(echo, true);
+      assert.equal(timeoutMs, 300000);
+      assert.equal(env.DATABASE_URL ?? env.MIGRATION_TEST_ADMIN_URL ?? env.CR_DATABASE_EVIDENCE ?? env.CI_SQLITE_PARTITION, undefined);
+      assert.equal(env.TMPDIR, env.TEMP);
+      assert.equal(env.TMPDIR, env.TMP);
+      assert.equal((await lstat(env.TMPDIR)).mode & 0o777, 0o700);
+    }
+    release.resolve();
+    if (failure === 'none') await result;
+    else await assert.rejects(result, error => {
+      if (failure === 'interrupt') return error === controller.signal.reason;
+      assert.deepEqual(error.errors.map(e => e.message), failure === 'both' ?
+        ['test:local-model', 'test:local-mcp'] : [failure]);
+      return true;
+    });
+    for (const { env } of calls) await assert.rejects(lstat(env.TMPDIR), { code: 'ENOENT' });
+  });
+}
 
 for (const failure of ['none', 'backend', 'desktop', 'both', 'interrupt']) {
   test('governance and portable tests overlap and settle on ' + failure, { timeout: 5000 }, async () => {
@@ -881,8 +924,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const prepared = ['pnpm install --frozen-lockfile', 'pnpm --filter backend prisma:generate', build];
     assert.deepEqual(commands(lane).filter(cmd => prepared.includes(cmd)), prepared);
     const suites = lane === 'backend'
-      ? ['pnpm --filter backend test:unit', 'pnpm --filter backend test:local-model',
-        'pnpm --filter backend test:local-mcp', 'pnpm --filter backend test:local-ui']
+      ? ['pnpm --filter backend test:unit', boundaryRunner, 'pnpm --filter backend test:local-ui']
       : [lane === 'governance' ? governanceRunner : sqliteRunner(lane)];
     assert.deepEqual(commands(lane).slice(commands(lane).indexOf(build) + 1), suites);
   }
@@ -890,11 +932,14 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const command = lane === 'governance' ? governanceRunner : sqliteRunner(lane);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(command)), [lane]);
   }
+  assert.deepEqual(jobs.backend.steps.at(-2), {
+    name: 'Local model and MCP boundaries', run: boundaryRunner, 'timeout-minutes': 6,
+  });
   assert.deepEqual(jobs.hcp.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
   assert.deepEqual(jobs.governance.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
   assert.deepEqual(Object.keys(jobs).flatMap(commands).filter(c => [portable, sqlite('governance'), sqlite('hcp'), sqlite('sqlite')].includes(c)), []);
   assert.deepEqual(jobs.sqlite.steps.at(-1), {
-    name: 'SQLite persistence and workers', run: sqliteRunner('sqlite'), 'timeout-minutes': 10,
+    name: 'SQLite persistence, workers and HCP OAuth', run: sqliteRunner('sqlite'), 'timeout-minutes': 10,
   });
   assert.deepEqual(jobs.hcp.steps.at(-1), {
     name: 'SQLite HCP boundary suites', run: sqliteRunner('hcp'), 'timeout-minutes': 10,

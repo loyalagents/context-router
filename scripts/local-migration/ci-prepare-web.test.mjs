@@ -309,7 +309,7 @@ test('dpkg read progress and repeated trigger intervals only emit known labels',
 });
 
 test('contention deltas require valid monotonic counters and stable group identity', async () => {
-  const { cpuSample, contentionTimings } = await import('./ci-install-chromium.mjs');
+  const { cpuSample, contentionTimings } = await import('./build-diagnostics.mjs');
   const sample = (value, group = '/private') => cpuSample(file => {
     if (file === '/proc/pressure/cpu') return 'some avg10=0.12 total=' + value + '\nfull avg10=0.00 total=4\n';
     if (file === '/proc/self/cgroup') return '0::' + group + '\n';

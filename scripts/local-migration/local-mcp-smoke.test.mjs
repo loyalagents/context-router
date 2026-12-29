@@ -186,8 +186,12 @@ test('local gate and product CI retain the local MCP suite', async () => {
       new URL('../../.github/workflows/local-migration-baseline.yml', import.meta.url),
       'utf8',
     ),
-    /run: pnpm --filter backend test:local-mcp/,
+    /run: node scripts\/local-migration\/ci-backend-pair\.mjs/,
   );
+  const { runBoundaries } = await import('./ci-backend-pair.mjs');
+  const commands = [];
+  await runBoundaries(new AbortController().signal, async argv => { commands.push(argv.join(' ')); });
+  assert.equal(commands.filter(cmd => cmd === 'pnpm --filter backend test:local-mcp').length, 1);
 });
 
 test('MCP success rejects omitted recovery ownership and incomplete backup/restore evidence', () => {

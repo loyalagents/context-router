@@ -15,7 +15,7 @@ const output = line => writeSync(process.stdout.fd, line);
 // Project known CPU families and model numbers only. Never forward raw host strings.
 export const cpuModelPattern = /^(?:AMD-EPYC-[A-Z0-9]{4,6}|Intel-Xeon-(?:[A-Z]\d-)?\d{4,5}[A-Z]{0,2}(?:-v\d)?|Apple-M\d{1,2}(?:-Pro|-Max|-Ultra)?|unknown)$/;
 
-export function reportCpuModel(sample = cpus, write = output) {
+export function reportCpuModel(sample = cpus, write = output, label = 'packaging-smoke') {
   try {
     const raw = sample()[0]?.model ?? '';
     const amd = /^AMD EPYC ([A-Z0-9]{4,6})\b/.exec(raw);
@@ -23,7 +23,7 @@ export function reportCpuModel(sample = cpus, write = output) {
     const apple = /^Apple M\d{1,2}(?: Pro| Max| Ultra)?$/.exec(raw);
     const model = amd ? 'AMD-EPYC-' + amd[1] : intel ? 'Intel-Xeon-' + intel[1].replace(' ', '-') :
       apple ? raw.replaceAll(' ', '-') : 'unknown';
-    if (cpuModelPattern.test(model)) write('packaging-smoke: cpu-model ' + model + '\n');
+    if (cpuModelPattern.test(model)) write(label + ': cpu-model ' + model + '\n');
   } catch { /* Optional host diagnostic. */ }
 }
 
@@ -97,6 +97,28 @@ export function readCpuThrottle(read = readFileSync) {
     }
     return { group, counters };
   } catch { /* Optional kernel counters. */ }
+}
+
+// Host CPU pressure and cgroup throttling overlap. Neither is process CPU time.
+export function cpuSample(read = readFileSync) {
+  const throttle = readCpuThrottle(read);
+  let pressure;
+  try {
+    const match = /^some .* total=(\d+)$/m.exec(read('/proc/pressure/cpu', 'utf8'));
+    if (match) pressure = Number(match[1]);
+  } catch { /* PSI can be disabled. */ }
+  return { pressure, throttle };
+}
+
+export function contentionTimings(before, after) {
+  const delta = (a, b) => {
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 0 || b < a) return '-';
+    const ms = Math.round((b - a) / 1000);
+    return ms <= 999_999_999 ? ms : '-';
+  };
+  const a = before.throttle, b = after.throttle;
+  const throttled = a && b && a.group === b.group ? delta(a.counters[2], b.counters[2]) : '-';
+  return ' cpuPressureMs=' + delta(before.pressure, after.pressure) + ' throttledMs=' + throttled;
 }
 
 function samplePackagingCpu() {
