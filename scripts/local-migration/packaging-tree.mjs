@@ -369,8 +369,8 @@ export function digestInventory(rows, delegated, packets, times) {
 
 // Launch all scanners alongside the coordinator instead of nesting another
 // wave of worker startup inside each recheck. Never reuse listings or results.
-async function verifyPlan({ stage, delegated, stores, rootEntries }, times, spawn) {
-  const launch = data => spawn({ ...data, root: stage, stores, times, launched: performance.now() });
+async function verifyPlan({ stage, delegated, stores, rootEntries }, times, createWorker) {
+  const launch = data => createWorker({ ...data, root: stage, stores, times, launched: performance.now() });
   const coordinator = launch({ operation: "verify", delegated, rootEntries });
   const digest = stageDigestResult(coordinator);
   async function deliver() {
@@ -398,12 +398,12 @@ async function verifyPlan({ stage, delegated, stores, rootEntries }, times, spaw
   return result.value;
 }
 
-export async function verifyTreeInWorker(root, recordWorker, parallelism = availableParallelism(), spawn = startWorker) {
+export async function verifyTreeInWorker(root, recordWorker, parallelism = availableParallelism(), createWorker = startWorker) {
   // One shared block per scanner. Timings are separate from the validated
   // result and read only after all workers exit.
   const buffer = n => new Float64Array(new SharedArrayBuffer(n * Float64Array.BYTES_PER_ELEMENT));
   const times = recordWorker && { backend: buffer(7), "local-ui": buffer(7), web: buffer(7), root: buffer(7), final: buffer(4) };
-  const digest = await verifyPlan(await stagePlan(root, true, parallelism), times, spawn);
+  const digest = await verifyPlan(await stagePlan(root, true, parallelism), times, createWorker);
   if (times) {
     for (const [name, key] of Object.entries(scanners)) recordWorkerTime(recordWorker, key, times[name][scan]);
     const sum = slot => Object.keys(scanners).reduce((total, name) => total + times[name][slot], 0);
