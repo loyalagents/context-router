@@ -388,11 +388,12 @@ snapshot. Hosted Ubuntu packaging runs the installer at nice level 10.
 The direct packaging job also runs the shorter backend build at nice level 5
 so the web build has first access to contested CPU time. Both builds and
 the installer must finish successfully before the source snapshot.
-Restart installs it alongside disposable workspace preparation.
-The installer receives no database credentials. If either task fails, both
-settle before cleanup. The executable must resolve inside the private
-installation and match the pinned version before runtime probes. Local
-smokes still require an already installed browser.
+Restart starts the installer alongside disposable workspace preparation.
+Compilation can start while installation finishes. The first hosted probe
+waits for the installer’s private completion marker and verifies the executable
+path and pinned version. The installer receives no database credentials.
+Failure cancels the peer and both settle before cleanup. Local smokes still
+require an already installed browser.
 
 The optional `chromium-install` line reports dependency, download, validation
 and total milliseconds. The first two overlap. Compare total elapsed time
@@ -667,11 +668,12 @@ exact 19-entry catalog twice in sequence and verifies its snapshot before
 building the backend. Each app builds once. The builds have
 separate homes, caches, temporary directories and logs. Only the backend build
 receives the test database URL. A failed build cancels its peer and both settle
-before cleanup. After both succeed, the smoke starts `node dist/main.js` from
-`apps/backend` twice against the same state. An ephemeral loopback HTTPS
+before cleanup. Once the backend and browser are ready, the smoke starts
+`node dist/main.js` from `apps/backend` twice in sequence against the same
+state while Next.js can finish building. An ephemeral loopback HTTPS
 OIDC/JWKS server and short-lived signed read-only M2M token exercise the
 production GraphQL and MCP verifiers without Auth0 or model-provider egress.
-Before the backend generations, the built Next.js server is started on loopback
+After both branches finish, the built Next.js server is started on loopback
 and its unauthenticated chat and debug-token envelopes plus login redirect/OIDC
 discovery are probed. Each backend generation checks health, public and guarded
 GraphQL behavior, the full authenticated catalog, exact OAuth/DCR metadata,
@@ -679,8 +681,16 @@ headers and success/error variants, MCP initialization/descriptors/resource
 SDL/read tool envelope, loopback-only reachability, and stable catalog/principal
 identity through restart.
 
+The local UI and SQLite database suites run in sequence alongside a second
+group that runs identity, model and MCP in order. Each suite keeps its own
+home, temporary directory and state. The smoke serializes lifecycle journal
+updates and waits for both groups to settle before parent cleanup.
+
 The standalone command reports optional `restart-timing` records with a fixed
-phase name and elapsed milliseconds. The workspace interval includes the
+phase name, elapsed milliseconds and available CPU pressure and throttling
+deltas. The optional `restart-next` record breaks down the production build,
+including trace collection and time spent waiting for it when available.
+The workspace interval includes the
 dependency clone. The smoke interval includes database setup, builds, probes
 and runtime cleanup. Compare each interval independently because some overlap.
 Only recognized numeric timing records from child output are forwarded.
@@ -715,14 +725,16 @@ directory listing. The copy and link rules apply to every entry. The aggregate
 gate supplies its existing private clone. Failure or cancellation drains
 outstanding copies before cleanup.
 
-Hosted Linux packaging can use a private, executable, nodev/nosuid tmpfs for
-the disposable source clone, Corepack copy, deployments and sealed stage.
+Hosted Linux packaging and restart jobs can each use a private, executable,
+nodev/nosuid tmpfs for the disposable source clone, dependencies and build
+outputs. Packaging also uses it for the Corepack copy, deployments and sealed stage.
 It requires 12 GiB of available memory after applicable cgroup limits and caps
 the mount at 6 GiB and 600,000 inodes. Insufficient capacity or a failed mount
 selects the existing disk path before the smoke. A failure during the smoke
 still fails the job. Runtime state, PostgreSQL and diagnostics stay on disk.
-The smoke journals the additional root, checks ownership and browser cleanup
-before removal, and the shell unmounts only the original empty mount.
+Packaging journals the additional root and checks ownership and browser cleanup
+before removal. Restart retains its workspace ownership checks and external
+marker. The shell unmounts only the original empty mount.
 Local and aggregate runs retain the disk workspace.
 
 Source snapshots and rechecks distribute the top-level entries of the root

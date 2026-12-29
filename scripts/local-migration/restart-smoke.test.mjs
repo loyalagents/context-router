@@ -21,6 +21,9 @@ import {
   assertGenerationStatesEqual,
   assertNonLoopbackUnreachable,
   buildRestartOutputs,
+  runLocalRestartSuites,
+  runHostedRestarts,
+  serializeRestartJournal,
   buildRetryGenerationArguments,
   buildSmokeBackendEnvironment,
   buildSmokeBuildEnvironment,
@@ -177,7 +180,7 @@ test("restart diagnostics report independent intervals and forward only fixed nu
   const { restartTimer, forwardRestartTimings } = await import("./restart-timings.mjs");
   const lines = [];
   let clock = 10;
-  const start = restartTimer(line => lines.push(line), () => clock);
+  const start = restartTimer(line => lines.push(line), () => clock, () => ({}));
   const web = start("web-build");
   clock += 10;
   const seed = start("catalog-seed-1");
@@ -208,6 +211,33 @@ test("restart diagnostics report independent intervals and forward only fixed nu
   assert.doesNotThrow(() => restartTimer(fail)("catalog-seed-1")());
   assert.doesNotThrow(() => restartTimer(fail, fail)("catalog-seed-1")());
   assert.doesNotThrow(() => forwardRestartTimings(chromium, fail));
+});
+
+test("restart contention windows and Next spans forward only complete bounded records", async () => {
+  const { restartTimer, forwardRestartTimings } = await import("./restart-timings.mjs");
+  const records = [];
+  let now = 0;
+  const start = restartTimer(line => records.push(line), () => now, () => ({
+    pressure: now * 2000, throttle: { group: "private", counters: [1, 1, now * 1000] },
+  }));
+  const end = start("web-build");
+  now = 7;
+  end();
+  const pressure = "restart-timing: phase=web-build elapsedMs=7 cpuPressureMs=14 throttledMs=7";
+  assert.deepEqual(records, [pressure]);
+  const next = "restart-next: nextMs=500 serverMs=90 edgeMs=20 clientMs=70 lintMs=3 typesMs=50 staticMs=48 postStaticMs=2 standaloneMs=12";
+  const traced = next + " traceCollectionMs=64 traceWaitMs=8";
+  const forwarded = [];
+  forwardRestartTimings([
+    pressure, "[stdout] " + next, traced,
+    pressure + " private", pressure.replace("=14", "=1234567890"), pressure.replace("web-build", "secret"),
+    next + " private", traced.replace("=90", "=-1"), traced.replace("=500", "=1234567890"),
+    traced.replace("traceWaitMs", "secret"), "[stderr] " + next,
+  ].join("\n"), line => forwarded.push(line));
+  assert.deepEqual(forwarded, [pressure, next, traced]);
+  const fail = () => { throw new Error("unavailable"); };
+  restartTimer(line => records.push(line), () => now, fail)("tls")();
+  assert.equal(records.at(-1), "restart-timing: phase=tls elapsedMs=0");
 });
 
 test("restart web build overlaps migration and both seeds before snapshot and backend build", { timeout: 5000 }, async t => {
@@ -379,6 +409,129 @@ for (const failure of ["backend", "web", "abort"]) {
     assert.ok(drained);
   });
 }
+
+test("hosted generations run in order after compilation without waiting for Next", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-hosted-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const releaseWeb = Promise.withResolvers();
+  const events = [];
+  const catalog = [{ id: "one", slug: "fixture" }];
+  await buildRestartOutputs({
+    diagnostics, repositoryRoot: "/repo", toolEnvironment: {},
+    async afterBackend(snapshot, signal) {
+      assert.equal(snapshot, catalog);
+      const result = await runHostedRestarts({ signal }, snapshot, () => () => {}, async options => {
+        assert.equal(options.signal, signal);
+        events.push(options.generation);
+        await new Promise(resolve => setImmediate(resolve));
+        events.push(-options.generation);
+        return { catalog, principalId: "one", port: options.generation };
+      });
+      assert.deepEqual([result.first.port, result.second.port], [1, 2]);
+      releaseWeb.resolve();
+    },
+  }, async argv => {
+    if (argv[2] === "web") {
+      await releaseWeb.promise;
+      events.push("web");
+    } else if (argv[3] === "build") events.push("compiled");
+  }, async () => catalog);
+  assert.deepEqual(events, ["compiled", 1, -1, 2, -2, "web"]);
+});
+
+test("a late Next failure drains the running hosted probe and prevents a second start", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-hosted-stop-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  const failure = new Error("Next failed"), events = [];
+  await assert.rejects(buildRestartOutputs({
+    diagnostics, toolEnvironment: {},
+    afterBackend: (catalog, signal) => runHostedRestarts({ signal }, catalog, () => () => {},
+      async ({ generation, signal }) => {
+        events.push(generation);
+        started.resolve();
+        await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        await new Promise(resolve => setImmediate(resolve));
+        events.push("closed");
+        signal.throwIfAborted();
+      }),
+  }, async argv => {
+    if (argv[2] === "web") {
+      await started.promise;
+      throw failure;
+    }
+  }, async () => []), error => error === failure);
+  assert.deepEqual(events, [1, "closed"]);
+});
+
+test("local restarts overlap two groups and retain each result and phase", { timeout: 5000 }, async () => {
+  const active = new Set(), phases = [], both = Promise.withResolvers();
+  const calls = ["identity", "model", "mcp", "ui", "database"];
+  const run = Object.fromEntries(calls.map(name => [name, async signal => {
+    signal.throwIfAborted();
+    active.add(name);
+    if (active.has("identity") && active.has("ui")) both.resolve();
+    assert.ok(active.size <= 2);
+    await both.promise;
+    active.delete(name);
+    return name;
+  }]));
+  const result = await runLocalRestartSuites(undefined, phase => {
+    phases.push(phase);
+    return () => phases.push("done-" + phase);
+  }, run);
+  assert.deepEqual(result, { localUi: "ui", localDatabase: "database", localIdentity: "identity", localModel: "model", localMcp: "mcp" });
+  assert.equal(phases.length, 10);
+  for (const group of [["ui", "database"], ["identity", "model", "mcp"]]) {
+    const order = group.flatMap(name => ["local-" + name, "done-local-" + name]);
+    assert.deepEqual(phases.filter(phase => order.includes(phase)), order);
+  }
+});
+
+for (const failure of ["identity", "ui", "abort"]) {
+  test("local restart drains active peers and skips later work after " + failure, { timeout: 5000 }, async () => {
+    const controller = new AbortController(), ready = Promise.withResolvers();
+    const error = new Error(failure), drained = [];
+    const launch = name => async signal => {
+      if (name === failure || (failure === "abort" && name === "ui")) {
+        await ready.promise;
+        if (failure === "abort") controller.abort(error);
+        throw error;
+      }
+      ready.resolve();
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      drained.push(name);
+      signal.throwIfAborted();
+    };
+    await assert.rejects(runLocalRestartSuites(controller.signal, () => () => {}, {
+      identity: launch("identity"), ui: launch("ui"),
+      model: assert.fail, mcp: assert.fail, database: assert.fail,
+    }), e => e === error);
+    assert.deepEqual(drained, [failure === "identity" ? "ui" : "identity"]);
+  });
+}
+
+test("restart journal orders mutations, propagates failures and still records cleanup", async () => {
+  const events = [], release = Promise.withResolvers();
+  const journal = serializeRestartJournal({
+    state: { resources: [] },
+    addCanary(value) { events.push(value); },
+    async acquiring() { events.push("start"); await release.promise; throw new Error("disk"); },
+    async acquired() { events.push("acquired"); },
+    async cleanupFinished() { events.push("cleanup"); },
+    async finish() { events.push("finish"); },
+  });
+  const failed = assert.rejects(journal.acquiring(), /disk/);
+  const following = [journal.acquired(), journal.cleanupFinished(), journal.finish()];
+  journal.addCanary("redaction");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(events.includes("redaction") && events.includes("start"));
+  assert.equal(events.length, 2);
+  release.resolve();
+  await Promise.all([failed, ...following]);
+  assert.deepEqual(events.slice(2), ["acquired", "cleanup", "finish"]);
+});
 
 test("restart and packaging phases both execute the shared local identity smoke", async () => {
   const [restartSource, packagingSource] = await Promise.all([

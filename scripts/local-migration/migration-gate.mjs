@@ -1233,12 +1233,13 @@ export async function prepareDisposableWorkspace(
     onWorkspaceCreated = () => {},
     beforeWorkspacePreparation = () => {},
     onSourceCaptured = () => {},
+    workspaceParent = os.tmpdir(),
     parallelStore = false,
   } = {},
 ) {
   let workspaceOwnership;
   const prepared = await prepareOwnedTemporaryDirectory(
-    path.join(os.tmpdir(), "context-router-lmbg-workspace-"),
+    path.join(workspaceParent, "context-router-lmbg-workspace-"),
     async (workspace) => {
       await beforeWorkspacePreparation(workspaceOwnership);
       const { files, source } = await copyGateSourceInputs(
@@ -2366,19 +2367,42 @@ async function executeFullGate({
   return summary;
 }
 
+// The mount is optional, but once allocated it must remain the same
+// private directory. Never fall back to a different tree mid-attempt.
+export async function restartWorkspaceParent(environment, inspect = lstat, resolve = realpath) {
+  const { CI_RESTART_SCRATCH: root, CI_RESTART_SCRATCH_ID: id } = environment;
+  if (root === undefined && id === undefined) return undefined;
+  if (!/^\/tmp\/cr-restart\.[A-Za-z0-9]{8}$/.test(root ?? "") || !id) {
+    throw new Error("Invalid restart scratch configuration");
+  }
+  const info = await inspect(root, { bigint: true });
+  if (!info.isDirectory() || Number(info.uid) !== process.getuid() ||
+      (Number(info.mode) & 0o777) !== 0o700 || String(info.dev) + ":" + info.ino !== id ||
+      await resolve(root) !== root) {
+    throw new Error("Restart scratch mount changed identity");
+  }
+  return root;
+}
+
 // Only Product CI installs Chromium here. Local callers already have the
 // pinned browser, and full qualification retains its own preflight.
 export async function prepareRestartWorkspace(
   diagnostics, signal, callbacks,
-  { environment = process.env, prepare = prepareDisposableWorkspace, commandRunner = runCommand } = {},
+  { environment = process.env, prepare = prepareDisposableWorkspace, commandRunner = runCommand, runSmoke } = {},
 ) {
-  const workspace = async stop => {
+  const workspace = async (stop, browser) => {
     const finish = startRestartPhase("workspace");
+    let prepared;
     try {
-      return await prepare(diagnostics, stop, { ...callbacks, parallelStore: true });
+      const workspaceParent = browser ? await restartWorkspaceParent(environment) : undefined;
+      prepared = await prepare(diagnostics, stop, { ...callbacks, workspaceParent, parallelStore: true });
     } finally {
       finish();
     }
+    stop?.throwIfAborted();
+    if (!runSmoke) return prepared;
+    if (browser) browser.remainingMs = Math.max(0, Math.ceil(browser.deadline - performance.now()));
+    return runSmoke(prepared, stop, browser);
   };
   const { GITHUB_ACTIONS, GITHUB_JOB, RUNNER_OS, RUNNER_TEMP, CI_RESTART_INSTALL_CHROMIUM,
     PLAYWRIGHT_BROWSERS_PATH, LOCAL_UI_BROWSER_EXECUTABLE, PATH, HOME, LANG } = environment;
@@ -2390,7 +2414,14 @@ export async function prepareRestartWorkspace(
     throw new Error("Invalid CI restart browser configuration");
   }
 
-  const [prepared] = await runPairedTasks(signal, "restart preparation", workspace, async stop => {
+  // Only the installer can publish success. The smoke may build immediately,
+  // but must see this fresh marker and verify the pin before runtime probes.
+  const browser = {
+    root: PLAYWRIGHT_BROWSERS_PATH,
+    ready: path.join(diagnostics, "chromium-ready-" + randomBytes(16).toString("hex")),
+    deadline: performance.now() + 600_000,
+  };
+  const [prepared] = await runPairedTasks(signal, "restart preparation", stop => workspace(stop, browser), async stop => {
     const finish = startRestartPhase("chromium");
     try {
       const result = await commandRunner([process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"], {
@@ -2399,6 +2430,9 @@ export async function prepareRestartWorkspace(
         logPath: path.join(diagnostics, "chromium-install.log"),
       });
       forwardRestartTimings(result.outputTail);
+      stop.throwIfAborted();
+      if (runSmoke) await mkdir(browser.ready, { mode: 0o700 });
+      browser.deadline = 0;
     } finally {
       finish();
     }
@@ -2413,19 +2447,23 @@ async function executeSmokeOnly({
   sourceEnvironment,
   corepackHome,
   signal,
+  browser,
 }) {
-  const temporaryHome = path.join(workspace, ".lmbg-home");
+  const temporaryHome = path.join(browser ? diagnosticsDirectory : workspace, ".lmbg-home");
   await mkdir(temporaryHome, { recursive: true, mode: 0o700 });
   const environment = buildIsolatedGateEnvironment(
     sourceEnvironment,
     temporaryHome,
     corepackHome,
   );
-  const endBrowser = startRestartPhase("browser-check");
-  const browserRoot = sourceEnvironment.CI_RESTART_INSTALL_CHROMIUM
-    ? sourceEnvironment.PLAYWRIGHT_BROWSERS_PATH : undefined;
-  environment.LOCAL_UI_BROWSER_EXECUTABLE = localUiBrowserPrerequisite(workspace, sourceEnvironment, browserRoot).executable;
-  endBrowser();
+  if (browser) {
+    environment.PLAYWRIGHT_BROWSERS_PATH = browser.root;
+    environment.MIGRATION_RESTART_BROWSER_READY = browser.ready;
+  } else {
+    const endBrowser = startRestartPhase("browser-check");
+    environment.LOCAL_UI_BROWSER_EXECUTABLE = localUiBrowserPrerequisite(workspace, sourceEnvironment).executable;
+    endBrowser();
+  }
   if (sourceEnvironment.MIGRATION_TEST_ADMIN_URL) {
     environment.MIGRATION_TEST_ADMIN_URL = sourceEnvironment.MIGRATION_TEST_ADMIN_URL;
   }
@@ -2440,7 +2478,8 @@ async function executeSmokeOnly({
       runCommand([process.execPath, "scripts/local-migration/restart-smoke.mjs"], {
         cwd: workspace,
         env: environment,
-        timeoutMs: 600_000,
+        // Installation previously finished before the smoke clock started.
+        timeoutMs: 600_000 + (browser?.remainingMs ?? 0),
         logPath: path.join(diagnosticsDirectory, "restart-smoke-command.log"),
         signal,
         terminationGraceMs: RESTART_SMOKE_TERMINATION_GRACE_MS,
@@ -2731,7 +2770,7 @@ async function executeGate({ timeline: suppliedTimeline } = {}) {
       callerIntegrity = await captureCallerIntegrity(callerIntegrityPaths, {
         signal: cancellation.signal,
       });
-      disposable = await prepareRestartWorkspace(
+      result = await prepareRestartWorkspace(
         diagnosticsDirectory,
         cancellation.signal,
         {
@@ -2745,15 +2784,17 @@ async function executeGate({ timeline: suppliedTimeline } = {}) {
             };
           },
         },
+        {
+          runSmoke(prepared, signal, browser) {
+            disposable = prepared;
+            return executeSmokeOnly({
+              source, workspace: prepared.workspace, diagnosticsDirectory,
+              sourceEnvironment: process.env, corepackHome: prepared.corepackHome,
+              signal, browser,
+            });
+          },
+        },
       );
-      result = await executeSmokeOnly({
-        source,
-        workspace: disposable.workspace,
-        diagnosticsDirectory,
-        sourceEnvironment: process.env,
-        corepackHome: disposable.corepackHome,
-        signal: cancellation.signal,
-      });
     } catch (error) {
       primaryError = error;
     } finally {

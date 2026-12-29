@@ -1040,6 +1040,9 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     'source scripts/local-migration/ci-packaging-scratch.sh', 'prepare_packaging_mount', 'pnpm migration:smoke:packaging',
   ]);
   assert.ok(commands('restart').includes('pnpm migration:smoke:restart'));
+  assert.deepEqual(commands('restart').slice(-4, -1), [
+    'source scripts/local-migration/ci-packaging-scratch.sh', 'prepare_restart_mount', 'pnpm migration:smoke:restart',
+  ]);
   for (const lane of ['packaging', 'restart']) {
     const install = prepareWeb + ' smoke';
     const restart = lane === 'restart';

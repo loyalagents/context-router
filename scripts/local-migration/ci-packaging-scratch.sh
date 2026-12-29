@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced only by the packaging step. Never move the runner's TMPDIR, runtime
+# Sourced only by the packaging and restart steps. Never move the runner's TMPDIR, runtime
 # state, diagnostics or the PostgreSQL service onto the disposable mount.
 packaging_has_room() {
   local available id controllers group unified='' memory='' root directory limit usage
@@ -41,14 +41,14 @@ packaging_has_room() {
   return 1
 }
 
-finish_packaging_mount() {
-  local status=$? directory=$CI_PACKAGING_SCRATCH entry
+finish_smoke_mount() {
+  local status=$? directory=$smoke_mount_directory entry
   # The smoke owns removal. Never hide a retained journal recovery path,
   # follow a replacement directory or try a lazy/forced unmount.
-  if [[ -L $directory || $(stat -c '%d:%i' "$directory") != "$packaging_mount_id" ]] ||
+  if [[ -L $directory || $(stat -c '%d:%i' "$directory") != "$smoke_mount_id" ]] ||
       ! mountpoint -q "$directory" ||
       ! entry=$(find "$directory" -mindepth 1 -maxdepth 1 -print -quit) || [[ -n $entry ]]; then
-    echo 'Packaging scratch cleanup could not be confirmed' >&2
+    echo 'Smoke scratch cleanup could not be confirmed' >&2
     exit 1
   fi
   sudo -n umount -- "$directory" || exit 1
@@ -57,19 +57,34 @@ finish_packaging_mount() {
 }
 
 prepare_packaging_mount() {
-  unset CI_PACKAGING_SCRATCH
-  local directory
-  if [[ ${GITHUB_ACTIONS:-} == true && ${PACKAGING_RUNNER:-} == github-hosted && ${RUNNER_OS:-} == Linux ]] &&
+  prepare_smoke_mount packaging "${PACKAGING_RUNNER:-}"
+}
+
+prepare_restart_mount() {
+  local runner=''
+  if [[ ${GITHUB_JOB:-} == restart ]]; then runner=${CI_RESTART_INSTALL_CHROMIUM:-}; fi
+  prepare_smoke_mount restart "$runner"
+}
+
+prepare_smoke_mount() {
+  unset CI_PACKAGING_SCRATCH CI_RESTART_SCRATCH CI_RESTART_SCRATCH_ID
+  local lane=$1 runner=$2 directory
+  if [[ ${GITHUB_ACTIONS:-} == true && $runner == github-hosted && ${RUNNER_OS:-} == Linux ]] &&
       packaging_has_room /proc/meminfo /sys/fs/cgroup /proc/self/cgroup &&
-      directory=$(mktemp -d /tmp/cr-pkg.XXXXXXXX); then
+      directory=$(mktemp -d "/tmp/cr-$lane.XXXXXXXX"); then
     if sudo -n mount -t tmpfs -o "size=6G,nr_inodes=600000,mode=0700,uid=$UID,nodev,nosuid,exec" tmpfs "$directory"; then
-      packaging_mount_id=$(stat -c '%d:%i' "$directory")
-      export CI_PACKAGING_SCRATCH="$directory"
-      trap finish_packaging_mount EXIT
-      echo 'packaging-storage: tmpfs=1 limitMiB=6144'
+      smoke_mount_id=$(stat -c '%d:%i' "$directory")
+      smoke_mount_directory=$directory
+      if [[ $lane == restart ]]; then
+        export CI_RESTART_SCRATCH="$directory" CI_RESTART_SCRATCH_ID="$smoke_mount_id"
+      else
+        export CI_PACKAGING_SCRATCH="$directory"
+      fi
+      trap finish_smoke_mount EXIT
+      echo "$lane-storage: tmpfs=1 limitMiB=6144"
       return 0
     fi
     rmdir -- "$directory" || return 1
   fi
-  echo 'packaging-storage: tmpfs=0 limitMiB=0'
+  echo "$lane-storage: tmpfs=0 limitMiB=0"
 }

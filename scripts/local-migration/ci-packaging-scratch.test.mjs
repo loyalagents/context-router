@@ -88,3 +88,28 @@ test('packaging mount falls back before the smoke, preserves exit status and ref
     await rm(path.join(root, 'scratch'), { recursive: true });
   }
 });
+
+test('only the hosted Linux restart mount exports a separate workspace and retains failed cleanup', async t => {
+  const { run } = await fixture(t);
+  const stubs = `
+    GITHUB_JOB=restart
+    CI_RESTART_INSTALL_CHROMIUM=github-hosted
+    packaging_has_room() { return 0; }
+    mktemp() { mkdir scratch; echo "$PWD/scratch"; }
+    stat() { echo 7:11; }
+    mountpoint() { return 0; }
+    sudo() { echo "$*"; }
+  `;
+  for (const guard of ['GITHUB_JOB=packaging', 'RUNNER_OS=macOS', 'CI_RESTART_INSTALL_CHROMIUM=self-hosted',
+    'packaging_has_room() { return 1; }', 'sudo() { return 1; }']) {
+    const { stdout } = await run(stubs + guard + '\nprepare_restart_mount\ntest -z "${CI_RESTART_SCRATCH:-}"');
+    assert.match(stdout, /restart-storage: tmpfs=0/);
+    assert.doesNotMatch(stdout, /mount/);
+  }
+  const setup = stubs + 'prepare_restart_mount\n';
+  const { stdout } = await run(setup + 'test -d "$CI_RESTART_SCRATCH" && test "$CI_RESTART_SCRATCH_ID" = 7:11 && test -z "${CI_PACKAGING_SCRATCH:-}"');
+  assert.match(stdout, /restart-storage: tmpfs=1/);
+  assert.match(stdout, /umount --/);
+  await assert.rejects(run(setup + 'exit 19'), e => e.code === 19 && e.stdout.includes('umount --'));
+  await assert.rejects(run(setup + 'touch scratch/.retained'), e => e.code === 1 && !e.stdout.includes('umount --'));
+});

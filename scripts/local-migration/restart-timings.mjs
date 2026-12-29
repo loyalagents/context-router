@@ -1,3 +1,4 @@
+import { cpuSample, contentionTimings, nextFields, tracedNextFields } from "./build-diagnostics.mjs";
 import { writeSync } from "node:fs";
 
 const phases = new Set([
@@ -11,15 +12,22 @@ const phases = new Set([
 const output = line => writeSync(process.stdout.fd, line + "\n");
 
 // Independent intervals can overlap. Diagnostics never decide the smoke verdict.
-export function restartTimer(write = output, now = () => performance.now()) {
+export function restartTimer(write = output, now = () => performance.now(), sample = cpuSample) {
   return phase => {
-    let start;
+    let start, before;
     try { start = now(); } catch { return () => {}; }
+    try { before = sample(); } catch { /* Optional kernel counters. */ }
     return () => {
       try {
         const elapsed = Math.round(now() - start);
         if (phases.has(phase) && Number.isSafeInteger(elapsed) && elapsed >= 0) {
-          write(`restart-timing: phase=${phase} elapsedMs=${elapsed}`);
+          let contention = "";
+          try {
+            if (before && (before.throttle || before.pressure !== undefined)) {
+              contention = contentionTimings(before, sample());
+            }
+          } catch { /* Still publish elapsed time. */ }
+          write("restart-timing: phase=" + phase + " elapsedMs=" + elapsed + contention);
         }
       } catch { /* A closed pipe must not interrupt cleanup. */ }
     };
@@ -28,6 +36,10 @@ export function restartTimer(write = output, now = () => performance.now()) {
 
 // Allow only complete tuples, including the older installer summaries.
 const metrics = keys => keys.split(' ').map(key => ' ' + key + '=(?:[0-9]{1,9}|-)').join('');
+const phaseLine = new RegExp('^restart-timing: phase=([a-z0-9-]+) elapsedMs=[0-9]{1,9}' +
+  '(?:' + metrics('cpuPressureMs throttledMs') + ')?$');
+const nextLines = [nextFields, tracedNextFields].map(fields =>
+  new RegExp('^restart-next:' + fields.map(key => ' ' + key + '=[0-9]{1,9}').join('') + '$'));
 const archive = metrics('indexMs indexKB installMs archiveMs archiveKB');
 const aptPhases = metrics('unpackMs configureMs triggersMs');
 const detail = metrics('dpkgReadMs libcMs manDbMs fontconfigMs otherTriggerMs');
@@ -41,9 +53,9 @@ const installLine = new RegExp('^chromium-install: depsMs=[0-9]{1,9} downloadMs=
 export function forwardRestartTimings(tail, write = output) {
   for (const row of (tail ?? "").split("\n")) {
     const line = row.replace(/^\[stdout\] /, "");
-    const match = /^restart-timing: phase=([a-z0-9-]+) elapsedMs=\d{1,9}$/.exec(line);
+    const match = phaseLine.exec(line);
     if ((match && phases.has(match[1])) ||
-        aptLine.test(line) || installLine.test(line)) {
+        aptLine.test(line) || installLine.test(line) || nextLines.some(pattern => pattern.test(line))) {
       try { write(line); } catch { return; }
     }
   }

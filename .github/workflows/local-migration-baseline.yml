@@ -743,7 +743,10 @@ jobs:
         run: pnpm --filter backend exec prisma --version
         timeout-minutes: 5
       - name: Source hosted OAuth and restart contracts
-        run: pnpm migration:smoke:restart
+        run: |-
+          source scripts/local-migration/ci-packaging-scratch.sh
+          prepare_restart_mount
+          pnpm migration:smoke:restart
         timeout-minutes: 31
         env:
           CI_RESTART_INSTALL_CHROMIUM: ${{ runner.environment }}
