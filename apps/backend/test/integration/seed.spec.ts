@@ -19,14 +19,14 @@ describe("seed: seedPreferenceDefinitions()", () => {
   let prisma: PrismaClient;
 
   beforeAll(() => {
-    prisma = getPrismaClient() as unknown as PrismaClient;
+    prisma = getPrismaClient();
   });
 
   beforeEach(async () => {
     // Global beforeEach already ran resetDb + seedPreferenceDefinitions (test-db version).
     // Reset again and run the real seed function so we specifically test seed.ts.
     await resetDb();
-    await seedPreferenceDefinitions();
+    await seedPreferenceDefinitions(prisma);
   });
 
   it("seeds the correct number of definitions", async () => {
@@ -51,7 +51,7 @@ describe("seed: seedPreferenceDefinitions()", () => {
   });
 
   it("is idempotent — running twice does not create duplicates or throw", async () => {
-    await seedPreferenceDefinitions();
+    await seedPreferenceDefinitions(prisma);
     const defs = await prisma.preferenceDefinition.findMany({
       where: { namespace: "GLOBAL", archivedAt: null },
     });

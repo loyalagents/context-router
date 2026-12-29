@@ -28,6 +28,20 @@ afterEach(async () => {
   process.env = originalEnv;
 });
 
+it("leaves catalog seed connections to the caller even when a query fails", async () => {
+  const { seedPreferenceDefinitions } = require("../../prisma/seed");
+  const error = new Error("catalog read failed");
+  const client = {
+    preferenceDefinition: { findFirst: jest.fn().mockRejectedValue(error) },
+    $disconnect: jest.fn(),
+  };
+
+  await expect(seedPreferenceDefinitions(client)).rejects.toBe(error);
+  expect(buildPrismaClientOptions).not.toHaveBeenCalled();
+  expect(PrismaClient).not.toHaveBeenCalled();
+  expect(client.$disconnect).not.toHaveBeenCalled();
+});
+
 it("refuses missing or inherited non-test URLs at setup before the app can load local settings", () => {
   for (const value of [undefined, local.replace("_test", "")]) {
     if (value) process.env.DATABASE_URL = value;
