@@ -5,8 +5,8 @@ import {
 } from "../src/infrastructure/prisma/generated-client";
 import {
   PREFERENCE_CATALOG,
-  PreferenceDefinition,
-} from "../src/config/preferences.catalog";
+  type PreferenceDefinition,
+} from "../src/config/preferences-catalog-data";
 import { buildPrismaClientOptions } from "../src/infrastructure/prisma/prisma-client-options";
 
 const VALUE_TYPE_MAP: Record<string, PreferenceValueType> = {
@@ -106,17 +106,22 @@ async function seedDatabase(prisma: PrismaClient) {
 }
 
 async function main() {
-  const prisma = new PrismaClient(buildPrismaClientOptions());
+  let prisma: PrismaClient | undefined;
   try {
+    prisma = new PrismaClient(buildPrismaClientOptions());
     await seedDatabase(prisma);
+  } catch (error) {
+    // Report the original failure before cleanup can fail independently.
+    console.error("Error seeding database:", error);
+    process.exitCode = 1;
   } finally {
-    await prisma.$disconnect();
+    await prisma?.$disconnect();
   }
 }
 
 if (require.main === module) {
   main().catch((error) => {
-    console.error("Error seeding database:", error);
+    console.error("Error disconnecting Prisma:", error);
     process.exitCode = 1;
   });
 }
