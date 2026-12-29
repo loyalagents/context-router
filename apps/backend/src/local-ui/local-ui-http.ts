@@ -52,6 +52,7 @@ const apiRoutes = new Set([
   '/api/local/mcp/targets',
   '/api/local/mcp/preview',
   '/api/local/mcp/temporary',
+  '/api/local/preferences/removal',
   '/api/local/mcp/save',
   '/api/local/mcp/exchange',
   '/api/local/mcp/changes',
@@ -251,7 +252,9 @@ export class LocalUiBoundary {
       await this.web(req, res);
       return;
     }
-    if (!apiRoutes.has(route) || (route === '/api/local/mcp/temporary' && !this.sharing))
+    const removal = route === '/api/local/preferences/removal';
+    const temporary = route === '/api/local/mcp/temporary';
+    if (!apiRoutes.has(route) || ((temporary || removal) && !this.sharing))
       return rejectUiRequest(res, 404);
     if (req.method !== 'POST') return rejectUiRequest(res, 405);
     if (
@@ -375,6 +378,7 @@ export class LocalUiBoundary {
       control ||
       route === '/api/local/capabilities' ||
       route === '/api/local/session' ||
+      removal ||
       route.startsWith('/api/local/mcp/') ||
       route.startsWith('/api/local/demo/claude/') ||
       route.startsWith('/api/local/demo/codex/')
@@ -411,13 +415,16 @@ export class LocalUiBoundary {
         req[UI_REVALIDATE]();
         return reply(res, 200, result);
       }
+      if (temporary || removal) {
+        req[UI_REVALIDATE]();
+        const removalAction = ['reviewRemoval','confirmRemoval','cancelRemoval'].includes(body.action);
+        if (removal !== removalAction) return rejectUiRequest(res);
+        const view = this.sharing.manage(body, this.sessions.witness(token));
+        req[UI_REVALIDATE]();
+        return reply(res, 200, view);
+      }
       if (route.startsWith('/api/local/mcp/')) {
         req[UI_REVALIDATE]();
-        if (route === '/api/local/mcp/temporary') {
-          const view = this.sharing.manage(body, this.sessions.witness(token));
-          req[UI_REVALIDATE]();
-          return reply(res, 200, view);
-        }
         if (!this.management) return rejectUiRequest(res, 503);
         const result = await this.management.handle(route, body, req[UI_REVALIDATE]);
         req[UI_REVALIDATE]();

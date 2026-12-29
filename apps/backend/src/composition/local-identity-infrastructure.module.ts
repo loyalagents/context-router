@@ -15,6 +15,7 @@ export class LocalIdentityInfrastructureModule {
         SqliteStorageModule.register({
           databaseRoot: configuration.databaseRoot,
           identityRoot: configuration.stateRoot,
+          ...(configuration.syntheticRemoval === true ? { syntheticRemoval: true as const } : {}),
         }),
       ],
       providers: [

@@ -20,6 +20,7 @@ import {
 } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { insertFixtures } from "./seed";
+import { removalTarget, removeEntry, removed } from "./logical-removal";
 import { assertReadResult, ReadResultError, validCore } from "./core-contract";
 import * as conflicts from "./conflict-graph";
 import { contradicts } from "./conflicts";
@@ -138,6 +139,7 @@ export interface AuthorizationConfiguration {
 }
 /** Infrastructure-only synchronous capability. It never leaves the experiment store. */
 export interface AuthorityKernel {
+  readonly logicalRemoval?: boolean;
   assertUnchangedOwner(): void;
   onGrantEnd(action: () => void): void;
   observeWriteDisclosure(
@@ -350,7 +352,12 @@ export class AuthorizationRepository {
   >();
   private readonly imports = new WeakMap<
     object,
-    { original: boolean; credential: string; reviewUntil: number }
+    {
+      original: boolean;
+      credential: string;
+      reviewUntil: number;
+      reviewId: string;
+    }
   >();
   private readonly writeConflicts = new WeakMap<
     object,
@@ -405,6 +412,7 @@ export class AuthorizationRepository {
       invalid();
     const issuer = new URL(configuration.issuer);
     const hostTrial = issuer.hostname === "localhost";
+    if (kernel.logicalRemoval && hostTrial) invalid();
     if (
       issuer.protocol !== "https:" ||
       !["as.hcp.test", "localhost"].includes(issuer.hostname) ||
@@ -551,6 +559,79 @@ export class AuthorizationRepository {
       throw new AuthorityError("unauthenticated");
     return Number(session.expires_at);
   }
+  private readonly removals = new WeakMap<
+    object,
+    {
+      id: string;
+      revision: number;
+      verifier: string;
+      started: number;
+      until: number;
+    }
+  >();
+
+  reviewLogicalRemoval(credential: string, id: string) {
+    return this.kernel.read((db) => {
+      const until = this.management(db, credential);
+      if (this.installed || !this.kernel.logicalRemoval) denied();
+      const row = removalTarget(db, id);
+      const started = this.kernel.now();
+      const ticket = Object.freeze({
+        id,
+        version: Number(row.current_version),
+        scope: "synthetic-logical-only",
+        expiresAt: iso(Math.min(until, started + 60_000)),
+      });
+      this.removals.set(ticket, {
+        id,
+        revision: Number(row.revision),
+        verifier: hash(credential),
+        started,
+        until,
+      });
+      return ticket;
+    });
+  }
+
+  confirmLogicalRemoval(credential: string, ticket: object) {
+    const r = this.removals.get(ticket);
+    this.removals.delete(ticket);
+    if (!r) denied();
+    let until = r.until;
+    const fresh = () => {
+      const now = this.kernel.now();
+      if (
+        !Number.isFinite(now) ||
+        now < r.started ||
+        now >= until ||
+        now - r.started >= 60_000
+      )
+        denied();
+    };
+    this.kernel.write((db) => {
+      until = Math.min(until, this.management(db, credential));
+      if (!equal(hash(credential), r.verifier)) denied();
+      const row = removalTarget(db, r.id);
+      if (Number(row.revision) !== r.revision) denied();
+      fresh();
+      const redacted = removeEntry(db, r.id);
+      const audit = event(
+        db,
+        "context.logicalRemoval",
+        this.kernel.now(),
+        null,
+        {
+          role: "management-client",
+          id: "urn:context-router:synthetic-management",
+        },
+        { version: Number(row.current_version), redacted },
+      );
+      audit.entryId = r.id;
+      audit.categories = parse(row.classification).categories;
+      this.kernel.append(db, audit);
+    }, fresh);
+  }
+
   assertServing(): void {
     this.kernel.snapshot(() => undefined);
   }
@@ -2511,6 +2592,10 @@ export class AuthorizationRepository {
     allowCopyExpiry = false,
   ): boolean {
     const deadlines = this.kernel.read((db) => {
+      // Recheck after rendering, inside admission. No storage access may
+      // follow the final sample of the authority and copy deadlines.
+      if (this.kernel.logicalRemoval && removed(db, context.binding.entryId))
+        denied();
       const result = this.writeRepresentation(
         db,
         context.credential,
@@ -2600,6 +2685,23 @@ export class AuthorizationRepository {
     // Prepare both presentations before the final authority check. The handoff
     // must not serialize/render protected data after that check (including HTML).
     try {
+      // §5.6 preserves only the original channel's fact of commit. Never
+      // present removed bytes to a renderer, even if the store is unavailable.
+      const withhold = () => {
+        if (!this.kernel.logicalRemoval) return false;
+        try {
+          return this.kernel.snapshot((db) =>
+            removed(db, committed.binding.entryId),
+          );
+        } catch (error) {
+          if (!committed.original) throw error;
+          return true;
+        }
+      };
+      if (withhold()) {
+        if (!committed.original) denied();
+        return handoff(200, render(COMPLETION_ONLY));
+      }
       let bytes = render(committed.response.bytes),
         status = committed.response.status;
       const completion = render(COMPLETION_ONLY);
@@ -4468,9 +4570,17 @@ export class AuthorizationRepository {
     const result = this.kernel.write(
       (db) => {
         until = this.management(db, credential);
-        const preview = importPreview(
-          interpretImport(db, input, this.kernel.now()),
+        const interpretation = interpretImport(
+          db,
+          input,
+          this.kernel.now(),
+          (safe) => {
+            input = safe;
+          },
         );
+        if (interpretation.blockedReview)
+          return { blockers: interpretation.blockedReview };
+        const preview = importPreview(interpretation);
         const reviewId = random(),
           csrf = random(),
           expiresAt = this.kernel.now() + 600_000;
@@ -4705,7 +4815,7 @@ export class AuthorizationRepository {
       },
     );
     // Register only after durable return, privately bound to this request's authority.
-    this.imports.set(result, { original, credential, reviewUntil });
+    this.imports.set(result, { original, credential, reviewUntil, reviewId });
     return result;
   }
   releaseImport(result: object): boolean {
@@ -4714,10 +4824,18 @@ export class AuthorizationRepository {
     if (!context) denied();
     try {
       return this.kernel.snapshot((db) => {
-        const authorityUntil = this.management(db, context.credential),
-          now = this.kernel.now();
+        const authorityUntil = this.management(db, context.credential);
+        const retired =
+          this.kernel.logicalRemoval &&
+          !db
+            .prepare(
+              "SELECT 1 FROM management_reviews WHERE id=? AND consumed=1",
+            )
+            .get(context.reviewId);
+        const now = this.kernel.now();
         if (now >= authorityUntil) throw new AuthorityError("unauthenticated");
-        if (!context.original && now >= context.reviewUntil) denied();
+        if (retired || (!context.original && now >= context.reviewUntil))
+          denied();
         return true;
       });
     } catch (error) {

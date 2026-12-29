@@ -768,6 +768,14 @@ export function authorizationHandler(
         if (typeof form.source !== "string") invalid();
         if (form.action !== "review") invalid();
         const review = authority.reviewImport(s.token, input, s.token);
+        if (!review.reviewId)
+          return managementPage(
+            s.token,
+            res,
+            "import-review",
+            "Import unavailable",
+            `<pre>${escape(JSON.stringify(review.blockers, null, 2))}</pre><a href="/manage/import">Back to import</a>`,
+          );
         return managementPage(
           s.token,
           res,
