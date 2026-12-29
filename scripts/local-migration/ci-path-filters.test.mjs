@@ -13,6 +13,7 @@ import './ci-frontend-overlap.test.mjs';
 import './ci-prepare-web.test.mjs';
 import './ci-web-store.test.mjs';
 import './ci-packaging-scratch.test.mjs';
+import './ci-apt-mirrors.test.mjs';
 import './ci-chromium-fonts.test.mjs';
 import './ci-retry-macos.test.mjs';
 import './ci-mac-queue.test.mjs';
@@ -67,15 +68,18 @@ const changed = (file, extra = {}) => ({ file, status: 'M', oldMode: '100644', n
 const selected = changes => Object.entries(classifyChanges(changes)).filter(([, value]) => value).map(([lane]) => lane).sort();
 const product = ['backend', 'browser', 'dashboard', 'demo', 'desktop', 'eval', 'governance', 'hcp', 'identity', 'packaging', 'postgres', 'sqlite', 'web'];
 
+const linuxProduct = product.filter(lane => lane !== 'desktop');
+
 test('fixed routing covers direct and cross-package consumers without unrelated tooling', () => {
   const cases = [
-    ['apps/backend/src/domains/preferences/service.ts', product],
+    ['apps/backend/src/domains/preferences/service.ts', linuxProduct],
     ['apps/backend/test/local-model/fixtures/session-fixture.mjs', [...product, 'restart']],
-    ['apps/backend/src/mcp/auth/oauth-metadata.controller.ts', [...product, 'restart']],
-    ['apps/backend/src/modules/auth/auth.service.ts', [...product, 'restart']],
-    ['apps/backend/src/bootstrap/hosted-bootstrap.ts', [...product, 'restart']],
-    ['apps/backend/src/config/preferences.catalog.json', [...product, 'restart']],
-    ...['apps/backend/src/schema.gql', 'apps/backend/package.json', 'apps/backend/nest-cli.json', 'apps/backend/test/contracts/fixtures/http-contracts.v1.json', 'apps/backend/test/contracts/fixtures/mcp-contract-baseline.json', 'apps/backend/test/local-model/fixtures/qwen35-template.txt'].map(file => [file, [...product, 'restart']]),
+    ['apps/backend/src/mcp/auth/oauth-metadata.controller.ts', [...linuxProduct, 'restart']],
+    ['apps/backend/src/modules/auth/auth.service.ts', [...linuxProduct, 'restart']],
+    ['apps/backend/src/bootstrap/hosted-bootstrap.ts', [...linuxProduct, 'restart']],
+    ['apps/backend/src/config/preferences.catalog.json', [...linuxProduct, 'restart']],
+    ...['apps/backend/src/schema.gql', 'apps/backend/src/main.ts'].map(file => [file, [...linuxProduct, 'restart']]),
+    ...['apps/backend/package.json', 'apps/backend/nest-cli.json', 'apps/backend/test/contracts/fixtures/http-contracts.v1.json', 'apps/backend/test/contracts/fixtures/mcp-contract-baseline.json', 'apps/backend/test/local-model/fixtures/qwen35-template.txt'].map(file => [file, [...product, 'restart']]),
     ['apps/web/app/dashboard/page.tsx', ['browser', 'dashboard', 'demo', 'packaging', 'web']],
     ['apps/web/app/globals.css', ['browser', 'dashboard', 'demo', 'packaging', 'web']],
     ['apps/web/test/hcp-source-browser.test.mjs', ['browser', 'dashboard', 'demo', 'web']],
@@ -101,7 +105,6 @@ test('fixed routing covers direct and cross-package consumers without unrelated 
 });
 
 test('portable changes keep Linux coverage, and a single native input still requires a Mac', () => {
-  const linuxProduct = product.filter(lane => lane !== 'desktop');
   const isolated = [
     'apps/backend/src/infrastructure/hcp-experiment/disclosure.ts',
     'apps/backend/src/hcp-source.ts',
@@ -149,6 +152,9 @@ test('non-native inputs retain every previously selected Linux job', () => {
       'apps/backend/test/setup/test-app.ts', 'apps/backend/test/setup/test-database-target.ts',
       'apps/backend/test/setup/test-db.ts',
       'apps/backend/test/eval-runner/harness.ts', 'apps/backend/test/local-ui/synthetic-peer.cjs',
+      'apps/backend/test/local-ui/recovery/interrupt.mjs', 'apps/backend/test/local-ui/recovery/profile.mjs',
+      'apps/backend/test/local-ui/recovery/snapshot.mjs', 'apps/backend/test/local-ui/recovery/store.mjs',
+      'apps/backend/test/local-database/hcp-experiment/remove-child.cjs',
       'apps/backend/test/integration/storage-contracts/local-coordination.contract.ts',
       'apps/backend/test/integration/storage-contracts/postgres-storage.fixture.ts',
       'apps/backend/test/integration/storage-contracts/storage.contract.ts',
@@ -169,13 +175,44 @@ test('non-native inputs retain every previously selected Linux job', () => {
   const deployment = ['cloudbuild.yaml', 'cloudrun.env.example', '.gcloudignore', 'docs/useful/LOCAL_UI.md'].map(file => changed(file));
   assert.deepEqual(selected(deployment), withoutMac(CI_LANES));
   for (const file of [
-    'cloudbuild-other.yaml', 'apps/backend/test/setup/unknown.ts', 'apps/backend/src/main.ts',
+    'cloudbuild-other.yaml', 'apps/backend/test/setup/unknown.ts', 'apps/backend/src/bootstrap/local-ui.ts',
     'apps/backend/test/local-mcp/fixtures/pilot-loss-proxy.mjs', 'apps/backend/scripts/demo/clients.mjs',
     'apps/backend/prisma/schema.prisma', 'apps/backend/tsconfig.json', 'apps/web/next.config.mjs',
     'apps/desktop/test/offline/recovery/review.mjs', 'apps/desktop/test/run-native.mjs',
     'apps/desktop/test/native/guardian.test.mjs', 'examples/demo-10-2026/runtime.mjs',
     '.github/workflows/native-qualification.yml', 'scripts/local-migration/ci-build-desktop.mjs',
   ]) assert.deepEqual(selected([...deployment, changed(file)]), [...CI_LANES].sort(), file);
+});
+
+test('nightly integration defers only Mac and never masks a direct native input', () => {
+  const linux = CI_LANES.filter(lane => lane !== 'desktop').sort();
+  const ordinary = ['domains/documents/read.ts', 'modules/workflow/service.ts',
+    'infrastructure/storage/postgres/repository.ts', 'local-ui/handler.ts'];
+  for (const source of ordinary) {
+    assert.deepEqual(selected([changed('apps/backend/src/' + source)]), linuxProduct);
+  }
+  const helpers = ['ci-apt-mirrors.mjs', 'ci-install-chromium.mjs', 'ci-prepare-web.sh',
+    'ci-web-store.mjs', 'ci-chromium-fonts.mjs', 'ci-frontend-pair.mjs', 'ci-frontend-overlap.mjs',
+    'ci-test-partitions.mjs', 'ci-test-partitions.test.mjs', 'ci-path-filters.test.mjs', 'ci-governance.mjs',
+    'ci-postgres-filter.cjs', 'ci-sqlite-filter.cjs', 'ci-packaging-scratch.sh', 'ci-packaging-scratch.test.mjs'];
+  for (const helper of helpers) {
+    assert.deepEqual(selected([changed('scripts/local-migration/' + helper)]), linux);
+  }
+  const mixed = [changed('scripts/local-migration/ci-prepare-web.sh'), changed('apps/backend/src/main.ts')];
+  for (const source of ['domains/shared/ports/ai.tokens.ts', 'modules/permission-grant/grant-decision.ts',
+    'modules/auth/local-identity-admin.cli.ts', 'modules/auth/local-identity-filesystem.ts', 'local-mcp.ts',
+    'bootstrap/local-ui.ts', 'infrastructure/local-model/engine/pdf-process.mjs',
+    'domains/preferences/fixtures/shared.ts', 'infrastructure/managed/managed-prepare.ts',
+    'infrastructure/storage/sqlite/sqlite-schema.ts', 'new-owner/service.ts']) {
+    assert.deepEqual(selected([...mixed, changed('apps/backend/src/' + source)]), [...CI_LANES].sort(), source);
+  }
+  for (const file of ['apps/desktop/native/guardian.m', 'scripts/local-migration/ci-build-desktop.mjs',
+    'apps/backend/test/local-database/hcp-experiment/authorization-child.cjs',
+    'apps/backend/test/local-ui/recovery/unknown.mjs', 'apps/desktop/test/offline/recovery/review.mjs',
+    'apps/backend/prisma/schema.prisma', '.github/workflows/retry-macos.yml', 'pnpm-lock.yaml']) {
+    assert.deepEqual(selected([...mixed, changed(file)]), [...CI_LANES].sort());
+  }
+  assert.deepEqual(selected([changed('apps/backend/src/main.ts', { newMode: '100755' })]), [...CI_LANES].sort());
 });
 
 test('a ready deployment PR skips only Mac and moving a native input still requires it', async () => {
@@ -882,7 +919,8 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const steps = jobs[lane].steps;
     assert.deepEqual(steps.filter(step => step.if).map(step => step.uses ?? step.run), lane === 'web'
       ? ['node scripts/local-migration/ci-web-store.mjs --publish', 'actions/cache/save@v5'] : []);
-    const builds = [installBrowserDeps, 'pnpm --filter backend prisma:generate',
+    assert.ok(!commands(lane).includes('pnpm --filter backend prisma:generate'), 'parallel setup owns Prisma');
+    const builds = [installBrowserDeps,
       ...(overlap(lane) ? [] : [prepareWeb]), web(lane)];
     assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
@@ -985,7 +1023,7 @@ test('only the four web jobs read the precise pnpm cache and only main can popul
   for (const [lane, step] of cached) {
     const steps = jobs[lane].steps;
     const install = steps.findIndex(s => s.run === 'bash scripts/local-migration/ci-prepare-web.sh dependencies');
-    assert.deepEqual(steps[install].env, { WEB_PNPM_CACHE: "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}" });
+    assert.deepEqual(steps[install].env, { CI_APT_RUNNER: '${{ runner.environment }}', WEB_PNPM_CACHE: "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}" });
     assert.equal(steps[install].if, undefined);
     assert.equal(steps[install]['continue-on-error'], undefined);
     if (step.uses === 'actions/cache/restore@v5') {
@@ -1013,6 +1051,7 @@ test('all six Chromium jobs keep their separate font cache and always run the in
     const steps = jobs[lane].steps;
     const i = steps.findIndex(cache);
     assert.equal(steps[i].with.path, '${{ runner.temp }}/playwright-fonts');
+    assert.equal(steps[i].with['restore-keys'], 'playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-');
     assert.match(steps[i].with.key, /runner.arch.*steps.fonts.outputs.image.*hashFiles.*pnpm-lock.yaml/);
     const prepare = 'bash scripts/local-migration/ci-prepare-web.sh';
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
@@ -1025,6 +1064,7 @@ test('all six Chromium jobs keep their separate font cache and always run the in
     const required = [prepare + ' dependencies', install, save];
     assert.deepEqual(steps.flatMap(step => step.run?.split('\n') ?? []).filter(cmd => required.includes(cmd)), required);
     assert.equal(steps[i + 1].run, required[0]);
+    assert.equal(steps[i + 1].env.CI_APT_RUNNER, '${{ runner.environment }}');
     assert.equal(steps[i + 1]['timeout-minutes'], 11);
     const j = steps.findIndex(step => step.run?.split('\n').includes(install));
     assert.equal(steps[j + 1].run, save);

@@ -37,7 +37,10 @@ case "${1:-web}" in
     timeout --kill-after=10s 10m "${install[@]}" &
     packages_pid=$!
     timeout --kill-after=10s 1m node scripts/local-migration/ci-chromium-fonts.mjs restore &
-    wait_pair "$packages_pid" "$!" "Frozen install" "Font restore"
+    fonts_pid=$!
+    timeout --kill-after=2s 8s node scripts/local-migration/ci-apt-mirrors.mjs &
+    wait "$!" || echo "chromium-mirror: result=unavailable"
+    wait_pair "$packages_pid" "$fonts_pid" "Frozen install" "Font restore"
     exit 0 ;;
   smoke)
     # Corepack is already seeded. Both private prerequisites must settle
@@ -52,10 +55,16 @@ case "${1:-web}" in
   *) echo "Unknown browser setup phase" >&2; exit 1 ;;
 esac
 
-# Prisma is ready and web codegen reads the tracked SDL.
+# Only the browser installer may overlap generation. Both builds need Prisma.
 PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright" \
   timeout --kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs web &
 install_pid=$!
+timeout --kill-after=10s 5m pnpm --filter backend prisma:generate &
+if ! wait "$!"; then
+  echo "Prisma generation failed" >&2
+  wait "$install_pid" || true
+  exit 1
+fi
 NODE_ENV=production timeout --kill-after=10s 5m pnpm --filter backend build &
 backend_pid=$!
 NODE_ENV=production timeout --kill-after=10s 5m pnpm --filter web build &

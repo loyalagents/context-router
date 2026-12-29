@@ -42,11 +42,19 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       });
     }
     const build = app => prepare(app, ['pnpm', '--filter', app, 'build'], { NODE_ENV: 'production' }, 300_000);
+    const chrome = prepare('chromium', ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'],
+      { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, 600_000);
+
+    // The installer uses its private directory. Neither build may read a
+    // partially generated Prisma client, even when Chromium finishes first.
+    if (!await prepare('prisma', ['pnpm', '--filter', 'backend', 'prisma:generate'], {}, 300_000)) {
+      await chrome;
+      signal.throwIfAborted();
+      throw new AggregateError(errors, 'Frontend preparation failed');
+    }
     let nextFinished = false;
     const next = build('web').finally(() => { nextFinished = true; });
     const backend = build('backend');
-    const chrome = prepare('chromium', ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'],
-      { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, 600_000);
 
     // Only HCP talks directly to the backend without consuming .next.
     await Promise.all([backend, chrome]);

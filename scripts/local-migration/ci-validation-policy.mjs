@@ -18,7 +18,7 @@ export const NONRUNTIME_PATHS = Object.freeze([
   'docs/useful/AGENT_WORKFLOW.md', 'print-repo-structure.sh',
   'scripts/print-repo-structure.test.mjs',
 ]);
-const POLICY_VERSION = 13;
+const POLICY_VERSION = 14;
 // Fixed job coverage, not commands or a general dependency scheduler.
 export const CI_LANES = Object.freeze(['backend', 'sqlite', 'hcp', 'governance', 'postgres', 'identity', 'web', 'browser', 'dashboard', 'demo', 'packaging', 'desktop', 'orchestrator', 'eval', 'harbor', 'restart']);
 const PRODUCT_LANES = ['backend', 'postgres', 'web', 'packaging', 'desktop', 'eval'];
@@ -36,14 +36,40 @@ const linuxOnlyInputs = new Set([
   'apps/backend/test/setup/test-app.ts', 'apps/backend/test/setup/test-database-target.ts',
   'apps/backend/test/setup/test-db.ts', 'apps/backend/test/eval-runner/harness.ts',
   'apps/backend/test/local-ui/synthetic-peer.cjs',
+  'apps/backend/test/local-ui/recovery/interrupt.mjs', 'apps/backend/test/local-ui/recovery/profile.mjs',
+  'apps/backend/test/local-ui/recovery/snapshot.mjs', 'apps/backend/test/local-ui/recovery/store.mjs',
+  'apps/backend/test/local-database/hcp-experiment/remove-child.cjs',
   'apps/backend/test/integration/storage-contracts/local-coordination.contract.ts',
   'apps/backend/test/integration/storage-contracts/postgres-storage.fixture.ts',
   'apps/backend/test/integration/storage-contracts/storage.contract.ts',
   'apps/web/.env.example', 'apps/web/.eslintrc.json', 'apps/web/codegen.ts',
   'apps/web/postcss.config.mjs', 'apps/web/tailwind.config.ts',
   'apps/desktop/test/offline/profile-journey.mjs', 'apps/desktop/test/offline/profile-supervision.mjs',
+  'scripts/local-migration/ci-apt-mirrors.mjs', 'scripts/local-migration/ci-apt-mirrors.test.mjs',
+  'scripts/local-migration/ci-chromium-fonts.mjs', 'scripts/local-migration/ci-chromium-fonts.test.mjs',
+  'scripts/local-migration/ci-frontend-overlap.mjs', 'scripts/local-migration/ci-frontend-overlap.test.mjs',
+  'scripts/local-migration/ci-frontend-pair.mjs', 'scripts/local-migration/ci-frontend-pair.test.mjs',
+  'scripts/local-migration/ci-install-chromium.mjs', 'scripts/local-migration/ci-prepare-web.sh',
+  'scripts/local-migration/ci-prepare-web.test.mjs', 'scripts/local-migration/ci-web-store.mjs',
+  'scripts/local-migration/ci-web-store.test.mjs',
+  'scripts/local-migration/ci-test-partitions.mjs', 'scripts/local-migration/ci-test-partitions.test.mjs',
+  'scripts/local-migration/ci-path-filters.test.mjs', 'scripts/local-migration/ci-governance.mjs',
+  'scripts/local-migration/ci-postgres-filter.cjs', 'scripts/local-migration/ci-sqlite-filter.cjs',
+  'scripts/local-migration/ci-packaging-scratch.sh', 'scripts/local-migration/ci-packaging-scratch.test.mjs',
 ]);
 // Filter only the Mac job. All Linux checks, including portable desktop, stay selected.
+function nightlyIntegration(file) {
+  // These application changes retain all Linux consumers. The scheduled
+  // build exercises their integration with the Mac runtime on main.
+  if (file.includes('/fixtures/')) return false;
+  if (!file.startsWith('apps/backend/src/')) return false;
+  const source = file.slice('apps/backend/src/'.length);
+  // Keep direct runtime imports, native fixture entrypoints and build inputs.
+  if (/^(?:modules\/auth\/local-identity|modules\/permission-grant\/grant-decision\.|domains\/shared\/ports\/ai\.tokens\.)/.test(source)) return false;
+  return /^(?:common|composition|config|domains|local-ui|mcp|modules|infrastructure\/(?:prisma|storage\/postgres|vertex-ai))\//.test(source) ||
+    ['app.module.ts', 'bootstrap/hosted-bootstrap.ts', 'main.ts', 'schema.gql'].includes(source);
+}
+
 function portableOnly(file) {
   if (linuxOnlyInputs.has(file) || /^examples\/demo-10-2026\/[^/]+\.test\.mjs$/.test(file)) return true;
   if (file.startsWith('apps/backend/src/infrastructure/hcp-experiment/') ||
@@ -76,7 +102,7 @@ function lanesForChange(change) {
         (status === 'A' && oldMode === '000000' && regular(newMode)) ||
         (status === 'D' && regular(oldMode) && newMode === '000000'))) return CI_LANES;
   const lanes = lanesForFile(file);
-  return portableOnly(file) ? lanes.filter(lane => lane !== 'desktop') : lanes;
+  return portableOnly(file) || nightlyIntegration(file) ? lanes.filter(lane => lane !== 'desktop') : lanes;
 }
 function lanesForFile(file) {
   if (file.startsWith('apps/backend/')) {

@@ -11,6 +11,8 @@ const historicalBase = 'e'.repeat(40);
 const merge = 'd'.repeat(40);
 const path = '.github/workflows/local-migration-baseline.yml';
 const product = parse(await readFile(new URL('../../' + path, import.meta.url), 'utf8'));
+const nightlyPath = '.github/workflows/native-qualification.yml';
+const nightly = parse(await readFile(new URL('../../' + nightlyPath, import.meta.url), 'utf8'));
 const retry = 'actions/jobs/10/rerun';
 
 function fixture(event = 'pull_request', recordedBase = base) {
@@ -66,15 +68,18 @@ function fixture(event = 'pull_request', recordedBase = base) {
   };
   const reasons = [];
   return { args: { run, github, repository, trustedSha: base, onReject: reason => reasons.push(reason) },
-    run, list, mac, jobs, check, notes, pr, tip, main, latest, runs, workflow, writes,
+    run, list, mac, jobs, check, notes, pr, tip, main, latest, runs, workflow, writes, data,
     headWorkflow, selection, checkout, commit, reasons, calls };
 }
 
 test('retry runs only trusted pinned code and only the final verdict depends on native', async () => {
   const workflow = parse(await readFile(new URL('../../.github/workflows/retry-macos.yml', import.meta.url), 'utf8'));
-  assert.deepEqual(workflow.on, { workflow_run: { workflows: [product.name], types: ['completed'] } });
+  assert.deepEqual(workflow.on, { workflow_run: { workflows: [product.name, nightly.name], types: ['completed'] } });
   assert.deepEqual(workflow.permissions, {});
   assert.deepEqual(Object.keys(workflow.jobs), ['retry']);
+  assert.match(workflow.jobs.retry.if, /github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1/);
+  assert.match(workflow.jobs.retry.if, /name == 'Mac native qualification' && github.event.workflow_run.event == 'schedule'/);
+  assert.deepEqual(Object.keys(nightly.jobs), ['native']);
   const { permissions, steps } = workflow.jobs.retry;
   assert.deepEqual(permissions, { actions: 'write', checks: 'read', contents: 'read', 'pull-requests': 'read' });
   assert.equal(steps.length, 3);
@@ -119,6 +124,45 @@ test('Mac retry compares the actual test merge even when the branch has an older
   assert.equal(await retryMac(push.args), false);
   assert.deepEqual(push.writes, []);
   assert.deepEqual(push.reasons, ['workflow-changed']);
+});
+
+function scheduled(conclusion = 'cancelled') {
+  const f = fixture('push');
+  Object.assign(f.run, { name: nightly.name, path: nightlyPath, event: 'schedule', conclusion });
+  Object.assign(f.latest, f.run);
+  f.mac.name = f.check.name = nightly.jobs.native.name;
+  Object.assign(f.list, { jobs: [f.mac], total_count: 1 });
+  f.data[`contents/${nightlyPath}?ref=${head}`] = f.headWorkflow;
+  f.data[`contents/${nightlyPath}?ref=${base}`] = f.workflow;
+  f.data['actions/workflows/native-qualification.yml/runs?event=schedule&per_page=1'] = {
+    total_count: 10, workflow_runs: [structuredClone(f.latest)],
+  };
+  return f;
+}
+
+test('only the latest nightly sample can retry once after confirmed hosted capacity loss', async () => {
+  for (const conclusion of ['failure', 'cancelled']) {
+    const f = scheduled(conclusion);
+    assert.equal(await retryMac(f.args), true);
+    assert.deepEqual(f.writes, [['POST', retry]]);
+  }
+  for (const change of [
+    f => f.run.event = 'workflow_dispatch', f => f.run.event = 'push', f => f.run.event = 'pull_request',
+    f => f.run.path = path, f => f.run.head_branch = 'release', f => f.run.run_attempt++,
+    f => f.run.head_repository = { full_name: 'fork/repo' }, f => f.run.conclusion = 'success',
+    f => f.list.total_count++, f => f.list.jobs.push(f.mac), f => f.mac.run_id++, f => f.mac.run_attempt++,
+    f => f.mac.name = 'desktop-native', f => f.mac.conclusion = 'failure', f => f.mac.runner_id++,
+    f => f.mac.runner_name = 'assigned', f => f.mac.steps.push({}), f => f.mac.labels = ['macos-26'],
+    f => f.check.name = 'desktop-native', f => f.check.check_suite.id++, f => f.notes.pop(),
+    f => f.notes[0].message = 'cancelled', f => f.headWorkflow.sha = head,
+    f => f.data['actions/workflows/native-qualification.yml/runs?event=schedule&per_page=1'].workflow_runs[0].id++,
+    f => f.latest.run_attempt++, f => f.latest.head_sha = base, f => f.latest.event = 'workflow_dispatch',
+  ]) {
+    const f = scheduled();
+    change(f);
+    assert.equal(await retryMac(f.args), false, String(change));
+    assert.deepEqual(f.writes, []);
+  }
 });
 
 test('Mac retry accepts an older recorded PR base when the tested merge still matches main and the PR head', async () => {
