@@ -17,7 +17,11 @@ async function start(t, scenario, phase = 'web') {
   await writeFile(path.join(root, 'timeout'), `#!/usr/bin/env bash
 set -eu
 case "$*" in
+  "--kill-after=10s 10m pnpm install --frozen-lockfile --store-dir $RUNNER_TEMP/web-pnpm --config.verify-store-integrity=true --config.strict-store-pkg-content-check=true --config.side-effects-cache=false")
+    [[ -f cache.done ]]
+    name=packages code=$PACKAGES ;;
   '--kill-after=10s 10m pnpm install --frozen-lockfile')
+    [[ -z "\${WEB_PNPM_CACHE:-}" ]]
     name=packages code=$PACKAGES ;;
   '--kill-after=10s 1m node scripts/local-migration/ci-chromium-fonts.mjs restore')
     name=fonts code=$FONTS ;;
@@ -56,6 +60,10 @@ done
 exit 81
 `, { mode: 0o700 });
   await writeFile(path.join(root, 'node'), `#!/usr/bin/env bash
+if [[ "$1" == scripts/local-migration/ci-web-store.mjs ]]; then
+  echo "$WEB_PNPM_CACHE" > cache.done
+  exit 0
+fi
 [[ "$1" == scripts/local-migration/build-diagnostics.mjs ]] || exit 80
 [[ -f install.done && -f backend.done && -f build.done ]] || exit 81
 echo attempted > diagnostic.done
@@ -69,6 +77,19 @@ exit 9
   const done = async name => (await readFile(path.join(root, name + '.done'), 'utf8')).trim();
   return { result, done };
 }
+
+test('web cache hits and misses keep the frozen install and content verification mandatory', async t => {
+  for (const match of ['hit', 'miss']) {
+    for (const code of ['0', '1']) {
+      const { result, done } = await start(t, { WEB_PNPM_CACHE: match, PACKAGES: code, FONTS: '0' }, 'dependencies');
+      if (code === '0') await result;
+      else await assert.rejects(result, { code: 1 });
+      assert.equal(await done('cache'), match);
+      assert.equal(await done('packages'), code);
+      assert.equal(await done('fonts'), '0');
+    }
+  }
+});
 
 test('web setup overlaps three bounded commands, waits for all and propagates any failure', async t => {
   for (const [install, build, backend] of [
