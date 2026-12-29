@@ -64,14 +64,13 @@ records the reviewed revisions, current code/test evidence, HCP requirements,
 gaps and proposed acceptance scenarios. It supersedes the initial six-area map
 in this reference; it is not runtime conformance evidence.
 
-The canonical [active alignment brief](../plans/active/hcp-alignment/README.md)
-owns the proposed architecture, package/profile scope, historical-data policy,
-activation decisions, and testable checkpoints. The accepted direction is to
-redesign directly around HCP without backwards compatibility: APIs, tools, schemas,
-and application consumers may change together, with no required legacy adapters
-or compatibility projections. All existing CR application data and database
-migration history may be deleted; preservation and historical conversion are not
-required. Start with a fresh HCP schema and isolated synthetic stores. Prioritize
+The [application migration plan](../plans/active/hcp-app-migration/README.md)
+owns P0–P4, from cleanup and contributor setup through the shared app, both
+Claude integrations and the local cutover. The [alignment brief](../plans/active/hcp-alignment/README.md)
+owns protocol scope, adoption evidence and qualification. APIs, tools, schemas
+and application consumers may change together. Fresh HCP stores require no
+legacy adapters, data conversion or migration history. Preserve installations
+and trial evidence during development. Start with isolated synthetic stores. Prioritize
 working HCP behavior quickly and concrete adoption findings that lead to reusable
 specification, guidance, or tooling fixes. Deployment/adapter support is a separate
 C0 decision, now settled as SQLite only. C1–C4 merged in PRs #204–#207. The
@@ -100,8 +99,7 @@ its scope; human Ctrl-C/full stop-reopen remain deferred. The
 [source runbook](HCP_SOURCE.md) describes the isolated synthetic dashboard.
 This is partial C6, not installed-artifact or conformance qualification.
 
-The [alignment plan](../plans/active/hcp-alignment/README.md) owns the
-current milestone and open decisions. The C6 UI and
+The C6 UI and
 [C7c Activity](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c7c-activity-and-permission-visibility)
 handoffs have merged. C8 covers protocol fixes and CR adoption. C9 owns the
 remaining mandatory capabilities and qualification, including C7c coverage.
@@ -213,19 +211,20 @@ that distinction when using Context Router's evaluations as evidence.
 
 ## Working Across The Repositories
 
-Keep the [canonical alignment brief](../plans/active/hcp-alignment/README.md)
-under the [work portfolio](../plans/README.md). Update it in place. Link to this reference for repository
-ownership. These documents do not change pilot priorities or authorize a migration.
+The [work portfolio](../plans/README.md) routes application and protocol work.
+Update the owning brief in place. These documents do not change pilot priorities
+or authorize implementation.
 
-The plan records an HCP-specific exception to legacy-contract preservation and
-compatibility windows in [interface evolution](INTERFACE_EVOLUTION.md). Coordinate
+The [alignment brief](../plans/active/hcp-alignment/README.md#historical-data-and-shared-paths)
+records the exception to legacy compatibility windows for the redesigned app.
+Follow [interface evolution](INTERFACE_EVOLUTION.md) for supported paths. Coordinate
 producer/consumer changes and test the new contracts under
 [the validation policy](AGENT_WORKFLOW.md#validation-and-context-discipline).
 Backend behavior changes remain tests first. The redesign must preserve credential
 separation, privacy, truthful provenance, persistence, and recovery guarantees.
-The accepted redesign includes discarding old CR data/migrations without another
-preservation decision; the plan scopes reset mechanics and checks. New HCP data
-retains its lifecycle guarantees. Policy for unrelated work is unchanged.
+The clean break concerns compatibility and historical conversion. Any reset
+of installed state follows the [pilot reset policy](../plans/active/colleague-pilot/README.md#pilot-reset-policy).
+New HCP data retains its lifecycle guarantees. Policy for unrelated work is unchanged.
 
 For changes in `hcp-spec`, follow its
 [build instructions](https://github.com/loyalagents/hcp-spec#building-and-checking):
