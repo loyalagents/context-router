@@ -625,7 +625,9 @@ assistant participates. Use a separate artifact and return to Lucas before
 any setup, discovery in Claude, live prompt or use of personal data.
 
 The C8d integrator owns `codex/c8d-2b-dashboard-relay` from `b69b898e`.
-Independent plan and full-diff reviews request inherited settings. Effective
-model and effort are unverified. Record the candidate, review dispositions,
-focused Mac results and applicable Product CI on the PR. No changes to native
+The offline journey passed on `8cc12aa7` after the pairing timing fix.
+[PR #278](https://github.com/loyalagents/context-router/pull/278) tracks
+the exact candidate, independent plan and full-diff review, staged receipt,
+focused Mac checks and applicable Product CI. Reviewers requested inherited
+settings. Effective model and effort are unverified. No changes to native
 C or Swift code, CI policy, installed package or HCP mapping are proposed.

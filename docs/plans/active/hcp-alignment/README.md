@@ -2,7 +2,8 @@
 
 **C8d checkpoint 2B connects the synthetic dashboard to a staged Mac relay offline.**
 [Phase 6](c8d-demo-profiles.md#phase-6-supervised-dashboard-relay) uses
-simulated MCP clients. The [4C.3 recovery decision](c8d-demo-profiles.md#phase-4c3-recovery-decision)
+simulated MCP clients. [PR #278](https://github.com/loyalagents/context-router/pull/278)
+records verification and review. The [4C.3 recovery decision](c8d-demo-profiles.md#phase-4c3-recovery-decision)
 closes the synthetic exercise in [#275](https://github.com/loyalagents/context-router/pull/275).
 Activating an old backup and permanent deletion remain open.
 [PR #261](https://github.com/loyalagents/context-router/pull/261) merged the
