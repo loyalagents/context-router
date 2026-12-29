@@ -66,7 +66,7 @@ jobs:
 
   backend-tests:
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.eval_fixtures == 'true'
     runs-on: ubuntu-latest
 
     services:
@@ -113,17 +113,31 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
 
       - name: Run unit tests
+        if: needs.changes.outputs.backend == 'true'
         run: pnpm test:unit
 
       - name: Run integration tests
+        if: needs.changes.outputs.backend == 'true'
         run: pnpm test:integration
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
 
       - name: Run e2e tests
+        if: needs.changes.outputs.backend == 'true'
         run: pnpm test:e2e:tests-only
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
+
+      # Each scenario resets the same disposable database. Keep them serial.
+      - name: Compare I-9 form-fill snapshots
+        working-directory: .
+        shell: bash
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
+        run: |
+          pnpm eval:run --scenario elena-marquez-i9-template-smoke
+          pnpm eval:run --scenario samir-desai-i9-template-smoke
 
   local-orchestrator-checks:
     needs: changes

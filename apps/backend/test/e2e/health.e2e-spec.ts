@@ -19,7 +19,22 @@ describe('Health (e2e)', () => {
   });
 
   afterAll(async () => {
+    const server = app.getHttpServer();
     await app.close();
+    expect(server.listening).toBe(false);
+  });
+
+  it('keeps one loopback listener across health and MCP requests', async () => {
+    const server = app.getHttpServer();
+    const initial = server.address();
+    expect(server.listening).toBe(true);
+    expect(initial).toMatchObject({ address: '127.0.0.1' });
+    expect(initial.port).toBeGreaterThan(0);
+
+    await request(server).get('/health').expect(200);
+    expect(server.address()).toEqual(initial);
+    await request(server).get('/mcp').expect(405);
+    expect(server.address()).toEqual(initial);
   });
 
   describe('GET /health', () => {

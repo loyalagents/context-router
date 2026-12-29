@@ -375,7 +375,9 @@ export async function createTestApp(
     }),
   );
 
-  await app.init();
+  // Bind once per app so Supertest cannot open and close a wildcard
+  // listener on a new ephemeral port for every request.
+  await app.listen(0, '127.0.0.1');
 
   return {
     app,
