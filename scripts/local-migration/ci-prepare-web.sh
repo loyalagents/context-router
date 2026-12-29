@@ -24,10 +24,14 @@ wait_pair() {
   if (( first || second )); then exit 1; fi
 }
 
-case "${1:-web}" in
-  dependencies)
-    # The font verifier uses only Node built-ins and the runner's APT index.
-    # It handles cache misses internally. Join before starting any APT install.
+# Smoke jobs wait for both before taking integrity snapshots. The four web
+# jobs run these phases in separate process groups and join them in Node.
+case "${1:-}" in
+  packages|dependencies)
+    if [[ "$1" == packages && "${WEB_PNPM_CACHE:-}" != hit && "${WEB_PNPM_CACHE:-}" != miss ]]; then
+      echo "Expected an explicit private store mode" >&2
+      exit 1
+    fi
     install=(pnpm install --frozen-lockfile)
     if [[ -n "${WEB_PNPM_CACHE:-}" ]]; then
       node scripts/local-migration/ci-web-store.mjs
@@ -36,12 +40,9 @@ case "${1:-web}" in
     fi
     timeout --kill-after=10s 10m "${install[@]}" &
     packages_pid=$!
-    timeout --kill-after=10s 1m node scripts/local-migration/ci-chromium-fonts.mjs restore &
-    fonts_pid=$!
-    timeout --kill-after=2s 8s node scripts/local-migration/ci-apt-mirrors.mjs &
-    wait "$!" || echo "chromium-mirror: result=unavailable"
-    wait_pair "$packages_pid" "$fonts_pid" "Frozen install" "Font restore"
-    exit 0 ;;
+    if [[ "$1" == packages ]]; then wait "$packages_pid"; exit 0; fi
+    ;;
+  apt) ;;
   smoke)
     # Corepack is already seeded. Both private prerequisites must settle
     # before the smoke takes its caller and dependency integrity snapshots.
@@ -51,37 +52,18 @@ case "${1:-web}" in
       timeout --kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs smoke &
     wait_pair "$engine_pid" "$!" "Prisma engine" "Chromium install"
     exit 0 ;;
-  web) ;;
   *) echo "Unknown browser setup phase" >&2; exit 1 ;;
 esac
 
-# Both builds need Prisma. These two jobs also wait for Next before testing,
-# so only their installer yields CPU to the builds. Keep the same timeout group.
-PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright" \
-  timeout --kill-after=10s 10m /usr/bin/nice -n 10 node scripts/local-migration/ci-install-chromium.mjs web &
-install_pid=$!
-timeout --kill-after=10s 5m pnpm --filter backend prisma:generate &
-if ! wait "$!"; then
-  echo "Prisma generation failed" >&2
-  wait "$install_pid" || true
-  exit 1
+warm_pid=
+if [[ "${CI_APT_RUNNER:-}" == github-hosted && "${RUNNER_OS:-}" == Linux ]]; then
+  timeout --kill-after=1s 4s /usr/bin/nice -n 15 node scripts/local-migration/ci-warm-dpkg.mjs &
+  warm_pid=$!
 fi
-NODE_ENV=production timeout --kill-after=10s 5m pnpm --filter backend build &
-backend_pid=$!
-NODE_ENV=production timeout --kill-after=10s 5m pnpm --filter web build &
-build_pid=$!
-
-install_status=0
-build_status=0
-backend_status=0
-wait "$install_pid" || install_status=$?
-wait "$build_pid" || build_status=$?
-wait "$backend_pid" || backend_status=$?
-trap - INT TERM
-printf 'Chromium install exit %d, web build exit %d, backend build exit %d\n' \
-  "$install_status" "$build_status" "$backend_status"
-if (( install_status || build_status || backend_status )); then
-  exit 1
-fi
-# Report only after all mandatory work succeeds.
-node scripts/local-migration/build-diagnostics.mjs || true
+timeout --kill-after=10s 1m node scripts/local-migration/ci-chromium-fonts.mjs restore &
+fonts_pid=$!
+timeout --kill-after=2s 8s node scripts/local-migration/ci-apt-mirrors.mjs &
+wait "$!" || echo "chromium-mirror: result=unavailable"
+if [[ -n "${warm_pid:-}" ]]; then wait "$warm_pid" || echo "dpkg-warm: result=unavailable"; fi
+if [[ "$1" == apt ]]; then wait "$fonts_pid"; exit 0; fi
+wait_pair "$packages_pid" "$fonts_pid" "Frozen install" "Font restore"

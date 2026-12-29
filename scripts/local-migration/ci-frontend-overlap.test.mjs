@@ -3,15 +3,16 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { runFrontendOverlap } from './ci-frontend-overlap.mjs';
 
-function launch(lane, holdGeneration = false) {
+function launch(lane, holdGeneration = false, holdSetup = false) {
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['prisma:generate', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'source', 'demo', 'historical']) {
+  for (const name of ['packages', 'apt', 'prisma:generate', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'source', 'demo', 'historical']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
   const run = async (argv, options) => {
+    if (argv[0] === 'bash' && !holdSetup) return;
     if (argv[1]?.endsWith('/build-diagnostics.mjs')) throw new Error('optional');
     const lowered = argv[0] === '/usr/bin/nice';
     if (lowered) {
@@ -202,3 +203,55 @@ test('elapsed web budget cannot be reset by starting a later partition', async (
   await assert.rejects(done, error => error.errors.some(e => /deadline expired/.test(e.message)));
   assert.equal(calls.size, 5);
 });
+
+for (const lane of ['browser', 'demo', 'web', 'dashboard']) {
+  test(lane + ' starts builds on frozen install, keeps Chromium behind font verification', { timeout: 5000 }, async () => {
+    const { calls, done, wait, pass, fail } = launch(lane, false, true);
+    await wait('packages', 'apt');
+    for (const phase of ['packages', 'apt']) {
+      assert.deepEqual(calls.get(phase).argv, ['bash', 'scripts/local-migration/ci-prepare-web.sh', phase]);
+      assert.equal(calls.get(phase).env.PLAYWRIGHT_BROWSERS_PATH, undefined);
+      assert.equal(calls.get(phase).timeoutMs, phase === 'packages' ? 660_000 : 90_000);
+    }
+    assert.equal(calls.size, 2);
+    pass('packages');
+    await wait('backend', 'web');
+    assert.equal(calls.size, 5);
+    pass('backend', 'web');
+    fail('apt');
+    await assert.rejects(done, error => error.errors[0].message === 'apt');
+    assert.equal(calls.size, 5);
+  });
+}
+test('failed frozen install drains APT without starting generation, Chromium or tests', { timeout: 5000 }, async () => {
+  const { calls, done, wait, fail } = launch('web', false, true);
+  await wait('packages', 'apt');
+  fail('packages');
+  await new Promise(resolve => setImmediate(resolve));
+  fail('apt');
+  await assert.rejects(done, error => {
+    assert.deepEqual(error.errors.map(e => e.message).sort(), ['apt', 'packages']);
+    return true;
+  });
+  assert.equal(calls.size, 2);
+});
+
+for (const lane of ['web', 'dashboard']) {
+  test(lane + ' only lowers Chromium priority and joins all builds without scheduling tests', { timeout: 5000 }, async () => {
+    const { calls, done, wait, pass } = launch(lane, true, true);
+    await wait('packages', 'apt');
+    pass('apt');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.size, 2);
+    pass('packages');
+    await wait('chromium', 'prisma:generate');
+    pass('prisma:generate');
+    await wait('backend', 'web');
+    pass('chromium', 'backend', 'web');
+    await done;
+    assert.equal(calls.size, 6);
+    assert.deepEqual(calls.get('chromium').argv, ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web']);
+    assert.equal(calls.get('chromium').timeoutMs, 600000);
+    for (const [name, options] of calls) assert.equal(options.lowered, name === 'chromium');
+  });
+}

@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { warmLists } from './ci-warm-dpkg.mjs';
+
+test('only bounded reads of trusted regular dpkg lists are eligible', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'dpkg-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const owner = process.getuid();
+  const put = (name, data) => writeFile(path.join(dir, name), data);
+  await put('one.list', 'abc');
+  await put('lib2:amd64.list', 'def');
+  await put('other.md5sums', 'ignored');
+  await put('oversize.list', Buffer.alloc(2 * 1024 * 1024));
+  await put('public.list', 'unsafe');
+  await chmod(path.join(dir, 'public.list'), 0o666);
+  await symlink('one.list', path.join(dir, 'link.list'));
+  assert.deepEqual(warmLists(dir, owner), { files: 2, bytes: 6 });
+  assert.equal(await readFile(path.join(dir, 'one.list'), 'utf8'), 'abc');
+  assert.equal(warmLists(dir, owner, { files: 1 }).files, 1);
+  assert.equal(warmLists(dir, owner, { bytes: 5 }).bytes, 3);
+  assert.equal(warmLists(dir, owner, { entries: 0 }).files, 0);
+  assert.equal(warmLists(dir, owner, { ms: 0 }).files, 0);
+  assert.equal(warmLists(dir, owner + 1), undefined);
+  assert.equal(warmLists(path.join(dir, 'missing'), owner), undefined);
+  await symlink('.', path.join(dir, 'redirect'));
+  assert.equal(warmLists(path.join(dir, 'redirect'), owner), undefined);
+});

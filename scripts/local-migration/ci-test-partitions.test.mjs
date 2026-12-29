@@ -29,6 +29,12 @@ test('all three CI filters cover the complete Jest local-database discovery exac
   };
   const all = await list('');
   const workers = await list('sqlite');
+  const files = await list('sqlite-files');
+  const rest = await list('sqlite-rest');
+  assert.deepEqual(files, ['backup', 'bootstrap'].map(name =>
+    path.join(apps, 'backend/test/local-database', name + '.spec.ts')));
+  assert.ok(rest.includes(wrapper('bootstrap')));
+  assert.deepEqual([...files, ...rest].sort(), workers);
   const hcp = await list('hcp');
   const writes = await list('hcp-writes');
   const http = await list('hcp-write-http');
@@ -73,7 +79,7 @@ test('all seven commands in the four CI web jobs retain strict settings and cove
     demo: [demo[0]], source: [demo[1]], dashboard,
   };
   assert.deepEqual(main.slice(0, 3), flags);
-  for (const file of ['ai-browser', 'client-names']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
+  for (const file of ['ai-browser', 'client-names', 'saved-snapshot-browser']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
   const discovered = main.slice(flags.length);
   for (const [lane, files] of Object.entries(pinned)) {
     const args = webArguments(lane);
