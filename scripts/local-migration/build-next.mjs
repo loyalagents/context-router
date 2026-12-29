@@ -13,7 +13,11 @@ export function withTraceShutdown(source) {
       hash('sha256', source) !== '326e61e25cd3db708a31abc4e4d1f51a249c4a5b3ead7aceffdd2f332565341c') {
     throw new Error('Review the Next tracing worker lifecycle before changing the pinned build');
   }
-  return source.slice(0, end + 2) + '.finally(()=>buildTraceWorker.end())' + source.slice(end + 2);
+  // The worker runs alongside other build phases. Measure both its full
+  // lifetime through shutdown and the wait on the build's critical path.
+  return (source.slice(0, end + 2) + '.finally(()=>buildTraceWorker.end()))' + source.slice(end + 2))
+    .replace(call, "buildTracesPromise = nextBuildSpan.traceChild('ci-trace-collection').traceAsyncFn(()=>buildTraceWorker.collectBuildTraces(")
+    .replace('await buildTracesPromise;', "await nextBuildSpan.traceChild('ci-trace-wait').traceAsyncFn(()=>buildTracesPromise);");
 }
 
 if (import.meta.main) {

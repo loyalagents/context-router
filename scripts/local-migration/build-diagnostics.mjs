@@ -8,6 +8,7 @@ export const throttleFields = ['buildPeriods', 'buildThrottled', 'buildThrottled
   'verifyPeriods', 'verifyThrottled', 'verifyThrottledUs'];
 export const nextFields = ['nextMs', 'serverMs', 'edgeMs', 'clientMs', 'lintMs', 'typesMs',
   'staticMs', 'postStaticMs', 'standaloneMs'];
+export const tracedNextFields = [...nextFields, 'traceCollectionMs', 'traceWaitMs'];
 
 const output = line => writeSync(process.stdout.fd, line);
 
@@ -160,19 +161,23 @@ function phaseTimes(text) {
   const children = spans.filter(span => span.traceId === build.traceId && span.parentId === build.id);
   const phases = ['worker-main-server', 'worker-main-edge-server', 'worker-main-client',
     'verify-and-lint', 'verify-typescript-setup', 'static-generation', 'write-standalone-directory'];
-  const selected = phases.map(name => {
+  const select = name => {
     const matches = children.filter(span => span.name === name);
     return matches.length === 1 ? matches[0] : undefined;
-  });
+  };
+  const selected = phases.map(select);
   const end = span => span.timestamp + span.duration;
-  if (![build, ...selected].every(span => span && Number.isSafeInteger(span.timestamp) &&
+  const valid = span => span && Number.isSafeInteger(span.timestamp) &&
       Number.isSafeInteger(span.duration) && span.duration >= 0 &&
-      span.timestamp >= build.timestamp && end(span) <= end(build))) return;
+      span.timestamp >= build.timestamp && end(span) <= end(build);
+  if (![build, ...selected].every(valid)) return;
   const standalone = selected.pop();
   const postStatic = standalone.timestamp - end(selected.at(-1));
   if (postStatic < 0) return;
-  return [build.duration, ...selected.map(span => span.duration), postStatic, standalone.duration]
-    .map(duration => Math.round(duration / 1000));
+  const values = [build.duration, ...selected.map(span => span.duration), postStatic, standalone.duration];
+  const traces = ['ci-trace-collection', 'ci-trace-wait'].map(select);
+  if (traces.every(valid)) values.push(...traces.map(span => span.duration));
+  return values.map(duration => Math.round(duration / 1000));
 }
 
 export async function reportNextBuild(nextRoot, write = output, label = 'packaging-smoke: next') {
@@ -186,7 +191,7 @@ export async function reportNextBuild(nextRoot, write = output, label = 'packagi
       const { bytesRead } = await file.read(bytes);
       if (bytesRead !== bytes.length || (await file.stat()).size !== info.size) return;
       const values = phaseTimes(bytes.toString('utf8'));
-      if (values) report(write, label, nextFields, values);
+      if (values) report(write, label, values.length === nextFields.length ? nextFields : tracedNextFields, values);
     } finally {
       await file.close();
     }

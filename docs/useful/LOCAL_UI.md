@@ -275,9 +275,11 @@ must pass in each job. A frozen install allows Prisma generation to start while
 font verification continues. Chromium waits for both.
 
 - `frontend-browser-tests` starts OAuth and Activity as their prerequisites
-  finish. Permissions starts once either file finishes and the web build passes.
-  It includes the two demo session permission changes and their Activity checks.
-- `frontend-dashboard-tests` runs the demo dashboard, launch and session tests.
+  finish. After the web build, the next available slot runs permissions,
+  including both demo session permission changes and their Activity checks.
+  The next free slot runs all four delayed saved snapshot cases.
+- `frontend-dashboard-tests` runs the demo dashboard, launch, session and
+  five uncertain refresh cases.
 - `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
   historical demo files other than home and recovery, including new files.
   When HCP source starts before Next finishes, it runs at nice level 10 to
@@ -289,10 +291,9 @@ font verification continues. Chromium waits for both.
   publication and signal acknowledgement still has a 20-second limit.
   Intermediate counts never restart those timers. Only this case can take
   up to 45 seconds, and only if record 128 arrives within 30 seconds of test
-  start, including prior home setup. The job then runs historical home alongside AI, client names
-  and the remaining web files before checking generated clients. Four delayed
-  saved snapshot cases run in their own file so a free worker can start them
-  while the other AI cases finish.
+  start, including prior home setup. The job then runs historical home
+  alongside AI, client names and the remaining web files before checking
+  generated clients.
 
 For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between
 checkpoints. Write and publication `elapsedMs` start at child launch. The

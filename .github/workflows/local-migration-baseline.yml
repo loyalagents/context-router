@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -174,7 +174,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -211,7 +211,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -447,7 +447,7 @@ jobs:
       - *web-downloads
       - *font-image
       - *font-cache
-      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run OAuth, Activity and permissions
+      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run OAuth, Activity, permissions and saved snapshots
         run: node scripts/local-migration/ci-frontend-overlap.mjs browser
         timeout-minutes: 25
         env:
@@ -491,7 +491,7 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
         timeout-minutes: 22
       - *font-save
-      - name: Demo dashboard, launch and session browsers
+      - name: Demo dashboard, launch, session and uncertain refresh browsers
         run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs dashboard
         timeout-minutes: 10
         env:

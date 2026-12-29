@@ -257,9 +257,9 @@ Independent jobs run affected suites once:
 | Job | Evidence and selection |
 | --- | --- |
 | Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP and browser-boundary suites. Each Node suite runs up to two files at once. |
-| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. All three partition the same `test:local-database:tests-only` Jest discovery. The [suite runner](../../scripts/local-migration/ci-sqlite-suites.mjs) in the HCP job runs write HTTP and durable writes concurrently in separate serial Jest processes. After both settle, it runs MCP, OAuth and read serially. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs the top-level bootstrap and backup files serially in one process and all remaining SQLite suites, including new ones, serially in another. They run concurrently in separate temporary directories, share a ten-minute deadline and must both pass. None receives a hosted database/admin environment or PostgreSQL service. |
+| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. All three partition the same `test:local-database:tests-only` Jest discovery. The [suite runner](../../scripts/local-migration/ci-sqlite-suites.mjs) in the HCP job runs write HTTP and durable writes concurrently in separate serial Jest processes. Read starts when durable writes finish. MCP and OAuth run serially after read and write HTTP both settle. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs the top-level bootstrap and backup files serially in one process and all remaining SQLite suites, including new ones, serially in another. They run concurrently in separate temporary directories, share a ten-minute deadline and must both pass. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
-| Web | Four Linux jobs start Prisma generation as soon as the frozen install succeeds. Both production builds start together after generation. Pinned Chromium installation waits for the frozen install, verified font restore or fallback, and mirror selection. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions when either finishes. The other starts HCP source, then MCP grants and the historical demos except home and recovery after the web build. A third job runs the demo dashboard, launch and session suites. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files with historical demo home before checking generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
+| Web | Four Linux jobs start Prisma generation as soon as the frozen install succeeds. Both production builds start together after generation. Pinned Chromium installation waits for the frozen install, verified font restore or fallback, and mirror selection. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions and saved snapshots in that order as slots open. The other starts HCP source, then MCP grants and the historical demos except home and recovery after the web build. A third job runs the demo dashboard, launch, session and uncertain refresh suites. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files with historical demo home before checking generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
 | Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Desktop runtime, native tests, direct backend runtime inputs and fixtures, web launchers/configuration and shipped demo inputs select it. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
@@ -302,8 +302,8 @@ Browser/client fixtures retain pinned
 Chromium/private Node; smoke jobs retain private caches, offline Corepack and
 Prisma engine prerequisites. macOS and Linux remain distinct evidence.
 
-The four web jobs, Desktop and Packaging fetch the tested commit at depth one.
-They read the current tree, including the tracked SDL at HEAD. Selection, the
+The four web jobs, all three SQLite jobs, Desktop and Packaging fetch the
+tested commit at depth one. They read the current tree, including the tracked SDL at HEAD. Selection, the
 independent aggregate, contract comparisons and all other jobs retain full Git history.
 
 Native suites with identical driver inputs can [compile once per suite](../../apps/desktop/test/fixtures/suite-driver.mjs).
@@ -725,7 +725,8 @@ reads the tracked SDL. Next compiles server and edge code concurrently and
 runs server file tracing alongside the rest of the build.
 The [web build entry point](../../scripts/local-migration/build-next.mjs)
 runs the Next CLI with a process-local fix for 15.5.7. It waits for the
-parallel tracing worker to exit on success and failure. The fix matches
+parallel tracing worker to exit on success and failure and records separate
+spans for collection and the final wait. The fix matches
 only the pinned compiler file, leaves installed packages and deployment
 metadata unchanged, and requires review if the compiler changes.
 The generated `.next/package.json` can be absent from the two server
@@ -755,9 +756,12 @@ pnpm store directory and parents. All scanners then claim entries from fresh
 backend and local UI store listings, each with an independent atomic cursor.
 They check ancestor identities before the fixed walk, immediately
 before claiming entries and after scanning. Smaller stores and other layouts
-use the normal traversal. The coordinator sorts all entries by path and hashes
-the same inventory format as the reference. Both checks settle and all workers
-exit before cleanup.
+use the normal traversal. For each recheck the smoke runner starts the
+coordinator and delegated scanners together. Each scanner transfers one
+UTF-8 JSON buffer. Once the scanners exit successfully, the runner transfers
+those buffers to the coordinator. It decodes them, sorts all entries by path
+and hashes the same inventory format as the reference. Both checks settle
+and all workers exit before cleanup.
 
 The optional `packaging-smoke: seal` record separates initial validation,
 permission changes, inventory collection, manifest publication and hashing,
@@ -780,10 +784,17 @@ These fixed numeric fields exclude paths and never affect success.
 
 The optional `packaging-smoke: verify` record totals regular file reads,
 SHA-256 file row creation, global sorting, worker message delivery and the
-final JSON serialization and digest across rechecks. Delivery includes time
-waiting for the coordinator to receive a message while scanning its own files.
-These overlap across threads and cannot be summed to get wall time. Every
-recheck still reads and hashes the full tree.
+final JSON serialization and digest across rechecks. `transferMs` measures
+delivery from each scanner to the smoke runner after encoding. Older records
+measured delivery directly to the coordinator, including any wait for its scan.
+
+The optional `packaging-smoke: transport` record totals worker launch through
+module initialization (`startupMs`), scanner encoding (`encodeMs`), delivery
+from the runner to the coordinator (`handoffMs`), coordinator decoding
+(`decodeMs`) and encoded bytes (`messageBytes`) across rechecks. Handoff
+includes any wait for the coordinator's own scan. Timings overlap across
+threads and cannot be summed to get wall time. Every recheck still reads
+and hashes the full tree.
 
 The optional `packaging-smoke: cpu-model` record identifies a recognized
 processor family and model or reports `unknown`. It omits raw host strings.
@@ -811,8 +822,10 @@ Missing counters or malformed records do not affect the verdict.
 The optional `packaging-smoke: next` and `frontend-build: next` records project
 numeric durations from the most recent Next build trace. The phases can
 overlap. `postStaticMs` measures the gap between static generation finishing
-and standalone copying starting. Parallel tracing can run earlier and may
-have no separate span. Missing, oversized or malformed traces omit this
+and standalone copying starting. `traceCollectionMs` covers parallel file
+tracing through worker shutdown. `traceWaitMs` measures how long the build
+waited for that work when it needed the result. Older traces omit both
+fields. Missing, oversized or malformed traces omit this
 diagnostic without changing the build outcome.
 
 Both staged Node entrypoints disable global module lookup with

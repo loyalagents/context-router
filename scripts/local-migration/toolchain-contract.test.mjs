@@ -30,10 +30,15 @@ test("only the web build applies the pinned Next trace worker shutdown fix", asy
   const manifest = await readJson("apps/web/package.json");
   assert.equal(manifest.scripts.build, "node ../../scripts/local-migration/build-next.mjs");
   const source = await readFile(path.join(repositoryRoot, "apps/web/node_modules/next/dist/build/index.js"), "utf8");
-  const expected = "}).finally(()=>buildTraceWorker.end()).catch((err)=>{";
+  const expected = "}).finally(()=>buildTraceWorker.end())).catch((err)=>{";
   const fixed = withTraceShutdown(source);
   assert.equal(fixed.split(expected).length, 2);
-  assert.equal(fixed.replace(expected, "}).catch((err)=>{"), source);
+  const start = "nextBuildSpan.traceChild('ci-trace-collection').traceAsyncFn(()=>buildTraceWorker.collectBuildTraces(";
+  const wait = "await nextBuildSpan.traceChild('ci-trace-wait').traceAsyncFn(()=>buildTracesPromise);";
+  assert.equal(fixed.split(start).length, 2);
+  assert.equal(fixed.split(wait).length, 2);
+  assert.equal(fixed.replace(expected, "}).catch((err)=>{").replace(start, "buildTraceWorker.collectBuildTraces(")
+    .replace(wait, "await buildTracesPromise;"), source);
   for (const changed of [source + source, source.replace("buildTraceWorker", "other"), fixed, ""]) {
     assert.throws(() => withTraceShutdown(changed), /review.*Next/i);
   }

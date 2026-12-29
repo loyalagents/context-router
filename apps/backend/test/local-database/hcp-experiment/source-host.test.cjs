@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
 const tls = require("node:tls");
-const { once } = require("node:events");
+const { EventEmitter, once } = require("node:events");
 const https = require("node:https");
 const { X509Certificate } = require("node:crypto");
 const {
@@ -17,25 +17,55 @@ const {
 const { request, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 const { rpc, mcpQuery, mcpGet } = require("./mcp-helpers.cjs");
 
-async function freePort() {
-  const server = net.createServer();
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const port = server.address().port;
-  await new Promise((r) => server.close(r));
-  return port;
-}
+const { sourcePorts } = require("./source-ports.cjs");
+
+test("fixture ports stay distinct when a closed port is immediately reused", async () => {
+  const live = new Set();
+  function createServer() {
+    let port;
+    return Object.assign(new EventEmitter(), {
+      listen(value, address, ready) {
+        assert.equal(value, 0);
+        assert.equal(address, "127.0.0.1");
+        port = live.has(45123) ? 45124 : 45123;
+        live.add(port);
+        ready();
+      },
+      address: () => ({ port }),
+      close(done) { live.delete(port); done(); },
+    });
+  }
+  const [port, callbackPort] = await sourcePorts(createServer);
+  sourceConfiguration(port, { profile: "claude-code", callbackPort });
+  assert.deepEqual([port, callbackPort], [45123, 45124]);
+  assert.equal(live.size, 0);
+});
+
+test("fixture port probes close the first listener if the second bind fails", async () => {
+  let open = false;
+  const createServer = () => Object.assign(new EventEmitter(), {
+    listen(value, address, ready) {
+      if (open) return this.emit("error", new Error("second bind failed"));
+      open = true;
+      ready();
+    },
+    close(done) { open = false; done(); },
+  });
+  await assert.rejects(sourcePorts(createServer), /second bind failed/);
+  assert.equal(open, false);
+});
+
 async function hostFixture(t) {
   const sandbox = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "hcp-c7b-source-")),
   );
   fs.chmodSync(sandbox, 0o700);
-  const port = await freePort(),
-    callbackPort = await freePort();
   let provider;
   t.after(async () => {
     await provider?.close();
     fs.rmSync(sandbox, { recursive: true, force: true });
   });
+  const [port, callbackPort] = await sourcePorts();
   await initializeSource(sandbox, port, async (r) => `approve ${r.digest}`, {
     profile: "claude-code",
     callbackPort,

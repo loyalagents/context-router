@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
-import { sealStage } from "./packaging-seal.mjs";
-import { normalizedRelative, parallelStageDigest, recordScan, scanSealInventory, scanStageEntries, sealFields } from "./packaging-tree.mjs";
+import { digestInventory, encodeInventory, normalizedRelative, recordScan, recordStartup,
+  scanSealInventory, scanStageEntries, sealFields } from "./packaging-tree.mjs";
 
 // Avoid thread-pool round trips for each small file without blocking the
 // smoke runner's event loop. The coordinator returns only a digest on rechecks.
@@ -79,6 +79,7 @@ function prepareRemoval(directory, identity) {
 }
 
 const { operation, root, metadata, name, times } = workerData;
+if (operation === "verify" || operation === "verify-scan") recordStartup(times, name, workerData.launched);
 
 async function scan(stage, entries, stores) {
   const start = performance.now();
@@ -101,13 +102,29 @@ switch (operation) {
     prepareRemoval(root, workerData);
     parentPort.postMessage("prepared");
     break;
-  case "seal":
+  case "seal": {
+    const { sealStage } = await import("./packaging-seal.mjs");
     parentPort.postMessage(await sealStage(root, metadata, io, stage => scanSealInventory(stage, io),
       (key, ms) => { if (times) times[sealFields.indexOf(key)] = ms; }));
     break;
-  case "verify":
-    parentPort.postMessage(await parallelStageDigest(root, undefined, scan, times, workerData.parallelism));
+  }
+  case "verify": {
+    const delivery = new Promise((resolve, reject) => {
+      parentPort.once("messageerror", reject);
+      parentPort.once("message", packets => {
+        if (times) times.final[2] = performance.now() - times.final[2];
+        resolve(packets);
+      });
+    });
+    const [rows, packets] = await Promise.all([scan(root, workerData.rootEntries, workerData.stores), delivery]);
+    parentPort.postMessage(digestInventory(rows, workerData.delegated, packets, times));
     break;
+  }
+  case "verify-scan": {
+    const packet = encodeInventory(await scan(root, [name], workerData.stores), times, name);
+    parentPort.postMessage(packet, [packet.buffer]);
+    break;
+  }
   case "scan":
     parentPort.postMessage(await scan(root, [name], workerData.stores));
     break;

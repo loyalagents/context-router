@@ -6,9 +6,7 @@ import { createSignalAbortController, runCommand } from './gate-runner.mjs';
 // Each job has one deadline. Within a wave use separate processes, including
 // for bootstrap and backup, which exercise process-wide filesystem settings.
 export async function runSqlite(job, signal, run = runCommand, now = () => performance.now(), environment = process.env) {
-  const waves = job === 'hcp' ? [['hcp-writes', 'hcp-write-http'], ['hcp-serial']]
-    : job === 'sqlite' ? [['sqlite-files', 'sqlite-rest']] : undefined;
-  if (!waves) throw new Error('Unknown SQLite job');
+  if (job !== 'hcp' && job !== 'sqlite') throw new Error('Unknown SQLite job');
   signal.throwIfAborted();
   const deadline = now() + 600_000;
   const root = await mkdtemp(path.join(os.tmpdir(), 'ci-sqlite-'));
@@ -30,12 +28,24 @@ export async function runSqlite(job, signal, run = runCommand, now = () => perfo
       cwd: path.resolve(import.meta.dirname, '../..'), env, signal, timeoutMs, echo: true,
     });
   }
+  async function check(lane) {
+    try { await group(lane); }
+    catch (error) { errors.push(error); }
+  }
   try {
-    for (const wave of waves) {
-      const results = await Promise.allSettled(wave.map(group));
+    if (job === 'hcp') {
+      // Fill the durable write slot with reads. Keep the two-process cap,
+      // even on failure, and drain both slots before starting MCP and OAuth.
+      await Promise.all([
+        check('hcp-writes').then(() => { if (!signal.aborted) return check('hcp-read'); }),
+        check('hcp-write-http'),
+      ]);
       signal.throwIfAborted();
-      for (const result of results) if (result.status === 'rejected') errors.push(result.reason);
+      await check('hcp-serial');
+    } else {
+      await Promise.all([check('sqlite-files'), check('sqlite-rest')]);
     }
+    signal.throwIfAborted();
     if (errors.length) throw new AggregateError(errors, job + ' checks failed');
   } finally {
     await rm(root, { recursive: true, force: true });

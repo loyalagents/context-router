@@ -11,6 +11,7 @@ const {
 } = require("../../../dist/infrastructure/hcp-experiment/source.js");
 const { request, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 const { mcpQuery, mcpGet } = require("./mcp-helpers.cjs");
+const { sourcePorts } = require("./source-ports.cjs");
 async function setup(t, profile = "claude-code") {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "c8c-source-")),
@@ -21,13 +22,7 @@ async function setup(t, profile = "claude-code") {
     await server?.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const free = async () => {
-    const s = require("node:net").createServer();
-    await new Promise((r) => s.listen(0, "127.0.0.1", r));
-    const port = s.address().port;
-    await new Promise((r) => s.close(r));
-    return port;
-  };
+  const [port, callbackPort] = await sourcePorts();
   const seal = await initializeInstalled(
     root,
     async (r) => {
@@ -35,8 +30,8 @@ async function setup(t, profile = "claude-code") {
       return "approve " + r.digest;
     },
     "openssl",
-    await free(),
-    await free(),
+    port,
+    callbackPort,
     profile,
   );
   const source = readSource(root);

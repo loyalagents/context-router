@@ -1,7 +1,7 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { sealFields, verifyFields } from './packaging-tree.mjs';
-import { cpuFields, cpuModelPattern, nextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
+import { sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
+import { cpuFields, cpuModelPattern, nextFields, tracedNextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
   'context-prepared',
@@ -40,6 +40,7 @@ const filesystemFields = [
 const filesystemPrefix = 'packaging-smoke: filesystem ';
 const workerPrefix = 'packaging-smoke: workers ';
 const verifyPrefix = 'packaging-smoke: verify ';
+const transportPrefix = 'packaging-smoke: transport ';
 const modelPrefix = 'packaging-smoke: cpu-model ';
 const sealPrefix = 'packaging-smoke: seal ';
 const workerFields = [
@@ -164,6 +165,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const workerTimings = !truncated && (parseNumericRecord(lines, workerPrefix, workerFields) ??
     parseNumericRecord(lines, workerPrefix, workerFields.slice(0, -1)));
   const verifyTimings = !truncated && parseNumericRecord(lines, verifyPrefix, verifyFields);
+  const transportTimings = !truncated && parseNumericRecord(lines, transportPrefix, transportFields);
   const models = lines.filter(line => line.startsWith(modelPrefix));
   const cpuModel = !truncated && models.length === 1 && models[0].slice(modelPrefix.length);
   const sealTimings = !truncated && parseNumericRecord(lines, sealPrefix, sealFields);
@@ -176,7 +178,8 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
       if (record?.busyPermille <= 1000) writes[phase] = record;
     }
   }
-  const nextBuild = !truncated && parseNumericRecord(lines, 'packaging-smoke: next ', nextFields);
+  const nextBuild = !truncated && (parseNumericRecord(lines, 'packaging-smoke: next ', tracedNextFields) ??
+    parseNumericRecord(lines, 'packaging-smoke: next ', nextFields));
   return {
     schemaVersion: 1, availability, milestones,
     ...(!complete && { reason: truncated ? 'truncated' : invalid ? 'invalid-sequence' :
@@ -185,6 +188,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(filesystem && { filesystem }),
     ...(workerTimings && { workerTimings }),
     ...(verifyTimings && { verifyTimings }),
+    ...(transportTimings && { transportTimings }),
     ...(cpuModel && cpuModelPattern.test(cpuModel) && { cpuModel }),
     ...(sealTimings && { sealTimings }),
     ...(cpu && cpu.availableCpus > 0 && cpu.buildBusyPermille <= 1000 &&
@@ -205,6 +209,7 @@ export function createPackagingOperationTimer({
   const workers = new Map(workerFields.map(name => [name, 0]));
   const seal = new Map();
   const verify = new Map();
+  const transport = new Map();
   let failed = false;
   let finished = false;
   let active = 0;
@@ -225,7 +230,7 @@ export function createPackagingOperationTimer({
     recordWorker(name, ms) {
       if (finished || !Number.isFinite(ms) || ms < 0) return;
       if (sealFields.includes(name) && validCount(Math.round(ms))) seal.set(name, Math.round(ms));
-      const group = verifyFields.includes(name) ? verify : workers;
+      const group = verifyFields.includes(name) ? verify : transportFields.includes(name) ? transport : workers;
       if (group === workers && !workers.has(name)) return;
       const total = (group.get(name) ?? 0) + ms;
       if (validCount(Math.round(total))) group.set(name, total);
@@ -270,6 +275,11 @@ export function createPackagingOperationTimer({
         try {
           write(verifyPrefix + verifyFields.map(name => `${name}=${Math.round(verify.get(name))}`).join(' ') + '\n');
         } catch { /* Optional verification detail. */ }
+      }
+      if (!failed && transport.size === transportFields.length) {
+        try {
+          write(transportPrefix + transportFields.map(name => `${name}=${Math.round(transport.get(name))}`).join(' ') + '\n');
+        } catch { /* Transport measurements are optional. */ }
       }
       if (!failed && seal.size === sealFields.length) {
         try {
