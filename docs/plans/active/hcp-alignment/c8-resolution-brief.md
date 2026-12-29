@@ -1,7 +1,6 @@
 # C8 Protocol Resolution And Context Router Adoption
 
-**C8d paused after 2A.** [#252](https://github.com/loyalagents/context-router/pull/252)
-merged at `2005d809`. See [current scope and prerequisites](README.md).
+See the [alignment plan](README.md) for the current checkpoint and prerequisites.
 This record tracks adoption decisions. Dated implementation instructions
 and earlier assignments apply only to their original checkpoints.
 
@@ -28,9 +27,10 @@ has also merged. Its explicit empty-category result is superseded by #103.
 version 5 synthetic stores. It bounds issuance, enforces read and grant
 termination, separates Activity from protocol filters and records notice
 outcomes per grant. [C8c](c8c-installed-claude-demo.md) verified the
-installed Claude Code fixture offline. [C8d](c8d-demo-profiles.md) exercised
-a standalone synthetic profile with Claude Desktop. Its local permission
-does not authorize HCP access. [Grant and recovery checks](c8d-offline-recovery.md)
+installed Claude Code fixture offline. C8d exercised a [standalone profile](c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+and the [synthetic dashboard](c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+with Claude Desktop. These local permissions do not authorize HCP access.
+[Grant and recovery checks](c8d-offline-recovery.md)
 remain offline. C9 owns broader capabilities and qualification.
 Keep #75 and Provider Interop separate. D3 remains required before personal
 data and CR-Q9 before sensitive real data.

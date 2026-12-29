@@ -19,8 +19,8 @@ bounded issuance, the returned reference, exact Activity and fresh denial
 after revocation and restart. `read-contract.test.cjs` covers uncertain
 directives. `activity.test.cjs` and `governance.test.cjs` distinguish
 Activity associations from client participation and bind audit cursors
-to the caller, view, filters and snapshot. See the [current milestone](README.md#start-here)
-for the separate C8c and C8d results and the pause after 2A.
+to the caller, view, filters and snapshot. The [alignment plan](README.md#start-here)
+separates C8c and C8d HCP evidence from the local Claude Desktop trials.
 
 Previously [CR #226](https://github.com/loyalagents/context-router/pull/226) selected the
 [merged Draft 4 snapshot](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5)
