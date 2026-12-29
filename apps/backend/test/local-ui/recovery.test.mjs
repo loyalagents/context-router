@@ -199,7 +199,7 @@ for (const damage of [
             history: 'DELETE FROM preference_audit_events',
             'neighbor history': "DELETE FROM preference_audit_events WHERE target_id='neighbor'",
             receipt: "UPDATE recovery_profile SET operation='different'",
-            redaction: "UPDATE preference_audit_events SET metadata='{}' WHERE event_type='PREFERENCE_SET'",
+            redaction: "UPDATE preference_audit_events SET metadata='{}' WHERE id='selected'",
             grant:
               "INSERT INTO permission_grants SELECT 'g',user_id,'caller','all','READ','ALLOW',1,1 FROM users",
           }[damage],
@@ -310,27 +310,44 @@ for (const damage of [
   });
 }
 
-test('an uncertain native close does not release the process claim', (t) => {
-  const p = fixture(t);
-  session(p, remove);
-  const close = DatabaseSync.prototype.close;
-  let stranded;
-  const fail = t.mock.method(DatabaseSync.prototype, 'close', function () {
-    if (!stranded && this.prepare('PRAGMA database_list').get().file === data(p)) {
-      stranded = this;
-      throw Error('interrupted close');
+for (const phase of ['configuration', 'teardown']) {
+  test('an uncertain native close during ' + phase + ' retains the process claim', (t) => {
+    const p = fixture(t);
+    session(p, remove);
+    const close = DatabaseSync.prototype.close;
+    let stranded,
+      interrupted = false;
+    const exec = DatabaseSync.prototype.exec;
+    const configure = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (
+        phase === 'configuration' &&
+        sql.includes('PRAGMA fullfsync') &&
+        this.prepare('PRAGMA database_list').get().file === data(p)
+      ) {
+        interrupted = true;
+        throw Error('interrupted setup');
+      }
+      return exec.call(this, sql);
+    });
+    const fail = t.mock.method(DatabaseSync.prototype, 'close', function () {
+      if (!stranded && this.prepare('PRAGMA database_list').get().file === data(p)) {
+        stranded = this;
+        throw Error('interrupted close');
+      }
+      return close.call(this);
+    });
+    try {
+      assert.throws(() => seal(p));
+      fail.mock.restore();
+      configure.mock.restore();
+      assert.equal(interrupted, phase === 'configuration');
+      assert.ok(stranded?.isOpen);
+      assert.throws(() => session(p, () => {}), /refused/);
+    } finally {
+      if (stranded?.isOpen) close.call(stranded);
     }
-    return close.call(this);
   });
-  try {
-    assert.throws(() => seal(p));
-    fail.mock.restore();
-    assert.ok(stranded?.isOpen);
-    assert.throws(() => session(p, () => {}), /refused/);
-  } finally {
-    if (stranded?.isOpen) close.call(stranded);
-  }
-});
+}
 
 for (const point of ['before-publication', 'published']) {
   test('snapshot eligibility survives interruption at ' + point + ' only if published', (t) => {

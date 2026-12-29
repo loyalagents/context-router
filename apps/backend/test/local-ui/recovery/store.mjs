@@ -45,12 +45,14 @@ const database = 'database.sqlite',
 const one = (db, sql, ...args) => db.prepare(sql).get(...args);
 
 // mode=rw also prevents a missing file from being created on restart.
-function driver(file, readOnly = false) {
+function driver(file, readOnly = false, handles) {
   const db = new DatabaseSync(pathToFileURL(file).href + (readOnly ? '?mode=ro' : '?mode=rw'), {
     readOnly,
     timeout: 0,
     allowExtension: false,
   });
+  // Configuration can fail and its cleanup can itself strand the handle.
+  handles?.push(db);
   try {
     db.exec(
       'PRAGMA fullfsync=ON; PRAGMA trusted_schema=OFF; PRAGMA synchronous=EXTRA; PRAGMA temp_store=MEMORY',
@@ -301,11 +303,7 @@ export function owned({ binding, leasePin }, writable, work) {
       return one(db, 'SELECT phase,operation,seal FROM recovery_owner');
     };
     const handles = [];
-    const open = (file, readOnly) => {
-      const handle = driver(file, readOnly);
-      handles.push(handle);
-      return handle;
-    };
+    const open = (file, readOnly) => driver(file, readOnly, handles);
     try {
       return work({
         p,
