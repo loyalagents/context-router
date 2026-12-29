@@ -2219,13 +2219,14 @@ if (mode === "audit") {
       const databaseAdmin = createLocalIdentityDatabaseClient(
         configuration.clientConfig,
       );
+      const otherDatabase = `context_router_${randomBytes(12).toString('hex')}_test`;
       await databaseAdmin.connect();
       try {
-        await databaseAdmin.query('CREATE DATABASE context_router_other');
+        await databaseAdmin.query(`CREATE DATABASE "${otherDatabase}"`);
       } finally {
         await databaseAdmin.end();
       }
-      const otherDatabaseUrl = `postgresql://postgres:${encodeURIComponent(password)}@127.0.0.1:${port}/context_router_other`;
+      const otherDatabaseUrl = `postgresql://postgres:${encodeURIComponent(password)}@127.0.0.1:${port}/${otherDatabase}`;
       await run(
         'pnpm',
         ['--filter', 'backend', 'exec', 'prisma', 'migrate', 'deploy'],
