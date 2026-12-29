@@ -1,8 +1,33 @@
 import path from 'node:path';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
 import { hash } from '../../backend/scripts/demo/records.mjs';
 import { loadBundledSeed } from '../../backend/scripts/demo/seed.mjs';
 
 const source = path.resolve(import.meta.dirname, '../../../examples/demo-10-2026/001_user_001');
+
+export async function seedBrowserStore(root, sample) {
+  const { seedDemo } = await import('../../backend/scripts/demo/domain.mjs');
+  const { configuration } = await import('../../../examples/demo-10-2026/runtime.mjs');
+  const directory = path.join(root, 'demo');
+  fs.mkdirSync(directory, { mode: 0o700 });
+  fs.mkdirSync(path.join(directory, 'exports'), { mode: 0o700 });
+  await seedDemo({
+    configuration: configuration(root), directory,
+    seed: await loadBrowserDemoSeed({ sample }),
+    storeId: 'b'.repeat(32), installationId: 'a'.repeat(32),
+  });
+}
+
+// The speculative importer owns its own process and native SQLite handles.
+if (import.meta.main) {
+  const root = process.cwd();
+  assert.equal(process.argv[2], 'prepare-full');
+  assert.equal(process.env.HOME, root);
+  assert.equal(process.env.LOCAL_DATABASE_ROOT, path.join(root, 'data'));
+  assert.equal(process.env.LOCAL_IDENTITY_STATE_ROOT, path.join(root, 'identity'));
+  await seedBrowserStore(root, 'full');
+}
 
 export async function loadBrowserDemoSeed({ sample = 'full' } = {}) {
   const seed = await loadBundledSeed(source);

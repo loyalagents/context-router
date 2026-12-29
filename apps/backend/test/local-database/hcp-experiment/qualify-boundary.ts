@@ -5,12 +5,14 @@ import { join } from "node:path";
 // Keep each file in its own process. MCP parity replaces the HTTP helpers
 // before loading both read suites, so it must never share a module cache.
 const groups = {
-  mcp: [["mcp-parity", "mcp", "query-json"], ["read-contract", "mcp-release", "read-wire"]],
+  mcp: [["mcp-parity", "mcp", "mcp-release"], ["read-contract", "query-json", "read-wire"]],
+  portability: [["persistent", "portability-expiry"], ["portability"]],
   oauth: [["oauth"], ["recovery"]],
   read: [["read"], ["read-recovery"]],
   "write-http": [["writes"]],
 };
 const partitions = {
+  portability: "governance",
   mcp: "hcp-serial", oauth: "hcp-oauth", read: "hcp-read", "write-http": "hcp-write-http",
 };
 
@@ -32,9 +34,12 @@ export async function qualifyBoundary(
         execFile(process.execPath, ["--test", join(__dirname, file + ".test.cjs")], {
           timeout, maxBuffer, env: { PATH: process.env.PATH, NODE_ENV: "test" },
         }, (error, stdout, stderr) => {
-          // Retain the old suite-wide limit on each stream across all files.
-          outBytes += Buffer.byteLength(stdout);
-          errBytes += Buffer.byteLength(stderr);
+          // Persistent retains its own execFile limit. The two portability
+          // files share the original cap even though they use different slots.
+          if (file !== "persistent") {
+            outBytes += Buffer.byteLength(stdout);
+            errBytes += Buffer.byteLength(stderr);
+          }
           if (outBytes > maxBuffer || errBytes > maxBuffer) {
             reject(new Error("HCP " + suite + " exceeded its output limit"));
           } else if (error) {
@@ -48,7 +53,7 @@ export async function qualifyBoundary(
         try {
           const ms = Math.round(now() - start);
           if (Number.isSafeInteger(ms) && ms >= 0 && ms <= 999_999_999)
-            writeSync(1, "hcp-timing: file=" + file + " elapsedMs=" + ms + "\n");
+            writeSync(1, "hcp-timing: " + (suite === "portability" ? "suite=" : "file=") + file + " elapsedMs=" + ms + "\n");
         } catch { /* Optional diagnostics must not change the child result. */ }
       }
     }

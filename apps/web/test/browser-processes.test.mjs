@@ -5,8 +5,39 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { declineCheck } from './hcp-decline.mjs';
 import { fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
-import { ownUiServer, prestartSlot } from './fixture-server.mjs';
+import { ownUiServer, prestartSlot, prepareSpareStore } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
+
+test('one full seed is reserved per claim and disposal waits for even a failed import', async () => {
+  const first = Promise.withResolvers(), second = Promise.withResolvers();
+  const pending = [first, second];
+  const removed = [];
+  let created = 0;
+  const slot = prestartSlot(() => prepareSpareStore(
+    { root: ++created }, ({ root }) => pending[root - 1].promise, root => removed.push(root)));
+  slot.fill();
+  slot.fill();
+  assert.equal(created, 1);
+  const claimed = slot.take();
+  assert.equal(claimed.workspace.root, 1);
+  assert.equal(slot.take(), undefined);
+  first.resolve('seeded');
+  assert.equal(await claimed.ready, 'seeded');
+  slot.fill();
+  assert.equal(created, 2);
+  const closing = slot.close();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(removed, []);
+  second.reject(new Error('failed seed'));
+  await assert.rejects(closing, /failed seed/);
+  assert.deepEqual(removed, [2]);
+});
+
+test('early seed rejection reaches the claiming test without an unhandled rejection', async () => {
+  const spare = prepareSpareStore({ root: 1 }, async () => { throw new Error('setup failed'); });
+  await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(spare.ready, /setup failed/);
+});
 
 test('browser starts during UI startup and the page waits for both', async () => {
   const ui = Promise.withResolvers();

@@ -20,13 +20,13 @@ it("covers each MCP file once in two serial groups with a common deadline even o
   expect(names()[2]).toBe("mcp");
   children.mock.calls[2][3](null, "", "");
   await tick();
-  expect(names()[3]).toBe("query-json");
+  expect(names()[3]).toBe("mcp-release");
   children.mock.calls[3][3](null, "", "");
   await tick();
   expect(settled).toBe(false);
   children.mock.calls[1][3](new Error("exit"), "", "second assertion");
   await tick();
-  expect(names()[4]).toBe("mcp-release");
+  expect(names()[4]).toBe("query-json");
   children.mock.calls[4][3](null, "", "");
   await tick();
   expect(names()[5]).toBe("read-wire");
@@ -55,6 +55,31 @@ it("retains the combined output limit across children and drains the other slot"
   const chunk = "z".repeat(1024 * 1024 + 1);
   for (const call of children.mock.calls) call[3](null, chunk, "");
   await expect(done).rejects.toThrow(/output limit/);
+});
+
+it("runs the expiry shard after persistent even on failure, sharing the portability budget", async () => {
+  let now = 0;
+  const done = qualifyBoundary("portability", () => now);
+  expect(names()).toEqual(["persistent", "portability"]);
+  now = 19_000;
+  children.mock.calls[0][3](new Error("exit"), "persistent error", "");
+  await tick();
+  expect(names()).toEqual(["persistent", "portability", "portability-expiry"]);
+  expect(children.mock.calls[2][2]).toEqual({ timeout: 101000, maxBuffer: 2097152,
+    env: { PATH: process.env.PATH, NODE_ENV: "test" } });
+  const chunk = "z".repeat(1024 * 1024 + 1);
+  children.mock.calls[1][3](null, chunk, "");
+  children.mock.calls[2][3](null, chunk, "");
+  await expect(done).rejects.toThrow(/persistent error[\s\S]*output limit/);
+});
+
+it("keeps the persistent stream limit independent and surfaces both portability failures", async () => {
+  const done = qualifyBoundary("portability", () => 0);
+  children.mock.calls[0][3](null, "x".repeat(2097152), "");
+  await tick();
+  children.mock.calls[1][3](new Error("exit"), "main failure", "");
+  children.mock.calls[2][3](new Error("exit"), "expiry failure", "");
+  await expect(done).rejects.toThrow(/main failure[\s\S]*expiry failure/);
 });
 
 it.each([

@@ -18,6 +18,20 @@ export function prestartSlot(create) {
   };
 }
 
+// A slot owns the workspace until take(). Observe early errors immediately,
+// but always propagate them to the claimant or to suite teardown.
+export function prepareSpareStore(workspace, prepare, remove) {
+  const ready = Promise.resolve().then(() => prepare(workspace));
+  ready.catch(() => {});
+  return {
+    workspace, ready,
+    async dispose() {
+      try { await ready; }
+      finally { remove(workspace.root); }
+    },
+  };
+}
+
 export function launchUiServer({ root, exportRoot }, env, { model = false, sharing = false, timed }) {
   const child = spawn(process.execPath, [
     '--no-global-search-paths', path.join(import.meta.dirname, 'fixture-ui.mjs'),

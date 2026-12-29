@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 
 const execute = promisify(execFile);
 const timedSuites = new Set([
-  "governance", "notifications", "persistent", "portability",
+  "governance", "notifications",
   "source", "mcp-observer", "source-host", "installed-conversation",
   "installed", "host-helper", "dashboard", "activity",
 ]);
