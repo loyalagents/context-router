@@ -2239,7 +2239,10 @@ test("verification reuses only fully read bytes, checks EOF and closes every ope
     assert.equal(closes, 9);
     const link = path.join(root, "link");
     await symlink("fixture", link);
-    assert.throws(() => read(link, 5));
+    // The target has the expected length, so following it would pass.
+    assert.throws(() => read(link, 65_537), { code: "ELOOP" });
+    await writeFile(file, original);
+    assert.throws(() => read(link, original.length), { code: "ELOOP" });
   });
 });
 
