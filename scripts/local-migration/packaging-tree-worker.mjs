@@ -80,10 +80,10 @@ function prepareRemoval(directory, identity) {
 
 const { operation, root, metadata, name, times } = workerData;
 
-async function scan(stage, entries, store) {
+async function scan(stage, entries, stores) {
   const start = performance.now();
   const profile = times && { readMs: 0, hashMs: 0 };
-  const rows = await scanStageEntries(stage, entries, operation === "verify", io, store, profile);
+  const rows = await scanStageEntries(stage, entries, operation === "verify", io, stores, profile);
   if (times) recordScan(times, name, performance.now() - start, profile);
   return rows;
 }
@@ -109,7 +109,7 @@ switch (operation) {
     parentPort.postMessage(await parallelStageDigest(root, undefined, scan, times, workerData.parallelism));
     break;
   case "scan":
-    parentPort.postMessage(await scan(root, [name], workerData.store));
+    parentPort.postMessage(await scan(root, [name], workerData.stores));
     break;
   default:
     throw new Error("unknown packaging worker operation");

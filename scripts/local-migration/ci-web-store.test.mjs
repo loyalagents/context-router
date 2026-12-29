@@ -20,15 +20,37 @@ function fixture(t) {
 
 test('a matching web store forces pnpm to recheck file digests even for unchanged timestamps', t => {
   const { temp, file, metadata, index } = fixture(t);
+  assert.equal(prepareWebStore(temp, 'publish'), 1);
+  const before = fs.statSync(index, { bigint: true });
   assert.equal(prepareWebStore(temp, 'hit'), 1);
+  assert.equal(fs.statSync(index, { bigint: true }).ctimeNs, before.ctimeNs);
   assert.equal(fs.readFileSync(file, 'utf8'), 'download');
   delete metadata.files['package.json'].checkedAt;
   assert.deepEqual(JSON.parse(fs.readFileSync(index)), metadata);
 });
 
+test('only sanitized indexes can be restored and publication fails on unsafe indexes', t => {
+  for (const checkedAt of [Date.now(), null, 0]) {
+    const { temp, store, metadata, index } = fixture(t);
+    metadata.files.extra = { integrity: 'sha512-test', checkedAt };
+    delete metadata.files['package.json'].checkedAt;
+    fs.writeFileSync(index, JSON.stringify(metadata));
+    assert.equal(prepareWebStore(temp, 'hit'), 0);
+    assert.deepEqual(fs.readdirSync(store), []);
+  }
+  const { temp, index } = fixture(t);
+  const external = path.join(temp, 'external');
+  fs.linkSync(index, external);
+  const bytes = fs.readFileSync(external);
+  assert.throws(() => prepareWebStore(temp, 'publish'), /Invalid index/);
+  assert.deepEqual(fs.readFileSync(external), bytes);
+});
+
 test('non-exact or unusable web caches leave an empty private store for frozen installation', t => {
   for (const mode of ['miss', 'partial', 'malformed', 'link', 'effects', 'payload-link']) {
     const { temp, store, index, file, metadata } = fixture(t);
+    delete metadata.files['package.json'].checkedAt;
+    fs.writeFileSync(index, JSON.stringify(metadata));
     const outside = path.join(temp, 'outside');
     fs.writeFileSync(outside, 'preserve');
     if (mode === 'malformed') fs.writeFileSync(index, '{');

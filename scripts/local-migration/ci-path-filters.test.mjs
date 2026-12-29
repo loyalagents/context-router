@@ -61,7 +61,7 @@ async function policyFixture(operation) {
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }
 
-import { CI_LANES, classifyChanges, validateSelectionResults } from './ci-validation-policy.mjs';
+import { CI_LANES, classifyChanges, toolingSchedule, validateSelectionResults, workflowOutcomes } from './ci-validation-policy.mjs';
 
 const changed = (file, extra = {}) => ({ file, status: 'M', oldMode: '100644', newMode: '100644', oldBlob: 'a'.repeat(40), newBlob: 'b'.repeat(40), ...extra });
 const selected = changes => Object.entries(classifyChanges(changes)).filter(([, value]) => value).map(([lane]) => lane).sort();
@@ -629,8 +629,10 @@ for (const scenario of ['backend', 'desktop', 'both', 'interrupt']) {
 test('main workflow routes every lane, binds immutable checkout and aggregates all outcomes', async () => {
   const workflow = parse(await readFile(dedicatedPath, 'utf8'));
   assert.deepEqual(workflow.on, { push: { branches: ['main'] }, pull_request: { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'], branches: ['main'] } });
-  assert.deepEqual(Object.keys(workflow.jobs).sort(), ['validation-selection', 'contracts', ...CI_LANES, 'local-migration-baseline'].sort());
-  for (const lane of CI_LANES) {
+  const direct = CI_LANES.filter(lane => !['orchestrator', 'eval', 'harbor'].includes(lane));
+  const jobs = ['validation-selection', 'contracts', ...direct, 'tooling', 'tooling-selective'];
+  assert.deepEqual(Object.keys(workflow.jobs).sort(), [...jobs, 'local-migration-baseline'].sort());
+  for (const lane of direct) {
     const job = workflow.jobs[lane];
     assert.equal(job.needs, 'validation-selection');
     assert.equal(job.if, "${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes)." + lane + ") }}");
@@ -648,7 +650,7 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   assert.equal(workflow['run-name'], "${{ " + draft + " && format('Draft preview {0}', github.ref) || 'Product CI' }}");
   assert.equal(aggregate.name, "${{ " + draft + " && 'draft-linux-preview' || 'local-migration-baseline' }}");
   assert.equal(aggregate.if, 'always()');
-  assert.deepEqual(aggregate.needs, ['validation-selection', 'contracts', ...CI_LANES]);
+  assert.deepEqual(aggregate.needs.sort(), jobs.sort());
   const verdict = aggregate.steps.find(step => step.run === 'node scripts/local-migration/ci-validation-policy.mjs --aggregate');
   assert.equal(verdict.env.NEEDS_JSON, '${{ toJSON(needs) }}');
   assert.deepEqual(workflow.permissions, { contents: 'read' });
@@ -668,6 +670,74 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   assert.deepEqual(maintenance.on.push.branches, ['hosted-v1-maintenance']);
   assert.deepEqual(maintenance.on.pull_request.branches, ['hosted-v1-maintenance']);
+});
+
+test('tooling shares one install, preserves every command and remains independent of prior failures', async () => {
+  const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
+  const full = jobs.tooling, narrow = jobs['tooling-selective'];
+  const failed = "needs.validation-selection.result != 'success'";
+  const lanes = 'fromJSON(needs.validation-selection.outputs.lanes).';
+  assert.equal(jobs['validation-selection'].outputs.tooling, '${{ steps.selection.outputs.tooling }}');
+  assert.deepEqual(full.needs, ['validation-selection', 'contracts']);
+  assert.equal(full.if, "${{ !cancelled() && needs.validation-selection.result == 'success' && needs.validation-selection.outputs.tooling == 'deferred' }}");
+  assert.equal(narrow.needs, 'validation-selection');
+  assert.equal(narrow.if, "${{ !cancelled() && (" + failed + " || needs.validation-selection.outputs.tooling == 'immediate') }}");
+  assert.deepEqual(narrow.steps, full.steps);
+  assert.deepEqual(narrow.outputs, full.outputs);
+  const steps = full.steps;
+  assert.deepEqual(steps.map(step => step.uses ?? step.run), [
+    'actions/checkout@v4', 'pnpm/action-setup@v6.0.8', 'actions/setup-node@v4',
+    'node scripts/check-toolchain.mjs', 'pnpm install --frozen-lockfile', 'pnpm eval:verify',
+    ['test', 'lint', 'build'].map(cmd => 'pnpm --filter local-orchestrator ' + cmd).join('\n'),
+    'actions/setup-python@v5', 'bash examples/eval-harbor/scripts/check_static.sh',
+  ]);
+  assert.equal(steps[0].id, 'checkout');
+  assert.equal(steps[4].id, 'install');
+  assert.equal(steps[7].id, 'python');
+  assert.equal(steps[7].with['python-version'], '3.12');
+  for (const step of steps.slice(1, 5)) {
+    assert.equal(step.if, '${{ ' + failed + ' || ' + lanes + 'orchestrator || ' + lanes + 'eval }}');
+  }
+  for (const [index, lane, prerequisite] of [[5, 'eval', 'install'], [6, 'orchestrator', 'install'], [7, 'harbor', 'checkout']]) {
+    assert.equal(steps[index].if, '${{ !cancelled() && steps.' + prerequisite + ".outcome == 'success' && (" + failed + ' || ' + lanes + lane + ') }}');
+    const suite = steps[lane === 'harbor' ? 8 : index];
+    assert.equal(suite.id, lane);
+    assert.equal(suite['timeout-minutes'], 5);
+    assert.equal(full.outputs[lane], '${{ steps.' + lane + '.outcome }}');
+  }
+  assert.equal(steps[8].if, "${{ !cancelled() && steps.python.outcome == 'success' }}");
+});
+
+test('aggregate checks exactly one scheduled tooling job and all three individual outcomes', () => {
+  const tools = ['eval', 'orchestrator', 'harbor'];
+  for (const desktop of [true, false]) for (const other of [true, false]) for (let mask = 0; mask < 8; mask++) {
+    const lanes = Object.fromEntries(CI_LANES.map(lane => [lane, lane === 'desktop' ? desktop
+      : tools.includes(lane) ? Boolean(mask & (1 << tools.indexOf(lane))) : other]));
+    const schedule = mask === 0 ? 'none' : other && mask === 7 ? 'deferred' : 'immediate';
+    assert.equal(toolingSchedule(lanes), schedule);
+    const selected = { lanes, binding: 'a'.repeat(64), profile: 'selective' };
+    const result = lane => lanes[lane] ? 'success' : 'skipped';
+    const needs = Object.fromEntries(CI_LANES.filter(lane => !tools.includes(lane)).map(lane => [lane, { result: result(lane) }]));
+    needs['validation-selection'] = needs.contracts = { result: 'success' };
+    const outputs = Object.fromEntries(tools.map(lane => [lane, result(lane)]));
+    needs.tooling = schedule === 'deferred' ? { result: 'success', outputs } : { result: 'skipped' };
+    needs['tooling-selective'] = schedule === 'immediate' ? { result: 'success', outputs } : { result: 'skipped' };
+    const verify = input => validateSelectionResults(selected, selected, workflowOutcomes(lanes, input));
+    verify(needs);
+    for (const id of ['tooling', 'tooling-selective', 'contracts', 'validation-selection']) {
+      for (const value of ['failure', 'cancelled', 'success', 'skipped', undefined]) {
+        if (needs[id].result !== value) assert.throws(() => verify({ ...needs, [id]: { result: value, outputs } }));
+      }
+    }
+    if (mask) for (const lane of tools) {
+      for (const value of ['failure', 'cancelled', 'success', 'skipped', undefined]) {
+        if (result(lane) === value) continue;
+        outputs[lane] = value;
+        assert.throws(() => verify(needs));
+        outputs[lane] = result(lane);
+      }
+    }
+  }
 });
 
 test('nightly and release checks run the entire required Mac job on the event commit', async () => {
@@ -810,7 +880,8 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   const installBrowserDeps = prepareWeb + ' dependencies';
   for (const lane of ['web', 'browser', 'dashboard', 'demo']) {
     const steps = jobs[lane].steps;
-    assert.ok(steps.every(step => !step.if || step.uses === 'actions/cache/save@v5'));
+    assert.deepEqual(steps.filter(step => step.if).map(step => step.uses ?? step.run), lane === 'web'
+      ? ['node scripts/local-migration/ci-web-store.mjs --publish', 'actions/cache/save@v5'] : []);
     const builds = [installBrowserDeps, 'pnpm --filter backend prisma:generate',
       ...(overlap(lane) ? [] : [prepareWeb]), web(lane)];
     assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
@@ -829,7 +900,8 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     });
   }
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.web.steps.filter(step =>
-    step.name !== 'Bind tracked schema before generation' && step.uses !== 'actions/cache/save@v5').slice(0, -2));
+    step.name !== 'Bind tracked schema before generation' && step.name !== 'Prepare pnpm indexes for publication' &&
+    step.uses !== 'actions/cache/save@v5').slice(0, -2));
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   for (const lane of ['browser', 'demo']) {
     assert.deepEqual(jobs[lane].steps.slice(0, -2), jobs.dashboard.steps.slice(0, -3));
@@ -906,6 +978,7 @@ test('only the four web jobs read the precise pnpm cache and only main can popul
   ]);
   const downloads = cached[0][1];
   assert.equal(downloads.id, 'downloads');
+  assert.match(downloads.with.key, /^web-pnpm-v2-/);
   assert.deepEqual(Object.keys(downloads.with).sort(), ['key', 'path']);
   assert.equal(downloads.with.path, '${{ runner.temp }}/web-pnpm');
   assert.match(downloads.with.key, /runner.os.*runner.arch.*24.21.0.*10.25.0.*hashFiles.*pnpm-lock.yaml.*pnpm-workspace.yaml.*\.npmrc/);
@@ -919,7 +992,9 @@ test('only the four web jobs read the precise pnpm cache and only main can popul
       assert.ok(steps.indexOf(step) < install);
       assert.deepEqual(step, downloads);
     } else {
-      assert.equal(steps.indexOf(step), install + 1);
+      assert.equal(steps.indexOf(step), install + 2);
+      assert.equal(steps[install + 1].run, 'node scripts/local-migration/ci-web-store.mjs --publish');
+      assert.equal(steps[install + 1].if, step.if);
       assert.equal(step.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'");
       assert.deepEqual(step.with, downloads.with);
     }
@@ -954,7 +1029,9 @@ test('all six Chromium jobs keep their separate font cache and always run the in
     const j = steps.findIndex(step => step.run?.split('\n').includes(install));
     assert.equal(steps[j + 1].run, save);
     for (const step of steps.slice(i, j + 2)) {
-      if (step.uses !== 'actions/cache/save@v5') assert.equal(step.if, undefined);
+      if (step.uses !== 'actions/cache/save@v5' && step.run !== 'node scripts/local-migration/ci-web-store.mjs --publish') {
+        assert.equal(step.if, undefined);
+      }
     }
   }
 });
@@ -1037,12 +1114,16 @@ test('selection CLI binds lane outputs and actual needs without exposing raw fil
       const eventPath = path.join(io, 'event.json'), output = path.join(io, 'output'), summary = path.join(io, 'summary');
       await writeFile(eventPath, JSON.stringify(f.event));
       const needs = { 'validation-selection': { result: 'success', outputs: { profile: selection.profile, lanes: JSON.stringify(selection.lanes), binding: selection.binding } }, contracts: { result: 'success' },
-        ...Object.fromEntries(CI_LANES.map(lane => [lane, { result: selection.lanes[lane] ? 'success' : 'skipped' }])) };
+        tooling: { result: 'success', outputs: { eval: 'success', orchestrator: 'success', harbor: 'success' } },
+        'tooling-selective': { result: 'skipped' },
+        ...Object.fromEntries(CI_LANES.filter(lane => !['eval', 'orchestrator', 'harbor'].includes(lane))
+          .map(lane => [lane, { result: selection.lanes[lane] ? 'success' : 'skipped' }])) };
       const run = (mode, extra = {}) => execFileAsync(process.execPath, [path.join(repositoryRoot, 'scripts/local-migration/ci-validation-policy.mjs'), mode], {
         cwd: f.cwd, timeout: 30000, encoding: 'utf8', env: { ...process.env, ...f.environment, GITHUB_EVENT_PATH: eventPath, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NEEDS_JSON: JSON.stringify(needs), ...extra },
       });
       assert.match((await run('--aggregate')).stdout, /Selected checks passed/);
       const exports = await readFile(output, 'utf8');
+      assert.match(exports, /tooling=deferred/);
       assert.match(exports, /profile=full/); assert.ok(exports.includes('lanes=' + JSON.stringify(selection.lanes)));
       for (const result of ['failure', 'cancelled', 'skipped']) {
         for (const job of ['backend', 'sqlite', 'hcp', 'governance', 'postgres', 'identity', 'web', 'browser', 'dashboard', 'demo']) {
@@ -1092,7 +1173,10 @@ test('CLI rechecks a native skip, but API recovery cannot replace a scheduled Ma
         const lanes = JSON.parse(outputs.lanes);
         assert.deepEqual(lanes, { ...normal.lanes, desktop: offline });
         const needs = { 'validation-selection': { result: 'success', outputs }, contracts: { result: 'success' },
-          ...Object.fromEntries(CI_LANES.map(lane => [lane, { result: lanes[lane] ? 'success' : 'skipped' }])) };
+          tooling: { result: 'skipped' }, 'tooling-selective': { result: 'skipped' },
+          ...Object.fromEntries(CI_LANES.filter(lane => !['eval', 'orchestrator', 'harbor'].includes(lane))
+            .map(lane => [lane, { result: lanes[lane] ? 'success' : 'skipped' }])) };
+        assert.equal(outputs.tooling, 'none');
         const verdict = await run('--aggregate', false, needs);
         if (offline) {
           needs.desktop.result = 'failure';

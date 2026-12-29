@@ -64,14 +64,12 @@ async function linkRow(rootReal, absolute, rowPath, info, io, stopped) {
     target: normalizedRelative(directory, lexicalTarget) };
 }
 
-// The local UI includes both the backend and the web dependency closure.
-const storeParts = ["local-ui", "node_modules", ".pnpm"];
-const storePrefix = storeParts.join("/");
+const storeParts = payload => [payload, "node_modules", ".pnpm"];
 
-async function stageStoreQueue(stage) {
+async function stageStoreQueue(stage, payload) {
   const ancestors = [];
   let directory = stage;
-  for (const part of storeParts) {
+  for (const part of storeParts(payload)) {
     directory = path.join(directory, part);
     const info = await fs.lstat(directory).catch(error => {
       if (error.code !== "ENOENT") throw error;
@@ -84,17 +82,17 @@ async function stageStoreQueue(stage) {
   const entries = (await fs.readdir(directory)).sort();
   if (entries.length < 7) return;
   const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-  return { ancestors, entries, cursor };
+  return { payload, ancestors, entries, cursor };
 }
 
 function checkedStore(root, store, io) {
   let directory = root;
-  for (const [i, part] of storeParts.entries()) {
+  for (const [i, part] of storeParts(store.payload).entries()) {
     directory = path.join(directory, part);
     const info = io.lstat(directory);
     const expected = store.ancestors[i];
     if (!info.isDirectory() || info.dev !== expected.dev || info.ino !== expected.ino) {
-      throw new Error("local UI store changed during verification");
+      throw new Error("stage store changed during verification");
     }
   }
   return directory;
@@ -102,8 +100,9 @@ function checkedStore(root, store, io) {
 
 // Rechecks already run in workers with synchronous I/O. Process regular files
 // directly without yielding through an async generator at every directory level.
-export async function scanStageEntries(root, rootEntries, includeRoot, io, store, profile) {
+export async function scanStageEntries(root, rootEntries, includeRoot, io, stores = [], profile) {
   validateListing(root, io.realpath(root), rootEntries);
+  const shared = new Map(stores.map(store => [storeParts(store.payload).join("/"), store]));
   const rows = [];
   async function visit(directory, prefix, entries) {
     for (const name of entries) {
@@ -123,7 +122,7 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
       } else if (info.isDirectory()) {
         rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
         // Keep the store directory row here. All scanners share its children.
-        if (store && rowPath === storePrefix) continue;
+        if (shared.has(rowPath)) continue;
         await visit(absolute, rowPath + "/", io.readdir(absolute).sort());
       } else if (info.isSymbolicLink()) {
         rows.push(await linkRow(root, absolute, rowPath, info, io, () => false));
@@ -135,21 +134,23 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
   const info = io.lstat(root);
   if (!info.isDirectory()) throw new Error("stage root must be a directory");
   if (includeRoot) rows.push({ path: ".", type: "directory", mode: normalizedMode(info) });
-  if (store) checkedStore(root, store, io);
+  for (const store of stores) checkedStore(root, store, io);
   await visit(root, "", rootEntries);
-  if (store) {
+  // Each scanner advances to the next listing as soon as all entries have
+  // been claimed. There is no barrier between the two dependency trees.
+  for (const [prefix, store] of shared) {
     const directory = checkedStore(root, store, io);
-    await visit(directory, storePrefix + "/", claimStoreEntries(store.entries, store.cursor));
-    checkedStore(root, store, io);
+    await visit(directory, prefix + "/", claimStoreEntries(store.entries, store.cursor));
   }
+  for (const store of stores) checkedStore(root, store, io);
   return rows;
 }
 
 // A seal inventory excludes the root row. Both passes list the tree afresh,
 // including a new store queue, with the permission changes strictly between.
 export function scanSealInventory(root, io) {
-  return parallelStageRows(root, scanInWorker, (stage, entries, store) =>
-    scanStageEntries(stage, entries, false, io, store));
+  return parallelStageRows(root, scanInWorker, (stage, entries, stores) =>
+    scanStageEntries(stage, entries, false, io, stores));
 }
 
 export async function walkTree(root, { includeRoot = false, io = fs, rootEntries } = {}) {
@@ -267,8 +268,8 @@ export async function sealInWorker(root, metadata, recordWorker) {
   return sealed;
 }
 
-function scanInWorker(root, name, store, times) {
-  const worker = startWorker({ operation: "scan", root, name, store, times });
+function scanInWorker(root, name, stores, times) {
+  const worker = startWorker({ operation: "scan", root, name, stores, times });
   // The worker timestamps just before postMessage. Delivery includes time
   // queued while this coordinator is still walking its own partition.
   if (times) worker.once("message", () => {
@@ -280,20 +281,24 @@ function scanInWorker(root, name, store, times) {
 
 // The coordinator owns the root, manifest and all undelegated entries.
 // Only verification can delegate web to a fourth scanner sharing the same
-// fresh store cursor. Sort globally: backend.txt can sort
+// fresh store cursors. Sort globally: backend.txt can sort
 // between backend and backend/a. No results are reused across checks.
 async function parallelStageRows(root, scan, scanRemaining, times, parallelism = 3) {
   const stage = await fs.realpath(root);
   const names = (await fs.readdir(stage)).sort();
   const delegated = names.filter(name => name === "backend" || name === "local-ui");
-  const store = scanRemaining && names.includes("local-ui") ? await stageStoreQueue(stage) : undefined;
-  if (parallelism >= 4 && store && delegated.length === 2 && names.includes("web")) delegated.push("web");
+  const stores = [];
+  if (scanRemaining) for (const payload of delegated) {
+    const store = await stageStoreQueue(stage, payload);
+    if (store) stores.push(store);
+  }
+  if (parallelism >= 4 && stores.length && delegated.length === 2 && names.includes("web")) delegated.push("web");
   const rootEntries = names.filter(name => !delegated.includes(name));
   // A synchronous Worker constructor failure must still drain its siblings.
   const results = await Promise.allSettled([
-    ...delegated.map(async name => scan(stage, name, store, times)),
+    ...delegated.map(async name => scan(stage, name, stores, times)),
     Promise.resolve().then(() => scanRemaining
-      ? scanRemaining(stage, rootEntries, store)
+      ? scanRemaining(stage, rootEntries, stores)
       : walkTree(stage, { includeRoot: true, rootEntries })),
   ]);
   const failure = results.find(result => result.status === "rejected");
