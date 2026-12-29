@@ -1,6 +1,6 @@
 # C8d · Profile permissions in the Desktop demo
 
-**[Checkpoint 2B · Phase 4C.2b](#phase-4c2b-synthetic-recovery) covers synthetic recovery offline.**
+**[Checkpoint 2B · Phase 6](#phase-6-supervised-dashboard-relay) connects the dashboard to the Mac relay offline.**
 The standalone [2A trial](#checkpoint-2a-follow-up-evidence) on `ef56ba4e`
 used Claude Desktop. The new exercise uses a simulated connection. Stop before
 further client setup, live use, personal data or release.
@@ -12,6 +12,8 @@ further client setup, live use, personal data or release.
 | Does the installed HCP path authorize, deny, recover and preserve history? | [Sealed HCP exercises](c8d-offline-recovery.md) with local fixtures | Separate grant, provider and test artifact |
 
 ## Architecture and scope
+
+The following registry, controls and Desktop runbook describe checkpoints 1 and 2A. Use the [separate dashboard instructions](#phase-6-supervised-dashboard-relay) for 2B.
 
 - This is an opt-in CR Desktop trial composition. The ordinary Mac menu, historical demo, personal dashboard and [sealed HCP exercise](c8d-offline-recovery.md#desktop-mcp-rehearsal) are separate. This build never consumes their stores, identities, access tokens or results. There is no HCP conformance claim.
 - The [registry](../../../../apps/desktop/src/profiles/samples.mjs) seeds Marina and Rowan. Adding another fictional profile takes one independent entry and a fresh instance. Stable IDs select profiles. Labels and positions never confer authority. Registry or storage format changes are refused on reopen. Preserve checkpoint 1 roots with their original artifacts.
@@ -252,11 +254,13 @@ at `7e5f9b95`. The [trial receipt](#checkpoint-2a-follow-up-evidence) belongs
 to the staged build. The follow-up PR records the integrated source, independent
 reviews, focused Mac checks and CI results. A merge or release needs a separate decision.
 
-The product owner initially approved offline synthetic phases 2, 3 and 5 of 2B, then [logical removal](#phase-4b-synthetic-logical-removal) through 4B.3 and the separate recovery exercise through 4C.2b. Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
+The product owner approved the offline synthetic exercises through [Phase 6](#phase-6-supervised-dashboard-relay). Require D3 erasure before personal expansion and CR-Q9 before sensitive real data. See the [open alignment decisions](#open-alignment-decisions) before treating any external party as an HCP recipient.
 
 The ordinary menu, distribution, human acceptance and further demo polish remain separate. Keep sharing reports, damaged-policy export, portability and remaining Activity work with their owners. C9 owns formal discovery and Provider Interop qualification. Revisit the local permission design when 1A and 1B are resolved. No grant migration, API-key path or new Claude Code trial is part of this checkpoint.
 
 ## Checkpoint 2B offline dashboard
+
+The original two-tool fixture below remains separate from the [three-tool relay](#phase-6-supervised-dashboard-relay).
 
 **Scope.** [#261](https://github.com/loyalagents/context-router/pull/261) at
 `6857b80f` is the starting point. The C8d owner integrates the local backend,
@@ -269,7 +273,7 @@ has no HCP grant or onward-sharing authority.
 
 The [browser fixture](../../../../apps/web/test/browser-fixture.mjs) creates a
 fresh local identity and SQLite database. It starts the regular dashboard with
-no model and no provisioned MCP clients. Only the test injects the two-tool
+no model and no provisioned MCP clients. This test injects the two-tool
 [in-memory peer](../../../../apps/backend/test/local-ui/synthetic-peer.cjs).
 The installed and ordinary launchers have no switch for this. The 2A
 profile registry, Mac relay and supervision script stay separate.
@@ -523,3 +527,100 @@ They assume a trusted owner and parent. Whole-machine rollback, arbitrary
 tampering, physical erasure, power loss, installed recovery and personal
 use remain unqualified. Keep D3 and CR-Q9 with the HCP coordinator.
 Stop before expansion, client changes or live use.
+
+
+## Phase 4C.3 recovery decision
+
+Close the offline synthetic exercise on [#275](https://github.com/loyalagents/context-router/pull/275)
+at `dc8a0d55`. Keep the incompatible verification fixture and the HCP store
+out of the dashboard trial. D3 still owns irrecoverability across provider
+copies and journals, valid old backups, reset and loss of the original,
+credential recovery and treatment of audit text, linked records and receipts.
+A local removal cannot recall an earlier disclosure. No personal expansion.
+
+## Phase 6 supervised dashboard relay
+
+**Scope.** One fresh fictional Marina store per run. No profile selector,
+personal identity, installed launcher, managed model, Claude configuration or
+host launch. The existing dashboard is the only permission authority.
+[1A and 1B](#open-alignment-decisions) still apply. This local approval
+confers no HCP grant, recipient assurance or onward-sharing permission.
+Both HCP pins stay on Draft 4. No live trial is authorized.
+
+### 6A · Release and denial
+
+The [controller](../../../../apps/backend/src/local-ui/temporary-sharing.ts)
+requires the exact Beacon 27 sentence in a manually saved global text field.
+One connection can request once. Enter its eight hexadecimal characters within
+one minute, then approve the displayed value in that same browser session.
+The launcher limits the session to 12 minutes from arming the first request.
+The [adapter](../../../../apps/desktop/src/profiles/dashboard-access.mjs)
+shares the existing three parameterless tool names. It never opens the 2A
+profile registry. The fixed work probe records a scope denial without
+selecting, retrieving or exposing the work field.
+
+One read admission consumes the allowance. The one-use callback rechecks
+authority and the value under the SQLite writer reservation through synchronous
+JSON serialization and socket write. No cached result or retry. A failed or
+backpressured write can already have handed off bytes. The monitor checks the
+committed events outside that transaction. Admission, a local write and an
+observed client result are distinct evidence. A storage failure, timeout or
+missing event cannot stand in for a new denial after explicit revocation.
+
+### 6B · Private launcher and supervision
+
+The [launcher](../../../../apps/desktop/src/profiles/dashboard.mjs) uses
+a dedicated build of the opt-in native pair, a fresh browser and an ephemeral
+loopback dashboard. The browser routes requests to that origin only. The
+ordinary MCP listener, model, removal workflow and client mutations are
+disabled. No clients are provisioned. The relay receives no dashboard token.
+The private receipt binds staged files, browser executable, checkout path,
+built backend, Next runtime outputs and lockfile. Dependencies and the local
+OS account remain trusted. This is a developer build. It does not establish
+package integrity, machine-wide network confinement or host identity.
+
+The operator waits for the saved preference and the dashboard's initial
+empty Activity before discovery. Multiple verified peers may list tools.
+Arm one step at a time using 1 through 4 on the private control input.
+The first eligible requester owns all calls. Confirm displayed approval
+before 2 and a read before 3. Check the work denial while access is active,
+then revoke separately. Wait for the rendered revocation before arming 4.
+Compare the fresh tool denial with the fifth event. End with `x`.
+Monitor output contains fixed states and counts. Never copy the pairing code,
+unlock value, socket traffic or session data into reports.
+
+Owner loss, a stalled or missing control surface, unexpected calls, permission
+changes or evidence mismatch stop the run. A pending revoke suspends transport.
+Early revocation ends the exercise without a completion claim. Preserve failed
+stages. Use a fresh stage for any retry. Inspect the closed database through
+a fresh controller for the same five events, no clients and no active access.
+Do not reuse this evidence as proof of an installed restart or backup recovery.
+
+### 6C · Offline verification
+
+Use the [validation policy](../../../useful/AGENT_WORKFLOW.md#validation-and-context-discipline)
+and [browser prerequisites](../../../useful/LOCAL_UI.md#automated-and-human-validation).
+Start from a clean isolated checkout with the frozen dependencies, pinned
+Node and pnpm, generated Prisma client and built backend and web. The Mac
+journey also requires Apple Silicon, clang and the pinned Chromium build.
+
+```sh
+pnpm --filter backend exec node --test test/local-ui/temporary-sharing.test.mjs test/local-ui/http.test.mjs test/local-ui/sessions.test.mjs test/local-ui/recovery.test.mjs
+pnpm --filter web exec node --test --test-name-pattern='temporary sharing' test/permissions-browser.test.mjs
+node --test apps/desktop/test/profile-*.test.mjs
+node apps/desktop/test/offline/dashboard-journey.mjs
+node apps/desktop/test/offline/profile-supervision.mjs
+node scripts/local-migration/check-contract-baseline.mjs
+```
+
+The [continuous journey](../../../../apps/desktop/test/offline/dashboard-journey.mjs)
+uses SDK clients and headless Chromium. It verifies the actual tool results,
+one permission across five events, shutdown and a fresh local reopen. No
+assistant participates. Use a separate artifact and return to Lucas before
+any setup, discovery in Claude, live prompt or use of personal data.
+
+The C8d integrator owns `codex/c8d-2b-dashboard-relay` from `b69b898e`.
+Independent plan and full-diff reviews request inherited settings. Effective
+model and effort are unverified. Record the candidate, review dispositions,
+focused Mac results and applicable Product CI on the PR. No changes to native
+C or Swift code, CI policy, installed package or HCP mapping are proposed.

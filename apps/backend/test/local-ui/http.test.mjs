@@ -63,8 +63,8 @@ async function fixture(t, options = {}) {
   });
   const credentials = new SqliteMcpCredentials(db, identity.principalId);
   credentials.upgrade();
-  credentials.provision('synthetic-client', path.join(root, 'mcp.token'));
-  const mcpToken = fs.readFileSync(path.join(root, 'mcp.token'), 'utf8').trim();
+  if (!options.empty) credentials.provision('synthetic-client', path.join(root, 'mcp.token'));
+  const mcpToken = options.empty ? undefined : fs.readFileSync(path.join(root, 'mcp.token'), 'utf8').trim();
   const exports = path.join(root, 'exports');
   fs.mkdirSync(exports, { mode: 0o700 });
   let runtime;
@@ -72,7 +72,7 @@ async function fixture(t, options = {}) {
     await runtime?.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const { healthFixture = false, ...applicationOptions } = options;
+  const { healthFixture = false, empty, ...applicationOptions } = options;
   const admission = require('../../dist/infrastructure/managed/managed-admission.js');
   const originalApplication = admission.managedApplication, originalCapability = admission.managedCapability;
   let demoSensitive;
@@ -1806,4 +1806,34 @@ test('logical removal stops location saves after scope change and definition rep
   await graphql('mutation { createPreferenceDefinition(input:{slug:"work.project",description:"Unrelated",valueType:STRING,scope:LOCATION}) { id } }');
   const other = await graphql(save, { input:{ ...local, slug:'work.project', value:'Unrelated' } });
   assert.deepEqual(await read(), { global:[], local:[{ id:other.setPreference.id, value:'Unrelated' }] });
+});
+
+test('dashboard relay is isolated from ordinary MCP, model, managed and removal modes', async t => {
+  let controller;
+  const relay = { attach: app => { controller = app; }, deadline: () => Date.now() + 60_000,
+    checkApproval() {}, revoked() {} };
+  for (const extra of [{ empty: false }, { healthFixture: true }, { model: {} },
+    { syntheticSharing() {} }, { mcpPort: 1 }, { demoClaude: {} }]) {
+    await assert.rejects(fixture(t, { empty: true, relay, ...extra }), /Local UI startup failed/);
+    assert.equal(controller, undefined);
+  }
+  const f = await fixture(t, { empty: true, relay });
+  assert.equal(f.runtime.mcpPort, 0);
+  assert.deepEqual(f.runtime.credentials.list(), []);
+  const status = { action: 'status' };
+  const route = '/api/local/mcp/temporary';
+  assert.equal((await f.request(route, { body: status })).status, 401);
+  const { token } = await f.unlock();
+  const view = await f.request(route, { token, body: status });
+  assert.equal(view.status, 200);
+  assert.equal(view.json().supervised, true);
+  assert.equal(view.json().stage, 'idle');
+  assert.equal(controller.connect().request(), null);
+  const removal = { token, body: { action: 'reviewRemoval' } };
+  assert.equal((await f.request('/api/local/preferences/removal', removal)).status, 404);
+  assert.notEqual((await f.request(route, removal)).status, 200);
+  assert.equal((await f.request('/api/local/mcp/grant', { token })).status, 404);
+  assert.equal((await f.request('/api/local/mcp/list', { token })).status, 200);
+  await f.runtime.close();
+  assert.equal(controller.connect().request(), null);
 });

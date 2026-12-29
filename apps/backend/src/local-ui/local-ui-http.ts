@@ -254,6 +254,8 @@ export class LocalUiBoundary {
     }
     const removal = route === '/api/local/preferences/removal';
     const temporary = route === '/api/local/mcp/temporary';
+    if (this.sharing?.supervised && (removal || (route.startsWith('/api/local/mcp/') &&
+        !temporary && route !== '/api/local/mcp/list'))) return rejectUiRequest(res, 404);
     if (!apiRoutes.has(route) || ((temporary || removal) && !this.sharing))
       return rejectUiRequest(res, 404);
     if (req.method !== 'POST') return rejectUiRequest(res, 405);

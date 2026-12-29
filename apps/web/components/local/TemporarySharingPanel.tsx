@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { localJson } from '@/lib/authenticated-fetch';
 
 const labels = {
+  scope: 'Work context denied',
+  'preference-revoked': 'Preference denied after revocation',
   approved: 'Access approved',
   revoked: 'Access revoked',
   removed: 'Preference removed locally',
@@ -16,6 +18,7 @@ const labels = {
   expired: 'Session or time limit reached',
 };
 type View = {
+  supervised?: true;
   stage: 'idle' | 'pending' | 'review' | 'active';
   id?: string;
   expires?: number;
@@ -30,6 +33,7 @@ const primary = 'rounded-lg bg-slate-900 px-4 py-2 font-medium text-white disabl
 
 export default function TemporarySharingPanel() {
   const [view, setView] = useState<View>();
+  const [updates, setUpdates] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [unknown, setUnknown] = useState(false);
@@ -52,6 +56,7 @@ export default function TemporarySharingPanel() {
         AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]));
       if (operation.current !== controller) return;
       setView(next);
+      setUpdates(n => n + 1);
       setUnknown(false);
     } catch {
       if (operation.current !== controller) return;
@@ -70,10 +75,11 @@ export default function TemporarySharingPanel() {
     }
   }, []);
 
+  const supervised = view?.supervised;
   useEffect(() => {
-    const refresh = () => { if (!document.hidden) void run('status'); };
+    const refresh = () => { if (supervised || !document.hidden) void run('status'); };
     refresh();
-    const timer = setInterval(refresh, 2000);
+    const timer = setInterval(refresh, supervised ? 750 : 2000);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       clearInterval(timer);
@@ -81,15 +87,20 @@ export default function TemporarySharingPanel() {
       operation.current?.abort();
       operation.current = null;
     };
-  }, [run]);
+  }, [run, supervised]);
 
   const active = view?.stage === 'active';
   const request = view?.stage === 'pending' || view?.stage === 'review';
   return (
-    <section aria-label="Temporary sharing" className="mb-8 rounded-2xl border border-slate-300 bg-white text-slate-900">
+    <section aria-label="Temporary sharing" aria-busy={busy}
+      data-relay-stage={supervised ? (unknown ? 'unknown' : view.stage) : undefined}
+      data-updates={supervised ? updates : undefined}
+      data-request={supervised ? view.id : undefined}
+      className="mb-8 rounded-2xl border border-slate-300 bg-white text-slate-900">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Offline · Synthetic connection</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">{!view ? 'Checking connection' :
+            supervised ? 'Marina · Supervised synthetic demo' : 'Offline · Synthetic connection'}</p>
           <h2 className="text-lg font-semibold">Temporary sharing</h2>
         </div>
         <span role="status" className={active && !unknown ? 'font-semibold text-emerald-800' : 'font-medium'}>
@@ -98,9 +109,14 @@ export default function TemporarySharingPanel() {
       </header>
       <div className="grid gap-6 p-5 text-sm md:grid-cols-2">
         <div className="space-y-3">
-          <p>This permission lets the simulated connection read only your saved response format. It cannot edit anything. Other connections keep their own permissions.</p>
+          {supervised ? <div className="space-y-2">
+            <p>Only the paired connection can read Marina’s fictional response format once. It cannot read work context or edit anything.</p>
+            <p>Use only with the approved demo client. Context Router cannot verify the app or chat. In Claude Desktop the result may go to Anthropic.</p>
+          </div> : view && <p>This permission lets the simulated connection read only your saved response format. It cannot edit anything. Other connections keep their own permissions.</p>}
           {view?.removed && <p>The response format is unavailable in this fixture. Earlier replies and backups may still contain it.</p>}
-          {view?.stage === 'idle' && !view.removed && <p>Waiting for a request. Save a fictional text preference named <code>response.format</code> first.</p>}
+          {supervised && view?.stage === 'idle' && view.activity.length > 0 &&
+            <p>Sharing ended. Previously shared replies cannot be recalled.</p>}
+          {view?.stage === 'idle' && !view.removed && (!supervised || !view.activity.length) && <p>Waiting for a request. Save a fictional text preference named <code>response.format</code> first.</p>}
           {view?.expires && !unknown && <p className="font-medium">
             {active ? 'Access ends' : 'Request expires'} at {new Date(view.expires).toLocaleTimeString()} · {view.id?.slice(0, 8)}
           </p>}
@@ -121,19 +137,20 @@ export default function TemporarySharingPanel() {
           {view?.stage === 'review' && !unknown && (view.value ? <>
             <p className="font-medium">Share this exact value of {view.field}?</p>
             <blockquote className="whitespace-pre-wrap break-words rounded-lg bg-slate-100 p-3">{view.value}</blockquote>
-            <p>Repeated reads are allowed until you revoke, change saved data, lock the dashboard or disconnect. No automatic renewal.</p>
+            {supervised ? <p>One read during this supervised session, up to 12 minutes from the first armed request. No automatic renewal.</p> :
+              <p>Repeated reads are allowed until you revoke, change saved data, lock the dashboard or disconnect. No automatic renewal.</p>}
             <button disabled={busy} className={primary} onClick={() => void run('approve', { id: view.id })}>
-              Allow for 15 minutes
+              {supervised ? 'Allow one demo read' : 'Allow for 15 minutes'}
             </button>
           </> : <p>Review in progress in another session.</p>)}
           {active && <p>Revoking stops future reads. It cannot recall earlier replies.</p>}
           {(request || active) && <div>
-            <button className="rounded-lg border border-red-700 px-4 py-2 font-medium text-red-800" disabled={busy}
+            <button data-revoke={supervised && active ? 'true' : undefined} className="rounded-lg border border-red-700 px-4 py-2 font-medium text-red-800" disabled={busy}
               onClick={() => void run('revoke', { id: view?.id })}>
               {active ? 'Revoke access' : 'Decline request'}
             </button>
           </div>}
-          {view && !view.removed && !unknown && <div className="space-y-2 border-t pt-3">
+          {view && !supervised && !view.removed && !unknown && <div className="space-y-2 border-t pt-3">
             {view.removal ? <>
               <h3 className="font-semibold">Remove this synthetic {view.removal.field}?</h3>
               <blockquote className="whitespace-pre-wrap break-words rounded-lg bg-slate-100 p-3">{view.removal.value}</blockquote>
@@ -156,7 +173,7 @@ export default function TemporarySharingPanel() {
           {view?.activity.length === 0 && <p>No activity yet.</p>}
           <ol className="max-h-64 overflow-auto">
             {view?.activity.map(({ at, event, id }, i) => (
-              <li key={i} className="flex flex-wrap justify-between gap-1 border-t py-2">
+              <li key={i} data-event={supervised ? event : undefined} data-permission={supervised ? id : undefined} className="flex flex-wrap justify-between gap-1 border-t py-2">
                 <span>{labels[event]}</span>
                 <span className="text-slate-600">{new Date(at).toLocaleTimeString()} · {id.slice(0, 8)}</span>
               </li>

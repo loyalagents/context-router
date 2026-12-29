@@ -24,7 +24,7 @@ function verify(file, digest) {
       hash(file) === digest,
   );
 }
-function installed(digest) {
+export function installed(digest) {
   const s = fs.lstatSync(root);
   check(
     /^\/private\/tmp\/cr-profiles-[a-zA-Z0-9]{6}$/.test(root) &&
@@ -36,14 +36,14 @@ function installed(digest) {
       process.execArgv[0] === "--no-global-search-paths",
   );
   verify(here("receipt.json"), digest);
-  const { files, browser } = JSON.parse(
+  const { files, browser, dashboard } = JSON.parse(
     fs.readFileSync(here("receipt.json"), "utf8"),
   );
   for (const [name, d] of Object.entries(files)) verify(here(name), d);
   check(hash(browser.path) === browser.sha256);
-  return { browser, files };
+  return { browser, files, dashboard };
 }
-function endpoint(access, alive, serve, parse, files, fatal, trial) {
+export function endpoint(access, alive, serve, parse, files, fatal, trial) {
   let verifying = 0,
     closing;
   const pending = new Set(),
@@ -61,10 +61,10 @@ function endpoint(access, alive, serve, parse, files, fatal, trial) {
     if (closing || !alive() || pending.size >= 8) return reject();
     pending.add(socket);
     socket.once("close", () => pending.delete(socket));
-    const revision = access.revision;
     // The descriptor is passed directly to a native verifier. Do not accept
     // a caller-provided PID, executable name, profile ID or chat name.
     try {
+      const revision = access.revision;
       for (const f of ["verify", "relay"]) verify(here(f), files[f]);
       const child = spawn(here("verify"), [], {
         env: {},
@@ -76,15 +76,15 @@ function endpoint(access, alive, serve, parse, files, fatal, trial) {
       child.on("error", reject);
       child.once("exit", (status) => {
         verifying--;
-        if (
-          closing ||
-          status !== 0 ||
-          !alive() ||
-          socket.destroyed ||
-          access.revision !== revision
-        )
-          return reject();
         try {
+          if (
+            closing ||
+            status !== 0 ||
+            !alive() ||
+            socket.destroyed ||
+            access.revision !== revision
+          )
+            return reject();
           socket.setTimeout(20 * 60_000);
           serve(socket, access, parse, alive, fatal, trial);
           socket.resume();
@@ -113,6 +113,20 @@ function endpoint(access, alive, serve, parse, files, fatal, trial) {
   };
 }
 
+export function sampleClock(pack) {
+  verify(here("verify"), pack.files.verify);
+  const elapsed = Number(
+    execFileSync(here("verify"), ["clock"], {
+      env: {},
+      cwd: root,
+      timeout: 2000,
+      encoding: "utf8",
+    }),
+  );
+  check(Number.isSafeInteger(elapsed) && elapsed > 0);
+  return { wall: Date.now(), elapsed };
+}
+
 export async function start(
   mode,
   digest,
@@ -121,6 +135,7 @@ export async function start(
   const supervised = mode === "supervise";
   process.umask(0o077);
   const pack = installed(digest);
+  check(!pack.dashboard);
   const [
     { chromium },
     { openProfiles },
@@ -143,19 +158,7 @@ export async function start(
     supervised ? "open" : mode,
     samples,
   );
-  const clock = () => {
-    verify(here("verify"), pack.files.verify);
-    const elapsed = Number(
-      execFileSync(here("verify"), ["clock"], {
-        env: {},
-        cwd: root,
-        timeout: 2000,
-        encoding: "utf8",
-      }),
-    );
-    check(Number.isSafeInteger(elapsed) && elapsed > 0);
-    return { wall: Date.now(), elapsed };
-  };
+  const clock = () => sampleClock(pack);
   let access;
   try {
     access = new ProfileAccess(store, clock);

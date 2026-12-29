@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { dashboardInputs } from "./dashboard-inputs.mjs";
 
 export function compile(root) {
   for (const target of ["relay", "verify"]) {
@@ -41,7 +42,7 @@ const hash = (file) =>
 
 // Private opt-in trial only. Never uses an existing installation or package
 // staging tree. Copy only dependency-free backend leaves. No provider or credential service.
-export function stage() {
+export function stage({ dashboard = false } = {}) {
   assert.equal(process.arch, "arm64");
   assert.equal(process.platform, "darwin");
   assert.equal(process.version, "v24.21.0");
@@ -72,6 +73,9 @@ export function stage() {
   copy(process.execPath, "node", true);
   for (const name of [
     "main.mjs",
+    ...(dashboard
+      ? ["dashboard.mjs", "dashboard-access.mjs", "dashboard-inputs.mjs"]
+      : []),
     "profile.html",
     "access.mjs",
     "history.mjs",
@@ -136,6 +140,9 @@ export function stage() {
   assert.equal(hash(path.join(here, "peer.c")), c);
   for (const f of ["verify", "relay"]) files[f] = hash(path.join(root, f));
   const receipt = {
+    ...(dashboard
+      ? { dashboard: { repo, digest: dashboardInputs(repo) } }
+      : {}),
     schema: 1,
     files,
     browser: {
@@ -155,6 +162,7 @@ export function stage() {
   return { root, digest: hash(file) };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  assert.equal(process.argv.length, 2);
-  console.log(JSON.stringify(stage()));
+  const dashboard = process.argv[2] === "dashboard";
+  assert.equal(process.argv.length, dashboard ? 3 : 2);
+  console.log(JSON.stringify(stage({ dashboard })));
 }

@@ -33,6 +33,7 @@ export function supervise({
   view,
   displayed,
   verifyHistory,
+  validateProfile = verifyProfile,
   verifying,
   stop,
 }) {
@@ -63,7 +64,7 @@ export function supervise({
   }
   function observe(v) {
     check(!ended);
-    verifyProfile(v);
+    validateProfile(v);
     time();
     const n = v.history.length;
     if (earlyRevision) {
