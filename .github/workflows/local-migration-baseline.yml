@@ -118,12 +118,9 @@ jobs:
       - name: Unit tests
         run: pnpm --filter backend test:unit
         timeout-minutes: 5
-      - name: Local model boundary
-        run: pnpm --filter backend test:local-model
-        timeout-minutes: 5
-      - name: Local MCP boundary
-        run: pnpm --filter backend test:local-mcp
-        timeout-minutes: 5
+      - name: Local model and MCP boundaries
+        run: node scripts/local-migration/ci-backend-pair.mjs
+        timeout-minutes: 6
       - name: Local browser boundary
         run: pnpm --filter backend test:local-ui
         timeout-minutes: 5
@@ -161,7 +158,7 @@ jobs:
         timeout-minutes: 5
         env:
           NODE_ENV: production
-      - name: SQLite persistence and workers
+      - name: SQLite persistence, workers and HCP OAuth
         run: node scripts/local-migration/ci-sqlite-suites.mjs sqlite
         timeout-minutes: 10
     name: sqlite-tests

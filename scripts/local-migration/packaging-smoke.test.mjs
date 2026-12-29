@@ -2199,6 +2199,74 @@ test("parallel verification waits for all started scans even after a worker fail
   });
 });
 
+test("verification reuses only fully read bytes, checks EOF and closes every opened descriptor", async () => {
+  const { createVerificationReader } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  await temporaryDirectory("stage-small-reads-", async root => {
+    const file = path.join(root, "fixture");
+    const original = Buffer.from("abcdef");
+    await writeFile(file, original);
+    let reads = 0, closes = 0, fallback = 0, fail = false;
+    const read = createVerificationReader({
+      ...fs,
+      readSync(fd, buffer, offset, length) {
+        reads++;
+        if (fail) throw new Error("read failed");
+        return fs.readSync(fd, buffer, offset, Math.min(2, length));
+      },
+      readFileSync(...args) { fallback++; return fs.readFileSync(...args); },
+      closeSync(fd) { closes++; fs.closeSync(fd); },
+    });
+    const content = read(file, 6);
+    assert.deepEqual(content, original);
+    assert.equal(reads, 4); // Three short reads plus the explicit EOF.
+    assert.throws(() => read(file, 5), /size changed/);
+    assert.throws(() => read(file, 7), /size changed/);
+    assert.throws(() => read(file, 0), /size changed/);
+    fail = true;
+    assert.throws(() => read(file, 6), /read failed/);
+    fail = false;
+    assert.equal(closes, 5);
+    for (const size of [0, 1, 65_535, 65_536, 65_537]) {
+      const bytes = Buffer.alloc(size, size % 251);
+      await writeFile(file, bytes);
+      const value = read(file, size);
+      assert.deepEqual(value, bytes);
+      assert.equal(value.buffer === content.buffer, size <= 65_536);
+    }
+    assert.equal(fallback, 1);
+    assert.throws(() => read(file, 65_538), /size changed/);
+    assert.equal(closes, 9);
+    const link = path.join(root, "link");
+    await symlink("fixture", link);
+    // The target has the expected length, so following it would pass.
+    assert.throws(() => read(link, 65_537), { code: "ELOOP" });
+    await writeFile(file, original);
+    assert.throws(() => read(link, original.length), { code: "ELOOP" });
+  });
+});
+
+test("small and large files match the independent stage walk on every recheck", async () => {
+  const { verifyTreeInWorker, stageTreeDigest } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("stage-recheck-bytes-", async root => {
+    await mkdir(path.join(root, "backend"));
+    for (const size of [0, 1, 65_535, 65_536, 65_537]) {
+      await writeFile(path.join(root, "backend", String(size)), Buffer.alloc(size, 23));
+    }
+    const first = await stageTreeDigest(root);
+    assert.equal(await verifyTreeInWorker(root), first);
+    for (const size of [1, 65_536, 65_537]) {
+      const file = path.join(root, "backend", String(size));
+      await writeFile(file, Buffer.alloc(size, 42));
+      const changed = await verifyTreeInWorker(root);
+      assert.notEqual(changed, first);
+      assert.equal(changed, await stageTreeDigest(root));
+      await writeFile(file, Buffer.alloc(size, 23));
+    }
+    assert.equal(await verifyTreeInWorker(root), first);
+  });
+});
+
 test("stage inventory transfers preserve exact sorted bytes and reject missing or corrupt packets", async () => {
   const { encodeInventory, digestInventory, sha256 } = await import("./packaging-tree.mjs");
   const root = { path: ".", type: "directory", mode: 365 };

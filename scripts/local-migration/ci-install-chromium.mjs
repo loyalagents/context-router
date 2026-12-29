@@ -1,36 +1,14 @@
 // Ubuntu Product CI. The outer GNU timeout bounds this entire process group.
 import { spawn } from 'node:child_process';
-import { lstatSync, mkdirSync, readFileSync, writeSync } from 'node:fs';
+import { lstatSync, mkdirSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { readCpuThrottle } from './build-diagnostics.mjs';
+import { cpuSample, contentionTimings } from './build-diagnostics.mjs';
 
 const web = createRequire(new URL('../../apps/web/package.json', import.meta.url));
 const playwright = web.resolve('playwright/package.json');
 const core = createRequire(playwright).resolve('playwright-core/package.json');
 const { browsers } = web(path.join(path.dirname(core), 'browsers.json'));
-
-// Host CPU pressure and cgroup throttling overlap. Neither is process CPU time.
-export function cpuSample(read = readFileSync) {
-  const throttle = readCpuThrottle(read);
-  let pressure;
-  try {
-    const match = /^some .* total=(\d+)$/m.exec(read('/proc/pressure/cpu', 'utf8'));
-    if (match) pressure = Number(match[1]);
-  } catch { /* PSI can be disabled. */ }
-  return { pressure, throttle };
-}
-
-export function contentionTimings(before, after) {
-  const delta = (a, b) => {
-    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 0 || b < a) return '-';
-    const ms = Math.round((b - a) / 1000);
-    return ms <= 999_999_999 ? ms : '-';
-  };
-  const a = before.throttle, b = after.throttle;
-  const throttled = a && b && a.group === b.group ? delta(a.counters[2], b.counters[2]) : '-';
-  return ' cpuPressureMs=' + delta(before.pressure, after.pressure) + ' throttledMs=' + throttled;
-}
 
 // Observe the pinned CLI without supplying an alternative package list or
 // running APT twice. Keep only bounded numeric data and known mirror names.

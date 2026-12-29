@@ -256,8 +256,8 @@ Independent jobs run affected suites once:
 
 | Job | Evidence and selection |
 | --- | --- |
-| Backend | Generate Prisma and build on Linux, then run unit tests and the complete local model, MCP and browser-boundary suites. Each Node suite runs up to two files at once. |
-| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. All three partition the same `test:local-database:tests-only` Jest discovery. The [suite runner](../../scripts/local-migration/ci-sqlite-suites.mjs) in the HCP job runs write HTTP and durable writes concurrently in separate serial Jest processes. Read starts when durable writes finish. MCP and OAuth run serially after read and write HTTP both settle. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs the top-level bootstrap and backup files serially in one process and all remaining SQLite suites, including new ones, serially in another. They run concurrently in separate temporary directories, share a ten-minute deadline and must both pass. None receives a hosted database/admin environment or PostgreSQL service. |
+| Backend | Generate Prisma and build on Linux, then run unit tests. [Run the full local model and MCP suites together](../../scripts/local-migration/ci-backend-pair.mjs) in separate process groups and temporary directories. Each retains its own five-minute deadline and two-file limit. Both must finish successfully before the complete local browser suite runs. |
+| SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. All three partition the same `test:local-database:tests-only` Jest discovery. The [suite runner](../../scripts/local-migration/ci-sqlite-suites.mjs) in the HCP job runs write HTTP and durable writes concurrently in separate serial Jest processes. Read starts when durable writes finish. MCP runs after read and write HTTP both settle. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs top-level bootstrap and backup serially, then HCP OAuth in a fresh Jest process. A parallel process runs every remaining SQLite suite serially, including new files. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
 | Web | Four Linux jobs start Prisma generation as soon as the frozen install succeeds. Both production builds start together after generation. Pinned Chromium installation waits for the frozen install, verified font restore or fallback, and mirror selection. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions and saved snapshots in that order as slots open. The other starts HCP source, then MCP grants and the historical demos except home and recovery after the web build. A third job runs the demo dashboard, launch, session and uncertain refresh suites. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files with historical demo home before checking generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps emit numeric browser fixture timings by mode and report startup phases separately. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
@@ -310,11 +310,21 @@ Native suites with identical driver inputs can [compile once per suite](../../ap
 Each case runs a separate executable copy in its private fixture. Different
 compiler inputs still require separate builds.
 
-The HCP job gives each Jest process a separate temporary directory and
-shares one ten-minute deadline across the job’s tests. A failing write suite
-still lets the other suites run within the deadline. Every group must pass.
-A [Jest reporter](../../scripts/local-migration/ci-hcp-timings.cjs) adds
-`hcp-timing` with a fixed suite name and elapsed milliseconds to the usual output.
+The HCP and persistence jobs each give every Jest process a private
+temporary directory and share one ten-minute deadline within that job.
+A failing group still lets the others run within the deadline. Every
+group must pass. The [HCP runner](../../apps/backend/test/local-database/hcp-experiment/qualify-boundary.ts)
+starts two serial groups of three MCP files under one 180-second deadline.
+Each file runs in a fresh process. The separate HTTP and MCP runs of the
+read and recovery cases exercise both transports.
+
+The [Jest reporter](../../scripts/local-migration/ci-hcp-timings.cjs) adds
+`hcp-timing: suite` records. `hcp-timing: file` measures the child files,
+including process startup and exit. The HCP and persistence jobs also
+report a recognized CPU model or `unknown`. Each `hcp-pressure` sample
+covers one full HCP Jest command, including launch and shutdown. Linux host
+CPU pressure and cgroup throttling can overlap and include other work.
+Missing or reset counters appear as a dash. All timings are optional.
 
 The governance job reports elapsed milliseconds per command and per paired
 HCP child suite. Each pair still settles before the next starts, including
@@ -751,7 +761,11 @@ at least four available CPUs, rechecks with all three payloads and a shared
 store delegate web to a fourth scanner. The coordinator retains the root,
 manifest and other entries. Otherwise it also walks web. The scanners share
 one root listing, read regular files synchronously and validate links against
-the whole stage. Each walks its assigned payload first, including its own
+the whole stage. Each recheck worker reuses a private buffer for files up to
+64 KiB. It checks EOF at the observed size and hashes the bytes before the
+next read. Larger files use a separate buffer. No listing, content or hash
+carries over between checks. Sealing and the reference walk retain their
+independent readers. Each walks its assigned payload first, including its own
 pnpm store directory and parents. All scanners then claim entries from fresh
 backend and local UI store listings, each with an independent atomic cursor.
 They check ancestor identities before the fixed walk, immediately

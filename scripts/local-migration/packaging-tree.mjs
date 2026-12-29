@@ -98,6 +98,36 @@ function checkedStore(root, store, io) {
   return directory;
 }
 
+// Only a verification worker uses this reader. Hash the returned view
+// synchronously before the next call overwrites this worker's scratch bytes.
+export function createVerificationReader(io) {
+  const scratch = Buffer.alloc(64 * 1024 + 1);
+  const flags = io.constants.O_RDONLY | io.constants.O_NOFOLLOW | io.constants.O_NONBLOCK;
+  return (file, size) => {
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error("invalid staged file size");
+    if (size >= scratch.length) {
+      const bytes = io.readFileSync(file, { flag: flags });
+      if (bytes.length !== size) throw new Error("staged file size changed");
+      return bytes;
+    }
+    const fd = io.openSync(file, flags);
+    try {
+      // Accept short reads, but require EOF exactly at the size we observed.
+      // The extra byte catches growth, even for an originally empty file.
+      let offset = 0;
+      while (offset <= size) {
+        const count = io.readSync(fd, scratch, offset, size + 1 - offset);
+        if (count === 0) break;
+        offset += count;
+      }
+      if (offset !== size) throw new Error("staged file size changed");
+      return scratch.subarray(0, size);
+    } finally {
+      io.closeSync(fd);
+    }
+  };
+}
+
 // Rechecks already run in workers with synchronous I/O. Process regular files
 // directly without yielding through an async generator at every directory level.
 export async function scanStageEntries(root, rootEntries, includeRoot, io, stores = [], profile) {
@@ -111,7 +141,7 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
       const info = io.lstat(absolute);
       if (info.isFile()) {
         const start = profile && performance.now();
-        const content = io.readFile(absolute);
+        const content = io.readStageFile ? io.readStageFile(absolute, info.size) : io.readFile(absolute);
         const read = profile && performance.now();
         const row = fileRow(rowPath, info, content);
         if (profile) {

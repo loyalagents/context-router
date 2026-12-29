@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
-import { digestInventory, encodeInventory, normalizedRelative, recordScan, recordStartup,
+import { createVerificationReader, digestInventory, encodeInventory, normalizedRelative, recordScan, recordStartup,
   scanSealInventory, scanStageEntries, sealFields } from "./packaging-tree.mjs";
 
 // Avoid thread-pool round trips for each small file without blocking the
@@ -79,7 +79,10 @@ function prepareRemoval(directory, identity) {
 }
 
 const { operation, root, metadata, name, times } = workerData;
-if (operation === "verify" || operation === "verify-scan") recordStartup(times, name, workerData.launched);
+if (operation === "verify" || operation === "verify-scan") {
+  io.readStageFile = createVerificationReader(fs);
+  recordStartup(times, name, workerData.launched);
+}
 
 async function scan(stage, entries, stores) {
   const start = performance.now();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { runSqlite } from './ci-sqlite-suites.mjs';
+import { runSqlite, withHcpPressure } from './ci-sqlite-suites.mjs';
 import HcpTimings from './ci-hcp-timings.cjs';
 
 for (const scenario of ['success', 'writes', 'read', 'write-http', 'serial', 'all', 'interrupt', 'timeout', 'read-last']) {
@@ -91,34 +91,68 @@ test('HCP reporter emits only known suite names and bounded durations, including
   assert.doesNotThrow(() => emit('writes', 123));
 });
 
-for (const failure of [null, 'sqlite-files', 'sqlite-rest', 'abort']) {
-  test('both isolated SQLite processes must settle on ' + (failure ?? 'success'), { timeout: 5000 }, async () => {
+for (const failure of [null, 'sqlite-files', 'sqlite-rest', 'hcp-oauth', 'abort', 'deadline']) {
+  test('SQLite reuses the files slot for isolated OAuth and drains both on ' + (failure ?? 'success'), { timeout: 5000 }, async () => {
     const seen = new Map();
     const controller = new AbortController();
-    const both = Promise.withResolvers(), drain = Promise.withResolvers();
+    const both = Promise.withResolvers(), files = Promise.withResolvers(), rest = Promise.withResolvers();
+    const oauth = Promise.withResolvers();
+    let time = 0, settled = false;
     const done = runSqlite('sqlite', controller.signal, async (argv, options) => {
       const { env, timeoutMs, signal } = options;
-      assert.deepEqual(argv, ['pnpm', '--filter', 'backend', 'test:local-database:tests-only',
-        '--filter=../../scripts/local-migration/ci-sqlite-filter.cjs']);
-      assert.equal(timeoutMs, 600000);
+      const group = env.CI_SQLITE_PARTITION;
+      const expected = ['pnpm', '--filter', 'backend', 'test:local-database:tests-only',
+        '--filter=../../scripts/local-migration/ci-sqlite-filter.cjs'];
+      if (group === 'hcp-oauth') expected.push('--reporters=default', '--reporters=../../scripts/local-migration/ci-hcp-timings.cjs');
+      assert.deepEqual(argv, expected);
+      assert.equal(timeoutMs, group === 'hcp-oauth' ? 580000 : 600000);
       assert.equal(signal, controller.signal);
       assert.equal(env.DATABASE_URL ?? env.MIGRATION_TEST_ADMIN_URL ?? env.CR_DATABASE_EVIDENCE, undefined);
       assert.equal(statSync(env.TMPDIR).mode & 0o777, 0o700);
-      seen.set(env.CI_SQLITE_PARTITION, env.TMPDIR);
+      assert.ok(!seen.has(group));
+      seen.set(group, env.TMPDIR);
       if (seen.size === 2) both.resolve();
-      if (failure === env.CI_SQLITE_PARTITION) throw new Error(failure);
-      await drain.promise;
-    }, () => 0, { DATABASE_URL: 'forbidden', MIGRATION_TEST_ADMIN_URL: 'forbidden', CR_DATABASE_EVIDENCE: 'forbidden' });
+      if (group === 'sqlite-files') await files.promise;
+      if (group === 'sqlite-rest') await rest.promise;
+      if (group === 'hcp-oauth') oauth.resolve();
+      if (failure === group) throw new Error(failure);
+    }, () => time, { DATABASE_URL: 'forbidden', MIGRATION_TEST_ADMIN_URL: 'forbidden', CR_DATABASE_EVIDENCE: 'forbidden' })
+      .finally(() => { settled = true; });
     await both.promise;
     assert.deepEqual([...seen.keys()].sort(), ['sqlite-files', 'sqlite-rest']);
-    assert.equal(new Set(seen.values()).size, 2);
     if (failure === 'abort') controller.abort();
+    time = failure === 'deadline' ? 600001 : 20000;
+    files.resolve();
+    const stopped = failure === 'abort' || failure === 'deadline';
+    if (!stopped) await oauth.promise;
     await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
     for (const dir of seen.values()) assert.ok(existsSync(dir));
-    drain.resolve();
+    rest.resolve();
     if (failure === 'abort') await assert.rejects(done, { name: 'AbortError' });
+    else if (failure === 'deadline') await assert.rejects(done, error => /deadline/.test(error.errors[0].message));
     else if (failure) await assert.rejects(done, error => error.errors[0].message === failure);
     else await done;
+    assert.equal(seen.size, stopped ? 2 : 3);
+    assert.equal(new Set(seen.values()).size, seen.size);
     for (const dir of seen.values()) assert.ok(!existsSync(dir));
   });
 }
+
+test('HCP pressure uses fixed labels, stable groups and monotonic counters without affecting results', async () => {
+  const lines = [];
+  const snapshot = (pressure, time, group = '/private') => ({ pressure, throttle: { group, counters: [1, 0, time] } });
+  const samples = [snapshot(1000, 3000), snapshot(3000, 7000), snapshot(20, 30), snapshot(10, 40, '/other')];
+  const task = async () => 123;
+  for (const lane of ['hcp-serial', 'hcp-oauth', 'private']) {
+    assert.equal(await withHcpPressure(lane, task, () => samples.shift(), line => lines.push(line)), 123);
+  }
+  assert.deepEqual(lines, [
+    'hcp-pressure: suite=mcp cpuPressureMs=2 throttledMs=4\n',
+    'hcp-pressure: suite=oauth cpuPressureMs=- throttledMs=-\n',
+  ]);
+  const broken = () => { throw new Error('closed'); };
+  assert.equal(await withHcpPressure('hcp-writes', task, broken, broken), 123);
+  await assert.rejects(withHcpPressure('hcp-read', async () => { throw new Error('assertion'); },
+    () => snapshot(1, 2), broken), /assertion/);
+});
