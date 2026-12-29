@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { chooseMirror, sampleIndex } from './ci-apt-mirrors.mjs';
+import { chooseMirror, sampleIndex, swapArchivePriorities } from './ci-apt-mirrors.mjs';
 
 const list = 'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n' +
   'http://archive.ubuntu.com/ubuntu/\t\tpriority:2\n' +
@@ -35,12 +39,31 @@ test('hosted runner samples both existing archives concurrently and retains ever
   }
 });
 
+test('padded and reordered lists keep the security row unchanged even for equal fallback priorities', async t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'mirror-order-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'mirrors');
+  for (const priority of [2, 10, 20]) {
+    const regional = ' http://azure.archive.ubuntu.com/ubuntu/ \tpriority:1  \n';
+    const global = 'https://archive.ubuntu.com/ubuntu/\tpriority:10\n';
+    const security = '\thttp://security.ubuntu.com/ubuntu/\tpriority:' + priority + '\n';
+    const contents = '\n' + security + global + regional + '\n';
+    const { options, writes } = fixture(contents);
+    options.read = name => name === '/etc/os-release' ? 'VERSION_CODENAME="resolute"' : contents;
+    assert.match(await chooseMirror(options), /^archive /);
+    const expected = '\n' + security + global.replace(':10', ':1') + regional.replace(':1', ':10') + '\n';
+    assert.deepEqual(writes, [[contents, expected]]);
+    writeFileSync(file, contents);
+    assert.equal(execFileSync('awk', [swapArchivePriorities, file, file], { encoding: 'utf8' }), expected);
+  }
+});
+
 test('untrusted hosts, redirected paths, unsupported images and local runs cannot probe or publish', async () => {
   for (const contents of [list + list, list.replace('azure', 'elsewhere'), list.replace('archive.', 'archive.invalid/'),
     list.replace('/ubuntu/', '/ubuntu/?private'), list.replace('priority:1', 'priority:2'),
     list.replace('priority:1', 'priority:1 suite:restricted'), list.replace('security', 'azure.archive')]) {
     const { options, probes, writes } = fixture(contents);
-    assert.equal(await chooseMirror(options), 'unsupported');
+    assert.match(await chooseMirror(options), /^unsupported-(count|format|host|priority)$/);
     assert.deepEqual([probes, writes], [[], []]);
   }
   for (const overrides of [{ platform: 'darwin' }, { environment: {} },
@@ -50,7 +73,7 @@ test('untrusted hosts, redirected paths, unsupported images and local runs canno
     { stat: () => ({ isFile: () => true, uid: 0, mode: 0o666 }) },
     { read: () => 'VERSION_CODENAME=unknown' }]) {
     const { options, probes, writes } = fixture();
-    assert.match(await chooseMirror({ ...options, ...overrides }), /^(disabled|unsupported)$/);
+    assert.match(await chooseMirror({ ...options, ...overrides }), /^(disabled|unsupported-file|unsupported-image)$/);
     assert.deepEqual([probes, writes], [[], []]);
   }
 });

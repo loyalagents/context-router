@@ -7,9 +7,22 @@ import { lstatSync, readFileSync } from 'node:fs';
 const file = '/etc/apt/apt-mirrors.txt';
 const digest = text => createHash('sha256').update(text).digest('hex');
 
+// APT reads priorities independently of line order. Read the two archive
+// priorities first, then swap just their tokens, preserving the security row.
+export const swapArchivePriorities = `
+  NR==FNR {
+    if (index($1, "://archive.ubuntu.com/")) archive=$2
+    if (index($1, ".archive.ubuntu.com/")) regional=$2
+    next
+  }
+  index($1, "://archive.ubuntu.com/") { sub(/priority:[0-9]+/, regional) }
+  index($1, ".archive.ubuntu.com/") { sub(/priority:[0-9]+/, archive) }
+  { print }
+`;
+
 function prioritize(before, after) {
   // Never pass URLs, file names or replacement contents to root. Change only
-  // the first two priorities in the exact runner-owned list we measured.
+  // the two archive priorities in the exact runner-owned list we measured.
   execFileSync('sudo', ['-n', 'sh', '-ec', `
     cd /etc/apt
     file=apt-mirrors.txt
@@ -20,9 +33,7 @@ function prioritize(before, after) {
     check "$1"
     tmp=$(mktemp .playwright-mirrors.XXXXXXXX)
     trap 'rm -f -- "$tmp"' EXIT
-    awk 'NR==1 { first=$0; p=$2; next }
-         NR==2 { sub(/priority:[0-9]+/, $2, first); print first; sub(/priority:[0-9]+/, p) }
-         { print }' "$file" > "$tmp"
+    awk '${swapArchivePriorities}' "$file" "$file" > "$tmp"
     echo "$2  $tmp" | sha256sum --check --status
     chmod 644 "$tmp"
     check "$1"
@@ -50,16 +61,19 @@ export async function chooseMirror({
   if (platform !== 'linux' || environment.GITHUB_ACTIONS !== 'true' ||
       environment.CI_APT_RUNNER !== 'github-hosted') return 'disabled';
   const info = stat(file);
-  if (!info.isFile() || info.uid !== 0 || (info.mode & 0o7777) !== 0o644 || info.size > 512) return 'unsupported';
-  const codename = /^VERSION_CODENAME=(noble|resolute)$/m.exec(read('/etc/os-release', 'utf8'))?.[1];
+  if (!info.isFile() || info.uid !== 0 || (info.mode & 0o7777) !== 0o644 || info.size > 512) return 'unsupported-file';
+  const codename = /^VERSION_CODENAME=(["']?)(noble|resolute)\1$/m.exec(read('/etc/os-release', 'utf8'))?.[2];
+  if (!codename) return 'unsupported-image';
   const list = read(file, 'utf8');
-  const lines = list.trimEnd().split('\n');
-  const entries = lines.map(line => /^(http:\/\/([a-z0-9.-]+)\.ubuntu\.com\/ubuntu\/?)[ \t]+priority:([0-9])[ \t]*$/.exec(line));
-  if (!codename || entries.length !== 3 || entries.some(entry => !entry)) return 'unsupported';
-  const [primary, archive, security] = entries;
-  if (!/^(?:azure|[a-z]{2}-[a-z]+-[1-9]\.ec2)\.archive$/.test(primary[2]) ||
-      archive[2] !== 'archive' || security[2] !== 'security' ||
-      !(primary[3] < archive[3] && archive[3] < security[3])) return 'unsupported';
+  const lines = list.split('\n').filter(line => !/^[ \t]*$/.test(line));
+  if (lines.length !== 3) return 'unsupported-count';
+  const entries = lines.map(line => /^[ \t]*(https?:\/\/([a-z0-9.-]+)\.ubuntu\.com\/ubuntu\/?)[ \t]+priority:([0-9]{1,4})[ \t]*$/.exec(line));
+  if (entries.some(entry => !entry)) return 'unsupported-format';
+  const primary = entries.find(entry => /^(?:azure|[a-z]{2}-[a-z]+-[1-9]\.ec2)\.archive$/.test(entry[2]));
+  const archive = entries.find(entry => entry[2] === 'archive');
+  const security = entries.find(entry => entry[2] === 'security');
+  if (!primary || !archive || !security) return 'unsupported-host';
+  if (Number(primary[3]) >= Math.min(Number(archive[3]), Number(security[3]))) return 'unsupported-priority';
 
   const signal = timeout(3000);
   const [a, b] = await Promise.allSettled([primary, archive].map(entry =>
@@ -72,11 +86,11 @@ export async function chooseMirror({
     ? a.value.size === b.value.size && a.value.ms > Math.max(b.value.ms * 1.5, b.value.ms + 200)
     : signal.aborted && ['TimeoutError', 'AbortError'].includes(a.reason?.name) && b.value.ms < 1500);
   if (!faster) return 'default' + summary;
-  const updated = list.replace(/priority:([0-9])/g, (token, value) => {
-    if (value === primary[3]) return 'priority:' + archive[3];
-    if (value === archive[3]) return 'priority:' + primary[3];
-    return token;
-  });
+  const updated = list.split('\n').map(line => {
+    if (line === primary[0]) return line.replace(/priority:\d+/, 'priority:' + archive[3]);
+    if (line === archive[0]) return line.replace(/priority:\d+/, 'priority:' + primary[3]);
+    return line;
+  }).join('\n');
   try { publish(list, updated); }
   catch { return 'unchanged' + summary; }
   return 'archive' + summary;
