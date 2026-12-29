@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { macQueueLines } from './ci-mac-queue.mjs';
+import { queueLines } from './ci-mac-queue.mjs';
+
+const macQueueLines = async (...args) => (await queueLines(...args)).filter(line => line.startsWith('mac-queue '));
 
 const env = { GITHUB_RUN_ID: '23', GITHUB_RUN_ATTEMPT: '2', GITHUB_WORKFLOW: 'Product CI' };
 const job = {
@@ -15,6 +17,31 @@ const read = (...jobs) => async endpoint => {
   return { jobs, total_count: jobs.length };
 };
 const prefix = 'mac-queue attempt=2 runner=macos-15 ';
+
+test('Linux diagnostics cover all aggregate dependencies and distinguish waiting, skipped and stale jobs', async () => {
+  const { jobs } = parse(await readFile(new URL('../../.github/workflows/local-migration-baseline.yml', import.meta.url), 'utf8'));
+  const names = jobs['local-migration-baseline'].needs.filter(id => jobs[id]['runs-on'] === 'ubuntu-latest')
+    .map(id => jobs[id].name ?? id);
+  const linux = names.map(name => ({ ...job, name, labels: ['ubuntu-latest'] }));
+  const lines = await queueLines(env, read(job, ...linux));
+  assert.deepEqual(lines.slice(1).sort(), names.map(name =>
+    'linux-queue attempt=2 job=' + name + ' status=assigned queueSeconds=9 executionSeconds=892').sort());
+  const sample = { ...job, name: 'tooling', labels: ['ubuntu-latest'] };
+  for (const [extra, expected] of [
+    [{ conclusion: 'skipped', labels: [] }, 'skipped'],
+    [{ conclusion: 'cancelled', runner_id: 0, steps: [] }, 'unassigned elapsedSeconds=901'],
+    [{ run_attempt: 1 }, 'unavailable'], [{ labels: ['macos-15'] }, 'unavailable'],
+    [{ started_at: job.completed_at, completed_at: job.created_at }, 'unavailable'],
+  ]) {
+    const rows = await queueLines(env, read({ ...sample, ...extra }, { ...job, name: '::warning::private' }));
+    assert.ok(rows.includes('linux-queue attempt=2 job=tooling status=' + expected));
+    assert.doesNotMatch(rows.join('\n'), /private/);
+  }
+  for (const load of [read(), read(sample, sample), async () => { throw new Error('private'); }]) {
+    const rows = await queueLines(env, load);
+    assert.ok(rows.some(line => line.startsWith('linux-queue ') && line.endsWith('status=unavailable')));
+  }
+});
 
 test('Mac timings separate scheduled, unassigned and skipped jobs in the current attempt', async () => {
   for (const conclusion of ['success', 'failure', 'cancelled']) {
@@ -72,13 +99,13 @@ test('Mac trial runs identical native steps and restricts explicit paid opt-in t
   assert.deepEqual(timings.permissions, { contents: 'read', actions: 'read' });
   const report = product.jobs['local-migration-baseline'].steps.at(-2);
   assert.deepEqual(timings.steps.at(-1), {
-    ...report, env: { ...report.env, CI_TRIAL_RUNNER: '${{ inputs.comparison }}' },
+    ...report, name: 'Report Mac queue and execution times', env: { ...report.env, CI_TRIAL_RUNNER: '${{ inputs.comparison }}' },
   });
   assert.equal(report.run, "node scripts/local-migration/ci-mac-queue.mjs || echo 'mac-queue status=unavailable'");
   assert.deepEqual(report.env, { CI_TIMING_TOKEN: '${{ github.token }}' });
   for (const label of comparison.options) {
     const labels = ['macos-15', label];
-    assert.deepEqual(await macQueueLines({ ...env, GITHUB_WORKFLOW: trial.name, CI_TRIAL_RUNNER: label },
+    assert.deepEqual(await queueLines({ ...env, GITHUB_WORKFLOW: trial.name, CI_TRIAL_RUNNER: label },
       read(...labels.map(name => ({ ...job, name: 'trial-' + name, labels: [name] })))),
     labels.map(name => 'mac-queue attempt=2 runner=' + name + ' status=assigned queueSeconds=9 executionSeconds=892'));
   }
