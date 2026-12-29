@@ -1,5 +1,12 @@
 # HCP alignment plan
 
+**Application work now follows the [P0–P4 migration plan](../hcp-app-migration/README.md).**
+Start with [P0 cleanup](../hcp-app-migration/README.md#p0-clean-up-before-building)
+before building the shared app. This brief retains the pinned protocol target,
+adoption decisions, prior evidence and C9 qualification. The application can
+complete its migration at the existing pin while those obligations remain open.
+Planning grants no cleanup or implementation authority.
+
 **C8d checkpoint 2B is complete for the synthetic dashboard demo.**
 After [PR #278](https://github.com/loyalagents/context-router/pull/278)
 merged, the [supervised Claude Desktop trial](c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
@@ -13,7 +20,8 @@ The HCP coordinator
 writer per checkout at activation. The assisted pilot remains first priority.
 
 **Stop before further recovery work, host or client setup, live use or personal data.**
-The next profile decision depends on [local authorization and external processing](c8d-demo-profiles.md#open-alignment-decisions)
+The synthetic profile design is selected. External assistant access still
+depends on [local authorization and external processing](c8d-demo-profiles.md#open-alignment-decisions)
 (1A and 1B). Any personal-data extension requires D3 erasure resolution and
 implementation. Sensitive real data also requires resolution and explicit
 adoption of CR-Q9. No HCP conformance or distribution claim is established.
@@ -35,17 +43,21 @@ supersedes the earlier host instructions for the ordinary HCP demo.
 
 ## Work still owned
 
+- **P0–P4** own the local application cutover, including contributor setup,
+  shared profiles, real provider flows, both Claude integrations and legacy
+  cleanup. Use the [migration exit checks](../hcp-app-migration/README.md) for
+  those decisions. Keep prior trial receipts bound to their original scope.
 - **C8** covers protocol fixes and explicit CR adoption. Follow the
   [checkpoint reviews](#hcp-adoption-reviews-and-upstream-work) below. Keep
   #75 separate. The [CR-Q7/Q8 work](q7q8-implementation-plan.md) merged in
   #227. For omitted categories, deny the whole query if a standing rule blocks
   any purpose-approved category. An empty array is invalid under #103.
 - **C5 and C6 owners** retain mandatory governance, erasure, sharing reports,
-  damaged-policy export and portability gaps, and selected application workflows.
-  Keep the [access-path inventory](gap-analysis.md#c6-current-access-path-inventory-2026-11-15)
-  current. Revisit document/model review, profile, location/category/schema,
-  seed/reset and add workflows before C9. Complete or explicitly exclude optional
-  work. Any further installed delivery needs its own scope.
+  damaged-policy export and portability gaps. Use the migration's review of the
+  [access-path inventory](gap-analysis.md#c6-current-access-path-inventory-2026-11-15)
+  to revisit remaining document/model, location, category, schema and reset
+  workflows before C9. Complete or explicitly exclude optional work.
+  Any further installed delivery needs its own scope.
 - **C9** owns remaining selected capabilities, C7c coverage, formal discovery,
   Provider Interop and applicable profiles. Close the requirement/evidence matrix
   before qualification. Older references to “C8 qualification” mean C9.
@@ -75,9 +87,10 @@ with shared entry, authorization, disclosure, and audit services. Preserve the
 local application's credential separation, inference privacy, and persistence
 correctness while replacing interfaces and data structures where useful.
 
-Use one authoritative transactional SQLite store per deployment for HCP
+Use one authoritative transactional SQLite store per local profile for HCP
 entries, grants, relationships, disclosures, audit and idempotency records.
-Keep hosted paths isolated. Adding another authority requires an explicit
+Only one profile is active at a time. Keep hosted paths isolated.
+Adding another authority for the same profile requires an explicit
 cross-store commit and recovery design. Require exact consent, distinct
 management and grant credentials, and authority checks at admission and
 immediately before release coordinated with revocation. Distinguish confirmed
@@ -144,10 +157,11 @@ An inventory establishes coverage; it does not require keeping every old workflo
 
 For this HCP effort, the accepted breaking-change direction supersedes the legacy
 contract-preservation, additive-transition, and compatibility-window requirements
-in [interface evolution](../../../useful/INTERFACE_EVOLUTION.md). The accepted reset
-also supersedes preserve-or-refuse and renewed legacy-data-loss consent requirements
-for this redesign; it is not a general reset policy for later HCP data. Keep the
-consumer inventory, coordinated producer/consumer changes, new-contract tests,
+in [interface evolution](../../../useful/INTERFACE_EVOLUTION.md) for superseded
+interfaces in the fresh HCP application. This exception does not retire a
+supported deployment or authorize resetting an installation. The
+[pilot reset policy](../colleague-pilot/README.md#pilot-reset-policy) continues
+to govern installed state. Keep the consumer inventory, coordinated changes, tests,
 and filesystem/process ownership checks. No compatibility adapter is required
 for a superseded interface.
 Authority, disclosure, provenance, erasure, and recovery invariants still apply;
@@ -172,7 +186,7 @@ block the corresponding claim.
 
 ### Review At Every Checkpoint
 
-Every C0–C9 closeout includes a lightweight **HCP adoption findings and upstream disposition**
+Every C0–C9 and P0–P4 closeout includes a lightweight **HCP adoption findings and upstream disposition**
 review. The step owner records what the existing materials made straightforward,
 what required interpretation or a workaround, and what repeated work could help
 other implementers. Classify findings using the categories above and identify the
@@ -234,8 +248,10 @@ Neither an upstream merge nor a chat transition silently changes the target.
 
 ## Step Chats And Handoffs
 
-The coordinator confirms scope, dependencies, applicable
-[checkpoint exit criteria](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#testable-checkpoints) and the next writer.
+The coordinator confirms scope, dependencies, exit criteria and the next writer.
+Use the [application plan](../hcp-app-migration/README.md) for P0–P4 and
+the [original checkpoints](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#testable-checkpoints)
+for the corresponding C-series obligations.
 The step owner handles implementation, tests, documentation, adoption review
 and handoff. Keep one writer per checkout, with read-only reviewers. Use
 isolated resources and an agreed integration order. Reuse the handed-off

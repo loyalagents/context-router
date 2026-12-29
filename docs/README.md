@@ -18,7 +18,7 @@ to the required reading for each task.
 | Develop or operate the hosted service | [Setup, branch and tests](useful/HOSTED_DEVELOPMENT.md) · [Login](useful/AUTH0_LOGIN_GATING.md) · [Prisma](useful/PRISMA_COMMANDS.md) · [Cloud Run deployment](useful/CLOUD_RUN_DEPLOY.md) |
 | Run imports against the hosted backend on a development machine | [Local orchestrator overview](../apps/local-orchestrator/README.md) · [Import commands](useful/local-orchestrator-commands.md) |
 | Find an evaluation harness | [Product evaluations](../examples/eval/README.md) · [Harbor memory experiments](../examples/eval-harbor/README.md) |
-| Understand the HCP experiment | [Integration and spec pin](useful/HCP_INTEGRATION.md) · [Synthetic source runbook](useful/HCP_SOURCE.md) · [Current milestone and gaps](plans/active/hcp-alignment/README.md) |
+| Follow the HCP migration | [Application plan P0–P4](plans/active/hcp-app-migration/README.md) · [Protocol alignment and gaps](plans/active/hcp-alignment/README.md) · [Integration and spec pin](useful/HCP_INTEGRATION.md) · [Synthetic source runbook](useful/HCP_SOURCE.md) |
 | Plan a change or check compatibility | [Agent workflow and validation](useful/AGENT_WORKFLOW.md) · [Interface evolution](useful/INTERFACE_EVOLUTION.md) · [Contract baseline](current/LOCAL_MIGRATION_CONTRACT_BASELINE.md) · [Migration closeout](current/LOCAL_MIGRATION_CLOSEOUT.md#remaining-decision-ownership) |
 
 ## Where to write
