@@ -7,17 +7,37 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { samples } from '../desktop/src/profiles/samples.mjs';
+import { samples } from '../../scripts/hcp/profile-samples.mjs';
 
 const require = createRequire(import.meta.url);
-const { openProfile } = require('../backend/dist/infrastructure/hcp-experiment/app-profiles.js');
-const {
-  createManagement,
-  requestJson,
-  RequestJsonError,
-  AuthorityError,
-} = require('../backend/dist/infrastructure/hcp-experiment/app-management.js');
 const root = path.resolve(import.meta.dirname, '../..');
+
+const messages = {
+  usage:
+    'Usage: pnpm dev:demo [--profile marina|rowan|empty]. Reset requires --profile marina|rowan and --reset-sample.',
+  build:
+    'Could not load the provider build. Complete contributor setup and run pnpm dev:demo from the repository root.',
+  checkout:
+    'Cannot verify this checkout. Use a path you own with no symlinks or directories writable by your group or others.',
+  busy: 'This checkout is busy. Stop the other demo in its terminal before trying again.',
+  incomplete: 'The private directory is incomplete. Preserve it and its journals for investigation.',
+  'missing-sample':
+    'There is no sample to reset. Start the selected profile without --reset-sample first.',
+  cancelled: 'Cancelled. The selected profile is unchanged.',
+  timeout: 'Review timed out. Run the command again and respond within five minutes.',
+  refused:
+    'Cannot verify the private profile. Check for another running demo and preserve the directory and journals for investigation.',
+  development:
+    'Could not start the development server. Check contributor setup and local loopback access.',
+  shutdown: 'Could not confirm shutdown. Check the running process and preserve the private directory.',
+};
+
+class StartupError extends Error {
+  constructor(reason) {
+    super(messages[reason]);
+    this.reason = reason;
+  }
+}
 
 function selection() {
   const { values, tokens } = parseArgs({
@@ -82,7 +102,7 @@ class DevelopmentServer extends Server {
   }
 }
 
-function boundary(server, api, render) {
+function boundary(server, api, render, { requestJson, RequestJsonError, AuthorityError }) {
   return async (req, res) => {
     const refuse = (status) => {
       res.writeHead(status, { 'cache-control': 'no-store' });
@@ -158,7 +178,19 @@ function boundary(server, api, render) {
 }
 
 async function run() {
-  const { sample, reset } = selection();
+  let options, profiles, management;
+  try {
+    options = selection();
+  } catch {
+    throw new StartupError('usage');
+  }
+  const { sample, reset } = options;
+  try {
+    profiles = require('../backend/dist/infrastructure/hcp-experiment/app-profiles.js');
+    management = require('../backend/dist/infrastructure/hcp-experiment/app-management.js');
+  } catch {
+    throw new StartupError('build');
+  }
   process.umask(0o077);
   process.env.NODE_ENV = 'development';
   process.env.NEXT_TELEMETRY_DISABLED = '1';
@@ -174,13 +206,26 @@ async function run() {
   terminal.on('close', stop);
   let profile, app, server;
   try {
-    const ask = (text) =>
-      terminal.question(text + '\n> ', {
-        signal: AbortSignal.any([shutdown.signal, AbortSignal.timeout(300000)]),
-      });
-    profile = await openProfile(root, sample, ask, reset);
+    const ask = async (text) => {
+      const timeout = AbortSignal.timeout(300000);
+      try {
+        return await terminal.question(text + '\n> ', {
+          signal: AbortSignal.any([shutdown.signal, timeout]),
+        });
+      } catch (error) {
+        if (timeout.aborted) throw new StartupError('timeout');
+        if (shutdown.signal.aborted) throw new StartupError('cancelled');
+        throw error;
+      }
+    };
+    try {
+      profile = await profiles.openProfile(root, sample, ask, reset);
+    } catch (error) {
+      if (error instanceof StartupError) throw error;
+      throw new StartupError(error instanceof profiles.ProfileStartError ? error.reason : 'refused');
+    }
     if (shutdown.signal.aborted) return;
-    const api = createManagement(profile);
+    const api = management.createManagement(profile);
     server = new DevelopmentServer({
       headersTimeout: 10000,
       requestTimeout: 15000,
@@ -207,7 +252,7 @@ async function run() {
     });
     await app.prepare();
     if (shutdown.signal.aborted) return;
-    server.on('request', boundary(server, api, app.getRequestHandler()));
+    server.on('request', boundary(server, api, app.getRequestHandler(), management));
     server.origin = origin;
     function unlock() {
       const file = path.join(root, '.cr-dev-demo', 'unlock-' + randomUUID() + '.txt');
@@ -224,6 +269,7 @@ async function run() {
         try {
           unlock();
         } catch {
+          console.error('Could not issue a new code. Preserve the private directory for investigation.');
           process.exitCode = 1;
           stop();
         }
@@ -231,18 +277,22 @@ async function run() {
     });
     await once(shutdown.signal, 'abort');
   } finally {
-    terminal.close();
-    let stopped;
-    if (server) {
-      server.origin = '';
-      stopped = once(server, 'close');
-      server.close();
-      for (const socket of server.sockets) socket.destroy();
-    }
     try {
-      profile?.close();
-    } finally {
-      await Promise.all([stopped, app?.close()]);
+      terminal.close();
+      let stopped;
+      if (server) {
+        server.origin = '';
+        stopped = once(server, 'close');
+        server.close();
+        for (const socket of server.sockets) socket.destroy();
+      }
+      try {
+        profile?.close();
+      } finally {
+        await Promise.all([stopped, app?.close()]);
+      }
+    } catch {
+      throw new StartupError('shutdown');
     }
   }
 }
@@ -250,9 +300,8 @@ async function run() {
 // close. Exit only after the listener, store and Next cleanup have settled.
 run()
   .then(() => process.exit(process.exitCode ?? 0))
-  .catch(() => {
-    console.error(
-      'Could not open the synthetic app. Use --profile marina|rowan|empty. Reset needs --profile marina|rowan and --reset-sample. Check the current owner and preserve the private directory.',
-    );
-    process.exit(1);
+  .catch((error) => {
+    const reason = error instanceof StartupError ? error.reason : 'development';
+    console.error(messages[reason]);
+    process.exit(reason === 'cancelled' ? 0 : 1);
   });

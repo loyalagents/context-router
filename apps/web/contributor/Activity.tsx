@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import type { Change, Memory } from '../../backend/src/infrastructure/hcp-experiment/app-contract';
-import { useManagement } from './Session';
+import { useManagement } from './management';
 import { categoryName } from './categories';
 
 function Version({ event }: { event: Change }) {
   const call = useManagement();
   const [memory, setMemory] = useState<Memory>();
   const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let current = true;
     call('entry', { id: event.id, version: event.version })
@@ -21,12 +22,23 @@ function Version({ event }: { event: Change }) {
     return () => {
       current = false;
     };
-  }, [event, call]);
+  }, [event, call, retry]);
   return (
     <aside aria-label="Version details" className="revision">
       <h3>Version {event.version}</h3>
       {failed ? (
-        <p role="alert">Version unavailable.</p>
+        <>
+          <p role="alert">Could not load this version.</p>
+          <button
+            className="demo-button"
+            onClick={() => {
+              setFailed(false);
+              setRetry((n) => n + 1);
+            }}
+          >
+            Retry version
+          </button>
+        </>
       ) : memory ? (
         <p>{memory.value}</p>
       ) : (
@@ -41,6 +53,7 @@ export default function Activity() {
   const [events, setEvents] = useState<Change[]>();
   const [selected, setSelected] = useState('');
   const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let current = true;
     call('activity', {})
@@ -53,7 +66,7 @@ export default function Activity() {
     return () => {
       current = false;
     };
-  }, [call]);
+  }, [call, retry]);
   return (
     <main className="demo-page">
       <header className="demo-page-header">
@@ -63,11 +76,27 @@ export default function Activity() {
         </div>
       </header>
       {failed ? (
-        <p role="alert">Could not load activity. Refresh the page and unlock to try again.</p>
+        <>
+          <p role="alert">Could not load activity.</p>
+          <button
+            className="demo-button"
+            onClick={() => {
+              setFailed(false);
+              setRetry((n) => n + 1);
+            }}
+          >
+            Retry activity
+          </button>
+        </>
       ) : !events ? (
         <p role="status">Loading activity…</p>
       ) : !events.length ? (
-        <h2>No activity yet</h2>
+        <div className="demo-empty">
+          <h2>No activity yet</h2>
+          <p>
+            Changes to saved memories will appear here. Start Marina or Rowan to try editing a sample.
+          </p>
+        </div>
       ) : (
         <ol className="profile-events">
           {events.map((event) => (

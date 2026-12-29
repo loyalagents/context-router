@@ -1,15 +1,15 @@
 'use client';
 
 import {
-  createContext,
+  useLayoutEffect,
   useCallback,
-  useContext,
   useEffect,
   useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from 'react';
+import { ManagementContext, ManagementError, type Call } from './management';
 import DemoShell from '../components/local/DemoShell';
 import type {
   Management,
@@ -17,16 +17,8 @@ import type {
   Status,
 } from '../../backend/src/infrastructure/hcp-experiment/app-contract';
 
-type Call = <K extends Exclude<keyof Management, 'unlock' | 'instance'>>(
-  action: K,
-  body: Management[K][0],
-) => Promise<Management[K][1]>;
-const Context = createContext<Call | null>(null);
-export function useManagement() {
-  const api = useContext(Context);
-  if (!api) throw new Error('Unlock required');
-  return api;
-}
+type Access = BrowserSession & Status & { deadline: number };
+class TransportError extends Error {}
 
 async function request<K extends keyof Management>(
   action: K,
@@ -45,28 +37,43 @@ async function request<K extends keyof Management>(
       ...(binding ? { 'x-cr-session': binding.session, 'x-cr-csrf': binding.csrf } : {}),
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(action === 'instance' || action === 'session' ? 5000 : 15000),
+  }).catch(() => {
+    throw new TransportError();
   });
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) throw new ManagementError(response.status);
   return response.json();
 }
 
 export default function Session({ children }: { children: ReactNode }) {
-  const [access, setAccess] = useState<(BrowserSession & Status) | null>(null);
+  const [access, setAccess] = useState<Access | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const [disconnected, setDisconnected] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const verifying = useRef(false);
+  const restoreFocus = useRef<HTMLElement | null>(null);
   const instance = useRef('');
   const attempt = useRef(0);
   const current = useRef<typeof access>(null);
-  const retire = useCallback((warning = '') => {
+  const clear = useCallback(() => {
     attempt.current++;
     current.current = null;
+    verifying.current = false;
+    restoreFocus.current = null;
+    setChecking(false);
+    setReady(false);
     setAccess(null);
-    setError(warning);
-    setDisconnected(true);
   }, []);
+  const retire = useCallback(
+    (warning = '') => {
+      clear();
+      setError(warning);
+      setDisconnected(true);
+    },
+    [clear],
+  );
   const checkInstance = useCallback(async () => {
     const result = await request('instance', {});
     if (
@@ -89,51 +96,95 @@ export default function Session({ children }: { children: ReactNode }) {
           if (active && !current.current) retire();
         });
     };
+    const leave = () => {
+      attempt.current++;
+    };
     check();
+    window.addEventListener('pagehide', leave);
     window.addEventListener('focus', check);
     return () => {
       active = false;
+      window.removeEventListener('pagehide', leave);
       window.removeEventListener('focus', check);
     };
   }, [access, disconnected, checkInstance, retire]);
   const lock = useCallback(() => {
     const previous = current.current;
     if (!previous) return;
-    const id = ++attempt.current;
-    current.current = null;
-    setReady(false);
-    setAccess(null);
+    const warning = 'Could not confirm lock. Stop the running command to end all sessions.';
+    // Never send even a lock request to an unverified launcher.
+    if (verifying.current) return retire(warning);
+    clear();
+    const id = attempt.current;
     void request('lock', {}, previous).catch((e) => {
-      if (id === attempt.current && e.message !== '401')
-        retire('Could not confirm lock. Stop the running command to end all sessions.');
+      if (id === attempt.current && !(e instanceof ManagementError && e.status === 401)) retire(warning);
     });
-  }, [retire]);
+  }, [clear, retire]);
+
   const call = useCallback<Call>(
     async (action, body) => {
-      if (!access || current.current !== access) throw new Error('Locked');
+      if (!access || current.current !== access || verifying.current) throw new Error('Locked');
+      if (Date.now() >= access.deadline) {
+        clear();
+        throw new Error('Expired');
+      }
       try {
         const result = await request(action, body, access);
         if (current.current !== access) throw new Error('Locked');
         return result;
       } catch (e) {
-        if (current.current === access && e instanceof Error) {
-          if (e.message === '401') lock();
-          else if (e.message === '403') retire();
+        if (current.current === access && e instanceof ManagementError) {
+          if (e.status === 401) clear();
+          else if (e.status === 403) retire();
         }
         throw e;
       }
     },
-    [access, lock, retire],
+    [access, clear, retire],
   );
+
+  useLayoutEffect(() => {
+    if (!checking && restoreFocus.current) {
+      restoreFocus.current.focus();
+      restoreFocus.current = null;
+    }
+  }, [checking]);
+
   useEffect(() => {
     if (!access) return;
-    const timeout = setTimeout(lock, access.remainingMs);
-    const check = () => {
-      void checkInstance()
-        .then(() => call('session', {}))
-        .catch(() => {
-          if (current.current === access) retire();
-        });
+    const timeout = setTimeout(lock, Math.max(0, access.deadline - Date.now()));
+    const check = async () => {
+      if (current.current !== access || verifying.current) return;
+      verifying.current = true;
+      restoreFocus.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setChecking(true);
+      // Retry one interrupted read only. Each attempt first verifies the public
+      // run ID. A lock, expiry or new login invalidates all pending completions.
+      for (let n = 0; n < 2; n++) {
+        if (current.current !== access) return;
+        try {
+          await checkInstance();
+          if (current.current !== access) return;
+          if (Date.now() >= access.deadline) return lock();
+          const status = await request('session', {}, access);
+          if (current.current !== access) return;
+          if (
+            status.label !== access.label ||
+            !(status.remainingMs > 0) ||
+            Date.now() >= access.deadline
+          )
+            return retire();
+          verifying.current = false;
+          setChecking(false);
+          return;
+        } catch (e) {
+          if (current.current !== access) return;
+          if (e instanceof ManagementError && e.status === 401) return clear();
+          if (!(e instanceof TransportError) || n > 0) return retire();
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      }
     };
     window.addEventListener('focus', check);
     window.addEventListener('pagehide', lock);
@@ -142,7 +193,7 @@ export default function Session({ children }: { children: ReactNode }) {
       window.removeEventListener('focus', check);
       window.removeEventListener('pagehide', lock);
     };
-  }, [access, call, lock, checkInstance, retire]);
+  }, [access, lock, checkInstance, clear, retire]);
 
   async function unlock(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -157,11 +208,11 @@ export default function Session({ children }: { children: ReactNode }) {
       if (attempt.current !== id) return;
       const result = await request('unlock', { code });
       if (attempt.current !== id) return;
-      current.current = result;
-      setAccess(result);
+      current.current = { ...result, deadline: Date.now() + result.remainingMs };
+      setAccess(current.current);
     } catch (e) {
       if (attempt.current !== id) return;
-      if (e instanceof Error && e.message === '401')
+      if (e instanceof ManagementError && e.status === 401)
         setError('Unable to unlock. Type unlock in the running terminal for a fresh code.');
       else retire();
     } finally {
@@ -210,10 +261,22 @@ export default function Session({ children }: { children: ReactNode }) {
       </main>
     );
   return (
-    <Context.Provider value={call}>
-      <DemoShell profile={access.label} busy={false} onLock={lock}>
-        {children}
-      </DemoShell>
-    </Context.Provider>
+    <ManagementContext.Provider value={call}>
+      {checking && (
+        <main className="local-session-screen">
+          <section>
+            <p role="status">Rechecking this session…</p>
+            <button className="demo-button" onClick={lock}>
+              Lock dashboard
+            </button>
+          </section>
+        </main>
+      )}
+      <div hidden={checking} inert={checking}>
+        <DemoShell profile={access.label} busy={false} onLock={lock}>
+          {children}
+        </DemoShell>
+      </div>
+    </ManagementContext.Provider>
   );
 }

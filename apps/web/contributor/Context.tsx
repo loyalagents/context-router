@@ -1,32 +1,41 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { ContextFilters, ContextList } from '../components/local/ContextList';
 import { DemoIcon } from '../components/local/DemoShell';
 import { useDemoDraft } from '../components/local/DemoDrafts';
 import type { Memory, Review } from '../../backend/src/infrastructure/hcp-experiment/app-contract';
-import { useManagement } from './Session';
-
+import { ManagementError, useManagement } from './management';
 import { categoryName } from './categories';
 
 function Inspector({
   item,
   editing,
-  setEditing,
+  startEditing,
+  editButton,
   reload,
 }: {
   item: Memory;
   editing: boolean;
-  setEditing: (active: boolean) => void;
+  startEditing: () => void;
+  editButton: Ref<HTMLButtonElement>;
   reload: (saved: boolean) => void;
 }) {
   const call = useManagement();
+  // The list snapshot stays fixed until the draft closes. Only an explicit
+  // comparison can change the version used for the next review.
+  const [base, setBase] = useState(item);
   const [text, setText] = useState(item.value);
+  const [checked, setChecked] = useState<Memory>();
+  const step = useRef<HTMLHeadingElement>(null);
   const [review, setReview] = useState<Review>();
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   useDemoDraft(editing, pending);
+  useEffect(() => {
+    if (!pending) step.current?.focus();
+  }, [review, notice, checked, pending]);
 
   async function prepare() {
     setPending(true);
@@ -34,27 +43,36 @@ function Inspector({
       setReview(
         await call('review', {
           id: item.id,
-          expectedVersion: item.version,
+          expectedVersion: base.version,
           value: text,
-          purpose: item.purpose.code,
+          purpose: base.purpose.code,
         }),
       );
     } catch {
-      setNotice('Could not review this version. Refresh it before editing again.');
+      setNotice('Could not review this version. Check the saved version to continue editing.');
     } finally {
       setPending(false);
     }
   }
-  async function cancel() {
+  async function back() {
+    if (!review || pending) return;
     setPending(true);
+    setReview(undefined);
     try {
-      if (review) await call('cancel', { handle: review.handle });
-      setEditing(false);
+      await call('cancel', { handle: review.handle });
     } catch {
       setNotice('Unable to confirm cancellation. Check the saved version before continuing.');
     } finally {
-      setReview(undefined);
-      setText(item.value);
+      setPending(false);
+    }
+  }
+  async function compare() {
+    setPending(true);
+    try {
+      setChecked(await call('entry', { id: item.id }));
+    } catch {
+      setNotice('Could not check the saved version. Your draft is still here. Try again.');
+    } finally {
       setPending(false);
     }
   }
@@ -67,7 +85,7 @@ function Inspector({
       reload(true);
     } catch (e) {
       setNotice(
-        e instanceof Error && e.message === '409'
+        e instanceof ManagementError && e.status === 409
           ? 'This review is no longer current. Check the saved version and review again.'
           : 'Save outcome unknown. Check the saved version and Activity before making another change.',
       );
@@ -78,20 +96,67 @@ function Inspector({
     }
   }
 
+  if (pending) return <p role="status">Working…</p>;
   if (notice)
     return (
       <>
-        <p role="alert">{notice}</p>
-        <button className="demo-button" onClick={() => reload(false)}>
-          Check saved version
-        </button>
+        {checked ? (
+          <>
+            <h2 ref={step} tabIndex={-1}>
+              Compare your draft
+            </h2>
+            <div className="revision">
+              <h3>Saved version {checked.version}</h3>
+              <p>{checked.value}</p>
+            </div>
+            <p className="demo-edit-notice">
+              {checked.value === text
+                ? 'The saved wording matches your draft. Check Activity for the history.'
+                : !checked.editable
+                  ? 'This memory can no longer be edited.'
+                  : 'Choose Continue editing to use this saved version. Review your changes again before saving.'}
+            </p>
+          </>
+        ) : (
+          <h2 ref={step} tabIndex={-1} role="alert">
+            {notice}
+          </h2>
+        )}
+        <div className="revision proposed">
+          <h3>Your draft</h3>
+          <p>{text}</p>
+        </div>
+        <div className="demo-editor-actions">
+          {!checked ? (
+            <button className="demo-button" onClick={compare}>
+              Check saved version
+            </button>
+          ) : (
+            checked.editable && (
+              <button
+                className="demo-button"
+                onClick={() => {
+                  setBase(checked);
+                  setChecked(undefined);
+                  setNotice('');
+                }}
+              >
+                Continue editing
+              </button>
+            )
+          )}
+          <button className="demo-button" onClick={() => reload(false)}>
+            Discard draft
+          </button>
+        </div>
       </>
     );
-  if (pending) return <p role="status">Working…</p>;
   if (review)
     return (
       <>
-        <h2>Review change</h2>
+        <h2 ref={step} tabIndex={-1}>
+          Review change
+        </h2>
         <div className="revision">
           <h3>Version {review.before.version}</h3>
           <p>{review.before.value}</p>
@@ -101,13 +166,15 @@ function Inspector({
           <p>{review.request.content.value}</p>
         </div>
         <p className="demo-edit-notice">
-          Approve this exact wording as your own fictional statement. The synthetic person editor may
-          revise this memory for “{review.purpose.description}” until{' '}
+          Approve and save applies this change once. You’re making a fictional statement for “
+          {review.purpose.description}”. This review expires at{' '}
           {new Date(review.expiresAt).toLocaleString()}.
         </p>
         <p className="demo-edit-notice">
-          This replaces the assertion and removes {review.evidenceCount} evidence items. Prior
-          confirmations, basis and validity deadline do not carry over. Categories and purpose
+          This replaces the assertion.{' '}
+          {review.evidenceCount > 0 &&
+            `It removes ${review.evidenceCount} evidence ${review.evidenceCount === 1 ? 'item' : 'items'}. `}
+          Prior confirmations, basis and validity deadline do not carry over. Categories and purpose
           restrictions stay in place.
         </p>
         <details className="review-details">
@@ -132,8 +199,8 @@ function Inspector({
           <button className="demo-button demo-primary" onClick={approve}>
             Approve and save
           </button>
-          <button className="demo-button" onClick={cancel}>
-            Cancel
+          <button className="demo-button" onClick={back}>
+            Back to editing
           </button>
         </div>
       </>
@@ -141,8 +208,8 @@ function Inspector({
   return (
     <>
       <div className="demo-detail-heading">
-        <span>{categoryName(item.categories[0])}</span>
-        <span>Version {item.version}</span>
+        <span>{categoryName(base.categories[0])}</span>
+        <span>Version {base.version}</span>
       </div>
       {editing ? (
         <form
@@ -165,11 +232,11 @@ function Inspector({
             Use fictional details only. You’ll review the change before saving.
           </p>
           <div className="demo-editor-actions">
-            <button className="demo-button demo-primary" disabled={!text.trim() || text === item.value}>
+            <button className="demo-button demo-primary" disabled={!text.trim() || text === base.value}>
               Review change
             </button>
-            <button type="button" className="demo-button" onClick={cancel}>
-              Cancel
+            <button type="button" className="demo-button" onClick={() => reload(false)}>
+              Discard draft
             </button>
           </div>
         </form>
@@ -177,7 +244,7 @@ function Inspector({
         <>
           <p className="demo-detail-value">{item.value}</p>
           {item.editable && (
-            <button className="demo-button" onClick={() => setEditing(true)}>
+            <button className="demo-button" ref={editButton} onClick={startEditing}>
               Edit memory
             </button>
           )}
@@ -203,6 +270,18 @@ export default function Context() {
   const editing = Boolean(draft);
   const [refresh, setRefresh] = useState(0);
   const [saved, setSaved] = useState(false);
+  const status = useRef<HTMLDivElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const focusEdit = useRef(false);
+  useEffect(() => {
+    if (saved) status.current?.focus();
+  }, [saved]);
+  useEffect(() => {
+    if (entries && focusEdit.current) {
+      focusEdit.current = false;
+      editButton.current?.focus();
+    }
+  }, [entries]);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     // A Fast Refresh or concurrent save must never rebase an open draft.
@@ -220,6 +299,7 @@ export default function Context() {
     };
   }, [call, refresh, draft]);
   function reload(committed: boolean) {
+    focusEdit.current = !committed && editing;
     setSaved(committed);
     setEntries(undefined);
     setFailed(false);
@@ -246,14 +326,18 @@ export default function Context() {
           <p>Review and edit the memories in this fictional profile.</p>
         </div>
       </header>
-      {saved && (
-        <p className="saved" role="status">
-          Memory saved.{' '}
-          <Link href="/dashboard/history" prefetch={false}>
-            View activity
-          </Link>
-        </p>
-      )}
+      <div role="status" aria-live="polite" aria-atomic="true" ref={status} tabIndex={-1}>
+        {saved ? (
+          <p className="saved">
+            Memory saved.{' '}
+            <Link href="/dashboard/history" prefetch={false}>
+              View activity
+            </Link>
+          </p>
+        ) : !entries && !failed ? (
+          'Loading memories…'
+        ) : null}
+      </div>
       {failed ? (
         <p role="alert">
           Could not load memories.{' '}
@@ -261,9 +345,7 @@ export default function Context() {
             Refresh
           </button>
         </p>
-      ) : !entries ? (
-        <p role="status">Loading memories…</p>
-      ) : (
+      ) : !entries ? null : (
         <>
           <div className="demo-toolbar">
             <ContextFilters
@@ -297,7 +379,7 @@ export default function Context() {
                   <p>
                     {rows.length
                       ? 'Try another search or category.'
-                      : 'This synthetic profile starts empty.'}
+                      : 'This editor works with existing memories. Start Marina or Rowan to try a sample.'}
                   </p>
                 </div>
               }
@@ -308,12 +390,11 @@ export default function Context() {
                   key={selected.id + ':' + selected.version}
                   item={selected}
                   editing={editing}
-                  setEditing={(value) => {
-                    if (value) {
-                      select(selected.id);
-                      setSaved(false);
-                    }
-                    setDraft(value ? selected : undefined);
+                  editButton={editButton}
+                  startEditing={() => {
+                    select(selected.id);
+                    setSaved(false);
+                    setDraft(selected);
                   }}
                   reload={reload}
                 />

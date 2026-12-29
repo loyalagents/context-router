@@ -20,9 +20,15 @@ build needs, compiles the provider and starts Next in development mode.
 There is no database migration or PostgreSQL connection. Leave the terminal
 open. Stop with Ctrl-C before restarting or changing profiles.
 
+Use a checkout you own under a trusted path. The launcher checks the checkout
+and its parents for symlinks, ownership and group or world write access.
+If the path fails that check, start in a private checkout. Leave any
+existing private directory and journals in place.
+
 1. On first use review Marina's two fictional statements and the initialization
    notice in the terminal. Type `approve` within five minutes to load that
-   exact sample. A different answer cancels. Subsequent starts keep your edits.
+   exact sample. A different answer cancels cleanly. If review times out,
+   run the command again. Subsequent starts keep your edits.
 2. Open the printed `http://127.0.0.1:…/dashboard` address. It changes on
    restart. Open the private file named on the next line locally. Copy its
    contents into **Unlock code** and choose **Unlock dashboard**. Keep the file
@@ -39,16 +45,27 @@ open. Stop with Ctrl-C before restarting or changing profiles.
    Undo the heading edit.
 2. Select the checklist memory. Choose **Edit memory**, enter a new fictional
    preference and choose **Review change**. Compare the versions and expand
-   **Exact change and restrictions**. Cancel leaves the memory unchanged.
-   Reviewed drafts may remain in the private store. To commit, choose
-   **Approve and save**. If the result is uncertain, check the saved version
-   and Activity before reviewing any further change.
+   **Exact change and restrictions**. **Back to editing** cancels the pending
+   approval and keeps your wording. Review it again, then choose **Approve and
+   save** to apply this one change. **Discard draft** exits the editor.
 3. Open **Activity**. Find **Memory revised** and inspect its version. Stop,
    run `pnpm dev:demo` again and unlock. Verify the wording and history remain.
 4. Stop between commands. Try `pnpm dev:demo --profile rowan` and then
    `pnpm dev:demo --profile empty`. Rowan has a separate sample to approve.
    Empty starts with no memories, grants or Activity. Neither should show
    Marina's change. Reopen Marina with the default command.
+
+If a review fails or a save reply gets lost, choose **Check saved version**.
+Compare the current wording with your draft. Matching text alone cannot
+confirm who saved it. Check **Activity** for the change. **Continue editing**
+uses that saved version as the starting point for a fresh review. The app
+never retries an approval automatically. **Retry activity** and **Retry version**
+repeat just the failed read.
+
+Returning to the tab briefly hides the dashboard while it checks the launcher
+and session. An interrupted connection gets one retry. Only the same live
+session can resume the edit. Locking, expiry, disconnection or a full page
+reload clears the browser draft. Reviewed wording can remain in private storage.
 
 Edit [Activity.tsx](../../apps/web/contributor/Activity.tsx) for history,
 [Session.tsx](../../apps/web/contributor/Session.tsx) for unlock and
@@ -58,6 +75,7 @@ Edit [Activity.tsx](../../apps/web/contributor/Activity.tsx) for history,
 the existing dashboard. The [typed management interface](../../apps/backend/src/infrastructure/hcp-experiment/app-contract.ts)
 connects React to [the provider](../../apps/backend/src/infrastructure/hcp-experiment/app-management.ts).
 Restart the command after editing provider or launcher code.
+Run `pnpm --filter web lint` to check the contributor entry and shared UI.
 
 ## Start a sample over
 
@@ -93,8 +111,9 @@ installed, run from the root
 CR_KEEP_TEST_ARTIFACTS=1 node --test apps/web/test/contributor-browser.test.mjs
 ```
 
-The test edits a private source copy, checks hot reload, cancellation,
-approval, response loss, Activity and isolated reopens. It also probes the
+The test edits a private source copy, checks Context and Session hot reload,
+keyboard navigation, draft recovery, competing edits, interrupted connections,
+one-use approval, Activity and isolated reopens. It also probes the
 legacy routes and interrupts a reset during review. The launcher test blocks
 outbound socket connections, including to other local services. Private test copies remain
 in the system temporary directory. Treat them as synthetic evidence.

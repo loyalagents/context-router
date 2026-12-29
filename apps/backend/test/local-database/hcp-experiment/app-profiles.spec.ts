@@ -53,7 +53,9 @@ it("requires exact sample review, persists one subject, and keeps unrelated prof
   expect(prior).toHaveLength(2);
   const id = first.authority.accountId();
   expect(first.authority.listGrants(token)).toEqual([]);
-  await expect(openProfile(base, rowan, agree)).rejects.toThrow();
+  await expect(openProfile(base, rowan, agree)).rejects.toMatchObject({
+    reason: "busy",
+  });
   first.close();
   const second = await openProfile(base, rowan, agree);
   expect(second.authority.accountId()).not.toEqual(id);
@@ -75,10 +77,21 @@ it("requires exact sample review, persists one subject, and keeps unrelated prof
   expect(again.authority.managementEntries(again.login().token)).toEqual(prior);
   again.close();
 });
+it("identifies an unsafe checkout before creating any profile state", async () => {
+  fs.chmodSync(base, 0o770);
+  await expect(openProfile(base, marina, fail)).rejects.toMatchObject({
+    reason: "checkout",
+  });
+  expect(fs.existsSync(root)).toBe(false);
+});
 it("publishes only complete generations and resets just a confirmed existing sample", async () => {
-  await expect(openProfile(base, marina, agree, true)).rejects.toThrow();
+  await expect(openProfile(base, marina, agree, true)).rejects.toMatchObject({
+    reason: "missing-sample",
+  });
   await expect(openProfile(base, empty, agree, true)).rejects.toThrow();
-  await expect(openProfile(base, marina, async () => "no")).rejects.toThrow();
+  await expect(
+    openProfile(base, marina, async () => "no"),
+  ).rejects.toMatchObject({ reason: "cancelled" });
   const first = await openProfile(base, marina, agree);
   const id = first.authority.accountId(),
     old = first.login();
@@ -88,7 +101,7 @@ it("publishes only complete generations and resets just a confirmed existing sam
   other.close();
   await expect(
     openProfile(base, marina, async () => "reset rowan", true),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({ reason: "cancelled" });
   await expect(
     openProfile(
       base,
@@ -238,6 +251,10 @@ it.each([
     }
     const data = fs.readFileSync(file);
     const ask = jest.fn(agree);
+    if (problem === "catalog")
+      await expect(openProfile(base, marina, ask)).rejects.toMatchObject({
+        reason: "incomplete",
+      });
     await expect(openProfile(base, marina, ask)).rejects.toThrow();
     await expect(openProfile(base, marina, ask, true)).rejects.toThrow();
     expect(ask).not.toHaveBeenCalled();

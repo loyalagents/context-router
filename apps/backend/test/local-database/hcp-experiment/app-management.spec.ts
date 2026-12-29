@@ -7,6 +7,10 @@ import {
 } from "../../../src/infrastructure/hcp-experiment/app-profiles";
 import { createManagement } from "../../../src/infrastructure/hcp-experiment/app-management";
 
+const denied = expect.objectContaining({ kind: "denied" });
+const unauthenticated = expect.objectContaining({ kind: "unauthenticated" });
+const invalid = expect.objectContaining({ kind: "invalid" });
+
 const marina = {
   id: "marina",
   label: "Marina",
@@ -59,8 +63,8 @@ it("identifies one launcher without disclosing profile data or accepting credent
   const run = call("instance");
   expect(run).toEqual({ instance: expect.any(String) });
   expect(run).toEqual(call("instance"));
-  expect(() => call("instance", {}, a)).toThrow();
-  expect(() => call("instance", { code: "bad" })).toThrow();
+  expect(() => call("instance", {}, a)).toThrow(denied);
+  expect(() => call("instance", { code: "bad" })).toThrow(invalid);
   api = createManagement(profile);
   expect(call("instance")).not.toEqual(run);
 });
@@ -70,20 +74,23 @@ it("keeps admission closed when the same catalog path is restored after losing o
   const file = path.join(base, ".cr-dev-demo", "profiles.sqlite");
   fs.renameSync(file, file + ".saved");
   try {
-    expect(() => call("session", {}, a)).toThrow();
+    expect(() => call("session", {}, a)).toThrow(
+      expect.objectContaining({ code: "ENOENT" }),
+    );
   } finally {
     fs.renameSync(file + ".saved", file);
   }
-  expect(() => call("approve", { handle }, a)).toThrow();
-  expect(() => api.issue()).toThrow();
+  const lost = expect.objectContaining({ reason: "refused" });
+  expect(() => call("approve", { handle }, a)).toThrow(lost);
+  expect(() => api.issue()).toThrow(lost);
 });
 it("requires a recent one-use unlock, exact per-session CSRF and explicit lock", () => {
   const expired = api.issue();
   now += 301000;
-  expect(() => call("unlock", { code: expired })).toThrow();
+  expect(() => call("unlock", { code: expired })).toThrow(unauthenticated);
   const code = api.issue();
   const a = call("unlock", { code });
-  expect(() => call("unlock", { code })).toThrow();
+  expect(() => call("unlock", { code })).toThrow(unauthenticated);
   const b = unlock();
   for (const session of [
     undefined,
@@ -92,26 +99,26 @@ it("requires a recent one-use unlock, exact per-session CSRF and explicit lock",
     { ...a, csrf: b.csrf },
     profile.login(),
   ]) {
-    expect(() => call("entries", {}, session)).toThrow();
+    expect(() => call("entries", {}, session)).toThrow(unauthenticated);
   }
   expect(call("session", {}, a).label).toBe("Marina");
   call("lock", {}, a);
-  expect(() => call("session", {}, a)).toThrow();
+  expect(() => call("session", {}, a)).toThrow(unauthenticated);
   expect(call("entries", {}, b).entries).toHaveLength(2);
   now += 3600001;
-  expect(() => call("entries", {}, b)).toThrow();
+  expect(() => call("entries", {}, b)).toThrow(unauthenticated);
 });
 it("enforces version, purpose and the exact pending review, without bearer or raw audit data", () => {
   const a = unlock(),
     b = unlock(),
     d = draft(a);
-  for (const invalid of [
-    { ...d, expectedVersion: 2 },
-    { ...d, value: " " },
-    { ...d, purpose: "invalid" },
-    { ...d, grant: "yes" },
-  ])
-    expect(() => call("review", invalid, a)).toThrow();
+  for (const [input, error] of [
+    [{ ...d, expectedVersion: 2 }, denied],
+    [{ ...d, value: " " }, invalid],
+    [{ ...d, purpose: "invalid" }, denied],
+    [{ ...d, grant: "yes" }, invalid],
+  ] as const)
+    expect(() => call("review", input, a)).toThrow(error);
   const old = call("review", d, a);
   const view = call("review", d, a);
   expect(view.before.value).toEqual("Original text");
@@ -121,20 +128,22 @@ it("enforces version, purpose and the exact pending review, without bearer or ra
   expect(JSON.stringify(view)).not.toMatch(
     /csrf|operationKey|reviewId|human_verifier/,
   );
-  expect(() => call("approve", { handle: old.handle }, a)).toThrow();
-  expect(() => call("approve", { handle: view.handle }, b)).toThrow();
+  expect(() => call("approve", { handle: old.handle }, a)).toThrow(denied);
+  expect(() => call("approve", { handle: view.handle }, b)).toThrow(denied);
   expect(() =>
     call("approve", { handle: view.handle, value: "other" }, a),
-  ).toThrow();
+  ).toThrow(invalid);
   call("cancel", { handle: view.handle }, a);
-  expect(() => call("approve", { handle: view.handle }, a)).toThrow();
+  expect(() => call("approve", { handle: view.handle }, a)).toThrow(denied);
   expect(JSON.stringify(call("entries", {}, a))).not.toContain(d.value);
   const competing = call("review", d, b);
   const { handle } = call("review", d, a);
   expect(call("approve", { handle }, a)).toEqual({ committed: true });
-  expect(() => call("approve", { handle }, a)).toThrow();
-  expect(() => call("approve", { handle: competing.handle }, b)).toThrow();
-  expect(() => call("review", d, a)).toThrow();
+  expect(() => call("approve", { handle }, a)).toThrow(denied);
+  expect(() => call("approve", { handle: competing.handle }, b)).toThrow(
+    denied,
+  );
+  expect(() => call("review", d, a)).toThrow(denied);
   const events = call("activity", {}, a).events;
   expect(events.filter((e) => e.type === "context.revised")).toHaveLength(1);
   expect(events[0]).toMatchObject({
@@ -158,10 +167,12 @@ it("clears stale reviews on expiry and lock", () => {
     d = draft(a);
   const { handle } = call("review", d, a);
   now += 601000;
-  expect(() => call("approve", { handle }, a)).toThrow();
+  expect(() => call("approve", { handle }, a)).toThrow(denied);
   const r = call("review", d, a);
   call("lock", {}, a);
-  expect(() => call("approve", { handle: r.handle }, a)).toThrow();
+  expect(() => call("approve", { handle: r.handle }, a)).toThrow(
+    unauthenticated,
+  );
 });
 it("retains a single revision across reply loss and reopen without transferring authority or events", async () => {
   const a = unlock(),
@@ -172,16 +183,16 @@ it("retains a single revision across reply loss and reopen without transferring 
       throw new Error("lost reply");
     }),
   ).toThrow("lost reply");
-  expect(() => call("approve", { handle: r.handle }, a)).toThrow();
+  expect(() => call("approve", { handle: r.handle }, a)).toThrow(denied);
   profile.close();
   for (const sample of [rowan, marina]) {
     profile = await openProfile(base, sample, async () => "approve");
     api = createManagement(profile);
-    expect(() => call("session", {}, a)).toThrow();
+    expect(() => call("session", {}, a)).toThrow(unauthenticated);
     const b = unlock();
-    expect(() => call("approve", { handle: r.handle }, b)).toThrow();
+    expect(() => call("approve", { handle: r.handle }, b)).toThrow(denied);
     if (sample === rowan)
-      expect(() => call("entry", { id: d.id }, b)).toThrow();
+      expect(() => call("entry", { id: d.id }, b)).toThrow(denied);
     else
       expect(call("entry", { id: d.id }, b)).toMatchObject({
         value: d.value,

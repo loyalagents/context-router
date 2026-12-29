@@ -20,7 +20,7 @@ const legacy = [...localRoutes.matchAll(/['"](\/[^'"]+)['"]/g)].map((m) => m[1])
 
 // Keep this private source copy, including the edit and state, for review.
 // Neither hot reload nor fixture creation may touch the contributor checkout.
-function stage() {
+function stage({ built = true } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-contributor-')));
   fs.chmodSync(root, 0o700);
   const app = path.join(root, 'apps/web');
@@ -29,7 +29,7 @@ function stage() {
     'apps/web/dev-demo.mjs',
     'apps/web/components/local',
     'apps/web/package.json',
-    'apps/desktop/src/profiles/samples.mjs',
+    'scripts/hcp/profile-samples.mjs',
   ]) {
     const dest = path.join(root, source);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -39,7 +39,7 @@ function stage() {
     });
   }
   fs.mkdirSync(path.join(root, 'apps/backend'));
-  for (const dir of ['apps/web/node_modules', 'apps/backend/dist'])
+  for (const dir of ['apps/web/node_modules', ...(built ? ['apps/backend/dist'] : [])])
     fs.symlinkSync(path.join(repo, dir), path.join(root, dir), 'dir');
   return { root, app };
 }
@@ -131,6 +131,48 @@ async function run(t, fixture, args = [], approve = true) {
   }
   assert.fail('Launcher did not become ready. ' + error.slice(-1200));
 }
+function launchCheck({ root }, args, input, status, message) {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--no-global-search-paths',
+      '--require',
+      path.join(web, 'test/contributor-offline.cjs'),
+      'apps/web/dev-demo.mjs',
+      ...args,
+    ],
+    {
+      cwd: root,
+      env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, LANG: 'C' },
+      timeout: 10000,
+      encoding: 'utf8',
+      input,
+    },
+  );
+  assert.equal(result.status, status);
+  assert.match(result.stderr, message);
+  assert.ok(!result.stderr.includes(root));
+  assert.doesNotMatch(result.stderr, /FORBIDDEN_EGRESS|do-not-print|Error:|\n\s+at /);
+  assert.doesNotMatch(result.stdout, /Unlock file/);
+}
+test('launcher distinguishes usage, build, cancellation and unsafe or incomplete state privately', () => {
+  const missing = stage({ built: false });
+  launchCheck(missing, ['--profile', 'do-not-print'], '', 1, /Usage: pnpm dev:demo/);
+  launchCheck(missing, [], '', 1, /provider build/);
+  const fixture = stage();
+  const state = path.join(fixture.root, '.cr-dev-demo');
+  fs.chmodSync(fixture.root, 0o770);
+  launchCheck(fixture, [], '', 1, /checkout.*group/i);
+  assert.equal(fs.existsSync(state), false);
+  fs.chmodSync(fixture.root, 0o700);
+  const reset = ['--profile', 'marina', '--reset-sample'];
+  launchCheck(fixture, reset, '', 1, /no sample.*reset/i);
+  launchCheck(fixture, [], 'do-not-print\n', 0, /Cancelled/);
+  launchCheck(fixture, [], '', 0, /Cancelled/);
+  const incomplete = stage();
+  fs.mkdirSync(path.join(incomplete.root, '.cr-dev-demo'), { mode: 0o700 });
+  launchCheck(incomplete, [], '', 1, /incomplete.*preserve/i);
+});
 function post(origin, action, data = {}, headers = {}) {
   return fetch(origin + '/manage/app/' + action, {
     method: 'POST',
@@ -146,17 +188,7 @@ test(
     const fixture = stage();
     const { origin, code, stop } = await run(t, fixture);
     function refuseCompetingOwner() {
-      const other = spawnSync(
-        process.execPath,
-        ['--no-global-search-paths', 'apps/web/dev-demo.mjs', '--profile', 'empty'],
-        {
-          cwd: fixture.root,
-          env: { PATH: process.env.PATH, HOME: fixture.root, TMPDIR: fixture.root, LANG: 'C' },
-          timeout: 10000,
-        },
-      );
-      assert.equal(other.status, 1);
-      assert.match(other.stderr.toString(), /Could not open/);
+      launchCheck(fixture, ['--profile', 'empty'], '', 1, /busy.*terminal/i);
     }
     refuseCompetingOwner();
     // Exercise upgrades after Next has attached its own request listener.
@@ -245,6 +277,7 @@ test(
     assert.deepEqual(await (await post(origin, 'entries', {}, auth)).json(), entries);
     await stop();
     const reset = ['--profile', 'marina', '--reset-sample'];
+    launchCheck(fixture, reset, 'reset rowan\n', 0, /Cancelled/);
     const paused = await run(t, fixture, reset, 'interrupt');
     refuseCompetingOwner();
     await paused.interrupt();
@@ -265,6 +298,110 @@ test(
     assert.deepEqual(await reopened([], false), replaced);
   },
 );
+const focusTab = (page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+// Wait for the second public probe even if Chromium dispatches the first
+// request before dispatchEvent returns to the test.
+async function waitForProbeRetry(page) {
+  let probes = 0;
+  const retry = page.waitForRequest(
+    (req) => req.url().endsWith('/manage/app/instance') && ++probes === 2,
+    { timeout: 5000 },
+  );
+  await Promise.all([retry, focusTab(page)]);
+}
+
+async function checkTransientFocus(page, wording, marker) {
+  const release = Promise.withResolvers();
+  const calls = [];
+  const intercept = async (route) => {
+    const action = route.request().url().split('/').at(-1);
+    calls.push(action);
+    if (action === 'instance') assert.equal(route.request().headers()['x-cr-session'], undefined);
+    if (calls.length === 2) return route.abort();
+    if (calls.length === 3) await release.promise;
+    return route.fallback();
+  };
+  await page.route('**/manage/app/*', intercept);
+  await wording.focus();
+  try {
+    await waitForProbeRetry(page);
+    await page.getByText(/Rechecking this session/).waitFor({ timeout: 5000 });
+    await focusTab(page);
+    assert.equal(await wording.isVisible(), false);
+    assert.equal(await page.locator('[inert] textarea').count(), 1);
+  } finally {
+    release.resolve();
+  }
+  await wording.waitFor({ timeout: 5000 });
+  assert.equal(await wording.inputValue(), marker);
+  assert.deepEqual(calls, ['instance', 'session', 'instance', 'session']);
+  await page.unroute('**/manage/app/*', intercept);
+}
+
+async function checkSessionLoss(browser, server) {
+  for (const outcome of ['changed', 'lock', 'pagehide', 'expired', 'denied']) {
+    const tab = await browser.newPage();
+    const release = Promise.withResolvers();
+    try {
+      await tab.route('**/*', (route) =>
+        new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort(),
+      );
+      await tab.goto(server.origin + '/dashboard');
+      if (outcome === 'expired') {
+        // Shorten only the browser deadline so the delayed probe can still
+        // complete within its own five-second network timeout.
+        await tab.clock.install();
+        await tab.route('**/manage/app/unlock', async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({response, json: {...await response.json(), remainingMs: 3500}});
+        });
+      }
+      await tab.getByLabel('Unlock code').fill(await server.nextCode());
+      await tab.getByRole('button', { name: 'Unlock dashboard' }).click();
+      await tab.getByRole('button', { name: 'Edit memory' }).click();
+      await tab.getByLabel('New wording').fill('Private until locked');
+      const calls = [];
+      let attempts = 0;
+      await tab.route('**/manage/app/*', async (route) => {
+        const req = route.request();
+        if (req.headers()['x-cr-session'] || req.headers()['x-cr-csrf'])
+          calls.push(req.url().split('/').at(-1));
+        if (outcome === 'denied') {
+          if (req.url().endsWith('/session')) return route.fulfill({ status: 401 });
+        } else if (req.url().endsWith('/instance')) {
+          attempts++;
+          if (attempts === 1) return route.abort();
+          if (outcome === 'changed') return route.fulfill({ json: { instance: 'another-run' } });
+          if (attempts === 2) await release.promise;
+        }
+        return route.fallback();
+      });
+      if (outcome === 'denied' || outcome === 'changed') await focusTab(tab);
+      else {
+        await waitForProbeRetry(tab);
+        if (outcome === 'lock') await tab.getByRole('button', { name: 'Lock dashboard' }).click();
+        else if (outcome === 'pagehide')
+          await tab.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+        else await tab.clock.fastForward(3501);
+        const lateResponse = tab.waitForResponse('**/manage/app/instance', { timeout: 5000 });
+        release.resolve();
+        await (await lateResponse).finished();
+      }
+      if (outcome === 'denied') await tab.getByLabel('Unlock code').waitFor({ timeout: 5000 });
+      else await tab.getByRole('heading', { name: 'Dashboard disconnected' }).waitFor({ timeout: 5000 });
+      assert.equal(await tab.locator('textarea').count(), 0);
+      assert.deepEqual(calls, outcome === 'denied' ? ['session'] : []);
+      if (outcome !== 'denied') assert.equal(attempts, 2);
+    } catch (error) {
+      throw new Error('Session probe case ' + outcome, { cause: error });
+    } finally {
+      release.resolve();
+      await tab.close();
+    }
+  }
+}
+
 test(
   'contributor uses real React Fast Refresh, exact review, Activity and isolated reopens',
   { timeout: 240000 },
@@ -310,30 +447,105 @@ test(
     }
     await page.getByLabel('Search your context').clear();
     const marker = 'Only Marina sees this.\nUse a very short summary.';
-    const edit = async () => {
-      await page.getByRole('button', { name: /Start with a numbered checklist/ }).click();
-      await page.getByRole('button', { name: 'Edit memory' }).click();
-      await page.getByLabel('New wording').fill(marker);
-      await page.getByRole('button', { name: 'Review change' }).click();
-      await page.getByRole('heading', { name: 'Review change' }).waitFor();
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const wording = page.getByLabel('New wording');
+    const focused = async (locator) => {
+      await locator.waitFor();
+      await page.waitForFunction(
+        (node) => document.activeElement === node,
+        await locator.elementHandle(),
+        { timeout: 5000 },
+      );
     };
-    await edit();
-    await page.getByRole('button', { name: 'Cancel' }).click();
-    await edit();
-    await page.getByRole('button', { name: 'Approve and save' }).click();
+    const key = (name) => page.keyboard.press(name);
+    const status = await page.getByRole('status').elementHandle();
+    const reviewHeading = page.getByRole('heading', { name: 'Review change' });
+    await page.getByRole('button', { name: /Start with a numbered checklist/ }).click();
+    await button('Edit memory').focus();
+    await key('Enter');
+    await focused(wording);
+    await key('ControlOrMeta+a');
+    await page.keyboard.insertText(marker);
+    // Editing the session component itself must preserve the tab and draft.
+    const sessionFile = path.join(fixture.app, 'contributor/Session.tsx');
+    const sessionSource = fs.readFileSync(sessionFile, 'utf8');
+    fs.writeFileSync(
+      sessionFile,
+      sessionSource.replace('profile={access.label}', "profile={access.label + ' preview'}"),
+    );
+    await page.getByText('Marina preview', { exact: true }).waitFor();
+    fs.writeFileSync(sessionFile, sessionSource);
+    await page.getByText('Marina', { exact: true }).waitFor();
+    assert.equal(await wording.inputValue(), marker);
+    await checkTransientFocus(page, wording, marker);
+
+    const reviewWithKeyboard = async () => {
+      await focused(wording);
+      await key('Tab');
+      await focused(button('Review change'));
+      await key('Enter');
+      await focused(reviewHeading);
+      await page.getByText(/applies this change once/i).waitFor();
+      assert.doesNotMatch(await page.locator('body').innerText(), /0 evidence/);
+      await key('Tab');
+      await focused(page.locator('summary'));
+      await key('Tab');
+      await focused(button('Approve and save'));
+    };
+    await reviewWithKeyboard();
+    await key('Tab');
+    await focused(button('Back to editing'));
+    const cancelled = page.waitForResponse('**/manage/app/cancel');
+    await key('Enter');
+    assert.equal((await cancelled).status(), 200);
+    await focused(wording);
+    assert.equal(await wording.inputValue(), marker);
+
+    // Lost before commit. A failed read cannot discard the draft or auto-submit it.
+    await reviewWithKeyboard();
+    await page.route('**/manage/app/approve', (route) => route.abort(), { times: 1 });
+    await key('Enter');
+    await focused(page.getByRole('alert').filter({ hasText: 'Save outcome unknown' }));
+    await page.route('**/manage/app/entry', (route) => route.abort(), { times: 1 });
+    await button('Check saved version').click();
+    await page.getByText(/Could not check the saved version/).waitFor();
+    await page.getByText(/Only Marina sees/).waitFor();
+    await button('Check saved version').click();
+    await button('Continue editing').click();
+    await focused(wording);
+    assert.equal(await wording.inputValue(), marker);
+    await reviewWithKeyboard();
+    await key('Enter');
     await page.getByRole('button', { name: /Only Marina sees/ }).waitFor();
+    await focused(page.getByRole('status'));
+    assert.equal(
+      await status.evaluate((node) => node.isConnected && node.textContent.includes('Memory saved')),
+      true,
+    );
     const activity = async () => {
       await page.getByRole('link', { name: 'Activity', exact: true }).click();
       await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
     };
+    // Strict Mode can issue multiple reads on mount. Restore the connection
+    // only once the retry control is visible.
+    const offline = (route) => route.abort();
+    await page.route('**/manage/app/activity', offline);
     await activity();
+    await button('Retry activity').waitFor({ timeout: 5000 });
+    await page.unroute('**/manage/app/activity', offline);
+    await button('Retry activity').click();
     await page.getByText('Memory revised', { exact: true }).waitFor();
     assert.doesNotMatch(await page.locator('body').innerText(), /Only Marina sees/);
+    await page.route('**/manage/app/entry', offline);
     await page.getByRole('button', { name: 'Inspect version' }).first().click();
+    await button('Retry version').waitFor({ timeout: 5000 });
+    await page.unroute('**/manage/app/entry', offline);
+    await button('Retry version').click();
     await page
       .getByRole('complementary', { name: 'Version details' })
       .getByText(/Only Marina sees/)
       .waitFor();
+    await checkSessionLoss(browser, first);
     const locked = await browser.newPage();
     await locked.goto(first.origin + '/dashboard');
     await locked.getByLabel('Unlock code').fill('no-code-should-be-sent');
@@ -394,6 +606,9 @@ test(
         await page.getByRole('button', { name: 'Approve and save' }).click();
         await page.getByText(/Save outcome unknown/).waitFor();
         await page.getByRole('button', { name: 'Check saved version' }).click();
+        await page.getByText(/matches your draft/i).waitFor();
+        assert.equal(await page.getByText(/Memory saved/).count(), 0);
+        await button('Discard draft').click();
         await page.getByRole('button', { name: /Check this once/ }).waitFor();
         await activity();
         await page.getByText('Memory revised', { exact: true }).nth(1).waitFor();
@@ -430,7 +645,26 @@ test(
         await page.getByRole('button', { name: 'Review change' }).click();
         await page.getByText(/Could not review this version/).waitFor({ timeout: 5000 });
         await page.getByRole('button', { name: 'Check saved version' }).click();
+        const details = page.getByRole('complementary', { name: 'Memory details' });
+        await details.getByText('Competing edit', { exact: true }).waitFor();
+        await details.getByText('Keep this draft', { exact: true }).waitFor();
+        await button('Continue editing').click();
+        await focused(wording);
+        assert.equal(await wording.inputValue(), 'Keep this draft');
+        await button('Review change').click();
+        await focused(reviewHeading);
+        await details.getByText('Competing edit', { exact: true }).waitFor();
+        await details.getByText('Keep this draft', { exact: true }).waitFor();
+        assert.equal(approvals, 1);
+        await page.route('**/manage/app/cancel', (route) => route.abort(), { times: 1 });
+        await button('Back to editing').click();
+        await page.getByText(/Unable to confirm cancellation/).waitFor();
+        await button('Check saved version').click();
+        await button('Continue editing').click();
+        assert.equal(await wording.inputValue(), 'Keep this draft');
+        await button('Discard draft').click();
         await page.getByRole('button', { name: /Competing edit/ }).waitFor();
+        await focused(button('Edit memory'));
         fs.writeFileSync(target, original);
         await page.getByRole('heading', { name: 'Your context' }).waitFor();
       }

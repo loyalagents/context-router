@@ -7,6 +7,7 @@ import {
   ancestry,
   assertRoot,
   exists,
+  missing,
   privateRoot,
   regular,
   samePin,
@@ -35,28 +36,52 @@ const TABLES = [
   "CREATE TABLE profiles (alias TEXT PRIMARY KEY, root TEXT NOT NULL, initialized INTEGER NOT NULL, selection TEXT CHECK(selection IS NULL OR json_valid(selection)), CHECK(initialized=(selection IS NOT NULL))) STRICT",
 ];
 const active = new Set<string>();
-const refuse = (): never => {
-  throw new Error("Synthetic profile refused");
+export class ProfileStartError extends Error {
+  constructor(
+    readonly reason:
+      | "busy"
+      | "checkout"
+      | "incomplete"
+      | "missing-sample"
+      | "cancelled"
+      | "refused",
+  ) {
+    super("Synthetic profile refused");
+  }
+}
+const refuse = (reason: ProfileStartError["reason"] = "refused"): never => {
+  throw new ProfileStartError(reason);
 };
 
 // The catalog holds only private selection and identity metadata, never memories.
 // Its exclusive SQLite lock spans review, serving and shutdown, across profiles.
 function catalog(checkout: string) {
   const root = path.join(checkout, ".cr-dev-demo");
-  if (active.has(root)) refuse();
+  if (active.has(root)) refuse("busy");
   active.add(root);
   let db: ReturnType<typeof driver> | undefined;
   try {
-    const parent = ancestry(checkout);
+    let parent: ReturnType<typeof ancestry>;
+    try {
+      parent = ancestry(checkout);
+    } catch {
+      refuse("checkout");
+    }
     const fresh = !exists(root);
     if (fresh) {
-      if (fs.lstatSync(checkout).uid !== process.getuid()) refuse();
+      if (fs.lstatSync(checkout).uid !== process.getuid()) refuse("checkout");
       fs.mkdirSync(root, { mode: 0o700 });
       syncDirectory(parent);
     }
     const owner = privateRoot(root);
     const file = path.join(root, "profiles.sqlite");
-    const pin = fresh ? createFile(file) : regular(file);
+    let pin: ReturnType<typeof createFile>;
+    try {
+      pin = fresh ? createFile(file) : regular(file);
+    } catch (error) {
+      if (!fresh && missing(error)) refuse("incomplete");
+      throw error;
+    }
     let lost = false;
     function checkOwner() {
       if (lost) refuse();
@@ -75,8 +100,13 @@ function catalog(checkout: string) {
     }
     checkOwner();
     inspectJournal(file + "-journal");
-    db = driver(file);
-    db.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE");
+    try {
+      db = driver(file);
+      db.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE");
+    } catch (error) {
+      if ((error as { errcode?: number })?.errcode === 5) refuse("busy"); // SQLITE_BUSY
+      throw error;
+    }
     if (fresh) {
       createSchema(db, CATALOG, TABLES);
       for (const id of ["empty", "marina", "rowan"])
@@ -188,19 +218,19 @@ export async function openProfile(
         configuration,
         selection.credential,
       );
+    if (reset && !previous) refuse("missing-sample");
     if (
       reset &&
-      (!previous ||
-        (await answer(
-          "Reset " +
-            sample.label +
-            "? This replaces the selected sample, edits, Activity and credentials. The previous copy stays inactive on disk. Type reset " +
-            sample.id +
-            " to continue.",
-        )) !==
-          "reset " + sample.id)
+      (await answer(
+        "Reset " +
+          sample.label +
+          "? This replaces the selected sample, edits, Activity and credentials. The previous copy stays inactive on disk. Type reset " +
+          sample.id +
+          " to continue.",
+      )) !==
+        "reset " + sample.id
     )
-      refuse();
+      refuse("cancelled");
     if (!selection || reset) {
       const name = sample.id + "-" + randomUUID();
       const credential = randomBytes(32).toString("base64url");
@@ -218,7 +248,7 @@ export async function openProfile(
           JSON.stringify(review.fixtures, null, 2),
           "Type approve within five minutes to use this exact sample. Anything else cancels.",
         ].join("\n");
-        if ((await answer(prompt)) !== "approve") refuse();
+        if ((await answer(prompt)) !== "approve") refuse("cancelled");
         authority.approveBootstrap(credential, review.reviewId, review.digest);
       }
       if (!authority.entryReadEnabled()) refuse();

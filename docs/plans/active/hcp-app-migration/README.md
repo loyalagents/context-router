@@ -128,7 +128,9 @@ publication authorization.
    enforces the origin and retains provider credentials, session and review
    secrets. The provider reviews the exact person revision. Approval uses
    the single pending handle and returns a commit acknowledgment. A fresh
-   read supplies the result. Activity projects memory changes only.
+   read supplies the result. A lost reply requires an explicit comparison.
+   Drafts survive a return to editing and a single interrupted focus check
+   within the same session. Activity projects memory changes only.
    [Isolation checks](../hcp-alignment/gap-analysis.md#keep-isolated-from-first-startup)
    cover the full legacy route list. The HTML source launcher, installed
    two-memory harness and hosted, pilot and reference consumers remain.
@@ -165,6 +167,14 @@ after restart. Rowan and an empty profile show none of Marina's data. Repeat wit
 legacy services stopped. Frontend and design contributors can now work independently.
 
 ## P2 Complete the shared product flows
+
+**Storage handoff from P1.** Before enabling protocol startup or changing
+registrations, address the current [profile binding](../../../../apps/backend/src/infrastructure/hcp-experiment/store.ts)
+and [fixed catalog](../../../../apps/backend/src/infrastructure/hcp-experiment/app-profiles.ts).
+Protocol key creation or client changes can invalidate the binding and
+prevent both reopen and reset. Decide how to distinguish legitimate
+configuration changes from damage and test both before changing recovery.
+P1 keeps the existing checks and private data intact.
 
 - **Context** supports browsing, creating, reviewing changes and withdrawing
   memories. Editing an approved version requires fresh approval, even if the
