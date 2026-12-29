@@ -11,9 +11,9 @@ const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experim
 const boundaries = ['mcp', 'oauth', 'read', 'write-http', 'writes'].map(wrapper);
 const governance = ['governance-http', 'source'].map(wrapper);
 const sqlite = [...boundaries, ...governance];
-const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser']
+const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser', 'saved-snapshot-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
-const dashboard = ['demo-browser', 'demo-launch-browser', 'session-browser']
+const dashboard = ['demo-browser', 'demo-launch-browser', 'session-browser', 'uncertain-refresh-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
 const demo = ['grant-browser', 'hcp-source-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
@@ -38,11 +38,13 @@ test('all three CI filters cover the complete Jest local-database discovery exac
   const hcp = await list('hcp');
   const writes = await list('hcp-writes');
   const http = await list('hcp-write-http');
+  const reads = await list('hcp-read');
   const serial = await list('hcp-serial');
   assert.deepEqual(writes, [wrapper('writes')]);
   assert.deepEqual(http, [wrapper('write-http')]);
-  assert.deepEqual(serial, ['mcp', 'oauth', 'read'].map(wrapper));
-  assert.deepEqual([...writes, ...http, ...serial].sort(), hcp);
+  assert.deepEqual(reads, [wrapper('read')]);
+  assert.deepEqual(serial, ['mcp', 'oauth'].map(wrapper));
+  assert.deepEqual([...writes, ...http, ...reads, ...serial].sort(), hcp);
   const source = await list('governance');
   assert.deepEqual(hcp, boundaries);
   assert.deepEqual(source, governance);
@@ -69,17 +71,17 @@ test('PostgreSQL jobs cover the exact integration discovery once, including new 
   assert.deepEqual([...rest, ...tls].sort(), all);
 });
 
-test('all seven commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
+test('all eight commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
   const root = path.join(apps, 'web/test');
   const all = (await readdir(root)).filter(name => name.endsWith('.test.mjs')).map(name => path.join(root, name)).sort();
   const flags = ['--unhandled-rejections=strict', '--test', '--test-concurrency=2'];
   const main = webArguments('web');
   const pinned = {
-    browser: [browser[0]], oauth: [browser[1]], permissions: [browser[2]],
+    browser: [browser[0]], oauth: [browser[1]], permissions: [browser[2]], snapshots: [browser[3]],
     demo: [demo[0]], source: [demo[1]], dashboard,
   };
   assert.deepEqual(main.slice(0, 3), flags);
-  for (const file of ['ai-browser', 'client-names', 'saved-snapshot-browser']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
+  for (const file of ['ai-browser', 'client-names']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
   const discovered = main.slice(flags.length);
   for (const [lane, files] of Object.entries(pinned)) {
     const args = webArguments(lane);

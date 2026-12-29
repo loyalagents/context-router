@@ -18,7 +18,8 @@ const webGroups = {
   browser: webFiles('demo-activity-browser'),
   oauth: webFiles('hcp-oauth-browser'),
   permissions: webFiles('permissions-browser'),
-  dashboard: webFiles('demo-browser', 'demo-launch-browser', 'session-browser'),
+  snapshots: webFiles('saved-snapshot-browser'),
+  dashboard: webFiles('demo-browser', 'demo-launch-browser', 'session-browser', 'uncertain-refresh-browser'),
   demo: webFiles('grant-browser'),
   source: webFiles('hcp-source-browser'),
 };

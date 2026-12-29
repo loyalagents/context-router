@@ -203,6 +203,17 @@ test("Next trace build diagnostics select only bounded phase numbers from the cu
     const parse = text => packagingProgress.parsePackagingTimings(Buffer.from(text));
     assert.deepEqual(parse(records[0]).nextBuild, { nextMs: 20, serverMs: 3, edgeMs: 1, clientMs: 2,
       lintMs: 1, typesMs: 3, staticMs: 2, postStaticMs: 5, standaloneMs: 1 });
+    const collection = span("ci-trace-collection", 12, 6), wait = span("ci-trace-wait", 4, 14);
+    for (const extra of [[collection, wait], [collection, wait, wait], [collection],
+      [collection, { ...wait, duration: -1 }], [collection, { ...wait, traceId: "other" }]]) {
+      await writeFile(file, JSON.stringify([...rows, ...extra]));
+      const out = [];
+      await reportNextBuild(root, line => out.push(line));
+      assert.equal(out.length, 1);
+      const expected = extra.length === 2 && extra[1] === wait
+        ? { ...parse(records[0]).nextBuild, traceCollectionMs: 12, traceWaitMs: 4 } : parse(records[0]).nextBuild;
+      assert.deepEqual(parse(out[0]).nextBuild, expected);
+    }
     for (const bad of [records[0].repeat(2), records[0].replace("=20", "=-1"), records[0].trimEnd()]) {
       assert.equal(parse(bad).nextBuild, undefined);
     }
@@ -1844,7 +1855,8 @@ test("balanced stage workers recheck every store partition, metadata and new ent
     const digest = await stageTreeDigest(root);
     assert.equal(await verifyTreeInWorker(root, (name, ms) => timings.set(name, ms), 4), digest);
     assert.deepEqual([...timings.keys()].sort(), [
-      "finalDigestMs", "hashMs", "readMs", "sortMs", "stageBackendMs", "stageLocalUiMs", "stageRootMs", "stageWebMs", "transferMs",
+      "decodeMs", "encodeMs", "finalDigestMs", "handoffMs", "hashMs", "messageBytes", "readMs", "sortMs",
+      "stageBackendMs", "stageLocalUiMs", "stageRootMs", "stageWebMs", "startupMs", "transferMs",
     ]);
     assert.ok([...timings.values()].every(ms => Number.isFinite(ms) && ms > 0));
     assert.equal(await verifyTreeInWorker(root, () => { throw new Error("output failed"); }), digest);
@@ -2187,6 +2199,65 @@ test("parallel verification waits for all started scans even after a worker fail
   });
 });
 
+test("stage inventory transfers preserve exact sorted bytes and reject missing or corrupt packets", async () => {
+  const { encodeInventory, digestInventory, sha256 } = await import("./packaging-tree.mjs");
+  const root = { path: ".", type: "directory", mode: 365 };
+  const backend = { ...root, path: "backend" };
+  const extra = { ...root, path: "backend.txt" };
+  const child = { path: "backend/日本語\n🦉", type: "symlink", mode: 511, target: "../web" };
+  const data = encodeInventory([backend, child]);
+  const packet = structuredClone(data, { transfer: [data.buffer] });
+  assert.equal(data.byteLength, 0);
+  assert.equal(digestInventory([root, extra], ["backend"], [packet]), sha256(JSON.stringify([root, backend, extra, child])));
+  for (const packets of [[], [packet, packet], [new Uint8Array([255])], [packet.slice(0, -1)],
+    [encodeInventory([])], [encodeInventory([extra])]]) {
+    assert.throws(() => digestInventory([root], ["backend"], packets));
+  }
+});
+
+test("stage verification starts peers together and drains every exit on delivery and scanner failures", async () => {
+  const { verifyTreeInWorker } = await import("./packaging-tree.mjs");
+  await temporaryDirectory("stage-peers-", async root => {
+    for (const dir of ["backend", "local-ui"]) await mkdir(path.join(root, dir));
+    for (const fault of ["startup", "duplicate", "coordinator", "handoff"]) {
+      const ready = Promise.withResolvers();
+      const coordinator = new EventEmitter(), backend = new EventEmitter(), local = new EventEmitter();
+      let settled = false, terminated = false;
+      coordinator.terminate = () => { terminated = true; coordinator.emit("exit", 1); };
+      coordinator.postMessage = packets => {
+        if (fault === "handoff") throw new Error("handoff failed");
+        if (fault === "coordinator") return;
+        assert.deepEqual(packets, []);
+        coordinator.emit("exit", 1);
+      };
+      const checking = verifyTreeInWorker(root, undefined, 4, ({ operation, name }) => {
+        if (operation === "verify") return coordinator;
+        if (name === "backend") return backend;
+        ready.resolve();
+        if (fault === "startup") throw new Error("launch failed");
+        return local;
+      }).finally(() => { settled = true; });
+      const failed = assert.rejects(checking, {
+        startup: /launch failed/, duplicate: /invalid stage inventory/,
+        handoff: /handoff failed/, coordinator: /stage digest/,
+      }[fault]);
+      await waitWithTimeout(ready.promise, 2000, "peer creation deadline");
+      if (fault === "coordinator") coordinator.emit("exit", 1);
+      if (fault !== "startup") {
+        local.emit("message", new Uint8Array([1]));
+        local.emit("exit", 0);
+      }
+      backend.emit("message", new Uint8Array([2]));
+      if (fault === "duplicate") backend.emit("message", new Uint8Array([3]));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(settled, false);
+      backend.emit("exit", 0);
+      await failed;
+      assert.equal(terminated, fault === "handoff");
+    }
+  });
+});
+
 test("stage workers reject duplicate, undecodable and incomplete results after exit", async () => {
   const { stageDigestResult } = await import("./packaging-tree.mjs");
   for (const bad of ["duplicate", "messageerror", "missing"]) {
@@ -2346,6 +2417,11 @@ test("verification totals project all repeated checks without changing the diges
     timer.recordWorker("sortMs", 3);
     timer.recordWorker("transferMs", 4);
     timer.recordWorker("finalDigestMs", 5);
+    timer.recordWorker("startupMs", 4);
+    timer.recordWorker("encodeMs", 5);
+    timer.recordWorker("handoffMs", 6);
+    timer.recordWorker("decodeMs", 7);
+    timer.recordWorker("messageBytes", 1000);
   }
   timer.finish();
   const row = lines.find(line => line.startsWith("packaging-smoke: verify "));
@@ -2353,6 +2429,14 @@ test("verification totals project all repeated checks without changing the diges
   assert.deepEqual(parse(row).verifyTimings, {
     readMs: 57, hashMs: 76, sortMs: 114, transferMs: 152, finalDigestMs: 190,
   });
+  const transport = lines.find(line => line.startsWith("packaging-smoke: transport "));
+  assert.deepEqual(parse(transport).transportTimings, {
+    startupMs: 152, encodeMs: 190, handoffMs: 228, decodeMs: 266, messageBytes: 38000,
+  });
+  for (const bad of [transport + transport, transport.trimEnd(), transport.replace("38000", "private"),
+    transport.replace("152", "-1"), transport.replace("190", "9007199254740992")]) {
+    assert.deepEqual(parse(row + bad), parse(row));
+  }
   for (const bad of [row + row, row.trimEnd(), row.replace("57", "-1"), row.replace("57", "9007199254740992"),
     row.replace("hashMs", "private")]) assert.deepEqual(parse(bad), parse(""));
 });

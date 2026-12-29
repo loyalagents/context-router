@@ -7,7 +7,7 @@ function launch(lane, holdGeneration = false, holdSetup = false) {
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['packages', 'apt', 'prisma:generate', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'source', 'demo', 'historical']) {
+  for (const name of ['packages', 'apt', 'prisma:generate', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'source', 'demo', 'historical']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
@@ -100,10 +100,16 @@ for (const [lane, early, first] of [
       }
       await wait('permissions');
       assert.equal(calls.get('permissions').timeoutMs, first === 'browser' ? 558_000 : 588_000);
-      pass('permissions', first === 'browser' ? 'oauth' : 'browser');
+      assert.equal(calls.has('snapshots'), false);
+      advance(2000);
+      const other = first === 'browser' ? 'oauth' : 'browser';
+      pass(first === 'browser' ? other : 'permissions');
+      await wait('snapshots');
+      assert.equal(calls.get('snapshots').timeoutMs, first === 'browser' ? 556_000 : 586_000);
+      pass('snapshots', first === 'browser' ? 'permissions' : other);
     }
     await done;
-    assert.equal(calls.size, 7);
+    assert.equal(calls.size, lane === 'browser' ? 8 : 7);
     const dirs = new Set();
     for (const [name, { env, argv, signal, echo, lowered }] of calls) {
       assert.equal(lowered, ['source', 'demo', 'historical'].includes(name), name);
@@ -119,7 +125,7 @@ for (const [lane, early, first] of [
       assert.equal(existsSync(env.TMPDIR), false);
       dirs.add(env.TMPDIR);
     }
-    assert.equal(dirs.size, 3);
+    assert.equal(dirs.size, lane === 'browser' ? 4 : 3);
   });
 }
 
@@ -157,8 +163,10 @@ test('an early test rejection cannot go green or suppress independent tests when
   await wait('permissions');
   pass('browser');
   fail('permissions');
+  await wait('snapshots');
+  fail('snapshots');
   await assert.rejects(done, error => {
-    assert.deepEqual(error.errors.map(e => e.message).sort(), ['oauth', 'permissions']);
+    assert.deepEqual(error.errors.map(e => e.message).sort(), ['oauth', 'permissions', 'snapshots']);
     return true;
   });
 });

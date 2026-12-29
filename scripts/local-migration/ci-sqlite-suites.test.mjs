@@ -5,10 +5,11 @@ import test from 'node:test';
 import { runSqlite } from './ci-sqlite-suites.mjs';
 import HcpTimings from './ci-hcp-timings.cjs';
 
-for (const scenario of ['success', 'writes', 'write-http', 'serial', 'all', 'interrupt', 'timeout']) {
-  test('HCP write pair settles before serial cases on ' + scenario, { timeout: 5000 }, async () => {
+for (const scenario of ['success', 'writes', 'read', 'write-http', 'serial', 'all', 'interrupt', 'timeout', 'read-last']) {
+  test('HCP overlaps reads with write HTTP and drains both before serial cases on ' + scenario, { timeout: 5000 }, async () => {
     const controller = new AbortController();
     const both = Promise.withResolvers(), release = Promise.withResolvers();
+    const writes = Promise.withResolvers(), reading = Promise.withResolvers(), read = Promise.withResolvers();
     const calls = [];
     let time = 0, settled = false;
     const env = { PATH: process.env.PATH, DATABASE_URL: 'forbidden', MIGRATION_TEST_ADMIN_URL: 'forbidden',
@@ -17,6 +18,8 @@ for (const scenario of ['success', 'writes', 'write-http', 'serial', 'all', 'int
       const group = options.env.CI_SQLITE_PARTITION;
       calls.push({ argv, group, ...options });
       if (calls.length === 2) both.resolve();
+      if (group === 'hcp-writes') await writes.promise;
+      if (group === 'hcp-read') { reading.resolve(); await read.promise; }
       if (group === 'hcp-write-http') await release.promise;
       if (scenario === 'all' || group === 'hcp-' + scenario) throw new Error(group);
     }, () => time, env).finally(() => { settled = true; });
@@ -28,19 +31,31 @@ for (const scenario of ['success', 'writes', 'write-http', 'serial', 'all', 'int
     for (const call of calls) assert.equal(statSync(call.env.TMPDIR).mode & 0o777, 0o700);
     time = scenario === 'timeout' ? 600_001 : 11_001;
     if (scenario === 'interrupt') controller.abort();
+    const stopped = ['interrupt', 'timeout'].includes(scenario);
+    writes.resolve();
+    if (!stopped) {
+      await reading.promise;
+      assert.equal(calls[2].group, 'hcp-read');
+      time += 7000;
+      if (scenario === 'read-last') release.resolve();
+      else read.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(calls.length, 3);
+      assert.equal(settled, false);
+    }
+    read.resolve();
     release.resolve();
-    if (scenario === 'success') await done;
+    if (scenario === 'success' || scenario === 'read-last') await done;
     else if (scenario === 'interrupt') await assert.rejects(done, { name: 'AbortError' });
     else await assert.rejects(done, error => {
       const messages = error.errors.map(e => e.message);
       if (scenario === 'timeout') assert.match(messages[0], /deadline/);
-      else assert.deepEqual(messages, scenario === 'all'
-        ? ['hcp-writes', 'hcp-write-http', 'hcp-serial'] : ['hcp-' + scenario]);
+      else assert.deepEqual(messages.sort(), scenario === 'all'
+        ? ['hcp-read', 'hcp-serial', 'hcp-write-http', 'hcp-writes'] : ['hcp-' + scenario]);
       return true;
     });
-    const stopped = ['interrupt', 'timeout'].includes(scenario);
-    assert.deepEqual(calls.map(c => c.timeoutMs), stopped ? [600000, 600000] : [600000, 600000, 588999]);
-    if (!stopped) assert.equal(calls[2].group, 'hcp-serial');
+    assert.deepEqual(calls.map(c => c.timeoutMs), stopped ? [600000, 600000] : [600000, 600000, 588999, 581999]);
+    if (!stopped) assert.equal(calls[3].group, 'hcp-serial');
     assert.equal(new Set(calls.map(c => c.env.TMPDIR)).size, calls.length);
     for (const call of calls) {
       assert.deepEqual(call.argv, ['pnpm', '--filter', 'backend', 'test:local-database:tests-only',

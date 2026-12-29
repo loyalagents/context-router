@@ -86,10 +86,14 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     if (await next && early && !signal.aborted) {
       const diagnostics = reportBuildDiagnostics(run, options);
       if (lane === 'browser') {
-        const activity = suite('browser', 'a');
-        // Preserve the two-file limit no matter which one finishes first.
-        await Promise.race([early, activity]);
-        await Promise.all([early, activity, suite('permissions', 'p')]);
+        // Each slot starts its next file only after its previous process
+        // settles. Keep the original shared deadline and two-file limit.
+        const pending = [['permissions', 'p'], ['snapshots', 's']];
+        async function drain(first) {
+          await first;
+          while (pending.length && !signal.aborted) await suite(...pending.shift());
+        }
+        await Promise.all([drain(early), drain(suite('browser', 'a'))]);
       } else {
         await Promise.all([early, required(() => runFrontendPair('demo', signal, testRun, now, deadline))]);
       }

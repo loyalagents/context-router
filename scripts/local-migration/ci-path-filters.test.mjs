@@ -682,7 +682,7 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   for (const [lane, job] of Object.entries(workflow.jobs)) {
     const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with;
     assert.equal(checkout.ref, '${{ github.sha }}');
-    const shallow = ['web', 'browser', 'dashboard', 'demo', 'desktop', 'packaging'];
+    const shallow = ['web', 'browser', 'dashboard', 'demo', 'desktop', 'packaging', 'sqlite', 'hcp', 'governance'];
     assert.equal(checkout['fetch-depth'], shallow.includes(lane) ? 1 : 0, lane);
     assert.ok(job.steps.every(step => !step['continue-on-error']));
   }
