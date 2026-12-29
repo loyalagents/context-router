@@ -275,6 +275,7 @@ must pass in each job.
 
 - `frontend-browser-tests` starts OAuth and Activity as their prerequisites
   finish. Permissions starts once either file finishes and the web build passes.
+  It includes the two demo session permission changes and their Activity checks.
 - `frontend-dashboard-tests` runs the demo dashboard, launch and session tests.
 - `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
   historical demo files other than home and recovery, including new files.

@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 
 import { parse } from "yaml";
 import './ci-test-partitions.test.mjs';
+import './ci-hcp.test.mjs';
 import './ci-frontend-pair.test.mjs';
 import './ci-frontend-overlap.test.mjs';
 import './ci-prepare-web.test.mjs';
@@ -801,7 +802,7 @@ test('concurrency cancels only superseded PRs and cannot coalesce pending pushes
   assert.equal(workflow.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' }}");
 });
 
-test('parallel file runners keep all cases and SQLite stays serial', async () => {
+test('parallel file runners keep all cases and each SQLite process runs Jest in band', async () => {
   const scripts = async app => JSON.parse(await readFile(path.join(repositoryRoot, 'apps', app, 'package.json'), 'utf8')).scripts;
   const backend = await scripts('backend');
   for (const suite of ['local-model', 'local-mcp', 'local-ui']) {
@@ -813,6 +814,7 @@ test('parallel file runners keep all cases and SQLite stays serial', async () =>
 });
 
 const governanceRunner = 'node scripts/local-migration/ci-governance.mjs';
+const hcpRunner = 'node scripts/local-migration/ci-hcp.mjs';
 const portable = 'pnpm --filter desktop test';
 const sqlite = lane => `CI_SQLITE_PARTITION=${lane} pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs`;
 
@@ -873,16 +875,19 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const suites = lane === 'backend'
       ? ['pnpm --filter backend test:unit', 'pnpm --filter backend test:local-model',
         'pnpm --filter backend test:local-mcp', 'pnpm --filter backend test:local-ui']
-      : [lane === 'governance' ? governanceRunner : sqlite(lane)];
+      : [lane === 'governance' ? governanceRunner : lane === 'hcp' ? hcpRunner : sqlite(lane)];
     assert.deepEqual(commands(lane).slice(commands(lane).indexOf(build) + 1), suites);
   }
   for (const lane of ['sqlite', 'hcp', 'governance']) {
-    const command = lane === 'governance' ? governanceRunner : sqlite(lane);
+    const command = lane === 'governance' ? governanceRunner : lane === 'hcp' ? hcpRunner : sqlite(lane);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(command)), [lane]);
   }
   assert.deepEqual(jobs.hcp.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
   assert.deepEqual(jobs.governance.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
-  assert.deepEqual(Object.keys(jobs).flatMap(commands).filter(c => c === portable || c === sqlite('governance')), []);
+  assert.deepEqual(Object.keys(jobs).flatMap(commands).filter(c => [portable, sqlite('governance'), sqlite('hcp')].includes(c)), []);
+  assert.deepEqual(jobs.hcp.steps.at(-1), {
+    name: 'SQLite HCP boundary suites', run: hcpRunner, 'timeout-minutes': 10,
+  });
   assert.deepEqual(jobs.governance.steps.at(-1), {
     name: 'SQLite governance, source and portable desktop contracts', run: governanceRunner, 'timeout-minutes': 11,
   });
@@ -939,12 +944,15 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
       PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1',
     });
   }
-  assert.deepEqual(jobs.dashboard.steps.slice(0, -1), jobs.web.steps.filter(step =>
+  const common = jobs.web.steps.filter(step =>
     step.name !== 'Bind tracked schema before generation' && step.name !== 'Prepare pnpm indexes for publication' &&
-    step.uses !== 'actions/cache/save@v5').slice(0, -2));
+    step.uses !== 'actions/cache/save@v5').slice(0, -2);
+  const uncached = common.filter(step => step.id !== 'downloads').map(step => step.env?.WEB_PNPM_CACHE
+    ? { ...step, env: { ...step.env, WEB_PNPM_CACHE: 'miss' } } : step);
+  assert.deepEqual(jobs.dashboard.steps.slice(0, -1), uncached);
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   for (const lane of ['browser', 'demo']) {
-    assert.deepEqual(jobs[lane].steps.slice(0, -2), jobs.dashboard.steps.slice(0, -3));
+    assert.deepEqual(jobs[lane].steps.slice(0, -2), common.slice(0, -2));
     assert.deepEqual(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
   assert.equal(jobs.web.steps.at(-2).run, web('web'));
@@ -1008,14 +1016,18 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.web.steps.at(-1).run, integrity);
 });
 
-test('only the four web jobs read the precise pnpm cache and only main can populate it', async () => {
+test('dashboard uses a cold private store while the other web jobs retain verified downloads and main-only publication', async () => {
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const cached = Object.entries(jobs).flatMap(([id, job]) => job.steps
     .filter(step => step.uses?.startsWith('actions/cache/')).map(step => [id, step]));
   assert.deepEqual(cached.map(([id, step]) => [id, step.uses]), [
     ['web', 'actions/cache/restore@v5'], ['web', 'actions/cache/save@v5'],
-    ...['browser', 'dashboard', 'demo'].map(id => [id, 'actions/cache/restore@v5']),
+    ...['browser', 'demo'].map(id => [id, 'actions/cache/restore@v5']),
   ]);
+  const dashboard = jobs.dashboard.steps.find(step => step.run === 'bash scripts/local-migration/ci-prepare-web.sh dependencies');
+  assert.equal(dashboard.env.WEB_PNPM_CACHE, 'miss');
+  assert.equal(dashboard.if, undefined);
+  assert.equal(dashboard['continue-on-error'], undefined);
   const downloads = cached[0][1];
   assert.equal(downloads.id, 'downloads');
   assert.match(downloads.with.key, /^web-pnpm-v2-/);
