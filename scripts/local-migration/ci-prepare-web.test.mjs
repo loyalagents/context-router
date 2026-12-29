@@ -38,6 +38,20 @@ test('cancellation sends one TERM for split, repeated or coalesced readiness lin
   }
 });
 
+test('cancellation waits for the newline and keeps stdout flowing after SIGTERM', () => {
+  const stdout = new PassThrough();
+  const signals = [];
+  let output = '';
+  stdout.on('data', chunk => { output += chunk; });
+  cancelOnReady({ stdout, kill: signal => signals.push(signal) });
+  stdout.write('[stdout] ready');
+  assert.deepEqual(signals, []);
+  stdout.write('\n');
+  assert.deepEqual(signals, ['SIGTERM']);
+  stdout.end('stopped\n');
+  assert.match(output, /stopped\n$/);
+});
+
 // Substitute only the timed commands. A sequential wrapper cannot pass the
 // rendezvous. Verify each command and its scoped environment before signaling.
 async function start(t, scenario, phase = 'web') {
