@@ -62,7 +62,8 @@ function replay(events, times = [], spawned = 0) {
     now: () => time,
     sleep: async () => {
       time = times[index] ?? time + 1;
-      if (index === events.length) { time += 45000; return; }
+      if (index > events.length) throw new Error('Replay exhausted without a timeout');
+      if (index === events.length) { index++; time += 45000; return; }
       const event = events[index++];
       if (event === 'exit') child.exitCode = 1;
       else if (event === 'signal') child.signalCode = 'SIGTERM';
