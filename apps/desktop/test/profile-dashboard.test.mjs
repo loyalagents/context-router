@@ -129,3 +129,11 @@ test("dashboard refuses a partial frame across revocation and a mismatched permi
   v.activity = [{ event: "approved", id: "two" }];
   assert.throws(() => access.view());
 });
+
+test("dashboard exposes the pending permission before any approval event", () => {
+  const { v, access } = fixture();
+  v.stage = "pending";
+  assert.equal(access.view().pendingPermission, "one");
+  v.stage = "review";
+  assert.equal(access.view().pendingPermission, "one");
+});

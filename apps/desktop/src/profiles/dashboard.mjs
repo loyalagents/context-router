@@ -21,7 +21,9 @@ async function openDashboard(pack, relay) {
   check(dashboardInputs(repo) === digest);
   const dir = path.join(repo, "apps/web");
   const require = createRequire(path.join(dir, "package.json"));
-  const backend = (file) => require("backend/dist/" + file + ".js");
+  // Load the exact tree in the receipt, regardless of workspace link targets.
+  const backend = (file) =>
+    require(path.join(repo, "apps/backend/dist", file + ".js"));
   const storage = (name) =>
     backend("infrastructure/storage/sqlite/sqlite-" + name);
   const home = path.join(root, "marina");

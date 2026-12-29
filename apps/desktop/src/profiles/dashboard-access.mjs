@@ -19,6 +19,8 @@ export function dashboardAccess(controller) {
     return {
       ...v,
       history,
+      pendingPermission:
+        v.stage === "pending" || v.stage === "review" ? v.id : undefined,
       state:
         v.stage === "idle"
           ? "locked"

@@ -566,6 +566,9 @@ backpressured write can already have handed off bytes. The monitor checks the
 committed events outside that transaction. Admission, a local write and an
 observed client result are distinct evidence. A storage failure, timeout or
 missing event cannot stand in for a new denial after explicit revocation.
+The successful read already consumed the allowance. The interrupted handoff
+test separately demonstrates that revocation can stop an otherwise eligible
+read before its release.
 
 ### 6B · Private launcher and supervision
 
@@ -591,7 +594,9 @@ unlock value, socket traffic or session data into reports.
 
 Owner loss, a stalled or missing control surface, unexpected calls, permission
 changes or evidence mismatch stop the run. A pending revoke suspends transport.
-Early revocation ends the exercise without a completion claim. Preserve failed
+Bind the permission ID at pairing so an immediate revoke can be verified
+even before the next screen refresh. Early revocation ends the exercise
+without a completion claim. Preserve failed
 stages. Use a fresh stage for any retry. Inspect the closed database through
 a fresh controller for the same five events, no clients and no active access.
 Do not reuse this evidence as proof of an installed restart or backup recovery.
