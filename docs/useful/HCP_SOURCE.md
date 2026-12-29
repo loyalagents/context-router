@@ -8,8 +8,8 @@ approvals do not carry forward.
 
 Keep the dashboard separate from the installed Mac app, its documents,
 identities, models and client settings.
-The [supervised Desktop trial](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
-exercised local permissions. Claude Desktop received no HCP grant.
+The [supervised Desktop trial](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+used a separate local Permissions dashboard. Claude Desktop received no HCP grant.
 The [offline HCP checks](../plans/active/hcp-alignment/c8d-offline-recovery.md)
 have separate evidence. HCP conformance and the full C6 roadmap remain open.
 
