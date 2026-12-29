@@ -9,8 +9,6 @@ import {
 } from "../src/config/preferences.catalog";
 import { buildPrismaClientOptions } from "../src/infrastructure/prisma/prisma-client-options";
 
-const prisma = new PrismaClient(buildPrismaClientOptions());
-
 const VALUE_TYPE_MAP: Record<string, PreferenceValueType> = {
   string: PreferenceValueType.STRING,
   boolean: PreferenceValueType.BOOLEAN,
@@ -23,7 +21,9 @@ const SCOPE_MAP: Record<string, PreferenceScope> = {
   location: PreferenceScope.LOCATION,
 };
 
-export async function seedPreferenceDefinitions() {
+export async function seedPreferenceDefinitions(
+  prisma: Pick<PrismaClient, "preferenceDefinition">,
+) {
   console.log("Seeding preference definitions...");
 
   for (const [slug, def] of Object.entries(PREFERENCE_CATALOG)) {
@@ -79,11 +79,11 @@ export async function seedPreferenceDefinitions() {
   );
 }
 
-async function main() {
+async function seedDatabase(prisma: PrismaClient) {
   console.log("Seeding database...");
 
   // Seed preference definitions (must come before any preference data)
-  await seedPreferenceDefinitions();
+  await seedPreferenceDefinitions(prisma);
 
   // Create sample users
   const user1 = await prisma.user.upsert({
@@ -105,13 +105,18 @@ async function main() {
   console.log("Seeding completed:", { user1, user2 });
 }
 
+async function main() {
+  const prisma = new PrismaClient(buildPrismaClientOptions());
+  try {
+    await seedDatabase(prisma);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
 if (require.main === module) {
-  main()
-    .catch((e) => {
-      console.error("Error seeding database:", e);
-      process.exit(1);
-    })
-    .finally(async () => {
-      await prisma.$disconnect();
-    });
+  main().catch((error) => {
+    console.error("Error seeding database:", error);
+    process.exitCode = 1;
+  });
 }
