@@ -16,6 +16,7 @@ async function start(t, scenario, phase = 'web') {
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(path.join(root, 'timeout'), `#!/usr/bin/env bash
 set -eu
+cd "$RUNNER_TEMP"
 case "$*" in
   "--kill-after=10s 10m pnpm install --frozen-lockfile --store-dir $RUNNER_TEMP/web-pnpm --config.verify-store-integrity=true --config.strict-store-pkg-content-check=true --config.side-effects-cache=false")
     [[ -f cache.done ]]
@@ -23,6 +24,8 @@ case "$*" in
   '--kill-after=10s 10m pnpm install --frozen-lockfile')
     [[ -z "\${WEB_PNPM_CACHE:-}" ]]
     name=packages code=$PACKAGES ;;
+  '--kill-after=1s 4s /usr/bin/nice -n 15 node scripts/local-migration/ci-warm-dpkg.mjs')
+    name=warm code=$WARM ;;
   '--kill-after=2s 8s node scripts/local-migration/ci-apt-mirrors.mjs')
     name=mirrors code=$MIRRORS ;;
   '--kill-after=10s 1m node scripts/local-migration/ci-chromium-fonts.mjs restore')
@@ -32,16 +35,16 @@ case "$*" in
   '--kill-after=10s 10m node scripts/local-migration/ci-install-chromium.mjs smoke')
     [[ "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" && -z "\${NODE_ENV:-}" ]]
     name=chromium code=$CHROMIUM ;;
-  '--kill-after=10s 10m /usr/bin/nice -n 10 node scripts/local-migration/ci-install-chromium.mjs web')
+  'node scripts/local-migration/ci-install-chromium.mjs web')
     [[ "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" && -z "\${NODE_ENV:-}" ]]
     name=install code=$INSTALL ;;
-  '--kill-after=10s 5m pnpm --filter backend prisma:generate')
+  'pnpm --filter backend prisma:generate')
     [[ -z "\${NODE_ENV:-}" && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
     name=prisma code=$PRISMA ;;
-  '--kill-after=10s 5m pnpm --filter web build')
+  'pnpm --filter web build')
     [[ -f prisma.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
     name=build code=$BUILD ;;
-  '--kill-after=10s 5m pnpm --filter backend build')
+  'pnpm --filter backend build')
     [[ -f prisma.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
     name=backend code=$BACKEND ;;
   *) exit 80 ;;
@@ -49,6 +52,11 @@ esac
 trap 'echo stopped > "$name.done"; exit 1' TERM
 echo ready > "$name.ready"
 for _ in {1..300}; do
+  if [[ "$PHASE" == web && ( "$name" == packages || "$name" == mirrors || "$name" == fonts || "$name" == warm ) ]]; then
+    [[ -f packages.ready && -f fonts.ready && -f mirrors.ready && -f warm.ready ]] || { sleep 0.01; continue; }
+    echo "$code" > "$name.done"
+    exit "$code"
+  fi
   if [[ "$name" == prisma && -f install.ready ]]; then
     echo "$code" > prisma.done
     exit "$code"
@@ -69,7 +77,15 @@ for _ in {1..300}; do
 done
 exit 81
 `, { mode: 0o700 });
+  await writeFile(path.join(root, 'pnpm'), `#!/usr/bin/env bash
+exec timeout pnpm "$@"
+`, { mode: 0o700 });
   await writeFile(path.join(root, 'node'), `#!/usr/bin/env bash
+cd "$RUNNER_TEMP"
+if [[ "$1" == scripts/local-migration/ci-install-chromium.mjs ]]; then
+  [[ -f fonts.done && -f packages.done && -f mirrors.done ]] || exit 81
+  exec timeout node "$@"
+fi
 if [[ "$1" == scripts/local-migration/ci-web-store.mjs ]]; then
   echo "$WEB_PNPM_CACHE" > cache.done
   exit 0
@@ -79,11 +95,17 @@ fi
 echo attempted > diagnostic.done
 exit 9
 `, { mode: 0o700 });
-  const result = run('bash', phase === 'web' ? [prepare] : [prepare, phase], {
+  const web = phase === 'web';
+  const overlap = path.join(import.meta.dirname, 'ci-frontend-overlap.mjs');
+  const result = run(web ? process.execPath : 'bash', web ? [overlap, 'web'] : [prepare, phase], {
     cwd: root, timeout: 10000,
-    env: { PATH: root + ':/usr/bin:/bin', RUNNER_TEMP: root, PHASE: phase, CANCEL: 'no', BACKEND: '0', PRISMA: '0', MIRRORS: '0', ...scenario },
+    env: { PATH: root + ':/usr/bin:/bin', RUNNER_TEMP: root, PHASE: phase, CANCEL: 'no', BACKEND: '0', PRISMA: '0', MIRRORS: '0',
+      ...(web && { PLAYWRIGHT_BROWSERS_PATH: path.join(root, 'playwright'), CI_APT_RUNNER: 'github-hosted',
+        RUNNER_OS: 'Linux', WEB_PNPM_CACHE: 'hit', PACKAGES: '0', FONTS: '0', WARM: '124' }), ...scenario },
   });
-  if (scenario.CANCEL === 'yes') result.child.stdout.once('data', () => result.child.kill('SIGTERM'));
+  if (scenario.CANCEL === 'yes') result.child.stdout.on('data', chunk => {
+    if (String(chunk).includes('ready')) result.child.kill('SIGTERM');
+  });
   const done = async name => (await readFile(path.join(root, name + '.done'), 'utf8')).trim();
   return { result, done };
 }
@@ -133,6 +155,7 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
       await assert.rejects(result, { code: 1 });
       await assert.rejects(done('diagnostic'), { code: 'ENOENT' });
     }
+    assert.equal(await done('warm'), '124');
     assert.equal(await done('install'), install);
     assert.equal(await done('build'), build);
     assert.equal(await done('backend'), backend);
@@ -239,7 +262,7 @@ test('APT diagnostics measure split lines, distinguish archives from indexes and
   apt.consume('private'.repeat(5000));
   apt.consume('Fetched 99 MB in 1min\n');
   clock += 1500;
-  assert.equal(apt.report(), 'chromium-apt: mirror=azure indexMs=83000 indexKB=5870 installMs=6600 archiveMs=5000 archiveKB=416 unpackMs=- configureMs=- triggersMs=-\n');
+  assert.equal(apt.report(), 'chromium-apt: mirror=azure indexMs=83000 indexKB=5870 installMs=6600 archiveMs=5000 archiveKB=416 unpackMs=- configureMs=- triggersMs=- dpkgReadMs=- libcMs=- manDbMs=- fontconfigMs=- otherTriggerMs=-\n');
 });
 
 test('APT adds repeated unpack and configure intervals, preserving zero, unknown and split output', async () => {
@@ -258,16 +281,53 @@ test('APT adds repeated unpack and configure intervals, preserving zero, unknown
   apt.consume('Unpacking second...\n');
   clock = 29;
   apt.consume('Setting up second...\nProcessing triggers for private...\n');
-  assert.equal(apt.report(), 'chromium-apt: mirror=archive indexMs=0 indexKB=- installMs=29 archiveMs=- archiveKB=- unpackMs=16 configureMs=3 triggersMs=0\n');
+  assert.equal(apt.report(), 'chromium-apt: mirror=archive indexMs=0 indexKB=- installMs=29 archiveMs=- archiveKB=- unpackMs=16 configureMs=3 triggersMs=0 dpkgReadMs=- libcMs=- manDbMs=- fontconfigMs=- otherTriggerMs=0\n');
   clock = 32;
-  assert.match(apt.report(), /unpackMs=16 configureMs=3 triggersMs=3\n$/);
+  assert.match(apt.report(), /unpackMs=16 configureMs=3 triggersMs=3 .* otherTriggerMs=3\n$/);
+});
+
+test('dpkg read progress and repeated trigger intervals only emit known labels', async () => {
+  const { aptTimings } = await import('./ci-install-chromium.mjs');
+  let clock = 0;
+  const apt = aptTimings(() => clock);
+  const line = (at, text) => { clock = at; apt.consume(text + '\r\n'); };
+  line(0, 'Hit:1 private');
+  line(1, '(Reading database ... ');
+  line(2, '(Reading database ... 95%');
+  line(6, '(Reading database ... 123 files and directories currently installed.)');
+  line(8, 'Preparing to unpack private');
+  line(11, 'Setting up private');
+  const trigger = (at, name) => line(at, 'Processing triggers for ' + name + ' (123) ...');
+  trigger(12, 'libc-bin');
+  trigger(19, 'man-db');
+  trigger(20, 'fontconfig');
+  trigger(23, 'libc-bin-secret');
+  trigger(27, 'libc-bin');
+  clock = 28;
+  assert.match(apt.report(), /unpackMs=3 configureMs=1 triggersMs=16 dpkgReadMs=5 libcMs=8 manDbMs=1 fontconfigMs=3 otherTriggerMs=4\n$/);
+  assert.doesNotMatch(apt.report(), /secret|private/);
+});
+
+test('contention deltas require valid monotonic counters and stable group identity', async () => {
+  const { cpuSample, contentionTimings } = await import('./ci-install-chromium.mjs');
+  const sample = (value, group = '/private') => cpuSample(file => {
+    if (file === '/proc/pressure/cpu') return 'some avg10=0.12 total=' + value + '\nfull avg10=0.00 total=4\n';
+    if (file === '/proc/self/cgroup') return '0::' + group + '\n';
+    assert.equal(file, '/sys/fs/cgroup' + group + '/cpu.stat');
+    return 'nr_periods 5\nnr_throttled 1\nthrottled_usec ' + 2 * value + '\n';
+  });
+  assert.equal(contentionTimings(sample(1200), sample(3700)), ' cpuPressureMs=3 throttledMs=5');
+  assert.equal(contentionTimings(sample(1200), sample(1200, '/other')), ' cpuPressureMs=0 throttledMs=-');
+  for (const end of [sample(100), sample('bad'), sample(1e18), cpuSample(() => { throw Error('missing'); })]) {
+    assert.equal(contentionTimings(sample(1200), end), ' cpuPressureMs=- throttledMs=-');
+  }
 });
 
 test('real installer forwards bounded APT diagnostics before the validated result', async t => {
   const { start, lines } = await installer(t, 'smoke', 'apt');
   await start();
   assert.equal(lines.length, 2);
-  assert.match(lines[0], /^chromium-apt: mirror=archive indexMs=\d+ indexKB=5870 installMs=\d+ archiveMs=- archiveKB=- unpackMs=- configureMs=- triggersMs=-\n$/);
+  assert.match(lines[0], /^chromium-apt: mirror=archive indexMs=\d+ indexKB=5870 installMs=\d+ archiveMs=- archiveKB=- unpackMs=- configureMs=- triggersMs=- dpkgReadMs=- libcMs=- manDbMs=- fontconfigMs=- otherTriggerMs=-\n$/);
   assert.match(lines[1], /^chromium-install: /);
 });
 
@@ -276,7 +336,7 @@ test('Chromium phases overlap, join before host validation and reject reused dir
     const { start, lines } = await installer(t, mode, mode === 'smoke' ? 'shell' : '');
     await start();
     assert.equal(lines.length, 1);
-    assert.match(lines[0], /^chromium-install: depsMs=\d+ downloadMs=\d+ validationMs=\d+ wallMs=\d+\n$/);
+    assert.match(lines[0], /^chromium-install: depsMs=\d+ downloadMs=\d+ validationMs=\d+ wallMs=\d+ cpuPressureMs=(?:\d+|-) throttledMs=(?:\d+|-)\n$/);
     await assert.rejects(start(), { code: 'EEXIST' });
   }
 });

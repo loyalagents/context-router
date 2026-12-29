@@ -1,13 +1,36 @@
 // Ubuntu Product CI. The outer GNU timeout bounds this entire process group.
 import { spawn } from 'node:child_process';
-import { lstatSync, mkdirSync, writeSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { readCpuThrottle } from './build-diagnostics.mjs';
 
 const web = createRequire(new URL('../../apps/web/package.json', import.meta.url));
 const playwright = web.resolve('playwright/package.json');
 const core = createRequire(playwright).resolve('playwright-core/package.json');
 const { browsers } = web(path.join(path.dirname(core), 'browsers.json'));
+
+// Host CPU pressure and cgroup throttling overlap. Neither is process CPU time.
+export function cpuSample(read = readFileSync) {
+  const throttle = readCpuThrottle(read);
+  let pressure;
+  try {
+    const match = /^some .* total=(\d+)$/m.exec(read('/proc/pressure/cpu', 'utf8'));
+    if (match) pressure = Number(match[1]);
+  } catch { /* PSI can be disabled. */ }
+  return { pressure, throttle };
+}
+
+export function contentionTimings(before, after) {
+  const delta = (a, b) => {
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 0 || b < a) return '-';
+    const ms = Math.round((b - a) / 1000);
+    return ms <= 999_999_999 ? ms : '-';
+  };
+  const a = before.throttle, b = after.throttle;
+  const throttled = a && b && a.group === b.group ? delta(a.counters[2], b.counters[2]) : '-';
+  return ' cpuPressureMs=' + delta(before.pressure, after.pressure) + ' throttledMs=' + throttled;
+}
 
 // Observe the pinned CLI without supplying an alternative package list or
 // running APT twice. Keep only bounded numeric data and known mirror names.
@@ -15,6 +38,7 @@ export function aptTimings(now = () => performance.now()) {
   let pending = '', overflow = false, mirror = 'unknown';
   let start, install, archives, archiveEnd, indexKB, archiveKB;
   const totals = {};
+  const triggers = new Map([['libc-bin', 'libc'], ['man-db', 'manDb'], ['fontconfig', 'fontconfig']]);
   let phase, since;
   // APT may configure a prerequisite before unpacking more archives. Count
   // intervals between visible dpkg markers, including the last one until exit.
@@ -38,9 +62,16 @@ export function aptTimings(now = () => performance.now()) {
     }
     if (line.startsWith('Reading package lists...')) install ??= now();
     if (line.startsWith('Need to get ')) archives ??= now();
+    if (line.startsWith('(Reading database ...')) {
+      enter('dpkgRead');
+      if (line.endsWith('files and directories currently installed.)')) enter('other');
+    }
     if (line.startsWith('Preparing to unpack ') || line.startsWith('Unpacking ')) enter('unpack');
     else if (line.startsWith('Setting up ')) enter('configure');
-    else if (line.startsWith('Processing triggers for ')) enter('triggers');
+    else if (line.startsWith('Processing triggers for ')) {
+      const name = line.slice('Processing triggers for '.length).split(' ', 1)[0];
+      enter(triggers.get(name) ?? 'otherTrigger');
+    }
     const fetched = /^Fetched (\d{1,6}(?:\.\d{1,3})?) (B|kB|MB) in /.exec(line);
     if (fetched) {
       const kb = Math.round(Number(fetched[1]) * ({ B: 0.001, kB: 1, MB: 1000 })[fetched[2]]);
@@ -66,11 +97,15 @@ export function aptTimings(now = () => performance.now()) {
       const end = now();
       const duration = key => totals[key] === undefined ? '-' :
         Math.round(totals[key] + (phase === key ? end - since : 0));
+      const triggerKeys = [...triggers.values(), 'otherTrigger'];
+      const observed = triggerKeys.filter(key => totals[key] !== undefined);
+      const total = observed.length ? observed.reduce((sum, key) => sum + duration(key), 0) : '-';
       return 'chromium-apt: mirror=' + mirror + ' indexMs=' + elapsed(start, install) +
         ' indexKB=' + (indexKB ?? '-') + ' installMs=' + elapsed(install, end) +
         ' archiveMs=' + elapsed(archives, archiveEnd) + ' archiveKB=' + (archiveKB ?? '-') +
         ' unpackMs=' + duration('unpack') + ' configureMs=' + duration('configure') +
-        ' triggersMs=' + duration('triggers') + '\n';
+        ' triggersMs=' + total + ' dpkgReadMs=' + duration('dpkgRead') +
+        triggerKeys.map(key => ' ' + key + 'Ms=' + duration(key)).join('') + '\n';
     },
   };
 }
@@ -84,6 +119,7 @@ export async function installChromium(mode, directory, signal, {
   // Playwright trusts recent validation markers. Never inherit one from an
   // earlier invocation or a shared cache.
   mkdirSync(directory, { mode: 0o700 });
+  const beforeCpu = cpuSample();
   const start = performance.now();
   const install = mode === 'smoke' ? ['install', '--no-shell', 'chromium'] : ['install', 'chromium'];
   function run(args, prefetch = false) {
@@ -134,7 +170,7 @@ export async function installChromium(mode, directory, signal, {
   }
   const wallMs = Math.round(performance.now() - start);
   try {
-    write(`chromium-install: depsMs=${deps.value} downloadMs=${download.value} validationMs=${validationMs} wallMs=${wallMs}\n`);
+    write(`chromium-install: depsMs=${deps.value} downloadMs=${download.value} validationMs=${validationMs} wallMs=${wallMs}${contentionTimings(beforeCpu, cpuSample())}\n`);
   } catch { /* Timing output is optional. */ }
 }
 

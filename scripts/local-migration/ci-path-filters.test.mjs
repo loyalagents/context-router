@@ -8,10 +8,11 @@ import { promisify } from "node:util";
 
 import { parse } from "yaml";
 import './ci-test-partitions.test.mjs';
-import './ci-hcp.test.mjs';
+import './ci-sqlite-suites.test.mjs';
 import './ci-frontend-pair.test.mjs';
 import './ci-frontend-overlap.test.mjs';
 import './ci-prepare-web.test.mjs';
+import './ci-warm-dpkg.test.mjs';
 import './ci-web-store.test.mjs';
 import './ci-packaging-scratch.test.mjs';
 import './ci-apt-mirrors.test.mjs';
@@ -814,7 +815,14 @@ test('parallel file runners keep all cases and each SQLite process runs Jest in 
 });
 
 const governanceRunner = 'node scripts/local-migration/ci-governance.mjs';
-const hcpRunner = 'node scripts/local-migration/ci-hcp.mjs';
+const setupWeb = lane => 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane;
+const webSetupEnv = lane => ({
+  CI_APT_RUNNER: '${{ runner.environment }}',
+  WEB_PNPM_CACHE: lane === 'dashboard' ? 'miss' : "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}",
+  PLAYWRIGHT_BROWSERS_PATH: '${{ runner.temp }}/playwright',
+  ...(['browser', 'demo'].includes(lane) && { LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1' }),
+});
+const sqliteRunner = lane => 'node scripts/local-migration/ci-sqlite-suites.mjs ' + lane;
 const portable = 'pnpm --filter desktop test';
 const sqlite = lane => `CI_SQLITE_PARTITION=${lane} pnpm --filter backend test:local-database:tests-only --filter=../../scripts/local-migration/ci-sqlite-filter.cjs`;
 
@@ -875,18 +883,21 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     const suites = lane === 'backend'
       ? ['pnpm --filter backend test:unit', 'pnpm --filter backend test:local-model',
         'pnpm --filter backend test:local-mcp', 'pnpm --filter backend test:local-ui']
-      : [lane === 'governance' ? governanceRunner : lane === 'hcp' ? hcpRunner : sqlite(lane)];
+      : [lane === 'governance' ? governanceRunner : sqliteRunner(lane)];
     assert.deepEqual(commands(lane).slice(commands(lane).indexOf(build) + 1), suites);
   }
   for (const lane of ['sqlite', 'hcp', 'governance']) {
-    const command = lane === 'governance' ? governanceRunner : lane === 'hcp' ? hcpRunner : sqlite(lane);
+    const command = lane === 'governance' ? governanceRunner : sqliteRunner(lane);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(command)), [lane]);
   }
   assert.deepEqual(jobs.hcp.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
   assert.deepEqual(jobs.governance.steps.slice(0, -1), jobs.sqlite.steps.slice(0, -1));
-  assert.deepEqual(Object.keys(jobs).flatMap(commands).filter(c => [portable, sqlite('governance'), sqlite('hcp')].includes(c)), []);
+  assert.deepEqual(Object.keys(jobs).flatMap(commands).filter(c => [portable, sqlite('governance'), sqlite('hcp'), sqlite('sqlite')].includes(c)), []);
+  assert.deepEqual(jobs.sqlite.steps.at(-1), {
+    name: 'SQLite persistence and workers', run: sqliteRunner('sqlite'), 'timeout-minutes': 10,
+  });
   assert.deepEqual(jobs.hcp.steps.at(-1), {
-    name: 'SQLite HCP boundary suites', run: hcpRunner, 'timeout-minutes': 10,
+    name: 'SQLite HCP boundary suites', run: sqliteRunner('hcp'), 'timeout-minutes': 10,
   });
   assert.deepEqual(jobs.governance.steps.at(-1), {
     name: 'SQLite governance, source and portable desktop contracts', run: governanceRunner, 'timeout-minutes': 11,
@@ -927,33 +938,31 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.deepEqual(steps.filter(step => step.if).map(step => step.uses ?? step.run), lane === 'web'
       ? ['node scripts/local-migration/ci-web-store.mjs --publish', 'actions/cache/save@v5'] : []);
     assert.ok(!commands(lane).includes('pnpm --filter backend prisma:generate'), 'parallel setup owns Prisma');
-    const builds = [installBrowserDeps,
-      ...(overlap(lane) ? [] : [prepareWeb]), web(lane)];
+    const builds = overlap(lane) ? [web(lane)] : [setupWeb(lane), web(lane)];
     assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
     assert.equal(jobs[lane]['runs-on'], 'ubuntu-latest');
-    if (overlap(lane)) {
-      assert.ok(!commands(lane).includes(prepareWeb));
-      assert.equal(steps.at(-2)['timeout-minutes'], lane === 'browser' ? 21 : 22);
-      assert.equal(steps.at(-2).run, web(lane));
-    } else {
-      assert.equal(steps.find(step => step.run === prepareWeb)['timeout-minutes'], 11);
-    }
+    assert.ok(!commands(lane).includes(prepareWeb));
+    assert.ok(!commands(lane).includes(installBrowserDeps));
+    const setup = steps.find(step => step.run === setupWeb(lane));
+    assert.equal(setup['timeout-minutes'], overlap(lane) ? 25 : 22);
+    assert.deepEqual(setup.env, webSetupEnv(lane));
     assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(web(lane))), [lane]);
-    assert.deepEqual(steps.find(step => step.run === web(lane)).env, {
+    if (overlap(lane)) assert.equal(steps.at(-2), setup);
+    else assert.deepEqual(steps.find(step => step.run === web(lane)).env, {
       PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1',
     });
   }
   const common = jobs.web.steps.filter(step =>
     step.name !== 'Bind tracked schema before generation' && step.name !== 'Prepare pnpm indexes for publication' &&
     step.uses !== 'actions/cache/save@v5').slice(0, -2);
-  const uncached = common.filter(step => step.id !== 'downloads').map(step => step.env?.WEB_PNPM_CACHE
-    ? { ...step, env: { ...step.env, WEB_PNPM_CACHE: 'miss' } } : step);
+  const uncached = common.filter(step => step.id !== 'downloads').map(step => step.run === setupWeb('web')
+    ? { ...step, run: setupWeb('dashboard'), env: webSetupEnv('dashboard') } : step);
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), uncached);
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   for (const lane of ['browser', 'demo']) {
     assert.deepEqual(jobs[lane].steps.slice(0, -2), common.slice(0, -2));
-    assert.deepEqual(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
+    assert.equal(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
   assert.equal(jobs.web.steps.at(-2).run, web('web'));
   assert.equal(jobs.web.steps.at(-2)['timeout-minutes'], 16);
@@ -1010,7 +1019,8 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.deepEqual(all.filter(command => prerequisites.includes(command)), prerequisites);
     assert.equal(jobs[lane].services.postgres.image, 'postgres:15-alpine');
   }
-  assert.ok(commands('web').some(command => command.includes('git show HEAD:apps/backend/src/schema.gql')));
+  const bind = commands('web').findIndex(command => command.includes('git show HEAD:apps/backend/src/schema.gql'));
+  assert.ok(bind >= 0 && bind < commands('web').indexOf(setupWeb('web')));
   const integrity = 'node scripts/local-migration/check-generated-integrity.mjs';
   assert.deepEqual(Object.keys(jobs).filter(lane => commands(lane).includes(integrity)), ['web']);
   assert.equal(jobs.web.steps.at(-1).run, integrity);
@@ -1024,7 +1034,7 @@ test('dashboard uses a cold private store while the other web jobs retain verifi
     ['web', 'actions/cache/restore@v5'], ['web', 'actions/cache/save@v5'],
     ...['browser', 'demo'].map(id => [id, 'actions/cache/restore@v5']),
   ]);
-  const dashboard = jobs.dashboard.steps.find(step => step.run === 'bash scripts/local-migration/ci-prepare-web.sh dependencies');
+  const dashboard = jobs.dashboard.steps.find(step => step.run === setupWeb('dashboard'));
   assert.equal(dashboard.env.WEB_PNPM_CACHE, 'miss');
   assert.equal(dashboard.if, undefined);
   assert.equal(dashboard['continue-on-error'], undefined);
@@ -1036,17 +1046,17 @@ test('dashboard uses a cold private store while the other web jobs retain verifi
   assert.match(downloads.with.key, /runner.os.*runner.arch.*24.21.0.*10.25.0.*hashFiles.*pnpm-lock.yaml.*pnpm-workspace.yaml.*\.npmrc/);
   for (const [lane, step] of cached) {
     const steps = jobs[lane].steps;
-    const install = steps.findIndex(s => s.run === 'bash scripts/local-migration/ci-prepare-web.sh dependencies');
-    assert.deepEqual(steps[install].env, { CI_APT_RUNNER: '${{ runner.environment }}', WEB_PNPM_CACHE: "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}" });
+    const install = steps.findIndex(s => s.run === setupWeb(lane));
+    assert.deepEqual(steps[install].env, webSetupEnv(lane));
     assert.equal(steps[install].if, undefined);
     assert.equal(steps[install]['continue-on-error'], undefined);
     if (step.uses === 'actions/cache/restore@v5') {
       assert.ok(steps.indexOf(step) < install);
       assert.deepEqual(step, downloads);
     } else {
-      assert.equal(steps.indexOf(step), install + 2);
-      assert.equal(steps[install + 1].run, 'node scripts/local-migration/ci-web-store.mjs --publish');
-      assert.equal(steps[install + 1].if, step.if);
+      assert.equal(steps.indexOf(step), install + 3);
+      assert.equal(steps[install + 2].run, 'node scripts/local-migration/ci-web-store.mjs --publish');
+      assert.equal(steps[install + 2].if, step.if);
       assert.equal(step.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'");
       assert.deepEqual(step.with, downloads.with);
     }
@@ -1072,14 +1082,14 @@ test('all six Chromium jobs keep their separate font cache and always run the in
     assert.equal(steps[i - 1].id, 'fonts');
     assert.ok(steps[i - 1].run.includes('Acquire::Languages "none";'));
     assert.ok(steps[i - 1].run.includes('Acquire::IndexTargets::deb::Translations::DefaultEnabled "false";'));
-    const install = ['restart', 'packaging'].includes(lane) ? 'pnpm migration:smoke:' + lane :
-      ['browser', 'demo'].includes(lane) ? 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane : prepare;
+    const smoke = ['restart', 'packaging'].includes(lane);
+    const install = smoke ? 'pnpm migration:smoke:' + lane : setupWeb(lane);
     const save = 'node scripts/local-migration/ci-chromium-fonts.mjs save';
-    const required = [prepare + ' dependencies', install, save];
+    const required = smoke ? [prepare + ' dependencies', install, save] : [install, save];
     assert.deepEqual(steps.flatMap(step => step.run?.split('\n') ?? []).filter(cmd => required.includes(cmd)), required);
     assert.equal(steps[i + 1].run, required[0]);
     assert.equal(steps[i + 1].env.CI_APT_RUNNER, '${{ runner.environment }}');
-    assert.equal(steps[i + 1]['timeout-minutes'], 11);
+    assert.equal(steps[i + 1]['timeout-minutes'], smoke ? 11 : ['web', 'dashboard'].includes(lane) ? 22 : 25);
     const j = steps.findIndex(step => step.run?.split('\n').includes(install));
     assert.equal(steps[j + 1].run, save);
     for (const step of steps.slice(i, j + 2)) {

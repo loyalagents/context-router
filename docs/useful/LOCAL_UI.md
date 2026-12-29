@@ -271,7 +271,8 @@ All four jobs are required together. Each runs up to two web files at once.
 [OAuth and HCP source](../../scripts/local-migration/ci-frontend-overlap.mjs) can start
 as soon as the backend build and validated Chromium installation finish.
 Other suites also wait for the production web build. All three prerequisites
-must pass in each job.
+must pass in each job. A frozen install allows Prisma generation to start while
+font verification continues. Chromium waits for both.
 
 - `frontend-browser-tests` starts OAuth and Activity as their prerequisites
   finish. Permissions starts once either file finishes and the web build passes.
@@ -286,7 +287,9 @@ must pass in each job.
   importer checkpoint. The manifest case requires 96 and 192 completed writes
   and a published manifest in order, with a 20-second stall limit and a
   30-second total timeout. The job then runs historical home alongside AI, client names
-  and the remaining web files before checking generated clients.
+  and the remaining web files before checking generated clients. Four delayed
+  saved snapshot cases run in their own file so a free worker can start them
+  while the other AI cases finish.
 
 [Paired commands](../../scripts/local-migration/ci-frontend-pair.mjs) use
 isolated temporary directories. Historical commands run from the repository

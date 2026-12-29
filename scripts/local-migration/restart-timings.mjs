@@ -26,6 +26,16 @@ export function restartTimer(write = output, now = () => performance.now()) {
   };
 }
 
+// Allow only complete tuples, including the older installer summaries.
+const metrics = keys => keys.split(' ').map(key => ' ' + key + '=(?:[0-9]{1,9}|-)').join('');
+const archive = metrics('indexMs indexKB installMs archiveMs archiveKB');
+const aptPhases = metrics('unpackMs configureMs triggersMs');
+const detail = metrics('dpkgReadMs libcMs manDbMs fontconfigMs otherTriggerMs');
+const aptLine = new RegExp('^chromium-apt: mirror=(?:azure|ec2|archive|security|mixed|unknown)' +
+  archive + '(?:' + aptPhases + '(?:' + detail + ')?)?$');
+const installLine = new RegExp('^chromium-install: depsMs=[0-9]{1,9} downloadMs=[0-9]{1,9} validationMs=[0-9]{1,9} wallMs=[0-9]{1,9}' +
+  '(?:' + metrics('cpuPressureMs throttledMs') + ')?$');
+
 // runCommand prefixes stdout chunks and retains a bounded, redacted tail.
 // Only forward complete known timing lines. Keep other child output private.
 export function forwardRestartTimings(tail, write = output) {
@@ -33,8 +43,7 @@ export function forwardRestartTimings(tail, write = output) {
     const line = row.replace(/^\[stdout\] /, "");
     const match = /^restart-timing: phase=([a-z0-9-]+) elapsedMs=\d{1,9}$/.exec(line);
     if ((match && phases.has(match[1])) ||
-        /^chromium-apt: mirror=(?:azure|ec2|archive|security|mixed|unknown) indexMs=(?:\d{1,9}|-) indexKB=(?:\d{1,9}|-) installMs=(?:\d{1,9}|-) archiveMs=(?:\d{1,9}|-) archiveKB=(?:\d{1,9}|-)(?: unpackMs=(?:\d{1,9}|-) configureMs=(?:\d{1,9}|-) triggersMs=(?:\d{1,9}|-))?$/.test(line) ||
-        /^chromium-install: depsMs=\d{1,9} downloadMs=\d{1,9} validationMs=\d{1,9} wallMs=\d{1,9}$/.test(line)) {
+        aptLine.test(line) || installLine.test(line)) {
       try { write(line); } catch { return; }
     }
   }
