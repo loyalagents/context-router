@@ -3,11 +3,51 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const prepare = path.join(import.meta.dirname, 'ci-prepare-web.sh');
+
+function cancelOnReady(child) {
+  // Each worker announces the same rendezvous. A second SIGTERM can interrupt
+  // the shell's cleanup after it restores the default signal handler.
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', function onLine(line) {
+    if (line !== 'ready' && line !== '[stdout] ready') return;
+    lines.off('line', onLine);
+    child.kill('SIGTERM');
+  });
+}
+
+test('cancellation sends one SIGTERM across repeated readiness messages and keeps stdout flowing', () => {
+  const stdout = new PassThrough();
+  const signals = [];
+  let output = '';
+  stdout.on('data', chunk => { output += chunk; });
+  cancelOnReady({ stdout, kill: signal => signals.push(signal) });
+  stdout.write('ready\nready\n');
+  assert.deepEqual(signals, ['SIGTERM']);
+  stdout.write('ready\n');
+  stdout.end('stopped\n');
+  assert.deepEqual(signals, ['SIGTERM']);
+  assert.match(output, /stopped\n$/);
+});
+
+test('cancellation waits for a complete tagged readiness line after diagnostics', () => {
+  const stdout = new PassThrough();
+  const signals = [];
+  cancelOnReady({ stdout, kill: signal => signals.push(signal) });
+  stdout.write('already started\n[stdout] rea');
+  stdout.write('dy');
+  assert.deepEqual(signals, []);
+  stdout.write('\n');
+  assert.deepEqual(signals, ['SIGTERM']);
+  stdout.end('[stdout] ready\n');
+  assert.deepEqual(signals, ['SIGTERM']);
+});
 
 // Substitute only the timed commands. A sequential wrapper cannot pass the
 // rendezvous. Verify each command and its scoped environment before signaling.
@@ -103,9 +143,7 @@ exit 9
       ...(web && { PLAYWRIGHT_BROWSERS_PATH: path.join(root, 'playwright'), CI_APT_RUNNER: 'github-hosted',
         RUNNER_OS: 'Linux', WEB_PNPM_CACHE: 'hit', PACKAGES: '0', FONTS: '0', WARM: '124' }), ...scenario },
   });
-  if (scenario.CANCEL === 'yes') result.child.stdout.on('data', chunk => {
-    if (String(chunk).includes('ready')) result.child.kill('SIGTERM');
-  });
+  if (scenario.CANCEL === 'yes') cancelOnReady(result.child);
   const done = async name => (await readFile(path.join(root, name + '.done'), 'utf8')).trim();
   return { result, done };
 }
