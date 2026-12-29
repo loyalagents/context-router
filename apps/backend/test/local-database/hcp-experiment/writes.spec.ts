@@ -2553,7 +2553,7 @@ describe("C4 durable person writes and original completion", () => {
           (e) =>
             e.grantId === grant.grantId && e.eventType === "context.created",
         )!.entryId;
-      return { token, body, id, ref: created.body.ref };
+      return { token, body, id, ref: created.body.ref, created };
     }
     function openAgain() {
       store.close();
@@ -2844,7 +2844,7 @@ describe("C4 durable person writes and original completion", () => {
     it.each(["before-authorized-commit", "after-data-commit"])(
       "recovers the pinned removal transaction after SIGKILL at %s",
       (point) => {
-        const { id, token, body } = seed();
+        const { id, token, body, created } = seed();
         const other = {
           ...body,
           content: { ...body.content, value: "independent" },
@@ -2896,9 +2896,11 @@ describe("C4 durable person writes and original completion", () => {
         if (point === "before-authorized-commit") {
           expect(store.inspectEntry(id)).toEqual(original);
           expect(removals()).toHaveLength(0);
-          expect(release(commit(token, body, "key-canary")).bytes).toContain(
-            secret,
-          );
+          const entries = store.inspectEntries();
+          const audit = store.inspectAudit();
+          expect(release(commit(token, body, "key-canary"))).toEqual(created);
+          expect(store.inspectEntries()).toEqual(entries);
+          expect(store.inspectAudit()).toEqual(audit);
           return;
         }
         const checkRemoved = () => {

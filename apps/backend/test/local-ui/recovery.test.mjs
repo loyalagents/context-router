@@ -196,7 +196,7 @@ for (const damage of [
         db.exec(
           {
             guard: 'DROP TRIGGER block_removed_INSERT',
-            history: 'DELETE FROM preference_audit_events',
+            history: "DELETE FROM preference_audit_events WHERE event_type='PREFERENCE_DELETED'",
             'neighbor history': "DELETE FROM preference_audit_events WHERE target_id='neighbor'",
             receipt: "UPDATE recovery_profile SET operation='different'",
             redaction: "UPDATE preference_audit_events SET metadata='{}' WHERE id='selected'",
