@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { declineCheck } from './hcp-decline.mjs';
 import { cachedFixtureCli, fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
-import { ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
+import { dashboardSeedSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
 
 test('unused grant spare drains administration even when UI shutdown fails', async () => {
@@ -57,6 +57,34 @@ test('one full seed is reserved per claim and disposal waits for even a failed i
   second.reject(new Error('failed seed'));
   await assert.rejects(closing, /failed seed/);
   assert.deepEqual(removed, [2]);
+});
+
+test('only full dashboard demos claim a preloaded store, once per fresh root', async () => {
+  const full = { demo: true, demoSample: 'full' };
+  const disabled = dashboardSeedSlot(false, () => assert.fail('unexpected preparation'));
+  disabled.fill();
+  assert.equal(disabled.take(full), undefined);
+  await disabled.close();
+
+  let created = 0;
+  const removed = [];
+  const slot = dashboardSeedSlot(true, () => prepareSpareStore(
+    { root: ++created }, async ({ root }) => root, root => removed.push(root)));
+  assert.equal(slot.take(full), undefined); // Filtered run without the preceding test.
+  slot.fill();
+  for (const options of [{ demo: false }, { model: true }, { healthDemo: true },
+    { demoSample: 'categories' }, { demoSample: 'refresh' }, { demoSample: 'readable-work' }]) {
+    assert.equal(slot.take({ ...full, ...options }), undefined);
+  }
+  slot.fill();
+  const first = slot.take(full);
+  assert.equal(await first.ready, 1);
+  assert.equal(slot.take(full), undefined);
+  slot.fill();
+  await slot.close(); // The next test was filtered out.
+  assert.deepEqual(removed, [2]);
+  await first.dispose();
+  assert.deepEqual(removed, [2, 1]);
 });
 
 test('early seed rejection reaches the claiming test without an unhandled rejection', async () => {

@@ -1689,7 +1689,12 @@ test("sealed stage inventory excludes only its manifest and external hashes cove
       appRelativePath: "apps/web",
       serverEntrypoint: "web/apps/web/server.js",
       publicPresent: false,
+      nested: { labels: ["synthetic"] },
     });
+    assert.throws(() => { sealed.manifest = {}; }, TypeError);
+    assert.throws(() => { sealed.manifest.nested.labels[0] = "changed"; }, TypeError);
+    assert.throws(() => { sealed.manifest.inventory[0].mode = 0; }, TypeError);
+    assert.throws(() => { sealed.manifest.inventory.pop(); }, TypeError);
     assert.deepEqual(sealed.manifest.inventoryExcludes, ["manifest.json"]);
     assert.equal(
       sealed.manifest.inventory.some(({ path: entry }) => entry === "manifest.json"),
@@ -1725,6 +1730,11 @@ test("sealed stage inventory excludes only its manifest and external hashes cove
       0o444,
     );
     assert.deepEqual(await verifySealedStage(stageRoot, sealed), sealed);
+    assert.equal(await verifySealedStage(stageRoot, sealed), sealed);
+    const supplied = structuredClone(sealed);
+    assert.equal(await verifySealedStage(stageRoot, supplied), supplied);
+    supplied.manifest.inventory[0].mode = 0;
+    await assert.rejects(verifySealedStage(stageRoot, supplied), /stage integrity changed/);
 
     await chmod(stageRoot, 0o755);
     await chmod(path.join(stageRoot, "backend"), 0o755);
@@ -2275,7 +2285,7 @@ test("verification reuses only fully read bytes, checks EOF and closes every ope
     const original = Buffer.from("abcdef");
     await writeFile(file, original);
     let reads = 0, closes = 0, fallback = 0, fail = false;
-    const read = createVerificationReader({
+    const { read } = createVerificationReader({
       ...fs,
       readSync(fd, buffer, offset, length) {
         reads++;
@@ -2312,23 +2322,62 @@ test("verification reuses only fully read bytes, checks EOF and closes every ope
     const large = 4 * 1024 * 1024;
     const medium = read(file, 65_537);
     await writeFile(file, Buffer.alloc(large, 31));
-    const normal = createVerificationReader(fs);
+    const { read: normal, hashLarge } = createVerificationReader(fs);
     const atLimit = normal(file, large);
     assert.deepEqual(atLimit, Buffer.alloc(large, 31));
     assert.throws(() => normal(file, large - 1), /size changed/);
-    assert.throws(() => normal(file, large + 1), /size changed/);
+    assert.throws(() => hashLarge(file, large + 1), /size changed/);
     await writeFile(file, Buffer.alloc(70_001, 37));
     assert.equal(normal(file, 70_001).buffer, atLimit.buffer);
     assert.equal(read(file, 70_001).buffer, medium.buffer);
     assert.notEqual(medium.buffer, atLimit.buffer);
     await writeFile(file, Buffer.alloc(large + 1, 41));
-    assert.equal(read(file, large + 1).length, large + 1);
-    assert.equal(fallback, 1);
+    assert.equal(hashLarge(file, large + 1).digest, createHash("sha256").update(Buffer.alloc(large + 1, 41)).digest("hex"));
+    assert.equal(fallback, 0);
     assert.throws(() => normal(file, large), /size changed/);
-    assert.throws(() => normal(file, large + 2), /size changed/);
-    assert.throws(() => normal(link, large + 1), { code: "ELOOP" });
+    assert.throws(() => hashLarge(file, large + 2), /size changed/);
+    assert.throws(() => hashLarge(link, large + 1), { code: "ELOOP" });
     await writeFile(file, original);
     assert.throws(() => read(link, original.length), { code: "ELOOP" });
+  });
+});
+
+test("large verification reads stream through one bounded buffer and close on every outcome", async () => {
+  const { createVerificationReader } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  const chunk = 1024 * 1024;
+  const data = Buffer.alloc(5 * chunk);
+  for (let i = 0; i < 5; i++) data.fill(i, i * chunk, (i + 1) * chunk);
+  const expected = createHash("sha256").update(data).digest("hex");
+  await temporaryDirectory("stage-stream-", async root => {
+    const file = path.join(root, "file");
+    await writeFile(file, data);
+    let scratch, reads = 0, closes = 0, limit = chunk;
+    const { hashLarge } = createVerificationReader({
+      ...fs,
+      readFileSync() { assert.fail("unexpected whole-file allocation"); },
+      readSync(fd, buffer, offset, length) {
+        scratch ??= buffer;
+        assert.equal(buffer, scratch);
+        assert.equal(buffer.length, chunk);
+        assert.ok(length > 0 && length <= chunk);
+        reads++;
+        if (!limit) throw new Error("read failed");
+        return fs.readSync(fd, buffer, offset, Math.min(limit, length));
+      },
+      closeSync(fd) { closes++; fs.closeSync(fd); },
+    });
+    const result = hashLarge(file, data.length, true);
+    assert.equal(result.digest, expected);
+    assert.ok(result.hashMs > 0);
+    assert.equal(reads, 6); // Five exact chunks and a separate EOF probe.
+    limit = chunk - 7;
+    assert.equal(hashLarge(file, data.length).digest, expected);
+    assert.throws(() => hashLarge(file, data.length - 1), /size changed/);
+    assert.throws(() => hashLarge(file, data.length + 1), /size changed/);
+    limit = 0;
+    assert.throws(() => hashLarge(file, data.length), /read failed/);
+    assert.equal(closes, 5);
   });
 });
 

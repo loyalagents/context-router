@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { copyEvalRepo } from './fixture-repo.mjs';
 import { runGenerate } from './generate.mjs';
 import { runPlanCorpus } from './plan-corpus.mjs';
 import { runPromotePreview } from './promote-preview.mjs';
@@ -173,22 +174,8 @@ async function countFiles(directory) {
   return count;
 }
 
-async function copyRepo(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-workflow-'));
-  t.after(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-  await mkdir(path.join(root, 'apps/backend/src/config'), { recursive: true });
-  await cp(
-    path.join(repoRoot, 'examples/eval'),
-    path.join(root, 'examples/eval'),
-    { recursive: true },
-  );
-  await cp(
-    path.join(repoRoot, 'apps/backend/src/config/preferences.catalog.json'),
-    path.join(root, 'apps/backend/src/config/preferences.catalog.json'),
-  );
-  return root;
+function copyRepo(t) {
+  return copyEvalRepo(t, repoRoot, 'eval-workflow-');
 }
 
 function formatIssueCodes(result) {

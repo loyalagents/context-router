@@ -18,6 +18,19 @@ export function prestartSlot(create) {
   };
 }
 
+// A filtered run may skip either side of a handoff. Never give the full
+// dashboard import to a different fixture, even if its test runs next.
+export function dashboardSeedSlot(enabled, create) {
+  const slot = prestartSlot(create);
+  return {
+    fill() { if (enabled) slot.fill(); },
+    take({ demo, demoSample, model, healthDemo }) {
+      if (demo && demoSample === 'full' && !model && !healthDemo) return slot.take();
+    },
+    close: slot.close,
+  };
+}
+
 // A slot owns the workspace until take(). Observe early errors immediately,
 // but always propagate them to the claimant or to suite teardown.
 export function prepareSpareStore(workspace, prepare, remove) {

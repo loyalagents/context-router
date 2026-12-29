@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { after } from 'node:test';
 import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
-import { launchUiServer, prepareSpareStore, prestartSlot, spareUi } from './fixture-server.mjs';
+import { dashboardSeedSlot, launchUiServer, prepareSpareStore, prestartSlot, spareUi } from './fixture-server.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin.mjs';
@@ -59,7 +59,7 @@ async function prepareManualStore(workspace) {
   return { client, adminMs: Math.round(performance.now() - start) };
 }
 
-async function prepareExchangeStore(workspace) {
+async function prepareFullDemoStore(workspace) {
   const start = performance.now();
   const receipts = await execute(workspace, 'fixture-admin.mjs', 'before-seed', 15000);
   readFixtureReceipts(receipts, fixtureCommands('before-seed', workspace.root));
@@ -68,7 +68,9 @@ async function prepareExchangeStore(workspace) {
   return { adminMs: Math.round(imported - start), seedMs: Math.round(performance.now() - imported) };
 }
 
-const exchange = prestartSlot(() => prepareSpareStore(createWorkspace(), prepareExchangeStore, remove));
+const freshDemo = () => prepareSpareStore(createWorkspace(), prepareFullDemoStore, remove);
+const exchange = prestartSlot(freshDemo);
+const dashboard = dashboardSeedSlot(prestart, freshDemo);
 
 export function prepareNextExchange() {
   if (prestart) exchange.fill();
@@ -77,14 +79,17 @@ export function prepareNextExchange() {
 after(async () => {
   try { await exchange.close(); }
   finally {
-    try { await slot.close(); }
-    finally { removeCache?.(); }
+    try { await dashboard.close(); }
+    finally {
+      try { await slot.close(); }
+      finally { removeCache?.(); }
+    }
   }
 });
 
 export async function browserFixture(t, {
   model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false,
-  anotherExchange = false, nextManual = 'server',
+  anotherExchange = false, nextDashboard = false, nextManual = 'server',
 } = {}) {
   if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
@@ -96,7 +101,9 @@ export async function browserFixture(t, {
   });
   const eligible = prestart && !demo && !model && !sharing;
   const spare = eligible ? slot.take() : undefined;
-  const prepared = healthDemo && !model ? exchange.take() : spare?.admin;
+  const prepared = demo
+    ? (healthDemo && !model ? exchange.take() : dashboard.take({ demo, demoSample, model, healthDemo }))
+    : spare?.admin;
   const workspace = prepared?.workspace ?? spare?.workspace ?? createWorkspace();
   const { root, env } = workspace;
   const runNode = (entry, ...args) => {
@@ -179,6 +186,7 @@ export async function browserFixture(t, {
       // The current importer has exited. Overlap the next one with this
       // test's remaining provisioning, UI startup and browser interactions.
       if (anotherExchange) prepareNextExchange();
+      if (nextDashboard) dashboard.fill();
       // Seed importer and demo agents must still precede the synthetic peer.
       const provisionDone = timing.start('provisionMs');
       initialClient = provision(peerLabel, path.join(root, 'mcp.token'));

@@ -1,4 +1,4 @@
-import { hash } from "node:crypto";
+import { createHash, hash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { availableParallelism } from "node:os";
@@ -38,8 +38,8 @@ function validateListing(root, rootReal, rootEntries) {
   }
 }
 
-function fileRow(rowPath, info, content) {
-  return { path: rowPath, type: "file", mode: normalizedMode(info), size: info.size, sha256: sha256(content) };
+function fileRow(rowPath, info, digest) {
+  return { path: rowPath, type: "file", mode: normalizedMode(info), size: info.size, sha256: digest };
 }
 
 async function linkRow(rootReal, absolute, rowPath, info, io, stopped) {
@@ -107,15 +107,10 @@ export const readSizeFields = ["small", "medium", "large"].flatMap(tier =>
 // synchronously before the next call overwrites this worker's scratch bytes.
 export function createVerificationReader(io) {
   const small = Buffer.alloc(smallLimit + 1);
-  let medium;
+  let medium, chunk;
   const flags = io.constants.O_RDONLY | io.constants.O_NOFOLLOW | io.constants.O_NONBLOCK;
-  return (file, size) => {
-    if (!Number.isSafeInteger(size) || size < 0) throw new Error("invalid staged file size");
-    if (size > mediumLimit) {
-      const bytes = io.readFileSync(file, { flag: flags });
-      if (bytes.length !== size) throw new Error("staged file size changed");
-      return bytes;
-    }
+  function read(file, size) {
+    if (!Number.isSafeInteger(size) || size < 0 || size > mediumLimit) throw new Error("invalid staged file size");
     const scratch = size <= smallLimit ? small : (medium ??= Buffer.alloc(mediumLimit + 1));
     const fd = io.openSync(file, flags);
     try {
@@ -132,7 +127,35 @@ export function createVerificationReader(io) {
     } finally {
       io.closeSync(fd);
     }
-  };
+  }
+
+  function hashLarge(file, size, timed = false) {
+    if (!Number.isSafeInteger(size) || size <= mediumLimit) throw new Error("invalid staged file size");
+    chunk ??= Buffer.alloc(1024 * 1024);
+    let start = timed && performance.now();
+    const hasher = createHash("sha256");
+    let hashMs = timed ? performance.now() - start : 0;
+    const fd = io.openSync(file, flags);
+    try {
+      let remaining = size;
+      while (remaining > 0) {
+        const count = io.readSync(fd, chunk, 0, Math.min(remaining, chunk.length));
+        if (count === 0) throw new Error("staged file size changed");
+        if (timed) start = performance.now();
+        hasher.update(count === chunk.length ? chunk : chunk.subarray(0, count));
+        if (timed) hashMs += performance.now() - start;
+        remaining -= count;
+      }
+      if (io.readSync(fd, chunk, 0, 1) !== 0) throw new Error("staged file size changed");
+    } finally {
+      io.closeSync(fd);
+    }
+    if (timed) start = performance.now();
+    const digest = hasher.digest("hex");
+    if (timed) hashMs += performance.now() - start;
+    return { digest, hashMs };
+  }
+  return { read, hashLarge };
 }
 
 // A realpath-checked stage and readdir supply normalized POSIX parents and
@@ -152,20 +175,27 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
   const shared = new Map(stores.map(store => [storeParts(store.payload).join("/"), store]));
   const rows = [];
   async function visit(directory, prefix, entries) {
-    const childPath = io.readStageFile && verificationChildren(directory);
+    const childPath = io.verification && verificationChildren(directory);
     for (const name of entries) {
       const absolute = childPath ? childPath(name) : path.join(directory, name);
       const rowPath = prefix + name;
       const info = io.lstat(absolute);
       if (info.isFile()) {
         const start = profile && performance.now();
-        const content = io.readStageFile ? io.readStageFile(absolute, info.size) : io.readFile(absolute);
-        const read = profile && performance.now();
-        const row = fileRow(rowPath, info, content);
+        let digest, elapsed;
+        if (io.verification && info.size > mediumLimit) {
+          const large = io.verification.hashLarge(absolute, info.size, !!profile);
+          digest = large.digest;
+          if (profile) elapsed = performance.now() - start - large.hashMs;
+        } else {
+          const content = io.verification ? io.verification.read(absolute, info.size) : io.readFile(absolute);
+          if (profile) elapsed = performance.now() - start;
+          digest = sha256(content);
+        }
+        const row = fileRow(rowPath, info, digest);
         if (profile) {
-          const elapsed = read - start;
           profile.readMs += elapsed;
-          profile.hashMs += performance.now() - read;
+          profile.hashMs += performance.now() - start - elapsed;
           if (profile.sizes) {
             const bucket = info.size <= smallLimit ? 0 : info.size <= mediumLimit ? 3 : 6;
             profile.sizes[bucket]++;
@@ -264,7 +294,7 @@ export async function walkTree(root, { includeRoot = false, io = fs, rootEntries
       const { absolute, rowPath, info } = entry.result.value;
       pending = next();
       const content = await readFile(absolute);
-      rows.push(fileRow(rowPath, info, content));
+      rows.push(fileRow(rowPath, info, sha256(content)));
     }
   } catch (error) {
     failed = true;

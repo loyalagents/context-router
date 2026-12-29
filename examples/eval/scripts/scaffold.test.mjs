@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { copyEvalRepo } from './fixture-repo.mjs';
 import { parse as parseYaml } from 'yaml';
 import { collectFactKeys, hashInt } from './shared.mjs';
 import { discoverTemplates, renderTemplate } from './template-renderer.mjs';
@@ -742,20 +742,7 @@ test('template discovery is sorted by template id', async () => {
 });
 
 async function copyRepo(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-scaffold-'));
-  t.after(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-  await mkdir(path.join(root, 'apps/backend/src/config'), { recursive: true });
-  await cp(
-    path.join(repoRoot, 'examples/eval'),
-    path.join(root, 'examples/eval'),
-    { recursive: true },
-  );
-  await cp(
-    path.join(repoRoot, 'apps/backend/src/config/preferences.catalog.json'),
-    path.join(root, 'apps/backend/src/config/preferences.catalog.json'),
-  );
+  const root = await copyEvalRepo(t, repoRoot, 'eval-scaffold-');
   await rm(
     path.join(root, 'examples/eval/users/elena-marquez/corpora/template-smoke'),
     { recursive: true, force: true },

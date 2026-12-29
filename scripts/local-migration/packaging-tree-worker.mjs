@@ -88,7 +88,7 @@ if (initial.operation === "prestart" && operation !== "verify" && operation !== 
   throw new Error("invalid stage verification operation");
 }
 if (operation === "verify" || operation === "verify-scan") {
-  io.readStageFile = createVerificationReader(fs);
+  io.verification = createVerificationReader(fs);
   recordStartup(times, name, workerData.launched);
 }
 

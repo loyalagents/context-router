@@ -264,8 +264,21 @@ export async function assertNoStageAncestorNodeModules(
   assert.equal(foundPrivateRoot, true, "private root must be a stage ancestor");
 }
 
+// Only cache the expected side of an owned, worker-cloned seal. Freezing a
+// Date or another object with internal state would not make it immutable.
+const expectedManifests = new WeakMap();
+function freezeSeal(value) {
+  if (value === null || typeof value !== "object") return true;
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (!Object.values(value).every(freezeSeal)) return false;
+  Object.freeze(value);
+  return true;
+}
+
 export async function sealAndDescribeStage(stageRoot, metadata, recordWorker) {
-  return sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata, recordWorker);
+  const sealed = await sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata, recordWorker);
+  if (freezeSeal(sealed)) expectedManifests.set(sealed, JSON.stringify(sealed.manifest));
+  return sealed;
 }
 
 export async function verifySealedStage(stageRoot, expected, recordWorker, createWorker) {
@@ -283,7 +296,7 @@ export async function verifyStageContents(expected, readManifest, scanTree) {
       const bytes = await readManifest();
       const parsed = JSON.parse(bytes.toString("utf8"));
       return sha256(bytes) === expected.manifestSha256 &&
-        JSON.stringify(parsed) === JSON.stringify(expected.manifest);
+        JSON.stringify(parsed) === (expectedManifests.get(expected) ?? JSON.stringify(expected.manifest));
     })(),
     Promise.resolve().then(scanTree),
   ]);
