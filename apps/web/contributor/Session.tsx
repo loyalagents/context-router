@@ -17,8 +17,29 @@ import type {
   Status,
 } from '../../backend/src/infrastructure/hcp-experiment/app-contract';
 
-type Access = BrowserSession & Status & { deadline: number };
+type Access = BrowserSession & Status;
 class TransportError extends Error {}
+function interrupted(): never {
+  throw new TransportError();
+}
+
+const clock = () => ({ wall: Date.now(), elapsed: performance.now() });
+type Clock = ReturnType<typeof clock>;
+function timeLeft(end: Clock | null) {
+  return end ? Math.min(end.wall - Date.now(), end.elapsed - performance.now()) : 0;
+}
+
+// Include transit time in the lifetime. A delayed response, clock change or
+// Fast Refresh must never give an existing session a later deadline.
+function deadline(start: Clock, ms: number, previous: Clock | null = null) {
+  if (!Number.isSafeInteger(ms) || ms <= 0 || ms > 3600000) throw new Error('Invalid session lifetime');
+  const end = {
+    wall: Math.min(start.wall + ms, previous?.wall ?? Infinity),
+    elapsed: Math.min(start.elapsed + ms, previous?.elapsed ?? Infinity),
+  };
+  if (timeLeft(end) <= 0) throw new Error('Expired session');
+  return end;
+}
 
 async function request<K extends keyof Management>(
   action: K,
@@ -38,11 +59,12 @@ async function request<K extends keyof Management>(
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(action === 'instance' || action === 'session' ? 5000 : 15000),
-  }).catch(() => {
-    throw new TransportError();
-  });
+  }).catch(interrupted);
   if (!response.ok) throw new ManagementError(response.status);
-  return response.json();
+  // Headers can arrive before the connection drops. Malformed JSON is a
+  // protocol failure and must never enter the transport retry.
+  const text = await response.text().catch(interrupted);
+  return JSON.parse(text);
 }
 
 export default function Session({ children }: { children: ReactNode }) {
@@ -53,6 +75,8 @@ export default function Session({ children }: { children: ReactNode }) {
   const [disconnected, setDisconnected] = useState(false);
   const [checking, setChecking] = useState(false);
   const verifying = useRef(false);
+  const expiry = useRef<Clock | null>(null);
+  const timer = useRef(0);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const instance = useRef('');
   const attempt = useRef(0);
@@ -60,6 +84,8 @@ export default function Session({ children }: { children: ReactNode }) {
   const clear = useCallback(() => {
     attempt.current++;
     current.current = null;
+    window.clearTimeout(timer.current);
+    expiry.current = null;
     verifying.current = false;
     restoreFocus.current = null;
     setChecking(false);
@@ -124,7 +150,7 @@ export default function Session({ children }: { children: ReactNode }) {
   const call = useCallback<Call>(
     async (action, body) => {
       if (!access || current.current !== access || verifying.current) throw new Error('Locked');
-      if (Date.now() >= access.deadline) {
+      if (timeLeft(expiry.current) <= 0) {
         clear();
         throw new Error('Expired');
       }
@@ -152,7 +178,11 @@ export default function Session({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!access) return;
-    const timeout = setTimeout(lock, Math.max(0, access.deadline - Date.now()));
+    const scheduleLock = () => {
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(lock, Math.ceil(timeLeft(expiry.current)));
+    };
+    scheduleLock();
     const check = async () => {
       if (current.current !== access || verifying.current) return;
       verifying.current = true;
@@ -166,15 +196,13 @@ export default function Session({ children }: { children: ReactNode }) {
         try {
           await checkInstance();
           if (current.current !== access) return;
-          if (Date.now() >= access.deadline) return lock();
+          if (timeLeft(expiry.current) <= 0) return lock();
+          const started = clock();
           const status = await request('session', {}, access);
           if (current.current !== access) return;
-          if (
-            status.label !== access.label ||
-            !(status.remainingMs > 0) ||
-            Date.now() >= access.deadline
-          )
-            return retire();
+          if (status.label !== access.label) return retire();
+          expiry.current = deadline(started, status.remainingMs, expiry.current);
+          scheduleLock();
           verifying.current = false;
           setChecking(false);
           return;
@@ -189,7 +217,7 @@ export default function Session({ children }: { children: ReactNode }) {
     window.addEventListener('focus', check);
     window.addEventListener('pagehide', lock);
     return () => {
-      clearTimeout(timeout);
+      window.clearTimeout(timer.current);
       window.removeEventListener('focus', check);
       window.removeEventListener('pagehide', lock);
     };
@@ -206,10 +234,12 @@ export default function Session({ children }: { children: ReactNode }) {
     try {
       await checkInstance();
       if (attempt.current !== id) return;
+      const started = clock();
       const result = await request('unlock', { code });
       if (attempt.current !== id) return;
-      current.current = { ...result, deadline: Date.now() + result.remainingMs };
-      setAccess(current.current);
+      expiry.current = deadline(started, result.remainingMs);
+      current.current = result;
+      setAccess(result);
     } catch (e) {
       if (attempt.current !== id) return;
       if (e instanceof ManagementError && e.status === 401)

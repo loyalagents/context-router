@@ -311,14 +311,34 @@ async function waitForProbeRetry(page) {
   await Promise.all([retry, focusTab(page)]);
 }
 
-async function checkTransientFocus(page, wording, marker) {
+async function checkTransientFocus(page, wording, marker, failure) {
+  if (failure === 'body') {
+    // Keep the real 200 headers. The network stream then fails before any
+    // JSON arrives, a different fetch failure from aborting the request.
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (!response.url.endsWith('/manage/app/session')) return response;
+        window.fetch = original;
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('Interrupted body'));
+            },
+          }),
+          { status: response.status, headers: response.headers },
+        );
+      };
+    });
+  }
   const release = Promise.withResolvers();
   const calls = [];
   const intercept = async (route) => {
     const action = route.request().url().split('/').at(-1);
     calls.push(action);
     if (action === 'instance') assert.equal(route.request().headers()['x-cr-session'], undefined);
-    if (calls.length === 2) return route.abort();
+    if (failure === 'headers' && calls.length === 2) return route.abort();
     if (calls.length === 3) await release.promise;
     return route.fallback();
   };
@@ -340,7 +360,8 @@ async function checkTransientFocus(page, wording, marker) {
 }
 
 async function checkSessionLoss(browser, server) {
-  for (const outcome of ['changed', 'lock', 'pagehide', 'expired', 'denied']) {
+  for (const outcome of ['changed', 'lock', 'pagehide', 'expired', 'denied', 'malformed', 'late']) {
+    const sessionReply = ['denied', 'malformed', 'late'].includes(outcome);
     const tab = await browser.newPage();
     const release = Promise.withResolvers();
     try {
@@ -354,7 +375,7 @@ async function checkSessionLoss(browser, server) {
         await tab.clock.install();
         await tab.route('**/manage/app/unlock', async (route) => {
           const response = await route.fetch();
-          await route.fulfill({response, json: {...await response.json(), remainingMs: 3500}});
+          await route.fulfill({ response, json: { ...(await response.json()), remainingMs: 3500 } });
         });
       }
       await tab.getByLabel('Unlock code').fill(await server.nextCode());
@@ -367,8 +388,14 @@ async function checkSessionLoss(browser, server) {
         const req = route.request();
         if (req.headers()['x-cr-session'] || req.headers()['x-cr-csrf'])
           calls.push(req.url().split('/').at(-1));
-        if (outcome === 'denied') {
-          if (req.url().endsWith('/session')) return route.fulfill({ status: 401 });
+        if (sessionReply) {
+          if (req.url().endsWith('/session')) {
+            if (outcome === 'denied') return route.fulfill({ status: 401 });
+            if (outcome === 'malformed') return route.fulfill({ status: 200, body: '{' });
+            const response = await route.fetch();
+            await delay(75);
+            return route.fulfill({ response, json: { ...(await response.json()), remainingMs: 20 } });
+          }
         } else if (req.url().endsWith('/instance')) {
           attempts++;
           if (attempts === 1) return route.abort();
@@ -377,7 +404,7 @@ async function checkSessionLoss(browser, server) {
         }
         return route.fallback();
       });
-      if (outcome === 'denied' || outcome === 'changed') await focusTab(tab);
+      if (sessionReply || outcome === 'changed') await focusTab(tab);
       else {
         await waitForProbeRetry(tab);
         if (outcome === 'lock') await tab.getByRole('button', { name: 'Lock dashboard' }).click();
@@ -391,8 +418,8 @@ async function checkSessionLoss(browser, server) {
       if (outcome === 'denied') await tab.getByLabel('Unlock code').waitFor({ timeout: 5000 });
       else await tab.getByRole('heading', { name: 'Dashboard disconnected' }).waitFor({ timeout: 5000 });
       assert.equal(await tab.locator('textarea').count(), 0);
-      assert.deepEqual(calls, outcome === 'denied' ? ['session'] : []);
-      if (outcome !== 'denied') assert.equal(attempts, 2);
+      assert.deepEqual(calls, sessionReply ? ['session'] : []);
+      if (!sessionReply) assert.equal(attempts, 2);
     } catch (error) {
       throw new Error('Session probe case ' + outcome, { cause: error });
     } finally {
@@ -477,7 +504,8 @@ test(
     fs.writeFileSync(sessionFile, sessionSource);
     await page.getByText('Marina', { exact: true }).waitFor();
     assert.equal(await wording.inputValue(), marker);
-    await checkTransientFocus(page, wording, marker);
+    await checkTransientFocus(page, wording, marker, 'headers');
+    await checkTransientFocus(page, wording, marker, 'body');
 
     const reviewWithKeyboard = async () => {
       await focused(wording);

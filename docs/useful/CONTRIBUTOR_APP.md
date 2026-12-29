@@ -57,10 +57,11 @@ existing private directory and journals in place.
 
 If a review fails or a save reply gets lost, choose **Check saved version**.
 Compare the current wording with your draft. Matching text alone cannot
-confirm who saved it. Check **Activity** for the change. **Continue editing**
-uses that saved version as the starting point for a fresh review. The app
-never retries an approval automatically. **Retry activity** and **Retry version**
-repeat just the failed read.
+confirm who saved it. **Continue editing** keeps your draft and uses the
+saved version as the starting point for a fresh review. The app never
+retries an approval automatically. Opening **Activity** asks you to discard
+the draft, so leave the comparison only when you are ready. **Retry activity**
+and **Retry version** repeat just the failed read.
 
 Returning to the tab briefly hides the dashboard while it checks the launcher
 and session. An interrupted connection gets one retry. Only the same live
