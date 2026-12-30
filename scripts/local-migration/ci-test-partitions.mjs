@@ -50,19 +50,21 @@ export function partition(files, lane) {
 }
 
 export function webArguments(lane) {
-  const serial = lane === 'contributor' || lane === 'web-rest';
+  const serial = lane === 'contributor' || lane === 'boundary' || lane === 'web-rest';
   const group = serial ? 'web' : lane;
   assert.ok(group === 'web' || Object.hasOwn(webGroups, group));
   const files = readdirSync(webRoot).filter(name => name.endsWith('.test.mjs')).sort()
     .map(name => path.join(webRoot, name));
   let selected = partition(files, group);
   if (group === 'web') selected.push(...partition(files, 'snapshots'));
-  // The standalone web command keeps the complete group. In CI only the
-  // staged contributor journeys may run before the production build.
+  // Only the two staged contributor files are independent of the production
+  // web build. The standalone web command keeps the complete group.
   if (serial) {
-    const [journeys] = webFiles('app-contributor-browser');
+    const [journeys, boundary] = webFiles('app-contributor-browser', 'contributor-boundary-browser');
     assert.ok(selected.includes(journeys), 'Missing contributor journeys');
-    selected = lane === 'contributor' ? [journeys] : selected.filter(file => file !== journeys);
+    assert.ok(selected.includes(boundary), 'Missing contributor boundary');
+    if (lane === 'web-rest') selected = selected.filter(file => file !== journeys && file !== boundary);
+    else selected = [lane === 'contributor' ? journeys : boundary];
     assert.ok(selected.length, 'Empty frontend worker');
     return ['--unhandled-rejections=strict', '--test', '--test-concurrency=1', ...selected];
   }

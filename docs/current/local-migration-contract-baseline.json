@@ -2534,6 +2534,10 @@
             "environment.CI_APT_RUNNER !== 'github-hosted'",
             "fetchImpl(url, { signal, redirect: 'error', credentials: 'omit' })",
             "'-updates/InRelease'",
+            "const sampleBytes = 192 * 1024",
+            "fetchImpl(url, {\n    signal, redirect: 'error', credentials: 'omit',",
+            "headers: { Range: 'bytes=' + range, 'Accept-Encoding': 'identity' }",
+            "transfer(url + '-updates/main/binary-amd64/Packages.xz', signal)",
             "execFileSync('sudo', ['-n', 'sh', '-ec'",
             "'prefer-archive', digest(before), digest(after)",
             "sha256sum --check --status"
@@ -2541,7 +2545,7 @@
         }
       ],
       "destination": "Existing regional and archive Ubuntu mirrors and the local APT mirror list on disposable hosted Ubuntu Product CI runners",
-      "payload": "Two credential-free GET requests for the public updates InRelease index using the runner distribution codename. A fixed privileged command receives two expected digests to swap only the archive priorities while preserving all fallback URLs.",
+      "payload": "Two credential-free GET requests for the public updates InRelease index using the runner distribution codename. A slow regional result with an inconclusive lead can trigger two credential-free range requests for the first 192 KiB of the public updates main amd64 Packages.xz index on the same hosts within the original deadline. A fixed privileged command receives two expected digests to swap only the archive priorities while preserving all fallback URLs.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
@@ -6363,7 +6367,7 @@
       "path": "scripts/local-migration/ci-apt-mirrors.mjs",
       "sinks": {
         "exec-file": 1,
-        "fetch": 1
+        "fetch": 2
       }
     },
     {

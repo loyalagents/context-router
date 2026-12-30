@@ -13,7 +13,7 @@ export function contributorTiming({ enabled, restart, report, now = () => perfor
   };
   let startupMs = null, firstRouteMs = null, restartMs = null;
   const phases = {
-    navigationMs: null, peerPrepareMs: null, profileSwitchMs: null, browserLaunchMs: null,
+    navigationMs: null, peerPrepareMs: null, peerWaitMs: null, profileSwitchMs: null, browserLaunchMs: null,
     authenticationMs: null, contextRefreshMs: null, sessionRefreshMs: null, competingRefreshMs: null,
     focusRetryMs: null, sessionLossMs: null, tabPrepareMs: null, tabWaitMs: null, shutdownMs: null,
   };

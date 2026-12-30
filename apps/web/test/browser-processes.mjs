@@ -17,6 +17,33 @@ export function contributorCacheEnv(root, env = process.env, argv = process.exec
   return { NODE_COMPILE_CACHE: fs.mkdtempSync(path.join(root, '.node-compile-')) };
 }
 
+// Both tabs belong to this activation's guarded context. Wait for the first
+// route, then overlap only locked navigation with editing the first tab.
+export async function prepareDraftPair({ prestart, timing }, openLocked, draft) {
+  const first = await openLocked();
+  if (!prestart) {
+    await draft(first);
+    const waited = timing.phase('peerWaitMs');
+    const second = await openLocked();
+    waited();
+    return [first, second];
+  }
+  let waited;
+  const edit = async () => {
+    await draft(first);
+    waited = timing.phase('peerWaitMs');
+  };
+  const [edited, peer] = await Promise.allSettled([
+    edit(),
+    Promise.resolve().then(openLocked),
+  ]);
+  const failures = [edited, peer].filter(result => result.status === 'rejected').map(result => result.reason);
+  if (failures.length === 1) throw failures[0];
+  if (failures.length) throw new AggregateError(failures, 'Draft and peer preparation failed');
+  waited();
+  return [first, peer.value];
+}
+
 // Each newPage owns a fresh browser context. Only navigation to the locked
 // dashboard may overlap. The launcher has just one outstanding unlock code.
 export async function runContributorTabs(browser, origin, outcomes, { prestart, timing }, visit) {

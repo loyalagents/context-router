@@ -84,9 +84,34 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     const backend = prepare('backend', ['/usr/bin/nice', '-n', '5', 'pnpm', '--filter', 'backend', 'build'],
       production, 300_000);
 
-    // The contributor journeys stage their own dev sources and depend on
-    // backend/dist and Chromium, never the production Next output.
-    await Promise.all([backend, chrome]);
+    // Both contributor files use private staged dev sources. The launcher
+    // and HTTP boundary need only backend/dist. No browser starts before
+    // host validation. Start the common test clock with the first worker.
+    const providerReady = await backend;
+    if (lane === 'web') {
+      const deadline = now() + 600_000;
+      const suite = (name, dir) => required(() => execute(name, dir, Math.floor(deadline - now())));
+      const finishTests = startFrontendTiming('suite=web', now);
+      const boundary = providerReady && !errors.length ? suite('boundary', 'b') : undefined;
+      const browserReady = await chrome;
+      const journeys = boundary && browserReady && !signal.aborted ? suite('contributor', 'e') : undefined;
+      // A failed test still frees its slot. Gate the remaining tests on
+      // successful preparation, independently of either test verdict.
+      if (await next && journeys && !signal.aborted) {
+        const diagnostics = reportBuildDiagnostics(run, options);
+        await boundary;
+        await Promise.all([journeys, suite('web-rest', 'w')]);
+        finishTests();
+        await diagnostics;
+      } else {
+        await Promise.all([boundary, journeys]);
+        finishTests();
+      }
+      signal.throwIfAborted();
+      if (errors.length) throw new AggregateError(errors, 'Frontend preparation or checks failed');
+      return;
+    }
+    await chrome;
     if (lane === 'dashboard') {
       await next;
       signal.throwIfAborted();
@@ -98,15 +123,11 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     yieldToBuild = lane === 'demo' && !nextFinished;
     const deadline = now() + 600_000;
     const suite = (name, dir) => required(() => execute(name, dir, Math.floor(deadline - now())));
-    const earlyName = { browser: 'oauth', demo: 'source', web: 'contributor' }[lane];
-    const finishTests = lane === 'web' && !errors.length ? startFrontendTiming('suite=web', now) : undefined;
+    const earlyName = lane === 'browser' ? 'oauth' : 'source';
     const early = errors.length ? undefined : suite(earlyName, 'e');
     if (await next && early && !signal.aborted) {
       const diagnostics = reportBuildDiagnostics(run, options);
-      if (lane === 'web') {
-        await Promise.all([early, suite('web-rest', 'w')]);
-        finishTests();
-      } else if (lane === 'browser') {
+      if (lane === 'browser') {
         // Start permissions in whichever slot frees up first, even on failure.
         const activity = suite('browser', 'a');
         await Promise.race([early, activity]);
@@ -117,7 +138,6 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       await diagnostics;
     } else {
       await early;
-      finishTests?.();
     }
     signal.throwIfAborted();
     if (errors.length) throw new AggregateError(errors, 'Frontend preparation or checks failed');

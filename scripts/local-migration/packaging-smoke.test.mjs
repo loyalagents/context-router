@@ -2582,6 +2582,36 @@ test("stage inventory transfers preserve exact sorted bytes and reject missing o
   }
 });
 
+test("compact inventory preserves mixed store claims, file bytes, modes and literal link targets", async () => {
+  const { encodeInventory, digestInventory, sha256 } = await import("./packaging-tree.mjs");
+  const backend = { path: "backend", type: "directory", mode: 0 };
+  const ui = { ...backend, path: "local-ui", mode: 0o755 };
+  const file = { path: "local-ui/node_modules/.pnpm/🙂/index.js", type: "file", mode: 0o444,
+    size: 0, sha256: sha256("") };
+  const large = { ...file, path: "backend/\\a\n日本語", mode: 0o555, size: 2 ** 33, sha256: sha256("other") };
+  const link = { path: "backend/link", type: "symlink", mode: 0o777, target: "../local-ui/\"file\"" };
+  const packets = [encodeInventory([backend, file, link]), encodeInventory([ui, large])];
+  const expected = JSON.stringify([backend, large, link, ui, file]);
+  assert.ok(packets[0].byteLength + packets[1].byteLength < Buffer.byteLength(expected));
+  assert.equal(digestInventory([], ["backend", "local-ui"], packets), sha256(expected));
+  assert.throws(() => digestInventory([], ["local-ui", "backend"], packets));
+  assert.throws(() => encodeInventory([{ ...backend, type: "unknown" }]));
+});
+
+test("inventory rejects partial records, bad metadata and malformed file digests", async () => {
+  const { digestInventory, sha256 } = await import("./packaging-tree.mjs");
+  const hash = sha256("");
+  for (const fields of [
+    ["file"], ["file", 0], [null, 0, null], ["", 0, null], ["file", 512, null],
+    ["file", -1, null], ["file", 1.5, null], ["file", 0, ""], ["file", 0, {}],
+    ["file", 0, -1, hash], ["file", 0, 1.5, hash], ["file", 0, 0], ["file", 0, 0, null],
+    ["file", 0, 0, hash.slice(1)], ["file", 0, 0, "A".repeat(64)], ["file", 0, 0, "雪".repeat(64)],
+  ]) {
+    const packet = new TextEncoder().encode(JSON.stringify(["backend", 365, null, ...fields]));
+    assert.throws(() => digestInventory([], ["backend"], [packet]), /invalid stage inventory/);
+  }
+});
+
 test("prestarted stage workers take only fresh plans and exit even after a smaller or missing tree", async () => {
   const { verificationBatch, verifyTreeInWorker, stageTreeDigest } = await import("./packaging-tree.mjs");
   await temporaryDirectory("stage-prestart-", async root => {

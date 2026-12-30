@@ -485,11 +485,21 @@ export function recordScan(times, name, elapsed, profile) {
   fileIoFields.forEach((field, i) => { slots[ioOffset + i] = profile.io[field]; });
 }
 
-// Transfer ownership of one contiguous buffer per scanner. Only the digest
-// worker decodes it, so the smoke runner never clones or parses inventory rows.
+// Only the private worker transport omits repeated keys. Each record is
+// path, mode, then null (directory), link target, or file size and SHA-256.
+// Keep the scanner's order, including work claimed from another store.
 export function encodeInventory(rows, times, name) {
   const start = performance.now();
-  const data = new TextEncoder().encode(JSON.stringify(rows));
+  const fields = [];
+  for (const row of rows) {
+    switch (row.type) {
+      case "directory": fields.push(row.path, row.mode, null); break;
+      case "symlink": fields.push(row.path, row.mode, row.target); break;
+      case "file": fields.push(row.path, row.mode, row.size, row.sha256); break;
+      default: throw new Error("unknown stage inventory entry");
+    }
+  }
+  const data = new TextEncoder().encode(JSON.stringify(fields));
   if (times) {
     times[name][encode] = performance.now() - start;
     times[name][bytes] = data.byteLength;
@@ -498,14 +508,40 @@ export function encodeInventory(rows, times, name) {
   return data;
 }
 
+// Avoid a regular expression per file in the coordinator's hot loop.
+const hex = new Uint8Array(128);
+for (const digit of "0123456789abcdef") hex[digit.charCodeAt(0)] = 1;
+function validFileHash(value) {
+  if (typeof value !== "string" || value.length !== 64) return false;
+  for (let i = 0; i < 64; i++) if (!hex[value.charCodeAt(i)]) return false;
+  return true;
+}
+
+// Recover the original canonical keys and field order before sorting.
+// Never hash the compact representation or reuse an earlier inventory.
+function appendInventory(rows, fields, name) {
+  if (!Array.isArray(fields) || fields[0] !== name) throw new Error("invalid stage inventory");
+  for (let i = 0; i < fields.length;) {
+    const path = fields[i++], mode = fields[i++], value = fields[i++];
+    if (typeof path !== "string" || !path || !Number.isInteger(mode) || mode < 0 || mode > 0o777)
+      throw new Error("invalid stage inventory metadata");
+    if (value === null) rows.push({ path, type: "directory", mode });
+    else if (typeof value === "string" && value) rows.push({ path, type: "symlink", mode, target: value });
+    else {
+      const digest = fields[i++];
+      if (!Number.isSafeInteger(value) || value < 0 || !validFileHash(digest))
+        throw new Error("invalid stage inventory file");
+      rows.push({ path, type: "file", mode, size: value, sha256: digest });
+    }
+  }
+}
+
 export function digestInventory(rows, delegated, packets, times) {
   if (!Array.isArray(packets) || packets.length !== delegated.length) throw new Error("missing stage inventory");
   const start = performance.now();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const [index, name] of delegated.entries()) {
-    const part = JSON.parse(decoder.decode(packets[index]));
-    if (!Array.isArray(part) || part[0]?.path !== name) throw new Error("invalid stage inventory");
-    for (const row of part) rows.push(row);
+    appendInventory(rows, JSON.parse(decoder.decode(packets[index])), name);
   }
   if (times) times.final[3] = performance.now() - start;
   return digestRows(sortRows(rows, times), times);

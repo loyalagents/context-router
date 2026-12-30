@@ -76,7 +76,7 @@ test('PostgreSQL jobs cover the exact integration discovery once, including new 
   assert.deepEqual([...rest, ...tls].sort(), all);
 });
 
-test('all eight commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
+test('all nine commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
   const root = path.join(apps, 'web/test');
   const all = (await readdir(root)).filter(name => name.endsWith('.test.mjs')).map(name => path.join(root, name)).sort();
   const flags = ['--unhandled-rejections=strict', '--test', '--test-concurrency=2'];
@@ -94,11 +94,12 @@ test('all eight commands in the four CI web jobs retain strict settings and cove
   for (const file of ['ai-browser', 'client-names', 'client-names-history']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
   const serial = [...flags.slice(0, 2), '--test-concurrency=1'];
   const journeys = webArguments('contributor');
+  const boundary = webArguments('boundary');
   const rest = webArguments('web-rest');
   assert.deepEqual(journeys, [...serial, path.join(root, 'app-contributor-browser.test.mjs')]);
   assert.deepEqual(rest.slice(0, 3), serial);
-  assert.ok(rest.includes(path.join(root, 'contributor-boundary-browser.test.mjs')));
-  const discovered = [...journeys.slice(3), ...rest.slice(3)];
+  assert.deepEqual(boundary, [...serial, path.join(root, 'contributor-boundary-browser.test.mjs')]);
+  const discovered = [...journeys.slice(3), ...boundary.slice(3), ...rest.slice(3)];
   assert.deepEqual([...discovered].sort(), main.slice(3).sort());
   for (const [lane, files] of Object.entries(pinned)) {
     const args = webArguments(lane);

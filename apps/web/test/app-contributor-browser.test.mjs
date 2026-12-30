@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { runContributorTabs } from './browser-processes.mjs';
+import { prepareDraftPair, runContributorTabs } from './browser-processes.mjs';
 import { launchTiming, post, repo, run, stage, startContributorPair } from './contributor-fixture.mjs';
 import { localUiBrowserPrerequisite } from '../../../scripts/local-migration/local-ui-browser.mjs';
 
@@ -522,11 +522,14 @@ test(
         await context.route('**/*', (route) =>
           new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort(),
         );
-        async function enter(held = false) {
+        async function openLocked() {
           const prepared = server.timing.phase('peerPrepareMs');
           const tab = await context.newPage();
           await navigate(server, tab);
           prepared();
+          return tab;
+        }
+        async function enter(tab, held = false) {
           const loggedIn = server.timing.phase('authenticationMs');
           const reply = held && (await holdReply(tab, 'unlock'));
           await tab.getByLabel('Unlock code').fill(await server.nextCode());
@@ -536,18 +539,21 @@ test(
           loggedIn();
           return { tab, reply };
         }
-        async function draft() {
-          const { tab } = await enter();
+        async function draft(tab) {
+          await enter(tab);
           await button(tab, 'Edit memory').click();
           await tab.getByLabel('New wording').fill('Keep this live draft');
-          return tab;
         }
-        const old = await draft();
-        const { tab } = await enter();
+        const options = {
+          prestart: process.env.LOCAL_UI_TEST_PRESTART === '1' && !!fixture.cacheEnv.NODE_COMPILE_CACHE,
+          timing: server.timing,
+        };
+        const [old, tab] = await prepareDraftPair(options, openLocked, draft);
+        await enter(tab);
         await tab.getByRole('link', { name: 'Profiles' }).click();
         await button(tab, 'Switch to ' + name).click();
         if (outcome === 'before commit') {
-          const opening = await enter(true);
+          const opening = await enter(await openLocked(), true);
           const recheck = await holdReply(opening.tab, 'session');
           await tab.route('**/manage/app/approveProfile', (route) => route.abort());
           const checked = old.waitForResponse('**/manage/app/session');
@@ -573,7 +579,8 @@ test(
           const switched = server.timing.phase('profileSwitchMs');
           await button(tab, 'Confirm switch').click();
           assert.equal(await refusal.captured, 409);
-          const { tab: other } = await enter();
+          const other = await openLocked();
+          await enter(other);
           await other.getByRole('link', { name: 'Profiles' }).click();
           await button(other, 'Switch to ' + name).click();
           await button(other, 'Confirm switch').click();
@@ -589,8 +596,8 @@ test(
         assert.equal(await switchReply.captured, 200);
         // These two sessions belong to the new profile before the approving
         // tab has received its response. One unlock is still in transit.
-        const fresh = await draft();
-        const opening = await enter(true);
+        const [fresh, pending] = await prepareDraftPair(options, openLocked, draft);
+        const opening = await enter(pending, true);
         if (outcome === 'locked') await button(tab, 'Lock dashboard').click();
         if (outcome === 'success') await switchReply.resume();
         else switchReply.drop();
