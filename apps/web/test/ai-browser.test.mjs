@@ -11,7 +11,7 @@ const require = createRequire(
 const { PDFDocument } = require('pdf-lib');
 
 test('installed AI guidance uses menu actions without inferring model files or recovery reasons', { timeout: 60000 }, async (t) => {
-  const f = await browserFixture(t);
+  const f = await browserFixture(t, { nextManual: 'prepared' });
   f.page.setDefaultTimeout(5000);
   let state = 'unavailable', configured = false, mode = 'personal', supported = false, failCheck = false;
   let checks = 0;
@@ -113,7 +113,7 @@ test('installed AI guidance uses menu actions without inferring model files or r
 });
 
 test('terminal and unknown launchers retain truthful setup and recovery guidance', { timeout: 60000 }, async (t) => {
-  const f = await browserFixture(t);
+  const f = await browserFixture(t, { nextManual: 'prepared' });
   f.page.setDefaultTimeout(5000);
   let launcher = 'terminal', configured = false;
   await f.page.route('**/api/local/capabilities', async route => {
@@ -194,7 +194,7 @@ test('file-picker focus and successive uploads never start competing model statu
 });
 
 test('passive session events coalesce until the response body and handler settle', { timeout: 30000 }, async (t) => {
-  const f = await browserFixture(t);
+  const f = await browserFixture(t, { nextManual: 'prepared' });
   await observeSessionEvents(f.page);
   await f.page.addInitScript(() => {
     const fetch = window.fetch;
@@ -245,7 +245,7 @@ test('passive session events coalesce until the response body and handler settle
 
 for (const remainingMilliseconds of [0, 8 * 60 * 60 * 1000 + 1, 100])
   test(`passive session revalidation fails closed for invalid or elapsed lifetime ${remainingMilliseconds}`, { timeout: 60000 }, async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await unlock(f);
     await f.page.route('**/api/local/session', async route => {
       // Hold the valid short lifetime beyond its request-start bound.

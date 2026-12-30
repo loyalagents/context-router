@@ -18,7 +18,7 @@ const webGroups = {
   browser: webFiles('demo-activity-browser'),
   oauth: webFiles('hcp-oauth-browser'),
   permissions: webFiles('permissions-browser'),
-  snapshots: webFiles('saved-snapshot-browser', 'saved-snapshot-writes-browser'),
+  snapshots: webFiles('saved-snapshot-browser'),
   dashboard: webFiles('demo-browser', 'demo-launch-browser', 'session-browser', 'uncertain-refresh-browser'),
   demo: webFiles('grant-browser'),
   source: webFiles('hcp-source-browser'),
@@ -49,22 +49,26 @@ export function partition(files, lane) {
   return lane === remainder ? rest : groups[lane];
 }
 
+const staged = {
+  contributor: webFiles('app-contributor-browser'),
+  boundary: webFiles('contributor-boundary-browser'),
+  access: webFiles('contributor-access-browser'),
+};
+
 export function webArguments(lane) {
-  const serial = lane === 'contributor' || lane === 'boundary' || lane === 'web-rest';
+  const serial = Object.hasOwn(staged, lane) || lane === 'web-rest';
   const group = serial ? 'web' : lane;
   assert.ok(group === 'web' || Object.hasOwn(webGroups, group));
   const files = readdirSync(webRoot).filter(name => name.endsWith('.test.mjs')).sort()
     .map(name => path.join(webRoot, name));
   let selected = partition(files, group);
   if (group === 'web') selected.push(...partition(files, 'snapshots'));
-  // Only the two staged contributor files are independent of the production
-  // web build. The standalone web command keeps the complete group.
+  // CI schedules the staged files separately. The standalone web command
+  // still runs all of them, including the access and HTTP checks.
   if (serial) {
-    const [journeys, boundary] = webFiles('app-contributor-browser', 'contributor-boundary-browser');
-    assert.ok(selected.includes(journeys), 'Missing contributor journeys');
-    assert.ok(selected.includes(boundary), 'Missing contributor boundary');
-    if (lane === 'web-rest') selected = selected.filter(file => file !== journeys && file !== boundary);
-    else selected = [lane === 'contributor' ? journeys : boundary];
+    const moved = Object.values(staged).flat();
+    for (const file of moved) assert.ok(selected.includes(file), 'Missing contributor file');
+    selected = lane === 'web-rest' ? selected.filter(file => !moved.includes(file)) : staged[lane];
     assert.ok(selected.length, 'Empty frontend worker');
     return ['--unhandled-rejections=strict', '--test', '--test-concurrency=1', ...selected];
   }
@@ -80,11 +84,19 @@ export function historicalArguments(lane) {
   return ['--test', '--test-concurrency=2', ...partition(files, lane)];
 }
 
-// withFrontendSuites owns timing, deadlines and temporary directories.
+export function reporterArguments(lane) {
+  const reporter = new URL('./ci-frontend-timing.mjs', import.meta.url);
+  reporter.searchParams.set('suite', lane);
+  return ['--test-reporter=spec', '--test-reporter-destination=stdout',
+    '--test-reporter=' + reporter.href, '--test-reporter-destination=stdout'];
+}
+
+// withFrontendSuites owns command timing, deadlines and temporary directories.
 function main() {
   const lane = process.argv[2];
   const args = lane === 'historical' || Object.hasOwn(historicalGroups, lane)
     ? historicalArguments(lane) : webArguments(lane);
+  args.unshift(...reporterArguments(lane));
   const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;

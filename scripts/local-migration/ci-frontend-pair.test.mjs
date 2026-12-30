@@ -3,7 +3,72 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runFrontendPair } from './ci-frontend-pair.mjs';
-import { startFrontendTiming, timedHistorical } from './ci-frontend-timing.mjs';
+import { reportFiles, startFrontendTiming, timedHistorical, workerTimes } from './ci-frontend-timing.mjs';
+
+test('worker timing separates delayed starts, gaps and idle tails from active commands', () => {
+  const lines = [];
+  let now = 10;
+  const workers = workerTimes('browser', () => now, line => lines.push(line));
+  const oauth = workers.start(0);
+  now += 5;
+  const activity = workers.start(1);
+  now += 4;
+  oauth();
+  now += 2;
+  const permissions = workers.start(0);
+  now += 2;
+  activity();
+  const boundary = workers.start(1);
+  now += 8;
+  boundary();
+  now += 6;
+  permissions();
+  now += 30; // unrelated history or diagnostic cleanup
+  workers.finish();
+  assert.deepEqual(lines, [
+    'frontend-worker: group=browser slot=1 busyMs=25 startWaitMs=0 gapMs=2 tailIdleMs=0\n',
+    'frontend-worker: group=browser slot=2 busyMs=16 startWaitMs=5 gapMs=0 tailIdleMs=6\n',
+  ]);
+});
+
+test('incomplete slots, broken clocks and unavailable output cannot change a test result', () => {
+  const fail = () => { throw Error('unavailable'); };
+  const lines = [];
+  for (const now of [fail, () => NaN, () => 3]) {
+    const workers = workerTimes('demo', now, line => lines.push(line));
+    workers.start(0)();
+    workers.start(1);
+    workers.finish();
+  }
+  assert.deepEqual(lines, []);
+  const workers = workerTimes('demo', () => 1, fail);
+  workers.start(0)();
+  workers.start(1)();
+  workers.finish();
+});
+
+test('reporter emits only selected file totals including failures, in actual completion order', async () => {
+  const first = '/private/first.test.mjs', last = '/private/demo.integration.test.mjs';
+  const events = [];
+  const queue = file => ({ type: 'test:dequeue', data: { name: file, file, nesting: 0 } });
+  const complete = (file, duration_ms, name = file) => ({ type: 'test:complete', data: {
+    name, file, nesting: 0, details: { duration_ms, passed: false, error: Error('private') },
+  } });
+  const input = [null, queue(first), queue(last), complete(first, 1, 'sensitive name'),
+    queue('/private/extra.test.mjs'), complete('/private/extra.test.mjs', 1),
+    complete(last, 7.1), complete(last, 9), complete(first, 10.8)];
+  await reportFiles(input, [first, last], 'dashboard', line => events.push(line), () => 1);
+  assert.deepEqual(events.slice(0, 2), [
+    'frontend-file: suite=dashboard file=demo.integration.test.mjs elapsedMs=7\n',
+    'frontend-file: suite=dashboard file=first.test.mjs elapsedMs=11\n',
+  ]);
+  assert.equal(events.length, 4);
+  assert.doesNotMatch(events.join(''), /private|sensitive|extra/);
+  const silent = [];
+  await reportFiles([queue(first), complete(first, Infinity)], [first], 'web', line => silent.push(line));
+  assert.deepEqual(silent, []);
+  await reportFiles(input, [first, last], 'dashboard', () => { throw Error('broken'); });
+});
 
 test('phase diagnostics report only elapsed time and counter deltas', () => {
   let clock = 10;

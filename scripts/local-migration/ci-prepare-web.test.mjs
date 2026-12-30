@@ -87,14 +87,14 @@ case "$*" in
   'pnpm --filter web run prebuild')
     [[ -f packages.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" && -z "\${CR_CI_WEBPACK_CACHE:-}" ]]
     name=graphql code=$GRAPHQL ;;
-  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs boundary')
-    [[ -f backend.done ]]
-    echo ran > boundary.done
-    exit 0 ;;
+  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs boundary'|\
+  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs browser'|\
+  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs permissions'|\
+  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs oauth'|\
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs contributor'|\
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web-rest')
     [[ -f install.done && -f backend.done && "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" ]]
-    if [[ "$*" == *web-rest ]]; then [[ -f build.done ]]; fi
+    if [[ "$*" != *contributor && "$*" != *oauth ]]; then [[ -f build.done ]]; fi
     echo ran > "\${!#}.done"
     exit 0 ;;
   'pnpm --filter web exec node ../../scripts/local-migration/build-next.mjs')
@@ -155,7 +155,7 @@ exit 9
 `, { mode: 0o700 });
   const web = phase === 'web';
   const overlap = path.join(import.meta.dirname, 'ci-frontend-overlap.mjs');
-  const result = run(web ? process.execPath : 'bash', web ? [overlap, 'web'] : [prepare, phase], {
+  const result = run(web ? process.execPath : 'bash', web ? [overlap, scenario.LANE ?? 'web'] : [prepare, phase], {
     cwd: root, timeout: 10000,
     env: { PATH: root + ':/usr/bin:/bin', RUNNER_TEMP: root, PHASE: phase, CANCEL: 'no', BACKEND: '0', PRISMA: '0', MIRRORS: '0',
       ...(web && { PLAYWRIGHT_BROWSERS_PATH: path.join(root, 'playwright'), CI_APT_RUNNER: 'github-hosted',
@@ -210,10 +210,10 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
     const { result, done } = await start(t, { INSTALL: install, BUILD: build, BACKEND: backend });
     if (install === '0' && build === '0' && backend === '0') {
       const { stdout } = await result;
-      for (const name of ['boundary', 'contributor', 'web-rest', 'web'])
+      for (const name of ['contributor', 'web-rest', 'web'])
         assert.equal(stdout.split('frontend-timing: suite=' + name + ' elapsedMs=').length, 2);
       assert.equal(await done('diagnostic'), 'attempted');
-      assert.equal(await done('boundary'), 'ran');
+      await assert.rejects(done('boundary'), { code: 'ENOENT' });
       assert.equal(await done('contributor'), 'ran');
       assert.equal(await done('web-rest'), 'ran');
     } else {
@@ -225,6 +225,16 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
     assert.equal(await done('build'), build);
     assert.equal(await done('backend'), backend);
   }
+});
+
+test('browser job joins the HTTP boundary exactly once after the builds and installer', async t => {
+  const { result, done } = await start(t, { LANE: 'browser', INSTALL: '0', BUILD: '0' });
+  const { stdout } = await result;
+  for (const name of ['oauth', 'browser', 'permissions', 'boundary']) {
+    assert.equal(await done(name), 'ran');
+    assert.equal(stdout.split('frontend-timing: suite=' + name + ' elapsedMs=').length, 2);
+  }
+  assert.equal(stdout.split('frontend-worker: group=browser slot=').length, 3);
 });
 
 test('web setup cancels and reaps all three timed commands on termination', async t => {

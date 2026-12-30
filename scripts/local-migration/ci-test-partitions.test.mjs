@@ -1,17 +1,43 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { historicalArguments, partition, webArguments } from './ci-test-partitions.mjs';
+import { historicalArguments, partition, reporterArguments, webArguments } from './ci-test-partitions.mjs';
+
+test('the pinned Node runner retains normal output, failed exit and one timing per file', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'frontend-report-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const files = ['first', 'second'].map(name => path.join(root, name + '.test.mjs'));
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  await writeFile(files[0], "import test from 'node:test'; test('regular output', () => {});");
+  await writeFile(files[1], "import test from 'node:test'; test('broken example', () => { throw Error('deliberate'); });");
+  await assert.rejects(promisify(execFile)(process.execPath, [
+    ...reporterArguments('dashboard'), '--unhandled-rejections=strict', '--test', '--test-concurrency=2', ...files,
+  ], { env, timeout: 10000 }), error => {
+    assert.equal(error.code, 1);
+    assert.match(error.stdout, /regular output/);
+    assert.match(error.stdout, /broken example/);
+    assert.match(error.stdout, /deliberate/);
+    const records = error.stdout.split('\n').filter(line => line.startsWith('frontend-'));
+    assert.equal(records.length, 4);
+    for (const file of files)
+      assert.equal(records.filter(line => line.startsWith('frontend-file: suite=dashboard file=' + path.basename(file) + ' elapsedMs=')).length, 1);
+    assert.equal(records.filter(line => line.startsWith('frontend-worker: group=dashboard')).length, 2);
+    assert.ok(records.every(line => !line.includes(root) && !line.includes('deliberate')));
+    return true;
+  });
+});
 
 const apps = path.resolve(import.meta.dirname, '../../apps');
 const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts');
 const boundaries = ['mcp', 'oauth', 'read', 'write-http', 'writes'].map(wrapper);
 const governance = ['governance-http', 'source'].map(wrapper);
 const sqlite = [...boundaries, ...governance];
-const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser', 'saved-snapshot-browser', 'saved-snapshot-writes-browser']
+const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser', 'saved-snapshot-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
 const dashboard = ['demo-browser', 'demo-launch-browser', 'session-browser', 'uncertain-refresh-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
@@ -76,7 +102,7 @@ test('PostgreSQL jobs cover the exact integration discovery once, including new 
   assert.deepEqual([...rest, ...tls].sort(), all);
 });
 
-test('all nine commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
+test('all ten commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
   const root = path.join(apps, 'web/test');
   const all = (await readdir(root)).filter(name => name.endsWith('.test.mjs')).map(name => path.join(root, name)).sort();
   const flags = ['--unhandled-rejections=strict', '--test', '--test-concurrency=2'];
@@ -87,7 +113,7 @@ test('all nine commands in the four CI web jobs retain strict settings and cover
   };
   assert.deepEqual(main.slice(0, 3), flags);
   assert.deepEqual(webArguments('snapshots'), [...flags, ...browser.slice(3)]);
-  assert.deepEqual(main.slice(-2), browser.slice(3));
+  assert.deepEqual(main.slice(-1), browser.slice(3));
   // The pinned Node test runner sorts filenames even with explicit arguments.
   const sorted = main.slice(flags.length).sort().map(file => path.basename(file));
   assert.deepEqual(sorted.slice(0, 2), ['ai-browser.test.mjs', 'app-contributor-browser.test.mjs']);
@@ -95,11 +121,13 @@ test('all nine commands in the four CI web jobs retain strict settings and cover
   const serial = [...flags.slice(0, 2), '--test-concurrency=1'];
   const journeys = webArguments('contributor');
   const boundary = webArguments('boundary');
+  const access = webArguments('access');
   const rest = webArguments('web-rest');
   assert.deepEqual(journeys, [...serial, path.join(root, 'app-contributor-browser.test.mjs')]);
   assert.deepEqual(rest.slice(0, 3), serial);
   assert.deepEqual(boundary, [...serial, path.join(root, 'contributor-boundary-browser.test.mjs')]);
-  const discovered = [...journeys.slice(3), ...boundary.slice(3), ...rest.slice(3)];
+  assert.deepEqual(access, [...serial, path.join(root, 'contributor-access-browser.test.mjs')]);
+  const discovered = [...journeys.slice(3), ...boundary.slice(3), ...access.slice(3), ...rest.slice(3)];
   assert.deepEqual([...discovered].sort(), main.slice(3).sort());
   for (const [lane, files] of Object.entries(pinned)) {
     const args = webArguments(lane);

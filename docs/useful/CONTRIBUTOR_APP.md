@@ -255,6 +255,7 @@ installed, run from the root
 ```sh
 CR_KEEP_TEST_ARTIFACTS=1 node --unhandled-rejections=strict --test --test-concurrency=2 \
   apps/web/test/app-contributor-browser.test.mjs \
+  apps/web/test/contributor-access-browser.test.mjs \
   apps/web/test/contributor-boundary-browser.test.mjs
 ```
 
