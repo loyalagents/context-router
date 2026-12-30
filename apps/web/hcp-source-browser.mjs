@@ -126,9 +126,21 @@ function browserPid(profile) {
   if (!Number.isSafeInteger(pid) || pid <= 0) refused();
   return pid;
 }
-export async function openSourceBrowser(sandbox, { headless = false } = {}) {
-  const source = readSource(sandbox),
-    browserPin = localUiBrowserPrerequisite(repository);
+export async function openSourceBrowser(
+  sandbox,
+  {
+    headless = false,
+    installed = false,
+    callbackAllowed = () => !installed,
+  } = {},
+) {
+  const source = readSource(sandbox);
+  const profileName = source.descriptor.profile?.profile;
+  const local =
+    profileName === "local-review" || profileName === "desktop-rehearsal";
+  // Refuse before claiming the installed controller's browser or trust store.
+  if (local && installed !== true) refused();
+  const browserPin = localUiBrowserPrerequisite(repository);
   const browserRoot = path.join(sandbox, "browser"),
     profile = path.join(browserRoot, "profile");
   const lease = browserLease(browserRoot),
@@ -146,6 +158,7 @@ export async function openSourceBrowser(sandbox, { headless = false } = {}) {
     handleSIGTERM: false,
     handleSIGHUP: false,
     timeout: 15_000,
+    serviceWorkers: "block",
     args: [
       "--host-resolver-rules=MAP as.hcp.test 127.0.0.1",
       "--no-proxy-server",
@@ -239,21 +252,59 @@ export async function openSourceBrowser(sandbox, { headless = false } = {}) {
     await launch();
     const origin = source.descriptor.configuration.issuer;
     const callback =
-      source.descriptor.profile?.profile === "claude-code"
+      profileName === "claude-code" || local
         ? source.descriptor.configuration.clients[0].redirectUri
         : undefined;
-    await context.route("**/*", (route) =>
-      new URL(route.request().url()).origin === origin ||
-      (callback !== undefined &&
-        route.request().url() === callback &&
-        route.request().method() === "POST")
-        ? route.continue()
-        : route.abort(),
-    );
+    const isCallback = (request) =>
+      request.url() === callback && request.method() === "POST";
+    // One Connect per installed generation. Back can resubmit a form even
+    // when the callback failed before it reached the listener. Observe the
+    // attempt before routing and retain no callback body or strong reference.
+    let decided = false,
+      attempted = false;
+    const firstCallback = new WeakSet();
+    if (installed) {
+      await context.routeWebSocket("**/*", (socket) => socket.close());
+      context.on("request", (request) => {
+        if (!attempted && isCallback(request)) {
+          attempted = true;
+          if (callbackAllowed()) firstCallback.add(request);
+        }
+      });
+    }
+    await context.route("**/*", (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin)
+        return isCallback(request) &&
+          callbackAllowed() &&
+          (!installed || firstCallback.has(request))
+          ? route.continue()
+          : route.abort();
+      if (!installed || /^\/manage(?:\/|$)/.test(url.pathname))
+        return route.continue();
+      if (attempted || !callbackAllowed()) return route.abort();
+      // The provider resumes once after a decision. Leave that GET available
+      // until the callback starts. The helper alone owns token exchange.
+      if (request.method() === "GET" && /^\/auth(?:\/|$)/.test(url.pathname))
+        return route.continue();
+      if (decided || !url.pathname.startsWith("/interaction/"))
+        return route.abort();
+      if (
+        request.method() === "POST" &&
+        /\/(approve|decline)$/.test(url.pathname)
+      )
+        decided = true;
+      return route.continue();
+    });
     // Pinned Playwright starts persistent Chromium with about:blank. Close that
     // startup page and open a fresh GET; never select or resubmit a saved form.
     for (const page of context.pages()) await page.close();
     const page = await context.newPage();
+    if (installed)
+      context.on("page", (p) => {
+        if (p !== page) void p.close().catch(() => {});
+      });
     await page.goto(origin + "/manage/entries");
     let closing;
     return {

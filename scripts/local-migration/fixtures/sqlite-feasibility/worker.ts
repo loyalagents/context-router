@@ -68,6 +68,9 @@ port.on("message", async (request: Request) => {
         break;
       case "commit-and-stall":
         db!.exec("COMMIT");
+        // Out-of-band test observation only. The request never gets a reply.
+        Atomics.store(workerData.committed, 0, request.id);
+        Atomics.notify(workerData.committed, 0);
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
         break;
       default:

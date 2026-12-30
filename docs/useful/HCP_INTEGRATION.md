@@ -2,7 +2,7 @@
 
 - Status: relationship and design reference; source gaps documented, conformance not established
 - Read when: planning HCP alignment or changing an HCP mapping or conformance claim
-- Last reviewed: 2026-12-18
+- Last reviewed: 2026-12-25
 
 ## Relationship And Ownership
 
@@ -25,20 +25,23 @@ current app implements it. The spec's implementation list links here for details
 
 ## Reference Baseline
 
-[CR #226](https://github.com/loyalagents/context-router/pull/226) adopts HCP
-**`2.0-draft-4`** for the synthetic source. Both the normative requirements and
-the adoption materials are pinned to [spec #93](https://github.com/loyalagents/hcp-spec/pull/93)
-merge [`ae20d35c95ebbd53c5b29956b11cdebcf80475c5`](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5).
-Use the [specification](https://github.com/loyalagents/hcp-spec/blob/ae20d35c95ebbd53c5b29956b11cdebcf80475c5/spec/2.0-draft-4/specification.md)
-and [schemas](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5/schemas/2.0-draft-4)
+[C8a](../plans/active/hcp-alignment/c8a-draft4-adoption.md) advances the
+synthetic source from [CR #226](https://github.com/loyalagents/context-router/pull/226)
+to the December 25 working revision of **`2.0-draft-4`**. Both the normative
+requirements and adoption materials use
+[`3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad`](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad).
+Use the [specification](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/spec/2.0-draft-4/specification.md)
+and [schemas](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/schemas/2.0-draft-4)
 at this commit. The draft can change. Select later revisions explicitly.
 
 The synthetic source keeps the completion and retry behavior from
 [CR #221](https://github.com/loyalagents/context-router/pull/221) and
 [spec #49](https://github.com/loyalagents/hcp-spec/pull/49). It separates
 authority to edit content, administer one version's principal rule and release
-results. The [C8 adoption decision](../plans/active/hcp-alignment/c8-resolution-brief.md#draft-4-adoption-2026-12-18)
-records the pin transition. The [matrix](../plans/active/hcp-alignment/gap-analysis.md#draft-4-adoption)
+results. The [first Draft 4 adoption](../plans/active/hcp-alignment/c8-resolution-brief.md#draft-4-adoption-2026-12-18)
+records the earlier pin. The [source runbook](HCP_SOURCE.md) covers the
+singular client grant, distinct management list, invalid empty categories,
+private audit snapshots, resource validation and experimental discovery. The [matrix](../plans/active/hcp-alignment/gap-analysis.md#draft-4-adoption)
 tracks remaining Draft 4 requirements, including #90.
 The repositories can be checked out independently. Build and runtime use
 bundled schemas and require no sibling checkout.
@@ -61,18 +64,17 @@ records the reviewed revisions, current code/test evidence, HCP requirements,
 gaps and proposed acceptance scenarios. It supersedes the initial six-area map
 in this reference; it is not runtime conformance evidence.
 
-The canonical [active alignment brief](../plans/active/hcp-alignment/README.md)
-owns the proposed architecture, package/profile scope, historical-data policy,
-activation decisions, and testable checkpoints. The accepted direction is to
-redesign directly around HCP without backwards compatibility: APIs, tools, schemas,
-and application consumers may change together, with no required legacy adapters
-or compatibility projections. All existing CR application data and database
-migration history may be deleted; preservation and historical conversion are not
-required. Start with a fresh HCP schema and isolated synthetic stores. Prioritize
+The [application migration plan](../plans/active/hcp-app-migration/README.md)
+owns P0–P4, from cleanup and contributor setup through the shared app, both
+Claude integrations and the local cutover. The [alignment brief](../plans/active/hcp-alignment/README.md)
+owns protocol scope, adoption evidence and qualification. APIs, tools, schemas
+and application consumers may change together. Fresh HCP stores require no
+legacy adapters, data conversion or migration history. Preserve installations
+and trial evidence during development. Start with isolated synthetic stores. Prioritize
 working HCP behavior quickly and concrete adoption findings that lead to reusable
 specification, guidance, or tooling fixes. Deployment/adapter support is a separate
 C0 decision, now settled as SQLite only. C1–C4 merged in PRs #204–#207. The
-[C4 merge record](../plans/active/hcp-alignment/README.md#c4-merge-and-c5-planning-ownership-2026-11-14)
+[C4 merge record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c4-merge-and-c5-planning-ownership-2026-11-14)
 binds final review/CI to merge `666f9d1b5ff3dde322ad4c368b44d2f4399f203e`.
 C4 implements isolated person/model writes, immutable versions, confirmation and
 lifecycle history, private staging, structural conflicts and durable retries.
@@ -82,7 +84,7 @@ success on their original channel, with response data authorized separately.
 These are bounded application contracts, not full pinned-spec conformance.
 
 **Bounded C5 merged in [PR #208](https://github.com/loyalagents/context-router/pull/208).**
-The [merge record](../plans/active/hcp-alignment/README.md#c5-merge-and-c6-planning-ownership-2026-11-15)
+The [merge record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-merge-and-c6-planning-ownership-2026-11-15)
 records exact source/CI identities, final independent review, successful CI and the
 two unexplained local aggregate crashes. C5 provides synthetic governance,
 persistent rotating refresh, summaries/reporting, signed revocation delivery and
@@ -91,22 +93,17 @@ deferred; broader import/reporting/OAuth/dormancy and full Core remain incomplet
 Earlier candidate-era pending/writer wording is historical.
 
 **C6's bounded first source slice merged in [PR #209](https://github.com/loyalagents/context-router/pull/209).**
-The [current status](../plans/active/hcp-alignment/README.md#demo-first-continuation-2026-11-19)
+The [November 19 record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#demo-first-continuation-2026-11-19)
 binds green source CI and the accepted November 19 human correction journey to
 its scope; human Ctrl-C/full stop-reopen remain deferred. The
 [source runbook](HCP_SOURCE.md) describes the isolated synthetic dashboard.
 This is partial C6, not installed-artifact or conformance qualification.
 
-The current sequence is the C6 source UI handoff; C7a controlled MCP reads
-(merged); C7b's merged implementation and completed bounded real-host trial; merged
-[C7c activity and permission visibility](../plans/active/hcp-alignment/README.md#c7c-activity-and-permission-visibility);
-active [C8 concrete protocol fixes and CR adoption/realignment](../plans/active/hcp-alignment/c8-resolution-brief.md); C9 selected capability
-completion and package/profile qualification, including C7c coverage. Old “C8
-qualification” records map to C9. Existing management/write/release services support UI work without a new
-framework or completion of every spec issue first. Broader C6 workflows and
-mandatory C5 gaps remain owned; installed Mac packaging is a separate selected
-milestone if needed. No legacy compatibility, conversion or migration history is
-required, while new HCP history retains its guarantees.
+The C6 UI and
+[C7c Activity](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c7c-activity-and-permission-visibility)
+handoffs have merged. C8 covers protocol fixes and CR adoption. C9 owns the
+remaining mandatory capabilities and qualification, including C7c coverage.
+Older references to C8 qualification mean C9.
 
 C7 initially selects synthetic read-only query/get; useful writes are optional and
 need completion/retry evidence. Concrete provisional output/error/query-default/N4
@@ -117,16 +114,21 @@ independently operated clients, so the bounded C7 experiment is incomplete again
 that requirement. “No claim” does not satisfy it, and a local bridge does not make
 a host first-party. C9 closes the gap before qualification.
 
-C8 retains CR-Q7, CR-Q8 and feature-relevant follow-up. Review concrete cases,
+[CR #227](https://github.com/loyalagents/context-router/pull/227) delivered
+the bounded CR-Q7/Q8 diagnostics and regressions. C8a keeps whole-query denial
+on an omitted set containing a denied category. Review concrete cases,
 select a bounded fix, verify any upstream merge, adopt the target explicitly
 and renew affected evidence. D3 erasure resolution and implementation precede **any personal-data
 extension**; CR-Q9 resolution and explicit adoption precede sensitive real data.
 The [C7a brief](../plans/active/hcp-alignment/c7-read-brief.md) records controlled
-query/get evidence. The [C7b handoff](../plans/active/hcp-alignment/c7b-host-brief.md#completion-and-merge-2026-11-25)
-records merged PR #217 and the successful bounded November 25 query/get,
-scope-denial and explicit-revocation/read-denial trial. It preserves the initial
-failed get, repaired semantic checks, stopped host/browser and revoked HCP grants;
-final CI qualification is separate. C7c reuses the
+query/get evidence. The bounded November 25 C7b trial verified query/get,
+scope denial and read denial after explicit revocation. The
+[C7b handoff and final CI results](../plans/active/hcp-alignment/c7b-host-brief.md#completion-and-merge-2026-11-25)
+preserve the initial failed get, repaired semantic checks, stopped host/browser
+and revoked HCP grants. CI and source qualification passed for PR #217 at
+`318a2793`. Those automated results do not extend the trial's scope.
+
+C7c reuses the
 demo Activity presentation patterns over the existing durable HCP grant/rule/disclosure
 audit foundation, closing event-mapping/coverage gaps and verifying retained history.
 The demo's temporary dashboard permission events supply a UX baseline; they do not
@@ -145,16 +147,35 @@ conflict-lifecycle [#37](https://github.com/loyalagents/hcp-spec/issues/37),
 mutation-purpose [#38](https://github.com/loyalagents/hcp-spec/issues/38), and
 extension-presentation evidence on [#29](https://github.com/loyalagents/hcp-spec/issues/29#issuecomment-6885856155).
 The Draft 4 snapshot includes the #34/#36 and #38 resolutions. The original
-issue submissions remain historical evidence. The source refuses older
-experimental formats without migration or reset. SQLite hot-journal recovery
+issue submissions remain historical evidence.
+[C8b](../plans/active/hcp-alignment/c8b-grants-and-permissions.md) retains
+the C8a pin. The controlled Claude Code registration gets one temporary
+read scope with a 900-second maximum. Own-grant, query and get withhold
+affected results when the source cannot validate retained directives.
+Activity keeps policy matches for people. Protocol filters use recorded
+client participation and categories. Copy deadlines reflect the individual
+grant's notice outcome. C8b requires version 5 data and lease files.
+Use a fresh synthetic sandbox for C8d and leave prior stores untouched.
+Incompatible formats are refused without migration or reset. SQLite hot-journal recovery
 may precede application admission.
+
+[C8d HCP verification](../plans/active/hcp-alignment/c8d-offline-recovery.md)
+uses a fixed local client or an offline Desktop rehearsal registration.
+The [standalone profile](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+and [dashboard trial](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+each paired one local stdio connection with permission to read a reviewed
+fictional preference. Claude Desktop received the approved value and a
+fresh denial after manual revocation. Recovery testing used offline fixtures.
+The demos used no HCP token, grant or provider store. Keep
+[local client authorization and external processing](../plans/active/hcp-alignment/c8d-demo-profiles.md#open-alignment-decisions)
+separate when evaluating interoperability. Neither pin changes.
 
 [Draft 3 observations and current dispositions](../plans/active/hcp-alignment/spec-questions.md)
 stay in Context Router while the upgrade tests the current HCP specification,
 schemas, guides, and tooling. The plan's [adoption approach](../plans/active/hcp-alignment/README.md#test-the-current-adoption-experience)
 records what works, unanswered questions, and manual work before proposing focused
 upstream improvements. C2 uses issue-first handoffs to separately owned spec work;
-no hcp-spec source changes or target adoption are assigned here.
+reusable protocol work stays separate from adoption in this repository.
 
 The notes do not amend the pinned requirements. Local deployment does not establish
 first-party operation; accepting inferred entries requires Memory Manager; whole
@@ -184,26 +205,26 @@ As alignment proceeds, classify findings by where they belong:
   changes and adopt a new target revision explicitly.
 
 Use synthetic, reproducible examples for shared feedback. The
-[HCP pilot guide](https://github.com/loyalagents/hcp-spec/blob/ae20d35c95ebbd53c5b29956b11cdebcf80475c5/spec/2.0-draft-4/guides.md)
+[HCP pilot guide](https://github.com/loyalagents/hcp-spec/blob/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad/spec/2.0-draft-4/guides.md)
 distinguishes protocol conformance from memory quality and task outcomes; retain
 that distinction when using Context Router's evaluations as evidence.
 
 ## Working Across The Repositories
 
-Keep the [canonical alignment brief](../plans/active/hcp-alignment/README.md)
-under the [work portfolio](../plans/README.md); promote it when runtime work is
-scoped and activated rather than copying it. Link to this reference for repository
-ownership. These documents do not change pilot priorities or authorize a migration.
+The [work portfolio](../plans/README.md) routes application and protocol work.
+Update the owning brief in place. These documents do not change pilot priorities
+or authorize implementation.
 
-The plan records an HCP-specific exception to legacy-contract preservation and
-compatibility windows in [interface evolution](INTERFACE_EVOLUTION.md). Coordinate
+The [alignment brief](../plans/active/hcp-alignment/README.md#historical-data-and-shared-paths)
+records the exception to legacy compatibility windows for the redesigned app.
+Follow [interface evolution](INTERFACE_EVOLUTION.md) for supported paths. Coordinate
 producer/consumer changes and test the new contracts under
 [the validation policy](AGENT_WORKFLOW.md#validation-and-context-discipline).
 Backend behavior changes remain tests first. The redesign must preserve credential
 separation, privacy, truthful provenance, persistence, and recovery guarantees.
-The accepted redesign includes discarding old CR data/migrations without another
-preservation decision; the plan scopes reset mechanics and checks. New HCP data
-retains its lifecycle guarantees. Policy for unrelated work is unchanged.
+The clean break concerns compatibility and historical conversion. Any reset
+of installed state follows the [pilot reset policy](../plans/active/colleague-pilot/README.md#pilot-reset-policy).
+New HCP data retains its lifecycle guarantees. Policy for unrelated work is unchanged.
 
 For changes in `hcp-spec`, follow its
 [build instructions](https://github.com/loyalagents/hcp-spec#building-and-checking):

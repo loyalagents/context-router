@@ -4,17 +4,11 @@ import { createRequire } from 'node:module';
 import { browserFixture } from './browser-fixture.mjs';
 import { observeSessionEvents, dispatchSessionEvent } from './session-events.mjs';
 import { greekPdfFixture } from '../../backend/test/local-model/fixtures/pdf-fixtures.mjs';
+import { unlock, savedPreferences, analyzeSynthetic, applyCounter } from './saved-snapshot-fixture.mjs';
 const require = createRequire(
   new URL('../../backend/package.json', import.meta.url),
 );
 const { PDFDocument } = require('pdf-lib');
-
-async function unlock(f, route = '/dashboard/preferences') {
-  await f.page.goto(f.ready.origin + route);
-  await f.page.getByLabel('Unlock token').fill(f.bootstrap);
-  await f.page.getByRole('button', { name: 'Unlock local dashboard' }).click();
-  await f.page.getByRole('button', { name: 'Lock dashboard' }).waitFor();
-}
 
 test('installed AI guidance uses menu actions without inferring model files or recovery reasons', { timeout: 60000 }, async (t) => {
   const f = await browserFixture(t);
@@ -268,7 +262,7 @@ test(
   'no-model dashboard keeps literal search and manual memory usable while upload, smart search and form fill are disabled',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextModel: true });
     await unlock(f);
     await f.graphql(
       'mutation { setPreference(input:{slug:"profile.first_name",value:"Synthetic literal"}) { id } }',
@@ -310,7 +304,7 @@ test(
   'qualified document analysis requires consent and reports independent applied and stale proposal outcomes',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f);
     assert.equal(
       await f.page.getByLabel('Choose documents', { exact: true }).isDisabled(),
@@ -389,7 +383,7 @@ test(
   'confirmed document CREATE and UPDATE refresh the visible saved list without resetting review',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f);
     await f.graphql('mutation { setPreference(input:{slug:"profile.first_name",value:"Before review"}) { id } }');
     await f.page.reload();
@@ -437,7 +431,7 @@ test(
   'local PDF controls send v2, preserve occupied fields and authorize only named overwrites',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f, '/dashboard/form-fill');
     await f.graphql(
       'mutation { setPreference(input:{slug:"profile.first_name",value:"New synthetic"}) { id } }',
@@ -524,7 +518,7 @@ test(
   'cancelled file reads cannot clear a replacement batch, and an expired batch never publishes earlier proposals',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f);
     const automaticStatusRequests = [];
     f.page.on('request', request => {
@@ -639,53 +633,11 @@ test(
   },
 );
 
-function savedPreferences(page) {
-  return page.getByRole('heading', { name: 'Active Preferences', exact: true }).locator('../..');
-}
 function proposal(page, slug) {
   return page.getByLabel(`Select ${slug}`, { exact: true }).locator('../..');
 }
-async function analyzeSynthetic(f, suggestions, names = ['refresh.txt']) {
-  f.peer.state.reply = JSON.stringify({
-    suggestions: suggestions.map(([slug, newValue]) => ({ slug, newValue, operation: 'CREATE', confidence: 1, sourceSnippet: 'Synthetic refresh fixture' })),
-    documentSummary: 'Synthetic refresh fixture',
-  });
-  await f.page.getByLabel('I reviewed the files', { exact: false }).check();
-  await f.page.getByLabel('Choose documents', { exact: true }).setInputFiles(names.map(name => ({ name, mimeType: 'text/plain', buffer: Buffer.from('Synthetic refresh fixture') })));
-  await f.page.getByRole('button', { name: 'Try Another Upload', exact: true }).waitFor();
-}
-function applyCounter(page) {
-  const requests = [];
-  page.on('request', request => {
-    if (request.url().endsWith('/graphql') && request.postData()?.includes('mutation ApplyReviewed')) requests.push(request.postDataJSON());
-  });
-  return requests;
-}
-
-// Hold a real authoritative snapshot, not a fabricated GraphQL response.
-async function holdSavedRead(page) {
-  let release, entered, settled;
-  const finished = new Promise(resolve => { settled = resolve; });
-  const held = new Promise(resolve => { release = resolve; });
-  const reached = new Promise(resolve => { entered = resolve; });
-  let heldOnce = false;
-  await page.route('**/graphql', async route => {
-    if (!route.request().postData()?.includes('query LocalSavedPreferences') || heldOnce) return route.fallback();
-    heldOnce = true;
-    const response = await route.fetch();
-    entered();
-    await held;
-    try { await route.fulfill({ response }); } finally { settled(); }
-  });
-  return { reached, release, finish: async () => {
-    release();
-    await finished;
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  } };
-}
-
 test('document refresh retains mixed outcomes and remaining edited selections', { timeout: 60000 }, async t => {
-  const f = await browserFixture(t, { model: true });
+  const f = await browserFixture(t, { model: true, nextModel: true });
   await unlock(f);
   await analyzeSynthetic(f, [['profile.first_name', 'Conflict proposal'], ['profile.last_name', 'Confirmed last'], ['system.response_tone', 'casual'], ['profile.badge_name', 'Original badge'], ['profile.company', 'Unattempted company']]);
   await f.graphql('mutation { setPreference(input:{slug:"profile.first_name",value:"Authoritative conflict value"}) { id } }');
@@ -718,7 +670,7 @@ test('document refresh retains mixed outcomes and remaining edited selections', 
 });
 
 test('earlier confirmed batch refreshes even when a later committed batch response is lost', { timeout: 60000 }, async t => {
-  const f = await browserFixture(t, { model: true });
+  const f = await browserFixture(t, { model: true, nextModel: true });
   await unlock(f);
   f.peer.state.hook = request => {
     if (request.url === '/completion' && f.peer.state.completionBodies.length > 0) {
@@ -771,7 +723,7 @@ test('earlier confirmed batch refreshes even when a later committed batch respon
 });
 
 test('refresh failure preserves applied outcomes and retry only reads authoritative preferences', { timeout: 60000 }, async t => {
-  const f = await browserFixture(t, { model: true });
+  const f = await browserFixture(t, { model: true, nextModel: true });
   await unlock(f);
   await analyzeSynthetic(f, [['profile.first_name', 'Confirmed before failed read']]);
   let reads = 0;
@@ -817,104 +769,3 @@ test('a valid uncertain result refreshes the saved list without confirming the w
   assert.equal(reads, 1);
   assert.equal(mutations.length, 1);
 });
-
-for (const failRead of [false, true]) {
-  test(`a single lost response refreshes without inferring no commit; first read failure=${failRead}`, { timeout: 60000 }, async t => {
-    const f = await browserFixture(t, { model: true });
-    await unlock(f);
-    await analyzeSynthetic(f, [['profile.first_name', 'Unconfirmed proposal']]);
-    let reads = 0;
-    await f.page.route('**/graphql', async route => {
-      // Do not forward this write: the browser cannot distinguish this outcome
-      // from a request that committed or may still settle after the read.
-      if (route.request().postData()?.includes('mutation ApplyReviewed')) return route.abort('failed');
-      if (route.request().postData()?.includes('query LocalSavedPreferences')) {
-        reads++;
-        if (failRead && reads === 1) return route.fulfill({ status: 503, json: {} });
-      }
-      return route.fallback();
-    });
-    const mutations = applyCounter(f.page);
-    const firstRead = f.page.waitForResponse(response => response.request().postData()?.includes('query LocalSavedPreferences'));
-    await f.page.getByRole('button', { name: 'Apply 1 Preference', exact: true }).click();
-    assert.equal((await firstRead).status(), failRead ? 503 : 200);
-    await f.page.getByText('Write outcome is uncertain.', { exact: false }).waitFor();
-    await f.page.getByText('An unchanged list does not prove the write failed; it may still complete.', { exact: false }).waitFor();
-    if (failRead) await f.page.getByRole('alert').filter({ hasText: 'Saved preferences could not refresh' }).waitFor();
-    const retried = f.page.waitForResponse(response => response.request().postData()?.includes('query LocalSavedPreferences'));
-    await f.page.getByRole('button', { name: failRead ? 'Retry saved preferences refresh' : 'Reload saved preferences', exact: true }).click();
-    assert.equal((await retried).status(), 200);
-    await f.page.getByText('Refreshing saved preferences…', { exact: true }).waitFor({ state: 'hidden' });
-    assert.equal(await f.page.getByText('Write outcome is uncertain.', { exact: false }).count(), 1);
-    assert.equal(await f.page.getByText('Applied.', { exact: true }).count(), 0);
-    assert.equal(await savedPreferences(f.page).getByText('No preferences yet.', { exact: false }).isVisible(), true);
-    assert.deepEqual((await f.graphql('{ activePreferences { id } }')).activePreferences, []);
-    assert.equal(reads, 2);
-    assert.equal(mutations.length, 1);
-  });
-}
-
-for (const action of ['newer read', 'manual save', 'manual delete', 'manual create']) {
-  test(`delayed saved snapshot cannot overwrite ${action}`, { timeout: 60000 }, async t => {
-    const f = await browserFixture(t, { model: true });
-    await unlock(f);
-    await f.graphql('mutation { setPreference(input:{slug:"profile.first_name",value:"Initial manual value"}) { id } }');
-    await f.page.reload();
-    await analyzeSynthetic(f, [['profile.last_name', 'Confirmed document last']]);
-    const held = await holdSavedRead(f.page);
-    t.after(held.release);
-    const mutations = applyCounter(f.page);
-    await f.page.getByRole('button', { name: 'Apply 1 Preference', exact: true }).click();
-    await held.reached;
-    const list = savedPreferences(f.page);
-    if (action === 'newer read') {
-      await f.graphql('mutation { setPreference(input:{slug:"profile.first_name",value:"Newer saved value"}) { id } }');
-      await f.page.getByRole('button', { name: 'Reload saved preferences' }).click();
-    } else if (action === 'manual save') {
-      await list.getByTitle('Edit', { exact: true }).click();
-      await list.getByLabel('Value for profile.first_name').fill('"Newer saved value"');
-      await list.getByRole('button', { name: 'Save', exact: true }).click();
-    } else if (action === 'manual delete') {
-      f.page.once('dialog', dialog => dialog.accept());
-      await list.getByTitle('Delete', { exact: true }).click();
-    } else {
-      await f.page.getByLabel('Slug', { exact: true }).fill('profile.badge_name');
-      await f.page.getByLabel('Value', { exact: true }).fill('Newer saved value');
-      await f.page.getByRole('button', { name: 'Save Preference', exact: true }).click();
-    }
-    await list.getByText('"Confirmed document last"', { exact: true }).waitFor();
-    if (action !== 'manual delete') await list.getByText('"Newer saved value"', { exact: true }).waitFor();
-    await held.finish();
-    await f.page.getByText('Refreshing saved preferences…', { exact: true }).waitFor({ state: 'hidden' });
-    assert.equal(await list.getByText('"Confirmed document last"', { exact: true }).isVisible(), true);
-    if (action !== 'manual delete') assert.equal(await list.getByText('"Newer saved value"', { exact: true }).isVisible(), true);
-    assert.equal(await list.getByText('"Initial manual value"', { exact: true }).count(), action === 'manual create' ? 1 : 0);
-    assert.equal(mutations.length, 1);
-    assert.equal(await f.page.getByText('Applied.', { exact: true }).count(), 1);
-  });
-}
-
-for (const exit of ['lock', 'expiry', 'navigation']) {
-  test(`delayed document refresh cannot restore preferences after ${exit}`, { timeout: 60000 }, async t => {
-    const f = await browserFixture(t, { model: true });
-    await unlock(f);
-    await analyzeSynthetic(f, [['profile.first_name', 'Protected refresh value']]);
-    const held = await holdSavedRead(f.page);
-    t.after(held.release);
-    const mutations = applyCounter(f.page);
-    await f.page.getByRole('button', { name: 'Apply 1 Preference', exact: true }).click();
-    await held.reached;
-    if (exit === 'lock') await f.page.getByRole('button', { name: 'Lock dashboard' }).click();
-    else if (exit === 'expiry') {
-      await f.page.route('**/api/local/session', route => route.fulfill({ status: 401, json: {} }));
-      await f.page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    } else await f.page.goto(f.ready.origin + '/dashboard/schema');
-    if (exit !== 'navigation') await f.page.getByLabel('Unlock token').waitFor();
-    else await f.page.getByRole('heading', { name: /Schema/ }).first().waitFor();
-    await held.finish();
-    assert.equal(await f.page.getByText('"Protected refresh value"', { exact: true }).count(), 0);
-    assert.equal(await f.page.getByRole('heading', { name: 'Active Preferences', exact: true }).count(), 0);
-    if (exit !== 'navigation') assert.equal(await f.page.evaluate(() => sessionStorage.length), 0);
-    assert.equal(mutations.length, 1);
-  });
-}

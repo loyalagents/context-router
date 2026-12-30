@@ -256,7 +256,7 @@ describe('model composition boundaries', () => {
       'src/infrastructure/vertex-ai/vertex-ai-structured.service.ts',
       'src/infrastructure/vertex-ai/vertex-ai-structured.service.spec.ts',
       'src/infrastructure/vertex-ai/vertex-ai.service.ts',
-      'test/integration/vertex-ai-structured.spec.ts',
+      'src/infrastructure/vertex-ai/vertex-ai-structured.spec.ts',
       'test/contracts/local-identity-application.spec.ts',
     ]);
     const vertexSdkImportPattern =

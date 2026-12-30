@@ -75,12 +75,36 @@ function certificates(directory) {
   ]);
   for (const file of fs.readdirSync(directory))
     fs.chmodSync(path.join(directory, file), 0o600);
+  return readCertificates(directory);
+}
+
+function readCertificates(directory) {
   return {
     key: fs.readFileSync(path.join(directory, "leaf.key")),
     cert: fs.readFileSync(path.join(directory, "leaf.pem")),
     ca: fs.readFileSync(path.join(directory, "ca.pem")),
   };
 }
+
+// node:test isolates files in separate processes. Keep a private template for
+// this process only. Tests can replace certificates or sign another leaf in
+// their own directory without changing a later fixture or the cached bytes.
+let tlsTemplate;
+function fixtureCertificates(directory) {
+  if (!tlsTemplate) {
+    const tls = certificates(directory);
+    tlsTemplate = fs.readdirSync(directory).map((name) => [
+      name,
+      fs.readFileSync(path.join(directory, name)),
+    ]);
+    return tls;
+  }
+  for (const [name, data] of tlsTemplate) {
+    fs.writeFileSync(path.join(directory, name), data, { flag: "wx", mode: 0o600 });
+  }
+  return readCertificates(directory);
+}
+
 const listen = (server) =>
   new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -88,8 +112,8 @@ const listen = (server) =>
   });
 const close = (server) =>
   new Promise((resolve) => {
-    server.closeAllConnections();
     server.close(resolve);
+    server.closeAllConnections();
   });
 function request(url, tls, options = {}) {
   return new Promise((resolve, reject) => {
@@ -139,7 +163,12 @@ function request(url, tls, options = {}) {
       },
     );
     req.on("error", () => reject(new Error("Fixture TLS/request failed")));
-    req.end(body);
+    if (options.holdBody) {
+      req.once("continue", () =>
+        options.holdBody().then(() => req.end(body), reject),
+      );
+      req.flushHeaders();
+    } else req.end(body);
   });
 }
 async function fixture(t, options = {}) {
@@ -149,18 +178,24 @@ async function fixture(t, options = {}) {
   fs.chmodSync(sandbox, 0o700);
   const certDir = path.join(sandbox, "tls");
   fs.mkdirSync(certDir, { mode: 0o700 });
-  const tls = certificates(certDir),
+  const tls = fixtureCertificates(certDir),
     human = secret(),
     callbacks = [],
-    notificationRequests = [];
+    notificationRequests = [],
+    notificationHandled = new Set();
   let notificationNow;
-  let server;
+  let server, callbackServer;
   t.after(async () => {
-    if (server) await server.close();
-    await close(callbackServer);
+    try {
+      await server?.close();
+    } finally {
+      // A refused child close must not keep node:test alive until its deadline.
+      if (callbackServer?.listening) await close(callbackServer);
+    }
+    // Leave the sandbox intact when shutdown could not be confirmed.
     fs.rmSync(sandbox, { recursive: true });
   });
-  const callbackServer = https.createServer(tls, async (req, res) => {
+  callbackServer = https.createServer(tls, async (req, res) => {
     const host = req.headers.host;
     if (
       options.notifications &&
@@ -180,12 +215,17 @@ async function fixture(t, options = {}) {
         Math.abs((notificationNow ?? Date.now()) / 1000 - payload.iat) > 300;
       const status = stale
         ? 400
-        : (options.notificationStatuses?.[
-            Math.min(
-              notificationRequests.length - 1,
-              options.notificationStatuses.length - 1,
-            )
-          ] ?? 202);
+        : notificationHandled.has(payload.jti)
+          ? 202
+          : (options.notificationStatuses?.[
+              Math.min(
+                notificationRequests.length - 1,
+                options.notificationStatuses.length - 1,
+              )
+            ] ?? 202);
+      if (notificationResponseAt !== undefined)
+        await server.clock(notificationResponseAt);
+      if (status === 202) notificationHandled.add(payload.jti);
       if (options.notificationBody === "oversized") {
         res.writeHead(status).end("x".repeat(5000));
         return;
@@ -233,7 +273,10 @@ async function fixture(t, options = {}) {
     id,
     name: `Controlled client ${id.toUpperCase()}`,
     operator: {
-      id: "https://example.test/operators/synthetic",
+      id:
+        options.separateOperators && id === "b"
+          ? "https://other.test/operator"
+          : "https://example.test/operators/synthetic",
       name: "Synthetic fixture operator",
     },
     redirectUri: redirects[id],
@@ -253,7 +296,9 @@ async function fixture(t, options = {}) {
     approveFixtures,
     notifications,
     notificationStatuses,
+    notificationResponseAt,
     notificationStrictAge,
+    separateOperators,
     notificationBody,
     ...startup
   } = options;
@@ -285,6 +330,7 @@ async function fixture(t, options = {}) {
     clients,
     callbacks,
     notificationRequests,
+    notificationHandled,
     notificationClock: (value) => {
       notificationNow = value;
     },

@@ -143,10 +143,10 @@ jobs:
         ports:
           - 5433:5432
         options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test"
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
 
     defaults:
       run:
@@ -347,7 +347,7 @@ jobs:
 
       - name: Test historical demo foundation without provider sessions
         timeout-minutes: 5
-        run: node --test --test-concurrency=1 examples/demo-10-2026/*.test.mjs
+        run: node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs
         working-directory: .
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright

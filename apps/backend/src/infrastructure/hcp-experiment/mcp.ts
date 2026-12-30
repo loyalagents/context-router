@@ -1,8 +1,8 @@
 /** Bounded synthetic read adapter; no SDK response queue after authorization. */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AuthorizationRepository } from "./authority";
-import { AuthorityError, invalid, object } from "./policy";
-import { ReadScopeError } from "./disclosure";
+import { AuthorityError, object } from "./policy";
+import { ReadScopeError, ReadValidationError } from "./disclosure";
 import { requestJson, RequestJsonError } from "./request-json";
 import {
   MCP_VERSION,
@@ -64,7 +64,10 @@ const quote = (value: string) =>
     )
     .replace(/["\\]/g, "\\$&");
 
-export function mcpHandler(authority: AuthorizationRepository) {
+export function mcpHandler(
+  authority: AuthorizationRepository,
+  installed?: import("./installed").InstalledSession,
+) {
   const issuer = authority.configuration.issuer,
     host = new URL(issuer).host;
   // Fixed registered-client keys bound memory; a new grant/token cannot reset a bucket.
@@ -127,6 +130,12 @@ export function mcpHandler(authority: AuthorizationRepository) {
       )
         protocol(406, -32600, "JSON and event-stream acceptance required.");
       const message = await requestJson(req);
+      // An idle sweep can close admission while a public request is in flight.
+      try {
+        authority.assertServing();
+      } catch {
+        protocol(503, -32603, "Service unavailable.");
+      }
       method = typeof message?.method === "string" ? message.method : undefined;
       if (
         !only(message, ["jsonrpc", "id", "method", "params"]) ||
@@ -200,7 +209,23 @@ export function mcpHandler(authority: AuthorizationRepository) {
       if (req.headers.cookie || !credential)
         throw new AuthorityError("unauthenticated");
       const token = authority.protocolFind("AccessToken", credential);
-      if (!token) throw new AuthorityError("unauthenticated");
+      if (!token) {
+        // Only an actual failed lookup may qualify the one post-revoke probe.
+        // Missing credentials and cookies have already failed above. A missing
+        // host or refused correlation must not change the bearer challenge.
+        if (installed?.revoked && message.method === "tools/call") {
+          try {
+            installed.admitRead(credential, params.name, params.arguments);
+          } catch {
+            /* The host guard independently invalidates its receipt. */
+          }
+        }
+        throw new AuthorityError("unauthenticated");
+      }
+      const validate =
+        message.method === "tools/call"
+          ? installed?.admitRead(credential, params.name, params.arguments)
+          : undefined;
       if (message.method === "tools/list") {
         if (!only(params, ["_meta"]))
           protocol(400, -32602, "Invalid tool-list request.");
@@ -244,7 +269,8 @@ export function mcpHandler(authority: AuthorizationRepository) {
       let request = input,
         ref: string | undefined;
       if (!isQuery) {
-        if (typeof input.ref !== "string" || !input.ref) invalid();
+        if (typeof input.ref !== "string" || !input.ref)
+          throw new ReadValidationError("ref");
         ({ ref, ...request } = input);
       }
       let ticket: object;
@@ -273,6 +299,7 @@ export function mcpHandler(authority: AuthorizationRepository) {
       }
       res.statusCode = 200;
       res.setHeader("content-type", "application/json");
+      validate?.();
       authority.releaseRead(
         ticket,
         (bytes) => {
@@ -296,9 +323,11 @@ export function mcpHandler(authority: AuthorizationRepository) {
         if (tool)
           return coreError(
             error.kind === "invalid" ? "malformed-request" : "scope-denied",
-            error.kind === "invalid"
-              ? "Invalid HCP request."
-              : "Entry not available under this grant.",
+            error instanceof ReadValidationError
+              ? error.detail
+              : error.kind === "invalid"
+                ? "Invalid HCP request."
+                : "Entry not available under this grant.",
           );
       }
       const failure =

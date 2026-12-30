@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
@@ -1067,9 +1069,31 @@ test("phase summary failure cannot skip cleanup", async () => {
   assert.equal(cleanupRan, true);
 });
 
-test("real command runner enforces a bounded timeout and writes only sanitized output", async () => {
+// Observe the real child's output without assuming a data chunk is a full line.
+// Keep a wall-clock escape hatch even when the command timer is under test control.
+const watchdog = setTimeout;
+const cancelWatchdog = clearTimeout;
+function spawnUntilOutput(marker, onOutput) {
+  return (...args) => {
+    const child = spawn(...args);
+    const guard = watchdog(() => child.kill("SIGKILL"), 5000);
+    child.once("close", () => cancelWatchdog(guard));
+    let output = "";
+    function observe(chunk) {
+      output += chunk;
+      if (!output.includes(marker)) return;
+      child.stdout.off("data", observe);
+      onOutput(child);
+    }
+    child.stdout.on("data", observe);
+    return child;
+  };
+}
+
+test("real command runner enforces a bounded timeout and writes only sanitized output", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "lmbg-command-test-"));
   const logPath = path.join(root, "command.log");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     await assert.rejects(
       runCommand(
@@ -1078,7 +1102,10 @@ test("real command runner enforces a bounded timeout and writes only sanitized o
           "-e",
           "process.stdout.write('Authorization: Bea'); setTimeout(() => { process.stdout.write('rer command-secret\\n'); }, 5); setInterval(() => {}, 1000)",
         ],
-        { cwd: root, timeoutMs: 250, logPath },
+        {
+          cwd: root, timeoutMs: 250, logPath,
+          spawnProcess: spawnUntilOutput("command-secret\n", () => t.mock.timers.tick(250)),
+        },
       ),
       /timed out/,
     );
@@ -1086,6 +1113,7 @@ test("real command runner enforces a bounded timeout and writes only sanitized o
     assert.equal(log.includes("command-secret"), false);
     assert.match(log, /<redacted>/);
   } finally {
+    t.mock.timers.reset();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -1117,12 +1145,12 @@ test("real command runner aborts a process group and never waits forever for clo
   const root = await mkdtemp(path.join(os.tmpdir(), "lmbg-command-abort-test-"));
   const controller = new AbortController();
   try {
-    const startedAt = Date.now();
+    let startedAt, armedChild;
     const command = runCommand(
       [
         process.execPath,
         "-e",
-        "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {}); setInterval(() => {}, 1000)",
+        "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {}); console.log('armed'); setInterval(() => {}, 1000)",
       ],
       {
         cwd: root,
@@ -1130,12 +1158,17 @@ test("real command runner aborts a process group and never waits forever for clo
         terminationGraceMs: 100,
         closeDeadlineMs: 500,
         signal: controller.signal,
+        spawnProcess: spawnUntilOutput("armed\n", child => {
+          armedChild = child;
+          startedAt = performance.now();
+          controller.abort(new Error("received SIGTERM"));
+        }),
       },
     );
-    setTimeout(() => controller.abort(new Error("received SIGTERM")), 50);
     await assert.rejects(command, /received SIGTERM/);
+    if (process.platform !== "win32") assert.equal(armedChild.signalCode, "SIGKILL");
     assert.ok(
-      Date.now() - startedAt < 400,
+      performance.now() - startedAt < 400,
       "terminationGraceMs must bound SIGTERM, SIGKILL, and close observation together",
     );
   } finally {
@@ -1149,7 +1182,13 @@ test("command runner never releases cleanup before child close is proven", async
   child.stderr = new EventEmitter();
   child.stdout.setEncoding = () => {};
   child.stderr.setEncoding = () => {};
-  child.kill = () => true;
+  const overdue = Promise.withResolvers();
+  let escalations = 0;
+  child.kill = signal => {
+    // The runner repeats SIGKILL when the post-escalation close deadline expires.
+    if (signal === "SIGKILL" && ++escalations === 2) overdue.resolve();
+    return true;
+  };
   const controller = new AbortController();
   let settled = false;
   const running = runCommand(["synthetic-hung-child"], {
@@ -1169,9 +1208,15 @@ test("command runner never releases cleanup before child close is proven", async
     },
   );
   controller.abort(new Error("injected non-cooperative child cancellation"));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(settled, false);
-  child.emit("close", null, "SIGKILL");
+  const guard = setTimeout(() => overdue.reject(new Error("missing close deadline")), 2000);
+  try {
+    await overdue.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+  } finally {
+    clearTimeout(guard);
+    child.emit("close", null, "SIGKILL");
+  }
   await assert.rejects(
     running,
     /injected non-cooperative child cancellation.*did not settle/s,
@@ -1229,8 +1274,10 @@ test("explicit nested signal forwarding leaves no detached grandchild alive", as
   ).href;
   const grandchildSource = [
     "const fs = require('node:fs');",
-    `fs.writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));`,
     "process.on('SIGTERM', () => {});",
+    `const marker = ${JSON.stringify(pidPath)};`,
+    "fs.writeFileSync(marker + '.tmp', String(process.pid), {flag:'wx',mode:0o600});",
+    "fs.renameSync(marker + '.tmp', marker);",
     "setInterval(() => {}, 1000);",
   ].join(" ");
   await writeFile(
@@ -1252,18 +1299,26 @@ test("explicit nested signal forwarding leaves no detached grandchild alive", as
       terminationGraceMs: 1_000,
       closeDeadlineMs: 1_000,
     });
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline) {
-      try {
-        await readFile(pidPath, "utf8");
-        break;
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 20));
+    const rejected = assert.rejects(command, /received SIGTERM/);
+    let pid;
+    try {
+      const deadline = performance.now() + 5_000;
+      for (;;) {
+        try {
+          pid = Number(await readFile(pidPath, "utf8"));
+          break;
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+          assert.ok(performance.now() < deadline, "grandchild did not arm");
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
       }
+      assert.ok(Number.isSafeInteger(pid) && pid > 1 && pid <= 0x7fffffff);
+      assert.equal(await isProcessLive(pid), true);
+    } finally {
+      controller.abort(new Error("received SIGTERM"));
+      await rejected;
     }
-    const pid = Number(await readFile(pidPath, "utf8"));
-    controller.abort(new Error("received SIGTERM"));
-    await assert.rejects(command, /received SIGTERM/);
     let alive = true;
     for (let attempt = 0; attempt < 50; attempt += 1) {
       alive = await isProcessLive(pid);
@@ -1471,6 +1526,162 @@ test("dependency trees are isolated copies with repository-contained relative sy
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("copy workers claim the next available store entry lazily without duplication", async () => {
+  const { claimStoreEntries } = await import("./store-entries.mjs");
+  const entries = Array.from({ length: 47 }, (_, i) => "pkg-" + i);
+  const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const slots = Array.from({ length: 4 }, () => claimStoreEntries(entries, cursor));
+  const claimed = slots.map(slot => slot.next().value);
+  // Three busy workers must not reserve pending work from the free one.
+  claimed.push(...slots[2]);
+  assert.deepEqual(claimed, entries);
+  for (const slot of slots) assert.equal(slot.next().done, true);
+});
+
+test("the parallel pnpm clone covers uneven partitions, root files and cross-package links", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "gate-store-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const target = path.join(root, "target");
+  const store = "node_modules/.pnpm";
+  for (let i = 0; i < 9; i++) {
+    const folder = path.join(source, store, String(i), "nested");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "file"), String(i));
+  }
+  await writeFile(path.join(source, "node_modules/.modules.yaml"), "abc");
+  await writeFile(path.join(source, store, "lock.yaml"), "lock");
+  await symlink("../../5/nested/file", path.join(source, store, "0/nested/link"));
+  const slots = [];
+  const totals = await cloneDependencyTrees(source, target, [""], {
+    parallelStore: true,
+    recordWorker: (key, ms) => slots.push([key, ms]),
+  });
+  assert.deepEqual(slots.map(([key]) => key).sort(), ["clone1Ms", "clone2Ms", "clone3Ms", "clone4Ms"]);
+  assert.ok(slots.every(([, ms]) => Number.isFinite(ms) && ms >= 0));
+  assert.deepEqual(totals, { files: 11, bytes: 16, workers: 4 });
+  for (const file of await readdir(source, { recursive: true })) {
+    const input = path.join(source, file), output = path.join(target, file);
+    const info = await lstat(input);
+    if (info.isFile()) {
+      assert.notEqual((await lstat(output)).ino, info.ino);
+      assert.deepEqual(await readFile(output), await readFile(input));
+    }
+  }
+  assert.equal(await readFile(path.join(target, store, "0/nested/link"), "utf8"), "5");
+  for (const [id, link, message] of [["escape", "../../../../..", /escapes/], ["absolute", root, /absolute/]]) {
+    const file = path.join(source, store, "0/nested", id);
+    await symlink(link, file);
+    await assert.rejects(cloneDependencyTrees(source, path.join(root, id), [""], { parallelStore: true }), message);
+    await rm(file);
+  }
+});
+
+for (const reason of ["start failure", "abort"]) {
+  test(`pnpm clone drains all started workers on ${reason}`, async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "gate-store-exit-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = path.join(root, "source");
+    for (const name of ["a", "b", "c", "d"]) {
+      await mkdir(path.join(source, "node_modules/.pnpm", name), { recursive: true });
+    }
+    const controller = new AbortController();
+    const error = new Error(reason);
+    const terminated = Promise.withResolvers();
+    const active = [];
+    let stops = 0, finished = false;
+    const copying = cloneDependencyTrees(source, path.join(root, "copy"), [""], {
+      signal: controller.signal, parallelStore: true,
+      startWorker() {
+        if (active.length === 2 && reason === "start failure") throw error;
+        const worker = new EventEmitter();
+        worker.terminate = () => { stops++; terminated.resolve(); };
+        active.push(worker);
+        if (active.length === 4) queueMicrotask(() => controller.abort(error));
+        return worker;
+      },
+    }).finally(() => { finished = true; });
+    const failed = assert.rejects(copying, e => e === error);
+    const guard = setTimeout(() => terminated.reject(new Error("workers still running")), 3000);
+    try {
+      await terminated.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(active.length, reason === "abort" ? 4 : 2);
+      assert.equal(stops, active.length);
+      assert.equal(finished, false);
+    } finally {
+      clearTimeout(guard);
+      for (const worker of active) worker.emit("exit", 1);
+      await failed;
+    }
+  });
+}
+
+for (const outcome of ["success", "copy failure", "abort"]) {
+  test(`dependency copies share a four-file limit and drain on ${outcome}`, async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "dependency-copies-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = path.join(root, "source");
+    for (const name of ["node_modules/a", "node_modules/nested/b", "node_modules/nested/c",
+      "apps/web/node_modules/d", "apps/web/node_modules/z"]) {
+      const file = path.join(source, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, name);
+    }
+    const controller = new AbortController();
+    const full = Promise.withResolvers(), release = Promise.withResolvers();
+    const reason = new Error(outcome);
+    const started = [];
+    let active = 0, peak = 0, finished = false;
+    const result = cloneDependencyTrees(source, path.join(root, "target"), ["", "apps/web"], {
+      signal: controller.signal,
+      async copy(from) {
+        started.push(path.basename(from));
+        peak = Math.max(peak, ++active);
+        try {
+          if (started.length === 4) {
+            full.resolve();
+            if (outcome === "abort") controller.abort(reason);
+            if (outcome === "copy failure") throw reason;
+          }
+          await release.promise;
+        } finally {
+          active--;
+        }
+      },
+    }).finally(() => { finished = true; });
+    const guard = setTimeout(() => full.reject(new Error("copy limit not reached")), 3000);
+    try {
+      await Promise.race([full.promise, result]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(started, ["a", "b", "c", "d"]);
+      assert.equal(finished, false);
+    } finally {
+      clearTimeout(guard);
+      release.resolve();
+      if (outcome === "success") await result;
+      else await assert.rejects(result, error => error === reason);
+    }
+    assert.equal(peak, 4);
+    assert.equal(active, 0);
+    assert.equal(started.length, outcome === "success" ? 5 : 4);
+  });
+}
+
+test("dependency copies propagate a final failure below the concurrency limit", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dependency-final-copy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "node_modules"));
+  await writeFile(path.join(root, "node_modules", "only"), "last");
+  const reason = new Error("final copy failed");
+  await assert.rejects(cloneDependencyTrees(root, path.join(root, "target"), [""], {
+    async copy() {
+      await new Promise(resolve => setImmediate(resolve));
+      throw reason;
+    },
+  }), error => error === reason);
 });
 
 test("Corepack cache preparation fails closed when pnpm is not already cached", async () => {
@@ -1690,6 +1901,170 @@ test("caller integrity detects changes on both success and failure paths", async
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("parallel caller snapshots preserve order, all changed roots and the serial digest", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "caller-parallel-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dirs = ["a", "b"].map(name => path.join(root, name));
+  for (const dir of dirs) {
+    await mkdir(dir);
+    await writeFile(path.join(dir, "file"), "before");
+  }
+  const paths = [dirs[0], path.join(root, "absent"), dirs[1]];
+  const timings = new Map();
+  const options = { parallel: true, recordWorker: (key, ms) => timings.set(key, ms) };
+  const snapshot = await captureCallerIntegrity(paths, options);
+  assert.deepEqual([...snapshot], [...await captureCallerIntegrity(paths)]);
+  assert.deepEqual([...timings.keys()].sort(), ["caller1Ms", "caller2Ms"]);
+  await assertCallerIntegrity(snapshot, options);
+  for (const dir of dirs) await writeFile(path.join(dir, "file"), "change");
+  await assert.rejects(assertCallerIntegrity(snapshot, options), error =>
+    error.message.endsWith(dirs.join(", ")));
+});
+
+for (const reason of ["abort", "failure"]) {
+  test("parallel caller scans stop scheduling and drain both slots on " + reason, async () => {
+    const { readCallerPaths } = await import("./gate-runner.mjs");
+    const control = new AbortController();
+    const error = new Error(reason);
+    const gate = Promise.withResolvers(), ready = Promise.withResolvers();
+    const seen = [];
+    let settled = false;
+    const result = readCallerPaths(["first", "second", "unexpected"], {
+      signal: control.signal, parallel: true,
+    }, async (entry, signal) => {
+      seen.push(entry);
+      if (entry === "first") {
+        await ready.promise;
+        if (reason === "failure") throw error;
+        control.abort(error);
+      } else {
+        ready.resolve();
+        await gate.promise;
+        assert.equal(signal.aborted, true);
+      }
+    }).finally(() => { settled = true; });
+    const rejected = assert.rejects(result, err => err === error);
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(seen, ["first", "second"]);
+      assert.equal(settled, false);
+    } finally {
+      gate.resolve();
+      await rejected;
+    }
+  });
+}
+
+test("caller integrity preserves the ordered directory digest and re-reads bytes and link targets", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "caller-tree-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hash = value => createHash("sha256").update(value).digest("hex");
+  const nested = path.join(root, "a", "b");
+  const link = path.join(root, "link");
+  await mkdir(path.dirname(nested));
+  await mkdir(path.join(root, "empty"));
+  await writeFile(path.join(root, "a.txt"), "original");
+  await writeFile(nested, "nested");
+  await symlink("../absent", link);
+  const before = await captureCallerIntegrity([root]);
+  const rows = [
+    [path.join("a", "b"), hash("nested")],
+    ["a.txt", hash("original")],
+    ["link", "link:../absent"],
+  ];
+  assert.deepEqual(before.get(root), { exists: true, kind: "directory", sha256: hash(JSON.stringify(rows)) });
+  await assertCallerIntegrity(before);
+  await writeFile(nested, "edited");
+  await assert.rejects(assertCallerIntegrity(before), /caller path changed/);
+  await writeFile(nested, "nested");
+  await rm(link);
+  await symlink("a/b", link);
+  await assert.rejects(assertCallerIntegrity(before), /caller path changed/);
+});
+
+test("split source hashes preserve DFS boundaries, bytes and literal symlinks across every recheck", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "source-split-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const modules = path.join(root, "node_modules");
+  const store = path.join(modules, ".pnpm");
+  await mkdir(store, { recursive: true });
+  for (const [i, name] of ["a", "a.txt", "b", "Z", "e", "a-1", "z1", "Ω"].entries()) {
+    await mkdir(path.join(store, name));
+    await writeFile(path.join(store, name, "entry"), String(i));
+  }
+  await symlink("../missing", path.join(store, "link"));
+  for (const dir of [root, modules]) {
+    for (const name of [".before", "tail"]) await writeFile(path.join(dir, name), name);
+  }
+  const paths = [root, path.join(root, "tail")];
+  const options = { sourceRoot: root };
+  const { splitSourceDigest } = await import("./gate-runner.mjs");
+  const serial = await captureCallerIntegrity(paths);
+  const split = await captureCallerIntegrity(paths, options);
+  assert.deepEqual(split, serial);
+  assert.equal(await splitSourceDigest(root), serial.get(root).sha256);
+  await assertCallerIntegrity(serial, options);
+  for (const file of ["node_modules/.pnpm/a/entry", "node_modules/tail", ".before"]) {
+    const target = path.join(root, file);
+    const original = await readFile(target);
+    await writeFile(target, "changed");
+    await assert.rejects(assertCallerIntegrity(split, options), /caller path changed/);
+    await writeFile(target, original);
+  }
+  await rm(path.join(store, "link"));
+  await symlink("../different", path.join(store, "link"));
+  await assert.rejects(assertCallerIntegrity(split, options), /caller path changed/);
+  await rename(store, store + "-elsewhere");
+  await symlink(".pnpm-elsewhere", store);
+  assert.equal(await splitSourceDigest(root), undefined);
+  assert.deepEqual(await captureCallerIntegrity(paths, options), await captureCallerIntegrity(paths));
+});
+
+test("source inventory stops and drains existing workers on spawn failure and cancellation", async t => {
+  const { splitSourceDigest } = await import("./gate-runner.mjs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "split-fail-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = path.join(root, "node_modules", ".pnpm");
+  await mkdir(store, { recursive: true });
+  for (let i = 0; i < 10; i++) await writeFile(path.join(store, String(i)), "");
+  for (const reason of ["spawn", "abort"]) {
+    const control = new AbortController();
+    const failure = new Error(reason);
+    const stopped = Promise.withResolvers();
+    const worker = new EventEmitter();
+    worker.terminate = () => stopped.resolve();
+    let settled = false;
+    const run = splitSourceDigest(root, control.signal, ({ slot }) => {
+      if (!slot) return worker;
+      if (reason === "abort") control.abort(failure);
+      throw failure;
+    }).finally(() => { settled = true; });
+    const rejected = assert.rejects(run, error => error === failure);
+    await stopped.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false);
+    worker.emit("exit", 1);
+    await rejected;
+  }
+});
+
+test("aborted caller digest waits for worker exit and rejects even a complete result", async () => {
+  const { waitForDigest } = await import("./digest-worker.mjs");
+  const worker = new EventEmitter();
+  const controller = new AbortController();
+  let terminated = 0;
+  worker.terminate = () => { terminated++; };
+  let settled = false;
+  const result = waitForDigest(worker, "caller", controller.signal).finally(() => { settled = true; });
+  worker.emit("message", "a".repeat(64));
+  controller.abort(new Error("stop caller scan"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(terminated, 1);
+  assert.equal(settled, false);
+  worker.emit("exit", 0);
+  await assert.rejects(result, /stop caller scan/);
 });
 
 test("workspace copying and caller-integrity hashing honor cancellation", async () => {

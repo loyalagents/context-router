@@ -1,5 +1,6 @@
 import {
   evaluateEntry,
+  deniedCategories,
   matchesOperator,
   effectiveDirective,
   validateAccess,
@@ -259,5 +260,58 @@ describe("C2 restrictions are intersected before future C3 disclosure", () => {
     expect(evaluateEntry({ ...grant, access: [] }, entry, purpose, [], 0)).toBe(
       false,
     );
+  });
+});
+
+describe("C8b retained standing rules", () => {
+  const deny = { effect: "deny", operators: ["example.test"] };
+  it.each([
+    ["empty categories", { ...deny, categories: [] }],
+    ["string categories", { ...deny, categories: "other" }],
+    [
+      "array-like categories",
+      { ...deny, categories: { 0: "work_context", length: 1 } },
+    ],
+    ["empty operators", { ...deny, operators: [] }],
+    ["malformed operator", { ...deny, operators: ["invalid"] }],
+    ["empty claims", { ...deny, requires: [] }],
+    ["malformed claims", { ...deny, requires: {} }],
+    ["missing selectors", { effect: "deny" }],
+    ["invalid effect", { ...deny, effect: "allow" }],
+    ["non-object", null],
+  ])("withholds an entry under %s", (_, rule) => {
+    expect(evaluateEntry(grant, entry, purpose, [rule], 0)).toBe(false);
+  });
+  it("distinguishes restrictions proven by valid rules from an uncertain denial", () => {
+    const rules = [
+      { ...deny, categories: [] },
+      { ...deny, categories: ["work_context"] },
+    ];
+    const categories = ["general_preferences", "work_context"];
+    expect(deniedCategories(grant.client, categories, rules)).toEqual(
+      categories,
+    );
+    expect(
+      deniedCategories(grant.client, categories, rules, "confirmed"),
+    ).toEqual(["work_context"]);
+    expect(() =>
+      deniedCategories(grant.client, categories, rules, "review"),
+    ).toThrow();
+  });
+  it("accepts only independently valid exclusions, checking hidden category membership too", () => {
+    const claim = "https://example.test/claim/a";
+    const entitled = { ...grant, client: { ...grant.client, claims: [claim] } };
+    const rules = [
+      { ...deny, operators: ["other.test"], categories: [] },
+      { ...deny, operators: [], requires: [claim] },
+      { ...deny, operators: [], categories: ["work_context"] },
+    ];
+    const single = {
+      ...entry,
+      classification: { categories: ["general_preferences"] },
+    };
+    expect(evaluateEntry(entitled, single, purpose, rules, 0)).toBe(true);
+    expect(evaluateEntry(entitled, entry, purpose, rules, 0)).toBe(false);
+    expect(evaluateEntry(grant, single, purpose, rules, 0)).toBe(false);
   });
 });

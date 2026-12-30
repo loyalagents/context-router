@@ -19,6 +19,8 @@ import {
   AuthorityError,
   CATEGORIES,
   CONTEXT_SCOPES,
+  demoClient,
+  DEMO_SECONDS,
   PURPOSES,
   denied,
   invalid,
@@ -27,24 +29,21 @@ import {
   validateAccess,
   privateId,
 } from "./policy";
-import { authorizationProvider, validateAuthorization } from "./oauth";
+import {
+  authorizationError,
+  authorizationProvider,
+  type AuthorizationErrorPost,
+} from "./oauth";
 import { UnrepresentableExport } from "./portability";
 import { COMPLETION_ONLY, WriteConflict, WriteUnresolved } from "./writes";
 import { CONFLICT_DETECTION } from "./conflicts";
-import { GENERAL_PROFILE } from "./fixtures";
+import { editableStatement, personStatement } from "./person-editor";
 import { requestJson, RequestJsonError } from "./request-json";
 import { mcpHandler } from "./mcp";
+import { ReadValidationError } from "./disclosure";
+const HCP_VERSION = "2.0-draft-4";
 const COOKIE = "__Host-hcp-human";
 class UnsupportedVersion extends Error {}
-const editableStatement = (entry: any) =>
-  entry.content.profile === GENERAL_PROFILE &&
-  typeof entry.content.value === "string" &&
-  ["person-declared", "model-inferred"].includes(
-    entry.assertion.declarationType,
-  ) &&
-  ["active", "conflicted", "expired", "deprecated"].includes(
-    entry.record.status,
-  );
 function accessSummary(access: any[]): string {
   return `<section data-access-summary><ul>${access
     .map((detail) => {
@@ -86,6 +85,27 @@ function json(
   res.setHeader("content-type", type);
   res.end(replacement ?? bytes);
 }
+// Preflight refusals occur before oidc-provider runs. Keep the same form_post
+// transport as a completed interaction, with only fixed errors and correlation.
+function postAuthorizationError(
+  res: ServerResponse,
+  issuer: string,
+  { callback, error, state }: AuthorizationErrorPost,
+): void {
+  const nonce = random();
+  res.statusCode = 400;
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  res.setHeader(
+    "content-security-policy",
+    `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${new URL(callback).origin}; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  res.end(`<!doctype html><html><head><title>Authorization refused</title></head>
+<body><form method="post" action="${escape(callback)}">
+${hidden("error", error)}${hidden("state", state)}${hidden("iss", issuer)}
+<noscript><button type="submit">Return to client</button></noscript></form>
+<script nonce="${nonce}">document.forms[0].submit()</script></body></html>`);
+}
+
 function renderPage(stage: string, title: string, content: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>body{font:16px system-ui;max-width:900px;margin:3rem auto;padding:0 1rem;line-height:1.5;color:#18262d;background:#f8faf9}label{display:block;margin:1rem 0}input,select,button,textarea{font:inherit}textarea{width:100%;box-sizing:border-box}pre{white-space:pre-wrap;overflow-wrap:anywhere}button{margin:1rem 1rem 1rem 0;padding:.5rem .8rem}small{display:block}article,section{background:white;padding:1rem;margin:1rem 0;border:1px solid #d7e1dc;border-radius:8px}a{color:#155b45}nav{display:flex;gap:1rem;flex-wrap:wrap}</style></head><body data-stage="${stage}"><p>Context Router · Synthetic HCP experiment</p><h1>${escape(title)}</h1>${content}</body></html>`;
 }
@@ -150,24 +170,45 @@ async function body(req: IncomingMessage, maximum = 32768): Promise<any> {
   for (const key of form.keys()) if (form.getAll(key).length !== 1) invalid();
   return Object.fromEntries(form);
 }
+// Do not collapse duplicate decisions or grant IDs when accepting JSON.
+function decisionBody(req: IncomingMessage) {
+  return req.headers["content-type"] === "application/json"
+    ? strictJsonBody(req)
+    : body(req);
+}
+function formFields(form: any, ...required: string[]): void {
+  if (
+    !form ||
+    typeof form !== "object" ||
+    Array.isArray(form) ||
+    Object.values(form).some((v) => typeof v !== "string") ||
+    required.some(
+      (k) => !Object.prototype.hasOwnProperty.call(form, k) || !form[k].trim(),
+    )
+  )
+    invalid();
+}
 function selection(form: any): any {
   keys(form, ["csrf", "purposes", "categories", "entryIds", "durationSeconds"]);
   const chosen: any = {};
   for (const k of ["purposes", "categories", "entryIds"])
     if (form[k] !== undefined && form[k] !== "") chosen[k] = form[k].split(",");
-  if (form.durationSeconds !== undefined)
+  if (form.durationSeconds !== undefined) {
+    if (!/^[1-9]\d*$/.test(form.durationSeconds)) invalid();
     chosen.durationSeconds = Number(form.durationSeconds);
+  }
   return chosen;
 }
 export function authorizationHandler(
   authority: AuthorizationRepository,
   entryLabels: () => any[],
+  installed?: import("./installed").InstalledSession,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const provider = authorizationProvider(authority),
     oauth = provider.callback();
   const issuer = authority.configuration.issuer,
     host = new URL(issuer).host;
-  const mcp = mcpHandler(authority);
+  const mcp = mcpHandler(authority, installed);
   const classificationEndpoint =
     /^\/v2\/entries\/([^/]+)\/(categories|purposes)$/;
   const currentHuman = (credential: string) => {
@@ -248,9 +289,14 @@ export function authorizationHandler(
     res.setHeader("cache-control", "no-store");
     res.setHeader("referrer-policy", "strict-origin");
     res.setHeader("x-content-type-options", "nosniff");
-    if (req.url?.split("?")[0] === "/v2/mcp") return mcp(req, res);
-    if (req.url?.startsWith("/v2/"))
-      res.setHeader("hcp-version", "2.0-draft-4");
+    const isMcp = req.url?.split("?")[0] === "/v2/mcp";
+    if (!isMcp && req.url?.startsWith("/v2/"))
+      res.setHeader("hcp-version", HCP_VERSION);
+    authority.assertServing();
+    if (isMcp) {
+      if (installed && Date.now() >= installed.expires) denied();
+      return mcp(req, res);
+    }
     if (
       req.headers.host !== host ||
       Object.keys(req.headers).some(
@@ -263,21 +309,22 @@ export function authorizationHandler(
     const url = new URL(req.url, issuer),
       route = url.pathname;
     if (req.url.length > 16384) invalid();
+    installed?.allow(req.method!, req.url, url);
     if (route.startsWith("/v2/")) {
-      res.setHeader("hcp-version", "2.0-draft-4");
+      res.setHeader("hcp-version", HCP_VERSION);
       if (
         req.headers["hcp-version"] !== undefined &&
-        req.headers["hcp-version"] !== "2.0-draft-4"
+        req.headers["hcp-version"] !== HCP_VERSION
       )
         throw new UnsupportedVersion();
     }
     if (route === "/auth") {
       if (req.method !== "GET" || req.headers.authorization) invalid();
-      try {
-        validateAuthorization(url.searchParams, authority);
-      } catch {
-        invalid();
-      }
+      const failure = authorizationError(url.searchParams, authority);
+      if (failure)
+        return "callback" in failure
+          ? postAuthorizationError(res, issuer, failure)
+          : json(res, 400, failure, "application/json");
       return oauth(req, res);
     }
     if (
@@ -315,7 +362,33 @@ export function authorizationHandler(
         200,
         {
           experimental: true,
-          protocolTarget: "HCP 2.0-draft-4",
+          protocolTarget: `HCP ${HCP_VERSION}`,
+          hcp_version: HCP_VERSION,
+          provider: issuer,
+          protected_resource_metadata:
+            issuer + "/.well-known/oauth-protected-resource",
+          entries_endpoint: issuer + "/v2/entries",
+          grants_endpoint: issuer + "/v2/grants",
+          audit_endpoint: issuer + "/v2/audit",
+          mcp_endpoint: issuer + "/v2/mcp",
+          minimization_method: "lexical",
+          category_registry: "2",
+          supported_categories: [
+            {
+              id: "general_preferences",
+              name: "General preferences",
+              description: CATEGORIES.general_preferences,
+              sensitivity: "low",
+              registry: "2",
+            },
+            {
+              id: "work_context",
+              name: "Work context",
+              description: CATEGORIES.work_context,
+              sensitivity: "medium",
+              registry: "2",
+            },
+          ],
           operations: [
             "own-grant",
             "relinquish",
@@ -324,8 +397,10 @@ export function authorizationHandler(
             "human-revoke",
           ],
           publicEntryRead: authority.entryReadEnabled(),
-          publicEntryWrite: authority.entryReadEnabled(),
-          writeDeclarationTypes: ["person-declared", "model-inferred"],
+          publicEntryWrite: !installed && authority.entryReadEnabled(),
+          writeDeclarationTypes: installed
+            ? []
+            : ["person-declared", "model-inferred"],
           conflict_detection: CONFLICT_DETECTION,
         },
         "application/json",
@@ -337,6 +412,8 @@ export function authorizationHandler(
       );
     if (interactionMatch) {
       if (url.search || req.headers.authorization) invalid();
+      // Do not hold a consent snapshot while a POST body is in flight.
+      const form = req.method === "POST" ? await decisionBody(req) : undefined;
       let interaction: any;
       try {
         interaction = await provider.interactionDetails(req, res);
@@ -344,9 +421,22 @@ export function authorizationHandler(
         if (error.statusCode === 400) denied();
         throw error;
       }
-      if (interaction.uid !== interactionMatch[1]) denied();
+      if (interaction.uid !== interactionMatch[1] || interaction.result)
+        denied();
+      installed?.bind(
+        interaction.uid,
+        interaction.params.state,
+        interaction.exp * 1000,
+      );
       const base = `/interaction/${interaction.uid}`,
         action = interactionMatch[2];
+      // A new human session must not reopen a locally completed decision
+      // when the process stopped before writing the provider result.
+      if (
+        (req.method === "GET" || action === "login") &&
+        authority.consentDecided(interaction.uid)
+      )
+        denied();
       if (req.method === "GET" && !action) {
         const s = browser(req, res);
         if (interaction.prompt.name === "login" || !s.authenticated)
@@ -356,11 +446,14 @@ export function authorizationHandler(
             (c) => c.id === params.client_id,
           )!;
         const requested = params.authorization_details
-          ? validateAccess(JSON.parse(params.authorization_details), true)
+          ? validateAccess(JSON.parse(params.authorization_details))
           : scopeAccess(params.scope);
+        const demo = demoClient(client);
         const purposesMissing = requested.some((d) => !d.purposes);
         const available = purposesMissing
-          ? PURPOSES
+          ? demo
+            ? [PURPOSES[0]]
+            : PURPOSES
           : requested.flatMap((d) => d.purposes);
         return page(
           res,
@@ -368,7 +461,7 @@ export function authorizationHandler(
           "Review requested access",
           `<p>${escape(client.name)} · ${escape(client.operator.name)} (${escape(client.operator.id)})</p>
           ${accessSummary(requested)}
-          <p>Temporary: four hours by default, up to 24 hours. Client copies have a one-hour maximum use period. Grant expiry stops retrieval; an existing copy follows its own use-until. Clients must stop using copies when notified of revocation, or at use-until. These controlled clients make no directive-following claim.</p>
+          <p>Temporary access ${demo ? "for up to 15 minutes. This client has no notification endpoint." : "for four hours by default, up to 24 hours."} Client copies have a one-hour maximum use period. Grant expiry stops retrieval; an existing copy follows its own use-until. Clients must stop using copies when notified of revocation, or at use-until. These controlled clients make no directive-following claim.</p>
           <pre>${escape(JSON.stringify(requested, null, 2))}</pre><dl>${Object.entries(
             CATEGORIES,
           )
@@ -379,16 +472,33 @@ export function authorizationHandler(
             .join("")}</dl>
           <form method="post" action="${base}/review">${hidden("csrf", s.csrf)}
           ${purposesMissing ? `<label>Choose a purpose <select name="purposes" required><option value="">Choose…</option>${available.map((p) => `<option value="${escape(p.code)}">${escape(p.description)}</option>`).join("")}</select></label>` : ""}
-          <label>Duration in seconds (maximum 86400) <input type="number" name="durationSeconds" min="1" max="86400" value="14400" required></label>
-          <label>Narrow categories (comma-separated; blank keeps requested categories) <input name="categories"></label>
+          <label>Duration in seconds (maximum ${demo ? DEMO_SECONDS : 86400}) <input type="number" name="durationSeconds" min="1" max="${demo ? DEMO_SECONDS : 86400}" value="${demo ? DEMO_SECONDS : 14400}" required></label>
+          ${
+            demo
+              ? ""
+              : `          <label>Narrow categories (comma-separated; blank keeps requested categories) <input name="categories"></label>
           <label>Narrow to private entry IDs (comma-separated; blank keeps requested restriction) <input name="entryIds"></label>
-          <details><summary>Synthetic entry labels for narrowing</summary><pre>${escape(JSON.stringify(entryLabels(), null, 2))}</pre></details>
+          <details><summary>Synthetic entry labels for narrowing</summary><pre>${escape(JSON.stringify(entryLabels(), null, 2))}</pre></details>`
+          }
           <button>Review exact grant</button></form><form method="post" action="${base}/decline">${hidden("csrf", s.csrf)}<button>Decline</button></form>`,
         );
       }
       if (req.method !== "POST" || !action) invalid();
-      const form = await body(req);
+      formFields(
+        form,
+        "csrf",
+        ...(["approve", "persist"].includes(action)
+          ? ["reviewId"]
+          : action === "login"
+            ? ["credential"]
+            : []),
+      );
       if (action === "login") {
+        if (
+          interaction.prompt.name !== "login" &&
+          authority.isManagement(cookie(req))
+        )
+          denied();
         keys(form, ["csrf", "credential"]);
         csrf(req, form.csrf);
         const s = authority.loginBrowser(
@@ -411,7 +521,11 @@ export function authorizationHandler(
         );
         return;
       }
-      if (!authority.isManagement(cookie(req))) denied();
+      if (
+        interaction.prompt.name !== "consent" ||
+        !authority.isManagement(cookie(req))
+      )
+        denied();
       if (req.headers.origin !== issuer) denied();
       if (action === "review" || action === "persist") {
         if (action === "review") csrf(req, form.csrf);
@@ -438,6 +552,7 @@ export function authorizationHandler(
                 selection(form),
                 cookie(req) + ":" + interaction.uid,
               );
+        installed?.review(reviewed.expiresAt);
         return page(
           res,
           "review",
@@ -449,12 +564,13 @@ export function authorizationHandler(
           <dl>${Object.entries(CATEGORIES)
             .map(([c, d]) => `<dt>${escape(c)}</dt><dd>${escape(d)}</dd>`)
             .join("")}</dl>
-          <form method="post" action="${base}/approve">${hidden("reviewId", reviewed.reviewId)}${hidden("csrf", reviewed.csrf)}<button${reviewed.access.length ? "" : " disabled"}>Approve access</button></form>${reviewed.grantType === "temporary" ? `<p>Optional persistent access survives this interaction and remains in effect until you revoke it. Electing it here does not approve access; you must still approve the exact grant.</p><form method="post" action="${base}/persist">${hidden("reviewId", reviewed.reviewId)}${hidden("csrf", reviewed.csrf)}<button>Elect persistent access</button></form>` : ""}`,
+          <form method="post" action="${base}/approve">${hidden("reviewId", reviewed.reviewId)}${hidden("csrf", reviewed.csrf)}<button${reviewed.access.length ? "" : " disabled"}>Approve access</button></form>${reviewed.grantType === "temporary" && !demoClient(reviewed.client) ? `<p>Optional persistent access survives this interaction and remains in effect until you revoke it. Electing it here does not approve access; you must still approve the exact grant.</p><form method="post" action="${base}/persist">${hidden("reviewId", reviewed.reviewId)}${hidden("csrf", reviewed.csrf)}<button>Elect persistent access</button></form>` : ""}`,
         );
       }
       if (action === "decline") {
         keys(form, ["csrf"]);
         csrf(req, form.csrf);
+        authority.decline(cookie(req), interaction.uid);
         await provider.interactionFinished(
           req,
           res,
@@ -471,17 +587,20 @@ export function authorizationHandler(
         cookie(req) + ":" + interaction.uid,
         "browser",
       );
+      if (installed) installed.approved = committed;
       const grant = new provider.Grant({
         jti: committed.grantId,
         accountId: authority.accountId(),
         clientId: committed.client.id,
       });
       grant.addResourceScope(issuer, committed.scopes.join(" "));
-      for (const d of authority.ownGrant(committed.grantId, committed.client.id)
-        .grants[0].access)
+      for (const d of authority.oauthGrant(
+        committed.grantId,
+        committed.client.id,
+      ).access)
         grant.addRar(d);
       await grant.save();
-      authority.ownGrant(committed.grantId, committed.client.id);
+      authority.oauthGrant(committed.grantId, committed.client.id);
       await provider.interactionFinished(
         req,
         res,
@@ -551,7 +670,9 @@ export function authorizationHandler(
         for (const key of url.searchParams.keys())
           if (url.searchParams.getAll(key).length !== 1) invalid();
         const query: any = Object.fromEntries(
-          [...url.searchParams].filter(([, value]) => value !== ""),
+          [...url.searchParams].filter(
+            ([key, value]) => key === "cursor" || value !== "",
+          ),
         );
         keys(query, [
           "client",
@@ -573,7 +694,7 @@ export function authorizationHandler(
           res,
           "history",
           "Activity",
-          activityPage(result, query.limit),
+          activityPage(result, query.limit, !!installed),
         );
       }
       if (route === "/manage/disclosures" && req.method === "GET") {
@@ -638,6 +759,14 @@ export function authorizationHandler(
         if (typeof form.source !== "string") invalid();
         if (form.action !== "review") invalid();
         const review = authority.reviewImport(s.token, input, s.token);
+        if (!review.reviewId)
+          return managementPage(
+            s.token,
+            res,
+            "import-review",
+            "Import unavailable",
+            `<pre>${escape(JSON.stringify(review.blockers, null, 2))}</pre><a href="/manage/import">Back to import</a>`,
+          );
         return managementPage(
           s.token,
           res,
@@ -691,6 +820,7 @@ export function authorizationHandler(
             "requires",
           ]);
           csrf(req, form.csrf);
+          if (installed && !form.id) denied();
           if (form.id) authority.removePolicy(s.token, form.kind, form.id);
           else {
             const input: any = {};
@@ -711,23 +841,48 @@ export function authorizationHandler(
           res,
           "policy",
           "Standing rules and directives",
-          `<p><a href="/manage">Grant controls</a></p><p>Rules deny access immediately for current and future grants. Removing a rule does not restore a revoked grant. Clients receive applicable directive text; their declared compliance is not verified.</p>${[
-            "rules",
-            "directives",
-          ]
-            .map(
-              (kind) =>
-                `<h2>${escape(kind)}</h2>${authority
-                  .listPolicy(s.token, kind)
-                  .map(
-                    (p) =>
-                      `<pre>${escape(JSON.stringify(p, null, 2))}</pre><form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}${hidden("id", p.ruleId ?? p.directiveId)}<button>Remove</button></form>`,
-                  )
-                  .join(
-                    "",
-                  )}<form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}<label>Operators, separated by commas <input name="operators"></label><label>Categories, separated by commas (blank means all) <input name="categories"></label>${kind === "rules" ? '<label>Required client claim URIs, separated by commas <input name="requires"></label>' : '<label>Action (share, sign, transact or URI) <input name="action" required></label><label>Effect <select name="effect"><option>deny</option><option>ask-first</option><option>permit</option></select></label><label>Text that clients will receive <textarea name="text" required></textarea></label>'}<button>Set ${kind === "rules" ? "rule" : "directive"}</button></form>`,
-            )
-            .join("")}`,
+          installed
+            ? ["rules", "directives"]
+                .map(
+                  (kind) =>
+                    "<h2>" +
+                    escape(kind) +
+                    "</h2>" +
+                    authority
+                      .listPolicy(s.token, kind)
+                      .map(
+                        (p) =>
+                          "<pre>" +
+                          escape(JSON.stringify(p, null, 2)) +
+                          '</pre><form method="post">' +
+                          hidden("csrf", s.csrf) +
+                          hidden("kind", kind) +
+                          hidden(
+                            "id",
+                            kind === "rules" ? p.ruleId : p.directiveId,
+                          ) +
+                          "<button>Remove</button></form>",
+                      )
+                      .join(""),
+                )
+                .join("")
+            : `<p><a href="/manage">Grant controls</a></p><p>Rules deny access immediately for current and future grants. Removing a rule does not restore a revoked grant. Clients receive applicable directive text; their declared compliance is not verified.</p>${[
+                "rules",
+                "directives",
+              ]
+                .map(
+                  (kind) =>
+                    `<h2>${escape(kind)}</h2>${authority
+                      .listPolicy(s.token, kind)
+                      .map(
+                        (p) =>
+                          `<pre>${escape(JSON.stringify(p, null, 2))}</pre><form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}${hidden("id", kind === "rules" ? p.ruleId : p.directiveId)}<button>Remove</button></form>`,
+                      )
+                      .join(
+                        "",
+                      )}<form method="post">${hidden("csrf", s.csrf)}${hidden("kind", kind)}<label>Operators, separated by commas <input name="operators"></label><label>Categories, separated by commas (blank means all) <input name="categories"></label>${kind === "rules" ? '<label>Required client claim URIs, separated by commas <input name="requires"></label>' : '<label>Action (share, sign, transact or URI) <input name="action" required></label><label>Effect <select name="effect"><option>deny</option><option>ask-first</option><option>permit</option></select></label><label>Text that clients will receive <textarea name="text" required></textarea></label>'}<button>Set ${kind === "rules" ? "rule" : "directive"}</button></form>`,
+                )
+                .join("")}`,
         );
       }
       if (
@@ -952,28 +1107,7 @@ export function authorizationHandler(
               expectedVersion: Number(form.expectedVersion),
               reason: "Person withdrew their statement",
             }
-          : {
-              purpose: form.purpose,
-              ...(current
-                ? {
-                    expectedVersion: Number(form.expectedVersion),
-                    reason: "Person edited their statement",
-                  }
-                : {
-                    schema: "https://hcp.example/spec/entry/2.0-draft-4",
-                    subject: { id: authority.accountId() },
-                    classification: { categories: [form.category] },
-                  }),
-              content: {
-                ...(current?.content ?? {
-                  profile:
-                    "https://hcp.example/spec/profiles/general-context/2.0",
-                }),
-                value: form.value,
-              },
-              assertion: { declarationType: "person-declared" },
-              record: { provenance: { source: "person-input" } },
-            };
+          : personStatement(authority, current, form);
         const review = authority.reviewPersonWrite(
           s.token,
           withdraw ? "withdraw" : current ? "revise" : "create",
@@ -1100,13 +1234,17 @@ export function authorizationHandler(
             ? Number(url.searchParams.get("version"))
             : undefined,
         );
-        const history = authority.audit(s.token, {
-          entryId: id!,
-          limit: 20,
-          ...(url.searchParams.has("cursor")
-            ? { cursor: url.searchParams.get("cursor")! }
-            : {}),
-        });
+        const history = authority.audit(
+          s.token,
+          {
+            entryId: id!,
+            limit: 20,
+            ...(url.searchParams.has("cursor")
+              ? { cursor: url.searchParams.get("cursor")! }
+              : {}),
+          },
+          `entry-history:${url.searchParams.has("version") ? result.entry.record.version : "latest"}`,
+        );
         return managementPage(
           s.token,
           res,
@@ -1118,6 +1256,7 @@ export function authorizationHandler(
             s.csrf,
             editableStatement(result.entry),
             PURPOSES,
+            url.searchParams.has("version"),
           ),
         );
       }
@@ -1126,20 +1265,35 @@ export function authorizationHandler(
           s.token,
           res,
           "entries",
-          "Retained entries",
-          entryList(
-            authority.managementEntries(s.token).map((entry) => ({
-              entry,
-              canEdit: editableStatement(entry),
-            })),
-          ),
+          installed ? "Demo memories" : "Retained entries",
+          installed
+            ? `<p>${escape(authority.configuration.clients[0].name)} can read only the preference after you approve access. The work item stays private.</p><div class="entries">` +
+                authority
+                  .managementEntries(s.token)
+                  .map(
+                    (e) =>
+                      "<article><h2>" +
+                      escape(e.classification.categories.join(", ")) +
+                      "</h2><p>" +
+                      escape(e.content.value) +
+                      "</p></article>",
+                  )
+                  .join("") +
+                "</div>"
+            : entryList(
+                authority.managementEntries(s.token).map((entry) => ({
+                  entry,
+                  canEdit: editableStatement(entry),
+                })),
+              ),
         );
       }
       if (route === "/manage/revoke" && req.method === "POST") {
-        const form = await body(req);
+        const form = await decisionBody(req);
         keys(form, ["csrf", "grantId"]);
+        formFields(form, "csrf", "grantId");
         csrf(req, form.csrf);
-        authority.revoke(s.token, form.grantId);
+        authority.revoke(s.token, form.grantId, true);
         res.writeHead(303, { location: "/manage?status=all" });
         res.end();
         return;
@@ -1155,21 +1309,21 @@ export function authorizationHandler(
         : grants;
       for (const key of url.searchParams.keys())
         if (url.searchParams.getAll(key).length !== 1) invalid();
+      if (!id && url.searchParams.has("cursor")) invalid();
       const history = id
-        ? authority.audit(s.token, {
-            grantId: id,
-            limit: 20,
-            ...(url.searchParams.has("cursor")
-              ? { cursor: url.searchParams.get("cursor")! }
-              : {}),
-          })
+        ? authority.audit(
+            s.token,
+            {
+              grantId: id,
+              limit: 20,
+              ...(url.searchParams.has("cursor")
+                ? { cursor: url.searchParams.get("cursor")! }
+                : {}),
+            },
+            "grant-history",
+          )
         : { events: [], nextCursor: null };
-      const copies = new Map(
-        selected.map((g) => [
-          g.grantId,
-          authority.lastPossibleCopyUseUntil(s.token, g.grantId),
-        ]),
-      );
+      const copies = authority.copyStatus(s.token);
       return managementPage(
         s.token,
         res,
@@ -1182,6 +1336,7 @@ export function authorizationHandler(
           id,
           s.csrf,
           url.searchParams.get("status") ?? "active",
+          !!installed,
         ),
       );
     }
@@ -1311,6 +1466,7 @@ export function authorizationHandler(
             throw error;
           }
         }
+        const validate = installed?.admitRead(credential);
         const prepared = await authority.prepareRead(
           credential,
           isQuery ? "query" : "get",
@@ -1319,6 +1475,7 @@ export function authorizationHandler(
         );
         res.statusCode = 200;
         res.setHeader("content-type", "application/ld+json");
+        validate?.();
         authority.releaseRead(prepared, (bytes) => {
           res.end(bytes);
         });
@@ -1329,32 +1486,33 @@ export function authorizationHandler(
       );
       if (grantMatch) {
         if (req.method === "GET" && !grantMatch[1]) {
-          const result = human
-            ? {
-                grants: authority.listGrants(
-                  credential,
-                  url.searchParams.get("status") ?? "active",
-                ),
-              }
-            : contextOperation(credential, () =>
-                authority.ownGrant(token.grantId, token.clientId),
-              );
-          if (!human && !authority.protocolFind("AccessToken", credential))
-            throw new AuthorityError("unauthenticated");
-          if (!human && url.search) denied();
-          return human
-            ? managementJson(credential, res, 200, result)
-            : json(res, 200, result);
+          if (human) {
+            const grants = authority.listGrants(
+              credential,
+              url.searchParams.get("status") ?? "active",
+            );
+            return managementJson(credential, res, 200, { grants });
+          }
+          if (url.search) denied();
+          const result = contextOperation(credential, () =>
+            authority.ownGrant(token.grantId, token.clientId),
+          );
+          return json(res, 200, result, "application/ld+json", () => {
+            // Serialization can cross either the token or grant deadline.
+            const current = authority.protocolFind("AccessToken", credential);
+            if (
+              !current ||
+              current.grantId !== token.grantId ||
+              current.clientId !== token.clientId
+            )
+              throw new AuthorityError("unauthenticated");
+          });
         }
         if (req.method === "DELETE" && grantMatch[1] && !url.search) {
           if (human) authority.revoke(credential, grantMatch[1]);
           else
             contextOperation(credential, () =>
-              authority.relinquish(
-                token.grantId,
-                token.clientId,
-                grantMatch[1],
-              ),
+              authority.relinquish(credential, grantMatch[1]),
             );
           return json(res, 204, undefined);
         }
@@ -1652,7 +1810,9 @@ export function authorizationHandler(
                 ? "Retry the same request and key after the indicated delay."
                 : status === 503
                   ? "The experiment cannot determine or report this request's outcome."
-                  : "The request does not satisfy this operation's authorization or input requirements.",
+                  : error instanceof ReadValidationError
+                    ? error.detail
+                    : "The request does not satisfy this operation's authorization or input requirements.",
         },
         "application/problem+json",
         releaseError,

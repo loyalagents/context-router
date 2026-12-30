@@ -5,6 +5,7 @@
  * BEFORE the test framework is installed. This ensures environment
  * variables are set before any modules are imported.
  */
+import { testDatabaseTarget } from './test-database-target';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 
@@ -31,3 +32,6 @@ if (process.env.NODE_ENV !== 'test') {
       `Make sure .env.test exists at ${envPath}`,
   );
 }
+
+// Pin the validated target for other clients and child processes as well.
+process.env.DATABASE_URL = testDatabaseTarget().databaseUrl;

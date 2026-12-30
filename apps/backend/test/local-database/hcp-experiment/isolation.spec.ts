@@ -93,10 +93,28 @@ it("only explicit synthetic compositions import HCP infrastructure; no legacy mo
   for (const name of [
     "hcp-source.ts",
     "infrastructure/hcp-experiment/source.ts",
+    "infrastructure/hcp-experiment/app-profiles.ts",
+    "infrastructure/hcp-experiment/app-management.ts",
+    "infrastructure/hcp-experiment/controlled-configuration.ts",
   ]) {
     const source = fs.readFileSync(path.join(src, name), "utf8");
     expect(source).not.toMatch(
       /@nestjs|modules\/|local-ui|mcp\/|local-model|Prisma|SqliteDatabase|PreferenceService|process\.env\.(?:HOME|DATABASE|LOCAL_)/,
+    );
+  }
+  const web = path.resolve(src, "../../web");
+  for (const file of [
+    path.join(web, "dev-demo.mjs"),
+    ...files(path.join(web, "contributor/app")),
+    ...fs
+      .readdirSync(path.join(web, "contributor"))
+      .filter((name) => /\.(?:tsx?|mjs)$/.test(name))
+      .map((name) => path.join(web, "contributor", name)),
+    path.join(web, "components/local/ContextList.tsx"),
+    path.join(web, "components/local/DemoShell.tsx"),
+  ]) {
+    expect(fs.readFileSync(file, "utf8")).not.toMatch(
+      /@apollo|@auth0|\/local-ui|local-transport|localStorage|sessionStorage|@nestjs|local-model|PreferenceService|process\.env\.(?:DATABASE|LOCAL_)/,
     );
   }
   const presentation = fs.readFileSync(

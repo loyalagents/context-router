@@ -81,14 +81,15 @@ test('administrative smoke policy denies TLS even to its configured port without
 });
 
 for (const failure of ['malformed', 'truncated', 'timeout'])
-  test(`MCP smoke ${failure} response rejects and releases its owned socket`, async () => {
+  test(`MCP smoke ${failure} response rejects and releases its owned socket`, async (t) => {
     const sockets = new Set();
+    let peer;
     const server = http.createServer((_req, res) => {
+      peer = res;
       if (failure === 'malformed') res.end('not-json');
       if (failure === 'truncated') {
         res.writeHead(200, { 'content-length': '1000' });
         res.write('{');
-        setTimeout(() => res.destroy(), 5);
       }
     });
     server.on('connection', (socket) => {
@@ -98,16 +99,30 @@ for (const failure of ['malformed', 'truncated', 'timeout'])
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     try {
-      await assert.rejects(
-        smoke.requestMcpSmoke(
-          server.address().port,
-          'synthetic',
-          {},
-          {},
-          { timeoutMs: 30 },
-        ),
-        /Local MCP smoke failed/,
+      // Observe the real HTTP exchange. Only the timeout case should race a
+      // short deadline. A generic timeout must not satisfy a protocol test.
+      const request = t.mock.method(http, 'request');
+      const pending = smoke.requestMcpSmoke(
+        server.address().port, 'synthetic', {}, {},
+        failure === 'timeout' ? { timeoutMs: 30 } : {},
       );
+      let body = '', response;
+      request.mock.calls[0].result.once('response', incoming => {
+        response = incoming;
+        incoming.on('data', chunk => {
+          body += chunk;
+          if (failure === 'truncated') peer.destroy();
+        });
+      });
+      await assert.rejects(pending, /Local MCP smoke failed/);
+      if (failure === 'malformed') {
+        assert.equal(body, 'not-json');
+        assert.equal(response.complete, true);
+      } else if (failure === 'truncated') {
+        assert.equal(body, '{');
+        assert.equal(response.aborted, true);
+        assert.equal(response.complete, false);
+      }
       const end = Date.now() + 1000;
       while (sockets.size) {
         assert.ok(Date.now() < end, 'owned request socket must close');
@@ -171,8 +186,12 @@ test('local gate and product CI retain the local MCP suite', async () => {
       new URL('../../.github/workflows/local-migration-baseline.yml', import.meta.url),
       'utf8',
     ),
-    /run: pnpm --filter backend test:local-mcp/,
+    /run: node scripts\/local-migration\/ci-backend-pair\.mjs/,
   );
+  const { runBoundaries } = await import('./ci-backend-pair.mjs');
+  const commands = [];
+  await runBoundaries(new AbortController().signal, async argv => { commands.push(argv.join(' ')); });
+  assert.equal(commands.filter(cmd => cmd === 'pnpm --filter backend test:local-mcp').length, 1);
 });
 
 test('MCP success rejects omitted recovery ownership and incomplete backup/restore evidence', () => {

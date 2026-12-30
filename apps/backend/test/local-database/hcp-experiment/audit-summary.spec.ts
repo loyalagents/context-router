@@ -52,7 +52,10 @@ it("summarizes immutable per-copy facts before combining grant-specific revocati
     entries: 1,
     retrievals: 2,
     usableUntil: at(30),
-    notification: "delivered",
+    grants: [
+      { grantId: "A1", status: "revoked", notification: "delivered" },
+      { grantId: "A2", status: "active", notification: "none" },
+    ],
     categories: ["general_preferences"],
   });
   expect(
@@ -104,10 +107,18 @@ it("finds immutable policy/grant categories and reported sharing entry reference
       eventType: "grant.issued",
       data: { access: [{ categories: ["general_preferences"] }] },
     },
-  ])
+  ]) {
     expect(
       audit.matchesAudit(e, { category: "general_preferences" }, new Map()),
+    ).toBe(false);
+    expect(
+      audit.matchesAudit(
+        { ...e, categories: ["general_preferences"] },
+        { category: "general_preferences" },
+        new Map(),
+      ),
     ).toBe(true);
+  }
   expect(
     audit.matchesAudit(
       {
@@ -131,7 +142,12 @@ it("finds immutable policy/grant categories and reported sharing entry reference
   ])
     expect(
       audit.matchesAudit(
-        { eventType, grantId: "A1", data: {} },
+        {
+          eventType,
+          grantId: "A1",
+          categories: ["general_preferences"],
+          data: {},
+        },
         { category: "general_preferences" },
         grants,
       ),
@@ -142,7 +158,7 @@ it("finds immutable policy/grant categories and reported sharing entry reference
       { category: "work_context" },
       grants,
     ),
-  ).toBe(true);
+  ).toBe(false);
   expect(
     audit.matchesAudit(
       { eventType: "directive.set", data: { categories: [] } },
@@ -158,8 +174,13 @@ it("finds both recorded sides of an imported recategorization without current en
     categories: ["work_context"],
     data: { from: ["general_preferences"], to: ["work_context"] },
   };
+  expect(
+    audit.matchesAudit(event, { category: "general_preferences" }, new Map()),
+  ).toBe(false);
   for (const category of ["general_preferences", "work_context"])
-    expect(audit.matchesAudit(event, { category }, new Map())).toBe(true);
+    expect(audit.matchesAudit(event, { category }, new Map(), {}, true)).toBe(
+      true,
+    );
   expect(audit.matchesAudit(event, { category: "health" }, new Map())).toBe(
     false,
   );
@@ -261,7 +282,7 @@ it("matches initiator and beneficiary independently and never fills missing prio
     eventType: "grant.revoked",
     timestamp: at(0),
     grantId: "late",
-    participants: { initiator: { id: "manager" } },
+    participants: { initiator: { id: "manager", role: "management-client" } },
     data: {},
   };
   const later = {

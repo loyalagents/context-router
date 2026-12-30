@@ -5,6 +5,10 @@
 - Source of truth: `apps/web/local-ui.mjs`, `apps/backend/src/bootstrap/local-ui.ts`, `apps/backend/src/local-ui/`, `apps/web/components/local/`
 - Last reviewed: 2026-10-04
 
+Use this guide for the existing React dashboard and its local GraphQL session.
+For provider-rendered HCP pages use the [synthetic source runbook](HCP_SOURCE.md).
+For React work with the HCP provider, start the [contributor app](CONTRIBUTOR_APP.md).
+
 The reused dashboard runs on literal IPv4 loopback with SQLite and one local
 principal. Browser and MCP requests enter the same application services and model
 admission owner. No Auth0 account, hosted database or hosted inference service is
@@ -13,10 +17,10 @@ remain available. This is a manual production launch, not an installer or deskto
 
 ## Build And Start Without A Model
 
-Use Node **24.21.0** and pnpm **10.25.0** from this checkout:
+Complete [contributor setup](../../README.md#contributor-start), then build
+the backend and web app from the same checkout.
 
 ```sh
-pnpm install --frozen-lockfile
 pnpm --filter backend prisma:generate
 pnpm --filter backend build
 pnpm --filter web build
@@ -208,13 +212,13 @@ this step does not add parser isolation or decompression limits to that pipeline
 Local PDF form fill always uses policy v2. Existing nonempty fields remain unless
 the user explicitly names fields to overwrite. This still enforces types, domains,
 source slugs and field policy. Inspect partial/skipped outcomes and the downloaded
-PDF. Existing field values are not added to the model prompt. Smart search uses the
-same selected model; literal search needs no model. Local smart search includes
-authorized stored values alongside compact definition metadata, using temporary
-references that map back to canonical slugs. MCP value permissions apply before
-model context, including archived sensitive definitions. Hosted adapters retain
-definition-only prompts. Oversized catalogs still fail at the model's context
-limit, with literal search remaining available.
+PDF. Existing field values are not added to the model prompt.
+
+[Smart search](../current/WORKFLOWS.md#surfaces-and-authorization) uses the
+same selected model and can include readable stored values. For MCP requests,
+value permissions apply before local inference, including for archived
+sensitive definitions. If a catalog exceeds the model's context limit, use
+literal search. It needs no model.
 
 The UI offers cancellation and shorter deadlines (5/30/180 seconds). Requests also
 end on disconnect/logout/expiry, and late results cannot repopulate a locked view.
@@ -242,15 +246,148 @@ umbrella and root `pnpm test:web` include both. The focused selector refuses a
 changed file census until every new suite is explicitly classified.
 The umbrella runs at most two isolated test files concurrently; tests within each
 file and the focused commands remain serial. Fixtures own separate temporary
-state, browser instances and ephemeral ports; application builds are read-only.
+state, browser instances and ephemeral ports. Application builds are read-only.
+Each dashboard fixture starts its own UI process before preparing its private
+store. Next.js prepares first, then the backend modules load. An independent
+pipe signals that identity, any demo import and client provisioning succeeded.
+Only then may the application open the database, listen or issue an unlock.
+Ordinary CLI launches have no such pipe. The test waits for a complete ready
+line on stdout and Chromium launch before opening a page. It keeps stdin
+available for unlock and closes even a late browser on startup failure.
+The fixture's CLI and UI children reuse a private Node compile
+cache within one test file, removed at file teardown. The HCP source CLI
+children use a separate file-local cache. Teardown waits for those children
+to close before deleting it. Chromium gets no cache path. Coverage runs and
+`NODE_DISABLE_COMPILE_CACHE=1` disable these caches.
 
-Optional timing uses `LOCAL_UI_TEST_TIMING=1 pnpm --filter web test:browser`.
-Each fixture emits one diagnostic with fixed mode and numeric setup, body and
-cleanup milliseconds. The body interval runs from fixture return to teardown;
-a setup failure has no body interval. Diagnostics contain no test names, paths,
-URLs, credentials or state. They do not change test verdicts, browser/process
-ownership or teardown. These measurements attribute time; they are not a speedup
-claim or qualification evidence.
+In Product CI, `LOCAL_UI_TEST_PRESTART=1` lets a plain manual fixture start
+[one spare UI process](../../apps/web/test/fixture-server.mjs) in a fresh
+directory while its test body runs. The next eligible fixture takes it once.
+Grant, Activity, permissions and both client name suites also initialize,
+upgrade and provision that spare store in a fresh child. Its UI stays gated until the next eligible
+test claims it and the child exits successfully with validated receipts.
+The claiming test still sets up its own demo roles. Other manual fixtures prepare
+their own stores after claiming the UI.
+
+Before selected AI and saved snapshot cases, the fixture can prepare one
+fresh synthetic TLS peer, gated UI and private store for the next model
+case. Only a model case without demo or sharing can claim them. Demo and
+temporary sharing fixtures start their own processes. File teardown drains
+unused work, stops leftover peers and UIs and removes spare workspaces
+before removing the compile cache. Disabling the cache disables prestart.
+
+The temporary sharing browser test advances the browser clock through the
+two-second polling interval and waits for the actual status response. The
+service, peer and authorization expiry continue to use real time.
+
+Main Product CI runs the [web suite in four groups](../../scripts/local-migration/ci-test-partitions.mjs).
+All four jobs are required together. Each runs up to two web files at once.
+[OAuth and HCP source](../../scripts/local-migration/ci-frontend-overlap.mjs) can start
+as soon as the backend build and validated Chromium installation finish.
+Other suites also wait for the production web build. All three prerequisites
+must pass in each job. After the frozen install, Prisma and GraphQL
+generation run together while font verification continues. Both generators
+must finish before either build. Chromium waits for the install and font
+verification. The installer runs at nice level 10 and the backend build at
+level 5. The four disposable hosted Linux builds use memory-only Webpack
+caching with the same tracing, compilation and standalone output checks.
+
+- `frontend-browser-tests` starts OAuth and Activity as their prerequisites
+  finish. After the web build, the next available slot runs permissions,
+  including both demo session permission changes and their Activity checks.
+  Independent manual Activity cases run between the full demo exchange
+  cases. Only one fresh full import can be prepared ahead of time.
+- `frontend-dashboard-tests` runs historical recovery alone, then historical
+  home alongside the demo dashboard, launch, session and five uncertain
+  refresh cases. Recovery and home share five minutes. The manifest case checks
+  the first completed record and every 32nd record through 192. Each record
+  requires two validated MCP mutations. Each half of the import, manifest
+  publication and signal acknowledgement still has a 20-second limit.
+  Intermediate counts never restart those timers. Only this case can take
+  up to 45 seconds, and only if record 128 arrives within 30 seconds of test
+  start, including prior home setup.
+- `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
+  historical demo files other than home and recovery, including new files.
+  When HCP source starts before Next finishes, it runs at nice level 10 to
+  yield CPU to the build. The later grants and historical commands inherit
+  the same scheduling priority so they compete equally with HCP source.
+- `frontend-build` runs AI, contributor, client names and the remaining web
+  files before checking generated clients. Two files split the delayed saved
+  snapshot cases between the existing two workers. One covers newer reads and manual
+  saves. The other covers manual deletion and creation.
+
+For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between
+checkpoints. Write and publication `elapsedMs` start at child launch. The
+first write includes startup and publication includes verification and
+provisioning. At records 32 and 128, `scratchWriteSyncMs` measures a separate
+4 KiB write and flush on the fixture filesystem. It approximates filesystem
+latency. SQLite commit times may differ. A dash means the sample was
+unavailable. The probes run asynchronously and never touch the database.
+
+[Paired commands](../../scripts/local-migration/ci-frontend-pair.mjs) use
+isolated temporary directories. Historical commands run from the repository
+root. Two serial workers share one five-minute deadline in the demo job.
+One runs demo integration and both desktop suites. The other runs the
+historical browser, durable integration and all remaining files in this job.
+The local web umbrella still runs every web file.
+
+Compare `frontend-timing` with `frontend-pressure` for each setup phase and
+suite. `setup=graphql` includes the prebuild toolchain check and code
+generation. `setup=next` covers the Next command. `setup=web` measures wall
+time from prebuild through Next, including any wait for Prisma. Only active
+prebuild and Next time consume the shared five-minute build budget.
+`cpuPressureMs` measures time that runnable work waited for host CPU.
+`throttledMs` measures cgroup throttling. A dash means unavailable. Windows
+overlap across workers, so compare them individually. The demo job sets
+`CR_HISTORICAL_TIMING=1` only for the two historical workers. Their
+`historical-fixture` records time individual preparation, server readiness
+and verification calls, including expected failures.
+
+Each fixture runs the compiled identity initialization, MCP upgrade and initial
+provisioning commands in order in a fresh child process. Seeded demos import
+between upgrade and provisioning, so they provision the peer separately.
+Unseeded demo connections batch writer rename, writer permissions, reader
+provisioning and reader permissions in another child. The child reads the
+reader ID from the newly issued test credential. The parent verifies the
+ordered receipts, distinct IDs and read-only policy.
+A failed command stops its batch. Tests read live client state for subsequent
+renames, permissions and revocation checks.
+
+Eight UI cases (structured editing, connection details, access summaries,
+Review access, failed refresh, client rename, focus refresh with drafts and
+sensitivity refresh) import one verified active record per category under a
+test-only seed identity. Three more (live Activity polling, Claude launch and
+isolated demo permission Save) add a verified non-sensitive Work record so
+the reader has a real search result. The filtered edit and automatic selection
+tests add a second Career record as well. Reversing the list then moves the
+selected record within its category, and editing one project match leaves
+two alternatives. All three samples have separate identities, use real MCP
+imports with fresh clients and preserve the original policies and importer
+revocation. Health, model and full-list scenarios keep the complete seed.
+
+The four web test steps enable browser fixture timing in Product CI.
+To enable it locally, run `LOCAL_UI_TEST_TIMING=1 pnpm --filter web test:browser`.
+Each fixture reports setup, body and cleanup milliseconds. The body runs from
+fixture return to teardown. Failed setup has no body interval. A separate
+startup record measures administration, demo import, separate provisioning,
+model setup, UI readiness, Chromium launch, page setup and final fixture reads.
+UI readiness runs from process launch through the ready line. For an early
+launch, `prestartMs` measures the lead before fixture setup began. For
+prepared manual stores, `adminMs` covers the full batch and `adminWaitMs` measures
+the portion the next fixture waited for. Compare
+`setupMs` to measure the wait seen by the test. A dedicated
+fixture pipe reports four intervals within it. `nextPrepareMs` includes Next
+import and preparation. `backendLoadMs` measures loading the UI bootstrap,
+`storeWaitMs` includes time waiting for the next test to claim the process
+and finish store preparation, and `backendInitMs`
+measures application creation. These omit process launch and unlock delivery.
+The full UI readiness interval overlaps
+store setup and Chromium launch. Use total setup time for comparisons across
+that change and avoid adding overlapping intervals. Demo role setup happens after the
+fixture returns and counts toward the body. Unused or unfinished phases are
+`null`. These records contain fixed fields and modes, with no test names,
+paths, URLs, credentials or state. Reporting does not affect test verdicts or
+resource cleanup.
 
 Run the full local gate only when the
 [validation matrix](AGENT_WORKFLOW.md#default-and-exceptions) or a current scoped
@@ -293,10 +430,6 @@ qualification require their own evidence and applicable authorization.
 
 ## Installed Historical Demo
 
-The native app now owns a separate persistent historical demo store. Its
-**Demo setup…** panel provides packaged generation/endpoint-bound A/B login and
-launch commands plus C Desktop prepare/apply. No checkout or manual token/config
-construction is needed for that flow. The existing source/manual recipes above
-remain independent. See [installed demo mode](INSTALLED_MAC_APP.md#historical-demo-mode)
-for lifecycle, explicit provider login, stale-command refusal, durable C snapshots
-and the remaining human acceptance limits.
+For the native menu, persistent sample store and **Demo setup…** panel, use
+[installed demo mode](INSTALLED_MAC_APP.md#historical-demo-mode). Keep the
+manual dashboard's database and identity roots separate.

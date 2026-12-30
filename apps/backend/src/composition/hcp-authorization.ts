@@ -1,4 +1,4 @@
-/** Explicit, isolated C2 HTTPS composition. It is never loaded by installed application roots. */
+/** Explicit, isolated C2 HTTPS composition. Only the isolated demo may opt in from the installed app. */
 import { createServer } from "node:https";
 import type { ServerOptions } from "node:https";
 import {
@@ -18,6 +18,7 @@ export interface AuthorizationExperimentOptions extends ExperimentOptions {
   reopen?: boolean;
   copyLifetimeMs?: number;
   notificationCa?: Buffer;
+  installed?: import("../infrastructure/hcp-experiment/installed").InstalledSession;
   initialize?: (
     bootstrap: Readonly<{
       review(credential: string): any;
@@ -48,6 +49,7 @@ export async function createSyntheticAuthorization(
   const store = options.reopen
     ? SyntheticExperiment.open(paths, options)
     : SyntheticExperiment.create(paths, options);
+  let sweep: NodeJS.Timeout | undefined;
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   try {
@@ -81,25 +83,40 @@ export async function createSyntheticAuthorization(
       if (!authority.entryReadEnabled())
         throw new Error("Synthetic fixture approval incomplete");
     }
+    options.installed?.attach(authority, options.humanCredential);
     server.on(
       "request",
-      authorizationHandler(authority, () =>
-        store.inspectEntries().map((e) => ({
-          id: e.id,
-          categories: e.classification.categories,
-          content: e.content,
-        })),
+      authorizationHandler(
+        authority,
+        () =>
+          store.inspectEntries().map((e) => ({
+            id: e.id,
+            categories: e.classification.categories,
+            content: e.content,
+          })),
+        options.installed,
       ),
     );
     const notifications = options.notificationCa
       ? startNotifications(authority, options.notificationCa)
       : undefined;
+    // Access reconciles synchronously. Bound the delay while idle as well.
+    sweep = setInterval(() => {
+      try {
+        store.sweepExpiry();
+      } catch {
+        // Reconciliation already closed admission until a successful reopen.
+        clearInterval(sweep);
+      }
+    }, 3600_000);
+    sweep.unref();
     let closed = false;
     return Object.freeze({
       issuer,
       async close() {
         if (closed) return;
         closed = true;
+        clearInterval(sweep);
         await notifications?.close();
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -107,6 +124,7 @@ export async function createSyntheticAuthorization(
       },
     });
   } catch (error) {
+    clearInterval(sweep);
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();

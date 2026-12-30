@@ -325,6 +325,7 @@ test(
       observed ??= context.execution;
       return execute(args, context);
     };
+    const disconnected = f.watchNextDisconnect();
     const request = http.request(f.url, {
       method: 'POST',
       headers: {
@@ -349,7 +350,7 @@ test(
     await preparation;
     const deadline = observed.deadline;
     request.destroy();
-    await pause(20);
+    await until(disconnected);
     assert.equal(observed.signal.aborted, false);
     assert.equal(observed.deadline, deadline);
     assert.equal(f.runtime.http.diagnostics.active, 1);

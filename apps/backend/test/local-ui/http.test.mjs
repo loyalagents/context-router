@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,8 +63,8 @@ async function fixture(t, options = {}) {
   });
   const credentials = new SqliteMcpCredentials(db, identity.principalId);
   credentials.upgrade();
-  credentials.provision('synthetic-client', path.join(root, 'mcp.token'));
-  const mcpToken = fs.readFileSync(path.join(root, 'mcp.token'), 'utf8').trim();
+  if (!options.empty) credentials.provision('synthetic-client', path.join(root, 'mcp.token'));
+  const mcpToken = options.empty ? undefined : fs.readFileSync(path.join(root, 'mcp.token'), 'utf8').trim();
   const exports = path.join(root, 'exports');
   fs.mkdirSync(exports, { mode: 0o700 });
   let runtime;
@@ -71,7 +72,7 @@ async function fixture(t, options = {}) {
     await runtime?.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const { healthFixture = false, ...applicationOptions } = options;
+  const { healthFixture = false, empty, ...applicationOptions } = options;
   const admission = require('../../dist/infrastructure/managed/managed-admission.js');
   const originalApplication = admission.managedApplication, originalCapability = admission.managedCapability;
   let demoSensitive;
@@ -672,7 +673,9 @@ test('incomplete unauthenticated unlock traffic cannot consume authenticated log
   const { token } = await f.unlock();
   const held = [];
   t.after(() => held.forEach((req) => req.destroy()));
+  const signal = AbortSignal.timeout(5000);
   for (let i = 0; i < 8; i++) {
+    const arrived = once(f.runtime.server, 'request', { signal });
     const req = http.request(f.origin + '/api/local/unlock', {
       method: 'POST',
       headers: {
@@ -685,14 +688,15 @@ test('incomplete unauthenticated unlock traffic cannot consume authenticated log
     req.on('error', () => {});
     req.write('{');
     held.push(req);
+    await arrived;
   }
-  // Ordered through the boundary after all held headers have reached its counter.
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  // A ninth unlock must be refused while all eight incomplete bodies are held.
+  assert.equal((await f.request('/api/local/unlock')).status, 429);
   assert.equal((await f.request('/api/local/logout', { token })).status, 200);
   assert.equal((await f.request('/graphql', { token, body: me })).status, 401);
 });
 
-test('multipart bytes survive asynchronous authentication and logout during parsing blocks use-case entry', async (t) => {
+test('multipart bytes survive asynchronous authentication and logout during parsing blocks use-case entry', { timeout: 10000 }, async (t) => {
   const f = await configuredFixture(t);
   const { token } = await f.unlock();
   const { UserService } = require('../../dist/modules/user/user.service.js');
@@ -748,13 +752,23 @@ test('multipart bytes survive asynchronous authentication and logout during pars
   const didGuard = new Promise((resolve) => {
     guarded = resolve;
   });
+  // Observe Multer parsing the file headers while the rest of its body is held.
+  const parsing = new Promise((resolve) => {
+    f.runtime.server.prependOnceListener('request', (req) => {
+      const pipe = req.pipe;
+      req.pipe = function (parser, ...args) {
+        parser.once('file', resolve);
+        return pipe.call(this, parser, ...args);
+      };
+    });
+  });
   const partial = upload();
-  partial.request.write(first);
+  const prefix = first + 'same-';
+  partial.request.write(prefix);
   await didGuard;
-  // Wait until the async guard has completed and Multer is awaiting the remainder.
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(await parsing, 'file');
   assert.equal((await f.request('/api/local/logout', { token })).status, 200);
-  partial.request.end('same-packet-canary' + last);
+  partial.request.end(content.slice(prefix.length));
   assert.equal(await partial.response, 401);
   assert.equal(calls.length, 1);
 });
@@ -1693,4 +1707,133 @@ test('ordinary local mode never exposes demo call bodies', async t => {
   const f=await fixture(t), {token}=await f.unlock();
   const result=await f.request('/api/local/mcp/exchange',{token,body:{clientKey:'local:'+'a'.repeat(22),correlationId:'00000000-0000-4000-8000-000000000001'}});
   assert.equal(result.status,200);assert.deepEqual(result.json(),{available:false,reason:'unavailable'});
+});
+
+test('temporary sharing is absent by default and isolated from normal credentials', async t => {
+  const route = '/api/local/mcp/temporary';
+  const removal = '/api/local/preferences/removal';
+  const ordinary = await fixture(t);
+  const unlocked = await ordinary.unlock();
+  assert.equal((await ordinary.request(route, { token: unlocked.token })).status, 404);
+  assert.equal((await ordinary.request(removal, {token: unlocked.token})).status, 404);
+  let peer;
+  const f = await fixture(t, { syntheticSharing: connect => { peer = connect(); } });
+  const { token } = await f.unlock();
+  for (const wrong of [undefined, f.identity.credential, f.mcpToken])
+    assert.equal((await f.request(route, { token: wrong })).status, 401);
+  const body = { action: 'status' };
+  assert.equal((await f.request(route, { token, body, headers: { origin: 'https://invalid.example' } })).status, 403);
+  assert.equal((await f.request(route, { token, method: 'GET' })).status, 405);
+  assert.equal((await f.request(route, { token, body: { ...body, target: '*' } })).status, 400);
+  assert.equal((await f.request(route, { token, body })).json().stage, 'idle');
+  for (const wrong of [undefined, f.identity.credential, f.mcpToken])
+    assert.equal((await f.request(removal, { token:wrong, body:{action:'reviewRemoval'} })).status, 401);
+  assert.equal((await f.request(removal, {token,body})).status,400);
+  assert.equal((await f.request(removal, {token,body:{action:'reviewRemoval'},headers:{origin:'https://invalid.example'}})).status,403);
+  assert.equal((await f.request(route, {token,body:{action:'reviewRemoval'}})).status,400);
+  assert.equal(peer.request(), null);
+  assert.equal(f.runtime.credentials.list().length, 1);
+});
+
+async function removalFixture(t) {
+  const f = await fixture(t, { syntheticSharing: () => {} });
+  const { token } = await f.unlock();
+  const post = (route, body) => f.request(route, { token, body });
+  async function graphql(query, variables) {
+    const response = await post('/graphql', { query, variables });
+    assert.equal(response.status, 200);
+    const result = response.json();
+    assert.equal(result.errors, undefined);
+    return result.data;
+  }
+  const { field, place } = await graphql(`mutation {
+    field: createPreferenceDefinition(input:{slug:"response.format",description:"Fixture",valueType:STRING,scope:GLOBAL}) { id }
+    place: createLocation(data:{type:OTHER,label:"Beacon",address:"Synthetic harbor"}) { locationId }
+  }`);
+  const scope = scope => graphql(
+    'mutation($id:ID!,$scope:PreferenceScope!){ updatePreferenceDefinition(id:$id,input:{scope:$scope}) { scope } }',
+    { id: field.id, scope });
+  const input = { slug:'response.format', value:'Beacon 27' };
+  const save = 'mutation($input:SetPreferenceInput!){ setPreference(input:$input) { id } }';
+  const global = await graphql(save, { input });
+  const local = { ...input, locationId:place.locationId };
+  const read = () => graphql(`query($place:ID!) {
+    global: activePreferences { id value }
+    local: activePreferences(locationId:$place) { id value }
+  }`, { place:place.locationId });
+  const removal = body => post('/api/local/preferences/removal', body);
+  return { graphql, post, field, scope, input, save, global, local, read, removal };
+}
+
+test('logical removal refuses a retained location copy after a scope change and history clear', async t => {
+  const { graphql, scope, input, save, global, local, read, removal } = await removalFixture(t);
+  await scope('LOCATION');
+  const copy = await graphql(save, { input:local });
+  assert.notEqual(copy.setPreference.id, global.setPreference.id);
+  await scope('GLOBAL');
+  const cleared = await graphql('mutation { clearMyHistory(confirmation:"CLEAR HISTORY") { status } }');
+  assert.equal(cleared.clearMyHistory.status, 'CLEARED');
+  await graphql(save, { input });
+  const expected = {
+    global:[{ id:global.setPreference.id, value:input.value }],
+    local:[{ id:copy.setPreference.id, value:input.value }],
+  };
+  assert.deepEqual(await read(), expected);
+  const refused = await removal({ action:'reviewRemoval' });
+  assert.equal(refused.status, 400);
+  assert.doesNotMatch(refused.text, /Beacon 27/);
+  assert.deepEqual(await read(), expected);
+});
+
+test('logical removal stops location saves after scope change and definition replacement', async t => {
+  const { graphql, post, field, scope, save, local, read, removal } = await removalFixture(t);
+  const review = await removal({ action:'reviewRemoval' });
+  assert.equal(review.status, 200);
+  const confirmed = await removal({ action:'confirmRemoval', id:review.json().removal.id });
+  assert.equal(confirmed.json().removed, true);
+  async function blocked() {
+    const result = await post('/graphql', { query:save, variables:{ input:local } });
+    assert.equal(result.status, 200);
+    assert.equal(result.json().errors?.[0]?.message,
+      'This response format was removed. Start a fresh synthetic fixture to save it again.');
+    assert.deepEqual(await read(), { global:[], local:[] });
+  }
+  await scope('LOCATION');
+  await blocked();
+  await graphql('mutation($id:ID!){ archivePreferenceDefinition(id:$id) { id } }', { id:field.id });
+  await graphql('mutation { createPreferenceDefinition(input:{slug:"response.format",description:"Replacement",valueType:STRING,scope:LOCATION}) { id } }');
+  await blocked();
+  await graphql('mutation { createPreferenceDefinition(input:{slug:"work.project",description:"Unrelated",valueType:STRING,scope:LOCATION}) { id } }');
+  const other = await graphql(save, { input:{ ...local, slug:'work.project', value:'Unrelated' } });
+  assert.deepEqual(await read(), { global:[], local:[{ id:other.setPreference.id, value:'Unrelated' }] });
+});
+
+test('dashboard relay is isolated from ordinary MCP, model, managed and removal modes', async t => {
+  let controller;
+  const relay = { attach: app => { controller = app; }, deadline: () => Date.now() + 60_000,
+    checkApproval() {}, revoked() {} };
+  for (const extra of [{ empty: false }, { healthFixture: true }, { model: {} },
+    { syntheticSharing() {} }, { mcpPort: 1 }, { demoClaude: {} }]) {
+    await assert.rejects(fixture(t, { empty: true, relay, ...extra }), /Local UI startup failed/);
+    assert.equal(controller, undefined);
+  }
+  const f = await fixture(t, { empty: true, relay });
+  assert.equal(f.runtime.mcpPort, 0);
+  assert.deepEqual(f.runtime.credentials.list(), []);
+  const status = { action: 'status' };
+  const route = '/api/local/mcp/temporary';
+  assert.equal((await f.request(route, { body: status })).status, 401);
+  const { token } = await f.unlock();
+  const view = await f.request(route, { token, body: status });
+  assert.equal(view.status, 200);
+  assert.equal(view.json().supervised, true);
+  assert.equal(view.json().stage, 'idle');
+  assert.equal(controller.connect().request(), null);
+  const removal = { token, body: { action: 'reviewRemoval' } };
+  assert.equal((await f.request('/api/local/preferences/removal', removal)).status, 404);
+  assert.notEqual((await f.request(route, removal)).status, 200);
+  assert.equal((await f.request('/api/local/mcp/grant', { token })).status, 404);
+  assert.equal((await f.request('/api/local/mcp/list', { token })).status, 200);
+  await f.runtime.close();
+  assert.equal(controller.connect().request(), null);
 });

@@ -1,15 +1,29 @@
 # Synthetic HCP Source Dashboard
 
-- Status: bounded C6/C7a source experiment; the [C7b subscription trial](../plans/active/hcp-alignment/c7b-host-brief.md) passed its separately authorized bounded live query/get, scope-denial and manual-revocation journey and merged in PR #217. Receipts and limitations are recorded in its brief; C7b CI qualification is recorded separately, and broader qualification remains outstanding.
-- This command uses synthetic data only. Do not paste personal information. A real host is permitted only within the separately reviewed and approved C7b trial.
-- This is separate from the installed Mac application, its documents, identities, models and client settings. It does not establish HCP conformance or complete the C6 roadmap.
+Use `hcp-source` for protocol fixtures and the provider's HTML management pages.
+For React development, use the [contributor app](CONTRIBUTOR_APP.md) in its
+own synthetic store. The [alignment brief](../plans/active/hcp-alignment/README.md)
+tracks protocol decisions and qualification.
 
-The source targets [HCP Draft 4](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5)
-at the #93 merge, including #49 completion and recovery. See the
-[bounded adoption record](../plans/active/hcp-alignment/c8-resolution-brief.md#draft-4-adoption-2026-12-18)
+**Use this dashboard only for offline work with synthetic data.** Stop before
+further host or client setup, live use or personal data. Earlier trial
+approvals do not carry forward.
+
+Keep the dashboard separate from the installed Mac app, its documents,
+identities, models and client settings.
+The [supervised Desktop trial](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+used a separate local Permissions dashboard. Claude Desktop received no HCP grant.
+The [offline HCP checks](../plans/active/hcp-alignment/c8d-offline-recovery.md)
+have separate evidence. HCP conformance and the full C6 roadmap remain open.
+
+The source targets [HCP Draft 4](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad)
+at the December 25 working revision. See the
+[C8a adoption record](../plans/active/hcp-alignment/c8a-draft4-adoption.md)
 and [remaining requirements](../plans/active/hcp-alignment/gap-analysis.md#draft-4-adoption).
-Use a **new, empty synthetic sandbox**. This build refuses prior store formats. Leave all
-existing stores and receipts in place, including earlier trial roots.
+[C8b](../plans/active/hcp-alignment/c8b-grants-and-permissions.md) requires a
+**new, empty synthetic sandbox**. Both lease and data files use version 5.
+Prior stores are refused without migration or reset. Preserve all previous
+stores and receipts, including earlier trial roots.
 
 Send `HCP-Version: 2.0-draft-4` on HTTP operations. The content entry schema is
 `https://hcp.example/spec/entry/2.0-draft-4`. General Context and export identifiers
@@ -35,13 +49,16 @@ remain consumed, while unrelated requests remain usable. The browser
 continues to require an explicit action and never automatically resends a save.
 MCP exposes query and get only. Hard deletion remains unavailable.
 
-Use Node **24.21.0**, pnpm **10.25.0**, the repository's frozen dependencies,
-OpenSSL, and the existing Playwright **1.63.0 / Chromium 153.0.8010.12** prerequisite.
-The commands never download dependencies or a browser. Build the backend once from
-the source you intend to test:
+Complete [contributor setup](../../README.md#contributor-start) and have
+OpenSSL and [Playwright 1.63.0 / Chromium 153.0.8010.12](LOCAL_UI.md#automated-and-human-validation)
+available. The source launcher never downloads dependencies or a browser.
+The backend build needs the generated Prisma client even for this SQLite
+workflow. Generate it from the checked-in schema first. This step needs no
+PostgreSQL server or database migration.
 
 ```sh
 pnpm check:toolchain
+pnpm --filter backend prisma:generate
 pnpm --filter backend build
 ```
 
@@ -191,27 +208,37 @@ installed delivery and full package/profile qualification remain outside this sl
 ## C7b Host Profile
 
 The default profile above remains the controlled `as.hcp.test` A/B experiment.
-The separately activated [C7b brief](../plans/active/hcp-alignment/c7b-host-brief.md)
+The historical [C7b trial](../plans/active/hcp-alignment/c7b-host-brief.md#completion-and-merge-2026-11-25)
+records the query, get, scope denial and manual revocation, including the
+earlier failed get and the final CI results. Its profile
 defines `initialize --profile claude-code --callback-port 19444 --port 19443` in a
 new empty sandbox. It creates a distinct immutable localhost provider, one Claude
 registration, an IP-host HTTPS callback and exactly two synthetic entries. Existing
 instances are not converted. The owned browser permits only the exact registered
 callback's POST beyond the provider origin; provider cookies must stay on localhost.
 
-Use the brief's reviewed private-terminal instructions for the helper, credential
-pipe, fixed model/destination, human-paced denial/revoke sequence and retention.
+C8b exercises the loopback helper under test. Any fresh real-host rehearsal
+requires separate approval, an isolated source and a reviewed credential path.
+Follow the [P3 decisions and client checks](../plans/active/hcp-app-migration/README.md#p3-connect-claude-desktop-and-claude-code).
 The ordinary `serve`/`open` commands do not start a host or model. Offline probes
 are preparation evidence; they do not authorize or attest live subscription use.
 
+The offline source and installed-browser decline tests give the click, expected
+callback navigation where applicable and helper refusal one five-second deadline.
+On failure, the `context-router.hcp-decline-failure` record identifies the phase,
+elapsed time, callback count and completed steps. It omits raw errors, URLs,
+credentials and request content. The tests close the helper and owned browser
+independently. Helper shutdown stops accepting connections and releases unfinished
+TLS connections as well as HTTP sessions. Live consent deadlines are unchanged.
+
 ## UI Contributor Handoff
 
-Start with the initialization/serve/open commands above; **do not use `pnpm dev`**.
-The source dashboard is provider-rendered HTML at `/manage/entries`, not the Next.js
-app. Only the backend build is needed for these views. Keep `serve` and `open` in
-separate terminals; after a source edit, stop the owned provider, rebuild, and
-serve the same explicitly selected sandbox. Do not initialize it again. A closed
-browser can be reopened with the same `open --sandbox` command. These are manual
-source commands, not installed-app controls.
+Start with the initialization, serve and open commands above. Root `pnpm dev`
+starts [hosted development](HOSTED_DEVELOPMENT.md). Only the backend build
+is needed for the provider's `/manage/entries` pages. Keep `serve` and `open`
+in separate terminals. After a source edit, stop the owned provider, rebuild
+and serve the same sandbox. Do not initialize it again. Reopen a closed
+browser with the same `open --sandbox` command.
 
 The first demo keeps the existing correction flow:
 
@@ -258,7 +285,9 @@ Historical category filters also accept a foreign
 category URI recorded before a reviewed import mapping.
 Rows follow oldest-first append order, including when timestamps tie. **Next
 activity page** advances within the same snapshot; its cursor lasts ten minutes.
-Start a fresh view for newer events or an expired cursor. Pagination is a display
+Keep the caller, view and all filters the same, including which filters were
+omitted. Only the page size may change. Start a fresh view for newer events
+or an expired cursor. Pagination is a display
 limit, not retention: there is no 50-event cap or session/whole-history clear.
 
 Actor and affected client are distinct. Client filters also include policies
@@ -284,20 +313,27 @@ These are separate management-only inspection surfaces, not extensions of
 Activity's field allowlist. The Activity page and exact-event view require management
 authority again at final HTML handoff. Context-client tokens cannot read them.
 
-The JSON endpoints `GET /v2/audit` and `GET /v2/audit/export` share Activity's
-client-filter semantics: a match can be the recorded grant beneficiary, the
-recorded initiator, or a grant matching a policy's recorded scope at that append
-position. For example, `client=a` can include a `rule.set` without a grant ID
-when its selectors matched A's recorded grant; the management client's filter
-can include a revocation it initiated for A. This is broader than the earlier
-beneficiary-first filter. Policy matches do not establish effective access, use
-or delivery. JSON and export preserve the original event shape; they do not add
-derived participants or a match-reason field. The readable policy-match labels
-belong to Activity. Consumers must not interpret every matching row as an action
-by or an exact grant reference to the filtered client. An exact `grantId` filter
-matches recorded grant references and therefore excludes policy-scope matches.
-Export uses the same predicates without pagination, then records its own export
-attempt; that new event is outside the exported snapshot.
+For `GET /v2/audit` and `GET /v2/audit/export`, client filters match a
+recorded grant beneficiary or a context or management client initiator.
+A management client can see a revocation it initiated for another client.
+Only Activity includes historical policy matches. Protocol category filters
+use recorded top-level `categories`. Exact grant filters use recorded grant
+IDs. Filtered export uses the protocol predicates without pagination, then
+records its own export attempt outside that snapshot.
+
+**Copies and notices.** Check each grant's `notification` in
+`GET /v2/disclosures` for `none`, `pending`, `delivered` or `abandoned`.
+Each grant's last possible copy use ends at its last recorded deadline
+or earlier observed acknowledgement. The client summary takes the latest
+of those bounds. Expiration alone does not shorten an existing copy.
+The Claude Code profile has no notice endpoint. For controlled receivers
+the source re-signs each attempt with the same event and `jti`. A retry
+after an uncertain send can reach the receiver twice. Deduplicate by `jti`.
+A 202 acknowledges delivery. A 400 ends delivery as abandoned.
+If the grant shows a local signing or destination problem, delivery stays
+pending. The worker defers that grant for a minute without counting a send.
+Activity preserves the original deadline for that event. Inspect the grant
+for the current cutoff.
 
 Focused C7c checks after the backend build:
 
@@ -329,11 +365,10 @@ in expandable full documents, without acquiring assurance.
 owned by the integrator for route/body validation, eligibility enforcement,
 session/origin/CSRF checks, exact request construction, authority calls and final
 render/release checks. The presentation eligibility flag only controls a link;
-it cannot authorize an edit. No route/API framework, shared client cache or legacy
-GraphQL adapter is needed. Coordinate changes to these contracts before overlapping
-UI and future C7 work; keep one writer for shared routes/authority and separate
-resources for independent runtime work. `authority.ts`, schema, launcher and browser
-ownership are outside presentation-only ownership.
+it cannot authorize an edit. Coordinate changes to these contracts with the
+[application integrator](../plans/active/hcp-app-migration/README.md#ownership-and-handoffs).
+Keep one writer for shared routes and authority. Presentation changes alone
+leave `authority.ts`, schema, launcher and browser ownership unchanged.
 
 Focused verification after a backend build uses the existing tests:
 
@@ -389,11 +424,17 @@ interrupted committed attempts remain `attempted`/`unconfirmed`. A separate read
 is a new authorized retrieval, never automatic replay. HTTP query and MCP accept
 bounded UTF-8 JSON and reject duplicate decoded member names at every depth
 (32 KiB body, at most 64 nested objects/arrays, including empty containers).
-OAuth/human forms are unchanged.
 
-Omitted categories expand to all purpose-approved categories and fail if a
-standing rule denies any; explicit empty categories return an audited empty
-result. Missing/private/foreign/withheld refs have the same generic tool denial.
+Omitted categories expand to all purpose-approved categories. A standing rule
+denying any of them denies the whole query. An explicit empty list is invalid
+(HTTP 422 or an MCP `malformed-request` tool error) and creates no read.
+A valid query with zero matches succeeds with a durable empty disclosure.
+JSON null for `purposeDescription` means omission. Explicit null for categories,
+maxEntries or version is invalid. Private audit preserves all category memberships
+at disclosure time, including on historical gets. The entry classification
+shows only permitted categories. Applicable directives can name other categories
+under §6.4. CR-Q9 must be resolved before using sensitive real data.
+Missing/private/foreign/withheld refs have the same generic tool denial.
 Request categories must match Core syntax. Request-only grant denials use a
 host-visible challenge, with scope hints restricted to requested advertised read
 scopes; unknown valid category identifiers add no scope hint. Stored-policy denials
@@ -401,16 +442,57 @@ never challenge. Calls are limited to 60 per registered client per 60-second
 monotonic window, shared across that client's grants/tokens and reset on process
 restart. Governance/revocation is outside this limiter.
 
+The controlled test client follows the public MCP discovery pointer to
+`/experiment/capabilities` and checks the provider, Draft 4 version, category
+registry `"2"`, lexical query ordering, endpoints and protected resource
+metadata. The [installed C8c controller](../plans/active/hcp-alignment/c8c-installed-claude-demo.md)
+runs discovery before authorization. Its fixed two-memory instance uses a separate
+seal, disables writes and performs fresh discovery for each attempt. The standalone
+C7b launcher remains a historical script. The formal HCP well-known document remains unpublished.
+
+Send the exact provider
+base URL as `resource` on authorization, code exchange and refresh. Use
+`/v2/mcp` for tool calls. A missing or foreign resource yields `invalid_target`
+before exchange or rotation. A scope-only request requires a purpose choice.
+For a verified registration, exact callback, state and form-post flow, the
+authorization endpoint posts the error, state and issuer to the callback.
+Unsafe destinations and ambiguous states fail locally. The helper stops
+on a verified error without exchanging a code. Token errors remain JSON.
+
+For `claude-code-c7b`, review the single temporary read permission for
+`general_preferences` and the synthetic review purpose. The default and
+maximum are **900 seconds**. Check the fixed deadline and approve or decline.
+The provider rejects expansion and persistence before issuance. It issues
+no refresh token. Other test registrations retain their own consent terms.
+The category can cover multiple entries. The supplied fixture has just one
+eligible preference. The installed demo pins the reviewed inventory and checks it again at issuance and read release.
+
+A damaged standing rule or directive that could apply blocks affected
+reads, grant inspection by that client and demo issuance. An independently
+valid selector can prove the restriction does not apply. Only confirmed
+standing denials count toward automatic revocation. Management can still
+inspect and remove a damaged record by its stored ID or revoke a grant.
+Removing an uncertain rule can restore access under an otherwise active
+grant. A revoked grant stays revoked.
+Management deletion of a known ended grant returns 204 without another
+event or notice. A client can relinquish only its own active grant.
+A subsequent request using its invalidated bearer returns 401.
+
+The Context Client receives `{grant, directives}` from `GET /v2/grants`.
+Delivery endpoints stay out of this projection. Management receives
+`{grants: [...]}` and retains exclusive access to audit. The trial opens
+`/manage?grantId=…` for the approved grant. Revocation remains a manual action.
+
 One integrator owns `http.ts`, `authority.ts`, `disclosure.ts`, `mcp.ts`,
 `mcp-contract.ts`, `core-contract.ts`, `request-json.ts`, schemas and shared fixtures. The nine bundled
-Core schemas and 19 independent test schemas are pinned to
-`ae20d35c95ebbd53c5b29956b11cdebcf80475c5`. MCP tool schema comments
+Core schemas and 28 independent test schemas are pinned to
+`3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad`. MCP tool schema comments
 identify the source documents and this revision.
 Source IDs are retained and descriptor references are local. Runtime/build never
 reads the sibling repository or fetches schemas. Preserve structured/text equality,
 hidden-entry denials and the whole-envelope release boundary.
 
-Actual host configuration/model use requires separate C7b activation naming the
+Actual host configuration/model use requires separate authorization naming the
 exact Claude Code executable/version, fresh localhost TLS/profile/port and
 registration, temporary read-only consent, host-held OAuth delivery inaccessible
 to model tools, synthetic prompt/destination and human evidence. Never reuse the

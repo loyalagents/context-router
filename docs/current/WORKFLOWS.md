@@ -7,7 +7,7 @@
   `apps/backend/src/mcp/tools/smart-search.tool.ts`,
   `apps/backend/test/e2e/workflows.e2e-spec.ts`, and
   `apps/backend/test/e2e/smart-search-graphql.e2e-spec.ts`
-- Last reviewed: 2026-09-22
+- Last reviewed: 2026-09-22 (smart search updated 2026-12-28)
 
 ## What Exists
 
@@ -49,40 +49,42 @@ MCP grants on every caller.
 
 ## Surfaces and Authorization
 
-`PreferenceSearchWorkflow` is shared by the MCP `smartSearchPreferences` tool
-and the authenticated GraphQL `smartSearchPreferences` query. Its core pipeline
-is:
+The MCP `smartSearchPreferences` tool and authenticated GraphQL
+`smartSearchPreferences` query share [`PreferenceSearchWorkflow`](../../apps/backend/src/modules/workflows/preferences/preference-search/preference-search.workflow.ts).
+Both start with the definitions visible to the caller. The model adapter
+determines [what enters the prompt](../../apps/backend/src/modules/workflows/preferences/preference-search/preference-search.prompt.ts).
 
-1. Load a schema snapshot through the caller's slug-access filter.
-2. Ask the structured model for an ordered list of relevant slugs.
-3. Remove unknown and duplicate slugs while preserving model order.
-4. Load global or location-merged active preferences and, when requested,
-   suggestions for those slugs.
-5. Sort preference rows by model relevance and cap preference rows. Definition
-   results are not subject to that preference-row cap.
+| Adapter | Model input | How matches are selected |
+| --- | --- | --- |
+| Hosted (Vertex AI) | The query and filtered definitions. Stored preference values stay out of the prompt. | The model ranks slugs. The workflow loads preference rows after validating those slugs. |
+| Local (`localSearchData`) | The query, compact definitions, readable active values and, when requested, readable suggestions. | The model ranks temporary numeric references. The workflow maps valid references back to the snapshot's slugs and reuses the loaded rows. |
 
-The two surfaces deliberately supply different authorization contexts:
+The local workflow checks that a value belongs to a visible slug and applies
+the caller's `filterReadableValues` before building the prompt. Without that
+filter, the prompt receives no stored values, but the workflow still returns
+matching rows to its caller. Both paths discard unknown and duplicate
+matches, preserve model order and cap active and suggested rows separately.
+The cap leaves matched definitions intact.
 
-- MCP supplies the real client key and an
-  `McpAuthorizationService.filterByTargetAccess` filter. Capability policy,
-  static target rules, and database grants narrow the schema before the prompt;
-  after the workflow loads matching values, the tool filters returned
-  definitions and preference rows again before exposing the result. Normal MCP
-  authentication and access logging apply.
-- GraphQL supplies the authenticated dashboard user, a synthetic
-  `__dashboard__` client key, and a pass-through slug filter. It is current-user
-  scoped but does not apply MCP client policies or permission grants and does
-  not create MCP access events.
+Without a location, search uses only global rows. With a location, an active
+value for that location overrides the global value for the same definition.
+Requested suggestions include both global and location-specific rows.
+
+- **MCP** uses the [client's permissions](MCP_AUTHORIZATION.md). The
+  [tool](../../apps/backend/src/mcp/tools/smart-search.tool.ts) filters slugs
+  by target access and supplies a separate value filter for local inference.
+  Before returning results it checks slug access again and reapplies any
+  sensitive-value restrictions. MCP authentication and access logging apply.
+- **GraphQL** uses the [dashboard user's identity](../../apps/backend/src/modules/workflows/preferences/preference-search/preference-search.resolver.ts)
+  and a synthetic `__dashboard__` key. Both filters pass through that user's
+  data. Dashboard search neither applies MCP client grants nor records MCP
+  access events.
 
 `/dashboard/search-lab` uses both exact and smart search. Exact search filters
 the already-loaded GraphQL catalog/preferences in the browser by slug prefix,
 category, or description. Smart search calls the GraphQL workflow surface and
 can include suggestions and an optional location. `Run Both` compares these
 paths and displays the model's query interpretation.
-
-First-party GraphQL user scoping and MCP client-grant authorization are
-different boundaries; documentation and tests should not imply that one
-enforces the other.
 
 ## Adding a New Workflow
 

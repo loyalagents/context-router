@@ -1,12 +1,12 @@
 # Hosted And Contributor Development
 
-- Status: retained reference/developer composition, not the installed local app
-
-The hosted root uses NestJS, PostgreSQL/Prisma, Auth0 and Vertex AI. The commands
-below intentionally select it. For the local product use the [installed runbook](INSTALLED_MAC_APP.md)
-or explicit [local UI](LOCAL_UI.md), [MCP](MCP_LOCAL_SETUP.md) and [identity](LOCAL_IDENTITY_ADMIN.md)
-commands. Hosted credentials are not local-product prerequisites. Run shell examples
-from the repository root. Check [the workflow](AGENT_WORKFLOW.md) before validation.
+Root `pnpm dev` starts the hosted NestJS and web servers. This guide covers
+PostgreSQL/Prisma, Auth0 and optional Vertex AI. For local work, choose the
+[synthetic HCP provider](HCP_SOURCE.md), the [installed Mac app](INSTALLED_MAC_APP.md)
+or the manual [dashboard](LOCAL_UI.md), [MCP](MCP_LOCAL_SETUP.md) and
+[identity](LOCAL_IDENTITY_ADMIN.md) commands. These paths need no hosted
+credentials. Run shell examples from the repository root. Use
+[AGENTS.md](../../AGENTS.md#changes-and-verification) to choose checks.
 
 ## Prerequisites
 
@@ -18,7 +18,8 @@ with their consumers/tests. Never wholesale merge these long-lived lines into
 one another. Classify changes as local-only, hosted-only or shared before choosing
 the target. In particular, the destructive Step 03 main-line identity/schema
 transition is **not backportable to hosted production** without a separate
-explicit data/compatibility decision.
+explicit data/compatibility decision. See the [Cloud Run checks](CLOUD_RUN_DEPLOY.md)
+before building an image or applying a production migration.
 
 Vercel's production branch was operator-confirmed as `hosted-v1-maintenance`;
 reverify the external configuration before changing branch/deployment roles.
@@ -27,29 +28,16 @@ GitHub Actions. This reset changes no deployment settings or branch protections.
 
 ### Toolchain And Hosted Services
 
-- Node.js 24.21.0 exactly
-- pnpm 10.25.0 exactly, activated through Corepack
+Complete [contributor setup](../../README.md#contributor-start) first. Use the
+exact Node and pnpm versions there. The tracked `.nvmrc`, package metadata,
+CI, Docker stages, builds and migration gate require the same pair. Update
+them together under review.
+
+The hosted service has additional prerequisites.
+
 - Docker with `docker compose`
 - Auth0 issuer/audience values for the backend API and Auth0 credentials for the frontend web app
-- Optional: Google Cloud application default credentials if you want the
-  hosted composition's Vertex AI-backed features to work on your development
-  machine
-
-Install dependencies from the repo root:
-
-```bash
-nvm install 24.21.0
-nvm use 24.21.0
-corepack enable
-corepack prepare pnpm@10.25.0 --activate
-pnpm check:toolchain
-pnpm install --frozen-lockfile
-```
-
-The tracked `.nvmrc`, strict package metadata, CI, Docker stages, builds, and
-migration gate all use this exact pair. Other Node.js 24 patch releases and
-other pnpm versions are intentionally unsupported until a reviewed atomic
-toolchain update changes every source together.
+- Google Cloud application default credentials only for Vertex AI features
 
 The checked contributor and gate path currently covers macOS and Linux only.
 Windows remains analysis-only: common Corepack/npm pnpm shims are `.cmd` files,
@@ -85,22 +73,20 @@ Important frontend env notes:
 
 ### Hosted Development Database Hostname Rule
 
-Use different `DATABASE_URL` hostnames depending on where the backend runs:
-
-- Backend in Docker: use `postgres` as the hostname
-- Backend on your host machine: use `localhost` as the hostname
+Set the host in `DATABASE_URL` to `postgres` when the backend runs in Docker.
+On your host machine, use `127.0.0.1` for both the backend and Prisma commands.
 
 Example override file for running the hosted backend composition on the host:
 
 ```bash
 cat > apps/backend/.env.local <<'EOF'
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/context_router?schema=public
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/context_router?schema=public
 PORT=3000
 EOF
 ```
 
-The `localhost` hostname and `?schema=public` query above are for hosted
-development only. The explicit PostgreSQL reference preview requires literal
+The `?schema=public` query above is for hosted development only.
+The explicit PostgreSQL reference preview requires literal
 `127.0.0.1`, an explicit port, no URL query, and a verified TLS CA. The default SQLite local command ignores hosted database configuration and requires its two explicit private roots.
 
 ### Hosted Vertex AI Note
@@ -121,10 +107,19 @@ This is the best workflow if you are actively changing backend code and want hot
    ```bash
    docker compose up -d postgres
    ```
-2. Make sure `apps/backend/.env.local` points `DATABASE_URL` at `localhost`.
-3. Run Prisma migrations from the repo root:
+2. Point `apps/backend/.env.local` at the local PostgreSQL database. Check
+   that no exported `DATABASE_URL` overrides it when the backend starts.
+3. Verify that the local container owns the port and the database is disposable.
+   Use the [host Prisma instructions](PRISMA_COMMANDS.md#local-development)
+   to inspect pending changes first. On `main`, the
+   [Step 03 migration](../current/DATA_RESET.md#not-the-step-03-schema-transition)
+   deletes user data. The CLI reads `.env` by default and misses
+   the backend's `.env.local` override. For the default local settings, run
+   this from the repo root. Prisma 7 requires explicit client generation.
    ```bash
-   pnpm --filter backend exec prisma migrate dev
+   pnpm --filter backend prisma:generate
+   DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/context_router?schema=public' \
+     pnpm --filter backend exec prisma migrate dev
    ```
 4. Start the backend:
    ```bash
@@ -162,14 +157,10 @@ configuration contract without depending on the caller's working directory.
 Use this if you want the backend to run inside Docker instead of on the host:
 
 1. Keep `apps/backend/.env` using `postgres` as the database hostname.
-2. Start the backend and database:
-   ```bash
-   docker compose up -d postgres app
-   ```
-3. Run migrations inside the container:
-   ```bash
-   docker compose exec app npx prisma migrate dev
-   ```
+2. Start the database with `docker compose up -d postgres`. Follow the
+   [development loop](#recommended-hosted-development-loop) to check the local
+   target and run Prisma from the host before starting the app.
+3. Run `docker compose up -d app` to start the backend.
 4. Start the frontend locally:
    ```bash
    pnpm dev:web
@@ -200,10 +191,7 @@ pnpm dev:web
 pnpm build
 pnpm build:backend
 pnpm build:web
-pnpm test:backend
 pnpm test:backend:unit
-pnpm test:backend:integration
-pnpm test:backend:e2e
 pnpm test:web
 ```
 
@@ -213,10 +201,17 @@ Backend-specific commands:
 pnpm --filter backend prisma:generate
 pnpm --filter backend schema:check
 pnpm --filter backend schema:generate
-pnpm --filter backend test:db:up
-pnpm --filter backend test:db:down
-pnpm --filter backend test:db:migrate
-pnpm --filter backend test:e2e:tests-only
+```
+
+For integration, end-to-end or full backend tests, follow the
+[isolated test database procedure](PRISMA_COMMANDS.md#test-database)
+first. These suites truncate tables. After verifying the target and setting
+`TEST_DB`, choose the command you need from the repository root.
+
+```bash
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend:integration
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend:e2e
+DATABASE_URL="${TEST_DB:?}" pnpm test:backend
 ```
 
 `apps/backend/src/schema.gql` is the tracked GraphQL consumer fixture used by
@@ -242,7 +237,20 @@ Backend tests live under `apps/backend` and are split into:
 - E2E tests for GraphQL, MCP, health, and preference-related flows
 - `pnpm --filter backend test:local-database` for file-backed SQLite contracts, actual application/auth/reset, owned process/recovery and matching-pair backup; its build prerequisite needs no `DATABASE_URL` or PostgreSQL setup
 
-The default `pnpm test:backend` (also reached by workspace `pnpm test`) generates the Prisma client and builds the backend once before running all four Jest projects. The dedicated local command has the same prerequisite; unit-only and hosted integration commands remain independently selectable. Default all-project runs still require the configured PostgreSQL test database.
+`pnpm test:backend` generates the Prisma client and builds the backend before
+running all four Jest projects. Workspace `pnpm test` finishes this step before
+starting the other apps, since backend tests can rebuild files in `dist` that
+desktop and web tests use. The dedicated local database command has the same
+build prerequisites. Unit and hosted integration tests can run separately.
+
+**PostgreSQL tests erase data.** Integration tests, end-to-end tests and the
+eval harness truncate tables in the configured test database. Set `DATABASE_URL`
+for the command or in `apps/backend/.env.test`. An exported value takes precedence.
+Use the [test database URL](PRISMA_COMMANDS.md#connection-strings) for the local
+Compose service. The reset helper requires `NODE_ENV=test`, a loopback address
+or local Unix socket, and `context_router_test` or a gate-generated database
+name. If you see `Unsafe test database target`, check your shell environment
+and disconnect any cached test client before switching databases.
 
 Choose the smallest complete check for the changed behavior during iteration:
 
@@ -259,15 +267,22 @@ The focused web groups must form an exact, disjoint census of `test/*.test.mjs`.
 Classify a new suite in the `apps/web/package.json` focused scripts; an unclassified, missing or
 duplicate file fails focused selection. The umbrella keeps independent glob
 discovery. For a specific browser case, pass Node's option, for example
-`pnpm --filter web exec node --unhandled-rejections=strict --test --test-concurrency=1 --test-name-pattern='client names' test/client-names.test.mjs`.
+`pnpm --filter web exec node --unhandled-rejections=strict --test --test-concurrency=1 --test-name-pattern='client names' test/client-names-history.test.mjs test/client-names.test.mjs`.
 Keep Node test options before the filenames; appending them to the focused package
 script does not filter its explicit file list.
 Focused commands do not replace required final CI or the
 [validation policy](AGENT_WORKFLOW.md#default-and-exceptions).
 
-For current main Product CI failures, open **backend-tests → SQLite persistence
-and workers** in the Actions run. The direct Jest command reports failures in
-that step's log. Main no longer uploads the former seven-day
+For SQLite failures on `main`, use the [Product CI table](../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles)
+to find the affected suite. Read the failed step's log in
+[`sqlite-hcp-tests`, `sqlite-governance-tests` or `sqlite-tests`](../../.github/workflows/local-migration-baseline.yml).
+The governance step runs SQLite and portable desktop tests concurrently.
+Check which command failed before rerunning locally. The local
+`pnpm --filter backend test:local-database` command covers all SQLite suites.
+For the portable desktop suite, use `pnpm --filter desktop test` with a
+current Prisma client and backend build.
+
+Product CI no longer uploads the former seven-day
 `local-database-failure-evidence` artifact or publishes the old gate summary.
 
 The full local migration gate still retains its bounded structured report for
@@ -333,7 +348,7 @@ the migration gate do not enable this reporter.
 
 Test database details:
 
-- `apps/backend/docker-compose.test.yml` starts PostgreSQL on `localhost:5433`
+- `apps/backend/docker-compose.test.yml` publishes PostgreSQL on host port 5433
 - `pnpm --filter backend test:db:migrate` runs migrations against `context_router_test`
 - `pnpm test:backend:e2e` starts the test DB, migrates it, and then runs the e2e suite
 

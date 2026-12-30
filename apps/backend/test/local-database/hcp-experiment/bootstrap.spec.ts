@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { SyntheticExperiment } from "../../../src/infrastructure/hcp-experiment/store";
 import {
   syntheticFixtures,
@@ -65,6 +66,23 @@ describe("C3 bounded authenticated fixture initialization", () => {
     authority.approveBootstrap(human, review.reviewId, review.digest);
     return review;
   };
+  it("rechecks the current bundle against the reviewed digest inside approval", () => {
+    const review = authority.reviewBootstrap(human);
+    const db = new DatabaseSync(path.join(paths().root, "entries.sqlite"));
+    try {
+      db.prepare("UPDATE fixture_bootstrap SET bundle=?").run(
+        JSON.stringify(review.fixtures.slice(0, 1)),
+      );
+    } finally {
+      db.close();
+    }
+    expect(() =>
+      authority.approveBootstrap(human, review.reviewId, review.digest),
+    ).toThrow();
+    expect(store.inspectEntries()).toEqual([]);
+    expect(store.inspectAudit()).toEqual([]);
+    expect(authority.bootstrapPending()).toBe(true);
+  });
   it("requires a distinct authenticated exact-bundle approval and closes authority atomically", () => {
     expect(store.inspectEntries()).toEqual([]);
     expect(authority.entryReadEnabled()).toBe(false);

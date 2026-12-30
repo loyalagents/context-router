@@ -4,7 +4,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { SyntheticExperiment } from "../../../src/infrastructure/hcp-experiment/store";
+import { spawnSync } from "node:child_process";
+import {
+  resetSyntheticStore,
+  SyntheticExperiment,
+} from "../../../src/infrastructure/hcp-experiment/store";
 import {
   ACCESS_TYPE,
   PURPOSES,
@@ -102,8 +106,7 @@ describe("C4 durable person writes and original completion", () => {
         clientId: grant.client.id,
         accountId: authority.accountId(),
         grantId: grant.grantId,
-        rar: authority.ownGrant(grant.grantId, grant.client.id).grants[0]
-          .access,
+        rar: authority.ownGrant(grant.grantId, grant.client.id).grant.access,
         scope: grant.scopes.join(" "),
         aud: config.resource,
         exp: Math.floor(now / 1000) + seconds,
@@ -1392,7 +1395,7 @@ describe("C4 durable person writes and original completion", () => {
       const grant = authority.ownGrant(
         written.record.provenance.authorizedUnder,
         "urn:context-router:synthetic-management",
-      ).grants[0];
+      ).grant;
       expect(grant.access[0].purposes).toEqual([PURPOSES[1]]);
       expect(written.usePolicy.rules.principal.permittedPurposes).toEqual([
         PURPOSES[1].code,
@@ -2528,6 +2531,671 @@ describe("C4 durable person writes and original completion", () => {
     expect(release(commit(b.token, otherBody, "policy"))).toEqual(unaffected);
   });
 
+  describe("synthetic logical removal", () => {
+    const target = () => ({ sandbox, root: path.join(sandbox, "removal") });
+    const opts = () => ({ ...options(), logicalRemoval: true });
+    const secret = "unique-erasure-canary";
+    beforeEach(() => {
+      store.close();
+      store = SyntheticExperiment.create(target(), opts());
+      authority = store.authorization(config, human);
+      const r = authority.reviewBootstrap(human);
+      authority.approveBootstrap(human, r.reviewId, r.digest);
+    });
+    function seed() {
+      const { grant, token } = issue();
+      const body = input(grant);
+      body.content.value = secret;
+      const created = release(commit(token, body, "key-canary"));
+      const id = store
+        .inspectAudit()
+        .find(
+          (e) =>
+            e.grantId === grant.grantId && e.eventType === "context.created",
+        )!.entryId;
+      return { token, body, id, ref: created.body.ref, created };
+    }
+    function openAgain() {
+      store.close();
+      store = SyntheticExperiment.open(target(), opts());
+      authority = store.authorization(config, human);
+    }
+    const completion =
+      '{"outcome":"committed","representation":"not-included"}';
+    // Cross a deadline during a SQLite lookup without a wall-clock sleep.
+    // Scope the spy to one synchronous release.
+    function delayQuery(
+      matches: (sql: string) => boolean,
+      deadline: number,
+      work: () => void,
+    ) {
+      const prepare = DatabaseSync.prototype.prepare;
+      const spy = jest
+        .spyOn(DatabaseSync.prototype, "prepare")
+        .mockImplementation(function (this: DatabaseSync, sql: string) {
+          if (matches(sql)) now = deadline;
+          return prepare.call(this, sql);
+        });
+      try {
+        work();
+        expect(now).toBe(deadline);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+    it.each([false, true])(
+      "checks the copy deadline after the final removal lookup (retry=%s)",
+      (retry) => {
+        const { grant, token } = issue();
+        const body = input(grant);
+        let ticket = commit(token, body, "slow-lookup");
+        if (retry) {
+          expect(release(ticket).body.ref).toBeDefined();
+          ticket = commit(token, body, "slow-lookup");
+        }
+        const send = jest.fn();
+        // The first lookup precedes rendering. Only delay the final lookup.
+        let rendered = false;
+        delayQuery(
+          (sql) => rendered && /FROM erased_entries WHERE/.test(sql),
+          start + config.copyLifetimeMs,
+          () => {
+            authority.releaseWrite(ticket, send, (bytes: string) => {
+              rendered = true;
+              return bytes;
+            });
+            expect(send.mock.calls).toEqual([[200, completion]]);
+          },
+        );
+      },
+    );
+    it("samples import session and recovery deadlines after checking the consumed review", () => {
+      const anonymous = authority.beginBrowserSession();
+      const { token } = authority.loginBrowser(
+        anonymous.token,
+        anonymous.csrf,
+        human,
+      );
+      const review = authority.reviewImport(
+        token,
+        { export: authority.exportContext(human) },
+        "browser",
+      );
+      const apply = () =>
+        authority.applyImport(
+          token,
+          review.reviewId,
+          review.csrf,
+          "browser",
+          review.subjects,
+        );
+      const original = apply(),
+        retry = apply();
+      const query = (sql: string) => /FROM management_reviews WHERE/.test(sql);
+      delayQuery(query, Date.parse(review.expiresAt), () => {
+        expect(() => authority.releaseImport(retry)).toThrow(AuthorityError);
+      });
+      delayQuery(query, start + 12 * 3600_000, () => {
+        expect(authority.releaseImport(original)).toBe(false);
+      });
+    });
+    it("rechecks logical removal during rendering of an original create", () => {
+      const { grant, token } = issue();
+      const body = input(grant);
+      body.content.value = secret;
+      const queued = commit(token, body);
+      const id = store
+        .inspectAudit()
+        .find(
+          (e) =>
+            e.eventType === "context.created" && e.grantId === grant.grantId,
+        )!.entryId;
+      const ticket = authority.reviewLogicalRemoval(human, id);
+      const send = jest.fn();
+      let first = true;
+      authority.releaseWrite(queued, send, (bytes: string) => {
+        if (first) {
+          first = false;
+          authority.confirmLogicalRemoval(human, ticket);
+        }
+        return "rendered:" + bytes;
+      });
+      expect(store.inspectEntry(id)).toBeFalsy();
+      expect(send.mock.calls).toEqual([[200, "rendered:" + completion]]);
+    });
+    it.each(["audit", "delegations"])(
+      "reports unsupported %s without saving a review after logical removal",
+      (source) => {
+        const { id } = seed();
+        const bundle = authority.exportContext(human, { include: "versions" });
+        bundle[source] = [{ reason: secret }];
+        authority.confirmLogicalRemoval(
+          human,
+          authority.reviewLogicalRemoval(human, id),
+        );
+        const blockers = [
+          source === "audit"
+            ? "source audit is unsupported"
+            : "source delegations are unsupported",
+        ];
+        for (const value of [bundle, JSON.stringify(bundle)]) {
+          expect(
+            authority.reviewImport(human, { export: value }, "browser"),
+          ).toEqual({ blockers });
+        }
+        const db = new DatabaseSync(
+          path.join(target().root, "entries.sqlite"),
+          { readOnly: true },
+        );
+        try {
+          expect(
+            db.prepare("SELECT count(*) AS n FROM management_reviews").get()?.n,
+          ).toBe(0);
+        } finally {
+          db.close();
+        }
+      },
+    );
+    it("retires delayed representations, history and replay while preserving neighbors across reopen", () => {
+      const { token, body, id, ref } = seed();
+      const correction = {
+        purpose: body.purpose,
+        expectedVersion: 1,
+        reason: secret + "-reason",
+        content: { ...body.content, value: secret + "-new" },
+        record: body.record,
+      };
+      const queued = commit(token, correction, "key-revise", "revise", ref);
+      const retry = commit(token, correction, "key-revise", "revise", ref);
+      const bundle = authority.exportContext(human, { include: "versions" });
+      const other = bundle.entries.find((e: any) => e.id !== id);
+      const review = () =>
+        authority.reviewImport(human, { export: bundle }, "browser");
+      const apply = (r: any) =>
+        authority.applyImport(human, r.reviewId, r.csrf, "browser", r.subjects);
+      const retire = withdrawalAttempt(id, 2);
+      const old = review();
+      const imported = apply(old);
+      const pending = review();
+      const read = authority.prepareRead(
+        token,
+        "get",
+        { purpose: body.purpose },
+        ref,
+      );
+      const ticket = authority.reviewLogicalRemoval(human, id);
+      expect(() =>
+        authority.confirmLogicalRemoval(human, { ...ticket }),
+      ).toThrow(AuthorityError);
+      authority.confirmLogicalRemoval(human, ticket);
+      const original = jest.fn(),
+        present = jest.fn((bytes: string) => bytes);
+      authority.releaseWrite(queued, original, present);
+      expect(present.mock.calls).toEqual([[completion]]);
+      expect(original.mock.calls).toEqual([[200, completion]]);
+      const send = jest.fn(),
+        render = jest.fn();
+      for (const ticket of [queued, retry])
+        expect(() => authority.releaseWrite(ticket, send, render)).toThrow(
+          AuthorityError,
+        );
+      expect(render).not.toHaveBeenCalled();
+      expect(retire).toThrow(AuthorityError);
+      expect(() => authority.releaseRead(read, send)).toThrow(AuthorityError);
+      expect(send).not.toHaveBeenCalled();
+      expect(authority.releaseImport(imported)).toBe(false);
+      for (const r of [pending, old])
+        expect(() => apply(r)).toThrow(AuthorityError);
+      expect(() => authority.confirmLogicalRemoval(human, ticket)).toThrow(
+        AuthorityError,
+      );
+      expect(store.inspectEntry(id)).toBeFalsy();
+      expect(store.inspectEntry(other.id)).toEqual(other);
+      const audit = store.inspectAudit();
+      const revision = audit.find(
+        (e) => e.eventType === "context.revised" && e.entryId === id,
+      )!;
+      expect(
+        audit.find((e) => e.eventType === "context.logicalRemoval")?.data
+          .redacted,
+      ).toContain(revision.eventId);
+      expect(
+        audit.find((e) => e.eventType === "context.revised" && e.entryId === id)
+          ?.data.reason,
+      ).toBe("redacted on hard deletion");
+      expect(
+        audit.some(
+          (e) => e.eventType === "context.logicalRemoval" && e.entryId === id,
+        ),
+      ).toBe(true);
+      expect(
+        JSON.stringify(
+          authority.exportContext(human, { include: "versions,audit" }),
+        ),
+      ).not.toContain(secret);
+      openAgain();
+      expect(() => commit(token, body, "key-canary")).toThrow(AuthorityError);
+      expect(() =>
+        commit(
+          token,
+          { ...body, content: { ...body.content, value: "different" } },
+          "key-canary",
+        ),
+      ).toThrow(AuthorityError);
+      expect(() =>
+        commit(token, correction, "key-revise", "revise", ref),
+      ).toThrow(AuthorityError);
+      const restore = structuredClone(bundle);
+      const sibling = restore.entries.find(
+        (e: any) => e.record.status === "active" && e.id !== id,
+      );
+      sibling.id = "urn:uuid:" + randomUUID();
+      sibling.record.version = 1;
+      sibling.content.value = "unaffected newcomer";
+      restore.entries = [
+        restore.entries.find((e: any) => e.id === id),
+        sibling,
+      ];
+      restore.versions = restore.versions.filter((v: any) => v.id === id);
+      restore.entries[0].subject.id = "urn:example:erased-current";
+      restore.versions[0].subject.id = "urn:example:erased-history";
+      const mixed = authority.reviewImport(
+        human,
+        { export: JSON.stringify(restore) },
+        "browser",
+      );
+      expect(mixed.subjects).toEqual(
+        expect.arrayContaining([
+          "urn:example:erased-current",
+          "urn:example:erased-history",
+        ]),
+      );
+      expect(() => apply({ ...mixed, subjects: [restore.subject.id] })).toThrow(
+        AuthorityError,
+      );
+      expect(mixed.outcomes).toContainEqual(
+        expect.objectContaining({ id, outcome: "rejected" }),
+      );
+      expect(apply(mixed).outcomes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id, outcome: "rejected" }),
+          { id: sibling.id, outcome: "imported" },
+        ]),
+      );
+      expect(store.inspectEntry(sibling.id)!.content.value).toBe(
+        "unaffected newcomer",
+      );
+      expect(store.inspectEntry(id)).toBeFalsy();
+      store.close();
+      const db = new DatabaseSync(path.join(target().root, "entries.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        for (const { name } of db
+          .prepare("SELECT name FROM sqlite_schema WHERE type='table'")
+          .all())
+          expect(
+            JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()),
+          ).not.toContain(secret);
+      } finally {
+        db.close();
+      }
+    });
+    it.each(["before-authorized-commit", "after-data-commit"])(
+      "recovers the pinned removal transaction after SIGKILL at %s",
+      (point) => {
+        const { id, token, body, created } = seed();
+        const other = {
+          ...body,
+          content: { ...body.content, value: "independent" },
+        };
+        const retryOther = () => release(commit(token, other, "unrelated"));
+        const receipt = retryOther();
+        const original = store.inspectEntry(id);
+        const bundle = authority.exportContext(human, { include: "versions" });
+        const sibling = bundle.entries.find(
+          (e: any) => e.id !== id && e.record.status === "active",
+        );
+        const neighbor = structuredClone(sibling);
+        const prior = authority.reviewLogicalRemoval(human, id);
+        store.close();
+        const child = spawnSync(
+          process.execPath,
+          [path.join(__dirname, "remove-child.cjs")],
+          {
+            env: {},
+            input: JSON.stringify({
+              paths: target(),
+              now,
+              config,
+              human,
+              id,
+              point,
+            }),
+            encoding: "utf8",
+            timeout: 10000,
+          },
+        );
+        expect(child.error).toBeUndefined();
+        expect(child.stdout).toBe(point);
+        expect(child.signal).toBe("SIGKILL");
+        // spawnSync has reaped the original owner. No journal manipulation.
+        openAgain();
+        expect(() => authority.confirmLogicalRemoval(human, prior)).toThrow(
+          AuthorityError,
+        );
+        const removals = () =>
+          store
+            .inspectAudit()
+            .filter(
+              (e) =>
+                e.eventType === "context.logicalRemoval" && e.entryId === id,
+            );
+        expect(store.inspectEntry(neighbor.id)).toEqual(neighbor);
+        expect(retryOther()).toEqual(receipt);
+        if (point === "before-authorized-commit") {
+          expect(store.inspectEntry(id)).toEqual(original);
+          expect(removals()).toHaveLength(0);
+          const entries = store.inspectEntries();
+          const audit = store.inspectAudit();
+          expect(release(commit(token, body, "key-canary"))).toEqual(created);
+          expect(store.inspectEntries()).toEqual(entries);
+          expect(store.inspectAudit()).toEqual(audit);
+          return;
+        }
+        const checkRemoved = () => {
+          expect(store.inspectEntry(id)).toBeFalsy();
+          expect(removals()).toHaveLength(1);
+          expect(() => commit(token, body, "key-canary")).toThrow(
+            AuthorityError,
+          );
+          expect(() => commit(token, other, "key-canary")).toThrow(
+            AuthorityError,
+          );
+          expect(
+            JSON.stringify(
+              authority.exportContext(human, { include: "versions,audit" }),
+            ),
+          ).not.toContain(secret);
+        };
+        checkRemoved();
+        sibling.id = "urn:uuid:" + randomUUID();
+        sibling.record.version = 1;
+        sibling.content.value = "new arrival";
+        bundle.entries = [
+          bundle.entries.find((e: any) => e.id === id),
+          sibling,
+        ];
+        bundle.versions = bundle.versions.filter((v: any) => v.id === id);
+        const mixed = authority.reviewImport(
+          human,
+          { export: bundle },
+          "browser",
+        );
+        const applied = authority.applyImport(
+          human,
+          mixed.reviewId,
+          mixed.csrf,
+          "browser",
+          mixed.subjects,
+        );
+        expect(applied.outcomes).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id, outcome: "rejected" }),
+            { id: sibling.id, outcome: "imported" },
+          ]),
+        );
+        openAgain();
+        expect(store.inspectEntry(sibling.id)!.content.value).toBe(
+          "new arrival",
+        );
+        checkRemoved();
+      },
+    );
+
+    it("keeps extended stores outside ordinary reset and refuses moved or substituted files", () => {
+      const { id } = seed();
+      authority.confirmLogicalRemoval(
+        human,
+        authority.reviewLogicalRemoval(human, id),
+      );
+      store.close();
+      expect(() => resetSyntheticStore(target())).toThrow(
+        /schema admission refused/,
+      );
+      const moved = path.join(sandbox, "moved");
+      fs.renameSync(target().root, moved);
+      expect(() =>
+        SyntheticExperiment.open({ sandbox, root: moved }, opts()),
+      ).toThrow();
+      fs.renameSync(moved, target().root);
+      openAgain();
+      expect(store.inspectEntry(id)).toBeFalsy();
+      store.close();
+      const file = path.join(target().root, "entries.sqlite");
+      const saved = path.join(sandbox, "original");
+      fs.renameSync(file, saved);
+      fs.copyFileSync(saved, file);
+      expect(() => SyntheticExperiment.open(target(), opts())).toThrow(
+        /ownership refused/,
+      );
+    });
+
+    it("preserves policy and category history plus independent reviewed retries", () => {
+      const { id } = seed();
+      const person = authority.reviewPersonWrite(
+        human,
+        "create",
+        input({ subject: { id: authority.accountId() } }),
+        undefined,
+        "browser",
+      );
+      const attempt = () =>
+        release(
+          authority.commitReviewedPersonWrite(
+            human,
+            person.reviewId,
+            person.csrf,
+            "browser",
+            "separate",
+          ),
+        );
+      const expected = attempt();
+      setPrincipal(id, []);
+      authority.editClassification(human, id, "categories", {
+        expectedVersion: 1,
+        categories: ["work_context"],
+      });
+      const facts = () =>
+        store
+          .inspectAudit()
+          .filter(
+            (e) =>
+              e.entryId === id &&
+              [
+                "context.created",
+                "context.restricted",
+                "context.recategorized",
+              ].includes(e.eventType),
+          )
+          .map((e) => ({
+            id: e.eventId,
+            version: e.data.version,
+            from: e.data.from,
+            to: e.data.to,
+            rule: e.data.rule,
+            usePolicy: e.data.usePolicy,
+          }));
+      const before = facts();
+      expect(before).toHaveLength(3);
+      authority.confirmLogicalRemoval(
+        human,
+        authority.reviewLogicalRemoval(human, id),
+      );
+      openAgain();
+      expect(facts()).toEqual(before);
+      expect(attempt()).toEqual(expected);
+    });
+    it("refuses a live narrowed grant without breaking its other reference", () => {
+      const { id } = seed();
+      const other = store
+        .inspectEntries()
+        .find(
+          (e) =>
+            e.id !== id &&
+            e.record.status === "active" &&
+            e.classification.categories.includes("general_preferences"),
+        )!;
+      const n = issue("b", [
+        detail(["read"], { narrowedTo: { entryIds: [id, other.id] } }),
+      ]);
+      const projection = () => authority.ownGrant(n.grant.grantId, "b");
+      const before = projection();
+      expect(() => authority.reviewLogicalRemoval(human, id)).toThrow(
+        AuthorityError,
+      );
+      openAgain();
+      expect(projection()).toEqual(before);
+      authority.revoke(human, n.grant.grantId);
+      authority.confirmLogicalRemoval(
+        human,
+        authority.reviewLogicalRemoval(human, id),
+      );
+      expect(store.inspectEntry(other.id)).toEqual(other);
+    });
+    it("witnesses edits, invalidates across repositories, and preserves unrelated receipts", () => {
+      const { token, body, id, ref } = seed();
+      const other = {
+        ...body,
+        content: { ...body.content, value: "independent" },
+      };
+      const first = release(commit(token, other, "unrelated"));
+      const stale = authority.reviewLogicalRemoval(human, id);
+      const queued = commit(
+        token,
+        { purpose: body.purpose, expectedVersion: 1, reason: secret },
+        "withdraw-canary",
+        "withdraw",
+        ref,
+      );
+      expect(() => authority.confirmLogicalRemoval(human, stale)).toThrow(
+        AuthorityError,
+      );
+      const second = store.authorization(config, human);
+      second.confirmLogicalRemoval(
+        human,
+        second.reviewLogicalRemoval(human, id),
+      );
+      expect(release(queued)).toEqual({
+        status: 200,
+        bytes: completion,
+        body: JSON.parse(completion),
+      });
+      expect(release(commit(token, other, "unrelated"))).toEqual(first);
+      expect(JSON.stringify(store.inspectAudit())).not.toContain(secret);
+      const issued = store.inspectAudit().find((e) => e.data?.fixtureDigest);
+      expect(issued).toBeDefined();
+      const fixtureId = store
+        .inspectAudit()
+        .find((e) => e.data?.fixture)?.entryId;
+      authority.confirmLogicalRemoval(
+        human,
+        authority.reviewLogicalRemoval(human, fixtureId),
+      );
+      openAgain();
+      expect(store.inspectEntry(fixtureId)).toBeFalsy();
+      expect(store.inspectAudit().some((e) => e.data?.fixtureDigest)).toBe(
+        false,
+      );
+      store.close();
+      expect(() => SyntheticExperiment.open(target(), options())).toThrow();
+      const db = new DatabaseSync(path.join(target().root, "entries.sqlite"));
+      try {
+        expect(
+          db.prepare("SELECT bundle FROM fixture_bootstrap").get()?.bundle,
+        ).toBe("[]");
+        expect(db.prepare("SELECT * FROM removal_permit").all()).toHaveLength(
+          0,
+        );
+        expect(() => db.exec("UPDATE audit_events SET event='{}'")).toThrow();
+        expect(() =>
+          db.exec("UPDATE mutation_receipts SET binding='{}'"),
+        ).toThrow();
+        expect(() => db.exec("DELETE FROM erased_entries")).toThrow();
+        expect(() => db.exec("DELETE FROM entry_versions")).toThrow();
+        const rows = db
+          .prepare(
+            "SELECT binding,response FROM mutation_receipts WHERE invalidated=1",
+          )
+          .all();
+        expect(rows.length).toBeGreaterThan(0);
+        for (const row of rows) {
+          expect(row.response).toBeNull();
+          expect(Object.keys(JSON.parse(String(row.binding))).sort()).toEqual([
+            "committed",
+            "entryId",
+            "operation",
+            "target",
+          ]);
+        }
+      } finally {
+        db.close();
+      }
+    });
+    it("refuses to remove an entry with an unclassifiable receipt", () => {
+      const { id } = seed();
+      store.close();
+      const db = new DatabaseSync(path.join(target().root, "entries.sqlite"));
+      try {
+        const trigger = db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE name='receipt_binding_immutable'",
+          )
+          .get()!;
+        db.exec(
+          "BEGIN; DROP TRIGGER receipt_binding_immutable; UPDATE mutation_receipts SET binding=json_remove(binding,'$.entryId')",
+        );
+        db.exec(String(trigger.sql));
+        db.exec("COMMIT");
+      } finally {
+        db.close();
+      }
+      openAgain();
+      expect(() => authority.reviewLogicalRemoval(human, id)).toThrow(
+        AuthorityError,
+      );
+      expect(store.inspectEntry(id)!.content.value).toBe(secret);
+    });
+    it("requires fresh human confirmation and rolls back a failure before audit", () => {
+      const { token, id } = seed();
+      expect(() => authority.reviewLogicalRemoval(token, id)).toThrow(
+        AuthorityError,
+      );
+      const review = () => authority.reviewLogicalRemoval(human, id);
+      const stale = review();
+      now += 60_000;
+      expect(() => authority.confirmLogicalRemoval(human, stale)).toThrow(
+        AuthorityError,
+      );
+      const nearExpiry = review();
+      clockBeforeCommit = now + 60_000;
+      expect(() => authority.confirmLogicalRemoval(human, nearExpiry)).toThrow(
+        AuthorityError,
+      );
+      expect(store.inspectEntry(id)!.content.value).toBe(secret);
+      const fresh = review();
+      failAt = "before-audit";
+      expect(() => authority.confirmLogicalRemoval(human, fresh)).toThrow();
+      failAt = undefined;
+      openAgain();
+      expect(store.inspectEntry(id)!.content.value).toBe(secret);
+      expect(
+        store
+          .inspectAudit()
+          .some((e) => e.eventType === "context.logicalRemoval"),
+      ).toBe(false);
+    });
+  });
   function personWithdraw(id: string, expectedVersion = 1) {
     return withdrawalAttempt(id, expectedVersion)();
   }

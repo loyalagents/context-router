@@ -1,267 +1,59 @@
-# Cloud Run Deploy
+# Cloud Run deployment
 
-- Status: useful
-- Read when: deploying the backend to Google Cloud Run
-- Source of truth: `cloudbuild.yaml`, `cloudrun.env.example`, `apps/backend/Dockerfile`, `apps/backend/.env.example`
-- Last reviewed: 2026-09-22
+**Stop if this checkout is on `main`.** Only
+[`hosted-v1-maintenance`](HOSTED_DEVELOPMENT.md#branch-and-deployment-ownership)
+owns hosted production. Open the [hosted release runbook](https://github.com/loyalagents/context-router/blob/hosted-v1-maintenance/docs/useful/CLOUD_RUN_DEPLOY.md)
+and verify that the approved hosted revision includes the private commit
+export, build digest verification and migration review. If any are missing
+or the procedure suggests resetting a cloud database, stop. Follow the
+runbook from the approved hosted revision.
 
-This runbook assumes `zsh`, `bash`, or another POSIX-style shell. The backend is deployed as a container image built by Cloud Build from `apps/backend/Dockerfile`.
+## Protect the build source
 
-> **Step 03 identity migration warning:** if the image contains
-> `step03_20260922_external_identity_issuer`, the migration deliberately deletes
-> every user-owned row before installing the provider-neutral identity schema.
-> Stop and reap all old backend/admin writers before applying it, confirm the
-> intended database target, apply the migration once, and only then start the
-> new binary. Existing user data is not preserved.
+Keep the populated `cloudrun.env` in a private location **outside the checkout**.
+Never link it into the tree. This branch's [template](../../cloudrun.env.example)
+describes the development composition. Take production settings and secret
+bindings from the approved hosted release.
 
-## Copy/Paste: Build And Deploy
+[Cloud Build](https://docs.cloud.google.com/sdk/gcloud/reference/builds/submit)
+uploads local source before Docker runs. [`.gcloudignore`](../../.gcloudignore)
+includes only the root `.gitignore` and adds exclusions for common credential
+files, backups and local configuration. On `main`, the [backend Dockerfile](../../apps/backend/Dockerfile)
+requires the tracked root [`.npmrc`](../../.npmrc) for toolchain settings.
+Keep it credential-free. Nested `.npmrc` files and test certificates are
+excluded.
 
-Run this from the repo root after `cloudrun.env` has the hosted values you want.
-
-```bash
-export PROJECT_ID="hai-gcp-representation"
-export IMAGE_URI="us-central1-docker.pkg.dev/hai-gcp-representation/monolith-context-router/monolith-context-router:latest"
-export REGION="us-central1"
-export SERVICE="context-router"
-export INSTANCE_CONNECTION_NAME="hai-gcp-representation:us-central1:context-monolith-pg"
-
-# 1. Build a new image from the current code and Dockerfile.
-gcloud builds submit \
-  --config cloudbuild.yaml \
-  --substitutions "_IMAGE_TAG=${IMAGE_URI}" \
-  --project "${PROJECT_ID}" \
-  .
-
-# 2. Deploy that image with the env values from cloudrun.env.
-gcloud run deploy "${SERVICE}" \
-  --image "${IMAGE_URI}" \
-  --region "${REGION}" \
-  --project "${PROJECT_ID}" \
-  --platform managed \
-  --allow-unauthenticated \
-  --add-cloudsql-instances "${INSTANCE_CONNECTION_NAME}" \
-  --env-vars-file cloudrun.env
-```
-
-## Copy/Paste: Prisma
-
-Run these from `apps/backend`. Use **migrate only** for normal deploys. Use **full reset** only when you intentionally want to wipe and reseed the cloud database.
+Preview from the private export of the approved commit, never a populated
+checkout. Review the complete list. Stop on credentials, symlinks, local
+output, unexpected files or missing build inputs.
 
 ```bash
-cd apps/backend
-export CLOUD_DB="postgresql://<db-user>:<db-password>@<cloud-sql-public-ip>:5432/<db-name>?schema=public"
-
-# Apply pending migrations only after reviewing their data effects. Step 03 is destructive.
-DATABASE_URL="${CLOUD_DB}" pnpm exec prisma migrate deploy
-
-# Optional after migrate: seed or upsert app data.
-DATABASE_URL="${CLOUD_DB}" pnpm exec prisma db seed
+CLOUDSDK_GCLOUDIGNORE_ENABLED=true gcloud meta list-files-for-upload .
 ```
 
-```bash
-cd apps/backend
-export CLOUD_DB="postgresql://<db-user>:<db-password>@<cloud-sql-public-ip>:5432/<db-name>?schema=public"
+If a prior submission may have included credentials, have the service owner
+review the staged source and access and rotate affected secrets.
 
-# Full reset: destructive. Drops data, reapplies migrations, then you can reseed.
-DATABASE_URL="${CLOUD_DB}" pnpm exec prisma migrate reset --force
-DATABASE_URL="${CLOUD_DB}" pnpm exec prisma db seed
-```
+## Review migrations separately
 
-## What Looks Correct
+The Cloud Run image starts the backend without applying Prisma migrations.
+Never point this branch's Prisma commands at hosted production. The
+[Step 03 migration](../../apps/backend/prisma/migrations/step03_20260922_external_identity_issuer/migration.sql)
+deletes users and their preferences. Its [data loss](../current/DATA_RESET.md#not-the-step-03-schema-transition)
+requires a separate data and compatibility decision before any hosted adoption.
 
-- `cloudbuild.yaml` correctly builds the backend image from the monorepo root with `apps/backend/Dockerfile`.
-- Cloud Run injects `PORT` into the process environment. The backend snapshots
-  that value at startup before creating the Nest application and listens on the
-  parsed port.
-- The Cloud SQL Unix socket style can work with the current `pg` adapter when `DATABASE_URL` includes `host=/cloudsql/<instance-connection-name>`.
+On the hosted branch, verify the proxy credentials and the instance named
+in its startup output. A loopback address alone cannot identify a Cloud SQL
+instance. Check the database, schema and account. Review migration status
+and every pending SQL file against the approved revision. Stop on Step 03,
+destructive changes, unexpected history or a target mismatch. Keep resets
+and seeding out of deployment.
 
-## Things To Fix Before Deploying
+## Runtime checks
 
-- Keep real `cloudrun*.env` files local. They are ignored by git.
-- Deploy with `--add-cloudsql-instances`; the socket path in `DATABASE_URL` is not enough by itself.
-- Run Prisma migrations separately; the Cloud Run service image starts the app and does not run `prisma migrate deploy`.
-- After the first deploy, set `MCP_SERVER_URL` to the final Cloud Run service URL and redeploy.
-
-## TODO
-
-- Move `DATABASE_URL` from plain Cloud Run env vars to Secret Manager when this deployment needs tighter production handling. Keeping it in the ignored local `cloudrun.env` is acceptable for the current convenience workflow.
-
-## One-Time Setup
-
-```bash
-export PROJECT_ID="<gcp-project-id>"
-export REGION="us-central1"
-export REPOSITORY="context-router"
-export SERVICE="context-router"
-export IMAGE_NAME="backend"
-export CLOUD_SQL_INSTANCE="<project-id>:<region>:<cloud-sql-instance>"
-export RUNTIME_SERVICE_ACCOUNT="context-router-run@${PROJECT_ID}.iam.gserviceaccount.com"
-```
-
-Enable the APIs the deploy path needs:
-
-```bash
-gcloud services enable \
-  run.googleapis.com \
-  cloudbuild.googleapis.com \
-  artifactregistry.googleapis.com \
-  sqladmin.googleapis.com \
-  aiplatform.googleapis.com \
-  --project "${PROJECT_ID}"
-```
-
-Create the Artifact Registry repository if it does not exist yet:
-
-```bash
-gcloud artifacts repositories create "${REPOSITORY}" \
-  --repository-format docker \
-  --location "${REGION}" \
-  --description "Context Router container images" \
-  --project "${PROJECT_ID}"
-```
-
-Create a runtime service account if it does not exist yet:
-
-```bash
-gcloud iam service-accounts create context-router-run \
-  --display-name "Context Router Cloud Run runtime" \
-  --project "${PROJECT_ID}"
-```
-
-Grant the runtime service account access to Cloud SQL and Vertex AI:
-
-```bash
-gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
-  --member "serviceAccount:${RUNTIME_SERVICE_ACCOUNT}" \
-  --role roles/cloudsql.client
-
-gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
-  --member "serviceAccount:${RUNTIME_SERVICE_ACCOUNT}" \
-  --role roles/aiplatform.user
-```
-
-## Build The Image
-
-```bash
-export TAG="$(git rev-parse --short HEAD)"
-export IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/${IMAGE_NAME}:${TAG}"
-
-gcloud builds submit \
-  --config cloudbuild.yaml \
-  --substitutions "_IMAGE_TAG=${IMAGE_URI}" \
-  --project "${PROJECT_ID}" \
-  .
-```
-
-## Deploy The Service
-
-Copy the placeholder env file and fill in the hosted values:
-
-```bash
-cp cloudrun.env.example cloudrun.env
-```
-
-For Cloud SQL, use the instance connection name in the `DATABASE_URL` `host` query parameter:
-
-```bash
-DATABASE_URL=postgresql://<db-user>:<db-password>@localhost/<db-name>?schema=public&host=/cloudsql/<project-id>:<region>:<cloud-sql-instance>
-```
-
-Deploy the image:
-
-```bash
-gcloud run deploy "${SERVICE}" \
-  --image "${IMAGE_URI}" \
-  --region "${REGION}" \
-  --project "${PROJECT_ID}" \
-  --service-account "${RUNTIME_SERVICE_ACCOUNT}" \
-  --env-vars-file cloudrun.env \
-  --add-cloudsql-instances "${CLOUD_SQL_INSTANCE}" \
-  --allow-unauthenticated
-```
-
-Use `--allow-unauthenticated` only if the backend should be reachable directly by the web app and MCP clients. The app still enforces its configured hosted JWT verifier for protected routes.
-
-Fetch the deployed URL:
-
-```bash
-export SERVICE_URL="$(gcloud run services describe "${SERVICE}" \
-  --region "${REGION}" \
-  --project "${PROJECT_ID}" \
-  --format 'value(status.url)')"
-
-printf '%s\n' "${SERVICE_URL}"
-```
-
-Set `MCP_SERVER_URL` in `cloudrun.env` to that URL, then redeploy with the same `gcloud run deploy` command.
-
-## Run Migrations
-
-Cloud Run deploys the app, but it does not apply Prisma migrations. Run migrations from a trusted machine that can reach Cloud SQL, usually through the Cloud SQL Auth Proxy:
-
-The Step 03 issuer migration is explicitly excluded from this generic recipe;
-use the destructive migration warning above when it is pending.
-
-```bash
-cloud-sql-proxy "${CLOUD_SQL_INSTANCE}" --port 5432
-```
-
-In another shell:
-
-```bash
-export CLOUD_DB="postgresql://<db-user>:<db-password>@127.0.0.1:5432/<db-name>?schema=public"
-DATABASE_URL="${CLOUD_DB}" pnpm --filter backend exec prisma migrate deploy
-```
-
-## Quick Checks
-
-```bash
-curl "${SERVICE_URL}/health"
-
-gcloud run services logs read "${SERVICE}" \
-  --region "${REGION}" \
-  --project "${PROJECT_ID}" \
-  --limit 100
-```
-
-## Later: Move Secrets To Secret Manager
-
-When ready, enable Secret Manager:
-
-```bash
-gcloud services enable secretmanager.googleapis.com --project "${PROJECT_ID}"
-```
-
-Create secrets:
-
-```bash
-printf '%s' '<database-url>' \
-  | gcloud secrets create context-router-database-url \
-      --data-file - \
-      --project "${PROJECT_ID}"
-
-```
-
-Allow the runtime service account to read them:
-
-```bash
-gcloud secrets add-iam-policy-binding context-router-database-url \
-  --member "serviceAccount:${RUNTIME_SERVICE_ACCOUNT}" \
-  --role roles/secretmanager.secretAccessor \
-  --project "${PROJECT_ID}"
-
-```
-
-Remove `DATABASE_URL` from `cloudrun.env`, then deploy with an explicit secret version:
-
-```bash
-gcloud run deploy "${SERVICE}" \
-  --image "${IMAGE_URI}" \
-  --region "${REGION}" \
-  --project "${PROJECT_ID}" \
-  --service-account "${RUNTIME_SERVICE_ACCOUNT}" \
-  --env-vars-file cloudrun.env \
-  --update-secrets DATABASE_URL=context-router-database-url:1 \
-  --add-cloudsql-instances "${CLOUD_SQL_INSTANCE}" \
-  --allow-unauthenticated
-```
+Cloud Run injects `PORT` into the process environment. The backend reads it
+at startup. Confirm the approved image digest, ready revision and traffic
+before checking `/health` at the service URL. This checks liveness only.
+Follow the hosted runbook for a separately authorized database-backed check,
+runtime identity, Cloud SQL socket settings, secrets and traffic recovery.
+Verify `MCP_SERVER_URL` matches the intended endpoint.

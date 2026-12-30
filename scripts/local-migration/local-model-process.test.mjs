@@ -53,6 +53,12 @@ test('diagnostic overflow reaps even a child that ignores graceful termination',
     child = await spawnOwned({ command: process.execPath,
       args: ['-e', 'process.on("SIGTERM",()=>{});process.stdout.write("x".repeat(10000));setInterval(()=>{},1000)'],
       cwd: root, logPath: join(root, 'overflow.log'), logLimit: 128, overflowGraceMs: 30 });
+    // Measure escalation from overflow, independently of process startup.
+    const deadline = performance.now() + 5000;
+    while (!child.logOverflow) {
+      assert.ok(child.running && performance.now() < deadline, 'child did not overflow the diagnostic log');
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
     const result = await Promise.race([child.exited, new Promise((resolve) => setTimeout(() => resolve(null), 200))]);
     assert.equal(result?.signal, 'SIGKILL');
     assert.equal(child.logOverflow, true);

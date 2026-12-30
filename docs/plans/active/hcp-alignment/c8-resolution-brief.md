@@ -1,16 +1,43 @@
 # C8 Protocol Resolution And Context Router Adoption
 
+See the [alignment plan](README.md) for the current checkpoint and prerequisites.
+This record tracks adoption decisions. Dated implementation instructions
+and earlier assignments apply only to their original checkpoints.
+
 - [CR #226](https://github.com/loyalagents/context-router/pull/226) adopts Draft 4 for the bounded synthetic source. C8 continues. C9 owns qualification.
-- Owner: C8 step chat is sole writer in each isolated checkout; the original
+- Coordination: the original
   orchestrator `01a1b827-ae7c-7b23-9160-d7b69d0ee2b0` retains sequencing
 - Initial C8 source base: CR `98fe60ffb21c678b0d955a042ccd034db49299dd` (merged C7c #218)
 - Initial C8 upstream spec base: `b790561830702c067cd7810c96ee78dd3d84741c`
 - The normative and adoption-material pins both select HCP `2.0-draft-4` at
-  [`ae20d35c95ebbd53c5b29956b11cdebcf80475c5`](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5).
+  [`3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad`](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad).
 - Parent: [alignment plan](README.md), [questions](spec-questions.md),
   [requirement/evidence matrix](gap-analysis.md), [integration reference](../../../useful/HCP_INTEGRATION.md)
 
+## C8a working revision (2026-12-25)
+
+The [reviewed implementation plan](c8a-draft4-adoption.md) records the
+39-commit comparison, both review dispositions and checkpoint evidence.
+This synthetic slice updates query/get, client grant projection, OAuth errors,
+private disclosure history and experimental discovery. The December 18 record
+below describes the prior revision. [CR #227](https://github.com/loyalagents/context-router/pull/227)
+has also merged. Its explicit empty-category result is superseded by #103.
+
+[C8b](c8b-grants-and-permissions.md) retains the C8a pin and uses fresh
+version 5 synthetic stores. It bounds issuance, enforces read and grant
+termination, separates Activity from protocol filters and records notice
+outcomes per grant. [C8c](c8c-installed-claude-demo.md) verified the
+installed Claude Code fixture offline. C8d exercised a [standalone profile](c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+and the [synthetic dashboard](c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+with Claude Desktop. These local permissions do not authorize HCP access.
+[Grant and recovery checks](c8d-offline-recovery.md)
+remain offline. C9 owns broader capabilities and qualification.
+Keep #75 and Provider Interop separate. D3 remains required before personal
+data and CR-Q9 before sensitive real data.
+
 ## Draft 4 adoption (2026-12-18)
+
+This earlier target was superseded by the [December 25 pin](#c8a-working-revision-2026-12-25).
 
 Lucas authorized the final pin change in #226. [Spec #93](https://github.com/loyalagents/hcp-spec/pull/93)
 merged at `ae20d35c95ebbd53c5b29956b11cdebcf80475c5` on December 18.

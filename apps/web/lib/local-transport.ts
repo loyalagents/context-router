@@ -18,6 +18,8 @@ const routes = new Set([
   '/api/local/mcp/labels',
   '/api/local/mcp/targets',
   '/api/local/mcp/preview',
+  '/api/local/mcp/temporary',
+  '/api/local/preferences/removal',
   '/api/local/mcp/save',
   '/api/local/mcp/exchange',
   '/api/local/mcp/changes',

@@ -14,6 +14,15 @@ own-document use or a fresh download/quarantine route. The declared pilot is Mac
 18,2, M1 Max, 64 GiB, macOS 15.1.1 (24B91). Other Macs and native Windows/Linux
 remain unqualified. The source/manual modes remain available.
 
+## Choose a demo
+
+| Goal | Procedure and limits |
+| --- | --- |
+| Use the installed sample | [Historical demo mode](#historical-demo-mode) owns its persistent store and A/B/C setup. The [source example](../../examples/demo-10-2026/README.md) has its own launcher and state. |
+| Inspect editable HCP statements offline | Use the [source dashboard](HCP_SOURCE.md) in a fresh synthetic sandbox, separate from the app. |
+| Check the Mac HCP provider | [Isolated verification](#isolated-hcp-demo-verification) uses two fixed statements and a local reviewer. The [offline Desktop peer](#offline-desktop-mcp) and [pinned Code check](#repeating-the-pinned-offline-check) require their own test artifacts. |
+| Understand the earlier Claude Desktop trials | [Standalone and dashboard evidence](#separate-claude-desktop-profile-demo) covers local permission on staged developer builds. New client setup or live use requires separate approval. |
+
 ## Install And Use
 
 Obtain the complete `Context Router.app` and its build receipt from the trusted
@@ -77,7 +86,7 @@ sample on first entry, then reopens that store on later entries. Current source
 builds also include the [fictional I-9 supplement](../../examples/demo-10-2026/README.md#richards-fictional-i-9-demo-details);
 older installed bundles keep their old seed until updated. The menu-bar
 title stays compact as **CR** in both modes. Its tooltip and accessibility label,
-the menu's status line and the authenticated dashboard banner identify demo mode;
+the menu's status line and the authenticated dashboard identify demo mode. The
 startup descriptions stay neutral until the mode is admitted. Verified model weights
 already installed in the same envelope enable local AI, including smart search,
 with fresh inference credentials. Missing or invalid weights keep demo usable
@@ -101,12 +110,12 @@ Choosing a different envelope can require a separate download; the helper should
 first establish which installation the user intends to use. No reset is needed
 merely to diagnose a missing model.
 
-Demo uses the same dashboard and navigation as personal mode, including Account
-Information, Profile Memory, Edit Profile, Preferences, Form Fill, Audit History,
-Preference Schema and Permission Grants. The historical banner and demo data
-identify the mode. **Demo walkthrough (optional)** below the dashboard is closed
-by default; expand it for the five-step script and copyable prompts. It does not
-replace the homepage or add a second navigation menu.
+Look for **Synthetic demo** in the sidebar. Use **Context** for memories,
+**Connections** for assistant access and **Activity** for requests and changes.
+Expand **Demo walkthrough (optional)** on Connections for the five-step script
+and copyable prompts. **More tools** opens Profile, Memory fields and Form Fill.
+In earlier builds with personal-mode navigation, look for the demo banner and
+the walkthrough below the dashboard.
 
 **Reset sample data…** confirms creation of a new store/principal with the
 bundled sample (192 active memories in current source), definitions/import history
@@ -626,3 +635,285 @@ sealed native wrapper/Node to a synthetic client, and retained requests through
 Quit/reopen/reset. It never opens actual Terminal, accesses provider login or edits
 personal Desktop configuration. The full installed demo and replacement checks
 remain separate; this narrower check does not replace them or human acceptance.
+
+### Installed smoke deadlines
+
+The [installed smoke](../../scripts/local-migration/installation/installed-smoke.mjs)
+uses a trusted local test build and fresh synthetic state. It checks four
+stages in order. Finishing early never extends the next stage's time limit.
+
+| Stage | Limit | Work covered |
+| --- | --- | --- |
+| Staging | 3 minutes | Verify the source, save its inventory and verify the first copy |
+| Functional | 6 minutes | Exercise the browser, CLI, MCP, permissions, backup and restore |
+| Replacement | 3 minutes | Refuse an interrupted replacement, then install and verify a compatible copy |
+| Reinstall | 3 minutes | Remove the temporary app, verify durable state, reinstall, reopen and stop |
+
+Shorter operation limits still apply. The runner waits for an in-flight
+filesystem operation to settle, then rejects a late result before proceeding.
+It never starts a new stage to recover from a timeout. Shutdown and evidence
+preservation still run on failure. Inspect `timings` in `receipt.json` for
+each stage's limit and elapsed milliseconds. On a test error, `failure.stage`
+identifies the stage. The existing `elapsedMs` starts after staging.
+Successful [retention](#synthetic-test-retention) runs after the receipt is saved.
+
+## Isolated HCP demo verification
+
+The [C8d plan](../plans/active/hcp-alignment/c8d-offline-recovery.md)
+covers a separate launch of the verified Mac binary. This path starts no
+personal or historical demo process. It needs ports 19443 and 19444 on IPv4
+loopback. The assisted build checks the pinned Playwright Chromium 1243
+installation and Homebrew OpenSSL 3.6.0. Keep the private CA local to this
+instance. Its seven-day lifetime does not renew on restart. The private
+demo root lives under `/private/tmp`. System cleanup or a restart can remove
+it sooner. Keep sanitized evidence separately. Do not rely on that location
+for durable grant or Activity history.
+
+For an **offline test artifact only**, the desktop packager accepts
+`--offline-rehearsal-assets` pointing at the prior package directory instead
+of `--model-archive`. It verifies the fixed external receipt, copies only the
+listed runtime assets and verifies the normal license and Node hashes. Set
+`PRISMA_SCHEMA_ENGINE_BINARY` to the cached, hash-checked Darwin arm64 engine.
+The offline variant builds a dedicated automated fixture with a confined
+destination, test subscription and controlled host. The ordinary package
+does not include the fixture. Never distribute a test variant or attribute its
+results to the real host. Keep the bundle, external byte receipt and source
+identity together.
+
+The following Mac supervision suite is a **required local check** for
+changes to this path. Product CI's desktop and native globs exclude
+`test/offline`. After the backend and native builds, run
+`node --test apps/desktop/test/offline/hcp-supervision.test.mjs` on the
+target Mac with both ports free. The test starts the native supervision
+code with disposable fixtures, simulates loss of each process and retains
+the uncertain roots. Keep those roots separate from package tests.
+
+Each instance is bound to its package manifest and approval mode. A clean
+reopen requires the same artifact. An automated fixture cannot supply a
+human approval in a different package. A verified reopen can exit 2 if a
+required tool is absent or port 19443 is already occupied before provider
+startup. Resolve the cause and repeat `open` with the same package and path.
+Exit 1 or an ownership marker means preserve the instance. Never delete a
+marker to force a retry. A tool with a changed digest is an integrity failure.
+
+For the manual local review, use the verified ordinary package with its
+fixed plan. The legacy offline package uses the controlled fixture instead.
+Start with an absent instance name. Preserve the final path for inspection.
+Run the second command only after a clean Quit.
+
+```sh
+instance="/private/tmp/cr-hcp-$(uuidgen)"
+"$bundle/Contents/MacOS/context-router" hcp-demo create "$instance"
+"$bundle/Contents/MacOS/context-router" hcp-demo open "$instance"
+```
+
+1. Review the two synthetic statements and choose **Sign in** if prompted.
+   Choose **Connect**. The owned browser may request another sign-in.
+2. Confirm **Context Router · Local review**, **You (local demo operator)**,
+   the synthetic review purpose and only general preferences for up to
+   900 seconds. Inspect the exact grant before approving. Stop on any mismatch.
+3. Choose **Read preference** to search and open its match locally. Choose
+   **Check work** and expect 403. **View Activity** must show two reads on
+   this grant. Check the entries and purpose.
+4. Choose **Prepare fresh check** to clear the display and open this grant.
+   Choose **Revoke grant** in the browser, then **Check again** in the app.
+   Expect 401 from a new request with the same bearer before it expires.
+   Inspect Activity, quit and reopen. Verify two reads and one revocation.
+
+A failed callback may leave an active grant. Inspect **Grants** and **Activity**,
+revoke explicitly or wait for expiry, then quit and reopen for another attempt.
+Never delete the ownership record to clear a failed close. A clean reopen
+retains provider history and restores no chat. The manual path uses a
+reviewed static plan. There is no model call, guest launch, free text or
+credential prompt. The old live flag is refused.
+
+The [pinned offline check](../plans/active/hcp-alignment/c8c-installed-claude-demo.md#pr-237-review-corrections)
+used a separately sealed test artifact, Claude Code 2.1.299 and a local
+fake messages service. It exercised preference retrieval, work denial,
+revocation and a fresh denial with the original bearer. Keep that evidence
+separate from the local client. **Do not supply real credentials.**
+
+### Synthetic test retention
+
+Routine offline runs keep a private record of what passed. A runner may
+remove **only its own fresh, verified copies** after all assertions pass,
+children exit cleanly and the evidence has been written. This is permanent
+teardown of disposable test outputs. No runner scans old directories.
+If no runner below supports a one-off check, keep the whole directory for
+separate review.
+
+| Runner | Removed on success | Kept in the private run directory |
+| --- | --- | --- |
+| [Profile journey](../../apps/desktop/test/offline/profile-journey.mjs) | Staged Node and Playwright dependencies | Receipt, result, scripts, screenshots and both histories |
+| [Profile supervision](../../apps/desktop/test/offline/profile-supervision.mjs) | Each passing suite’s staged Node and Playwright dependencies | Receipt, suite result, scripts and both histories for each of the four runs |
+| [Offline recovery](../../apps/desktop/test/offline/recovery/run.mjs) | Sealed rehearsal app | Inputs, manifest, sealed byte receipt, results and the bound instance at its original path |
+| [Fresh recovery batch](../../apps/desktop/test/offline/recovery/fresh.mjs) | Both staged dependency trees once all requested scenarios pass | Deployment metadata and each scenario’s evidence |
+| [Installed smoke](../../scripts/local-migration/installation/installed-smoke.mjs) | Temporary previous and reinstalled apps | Original source app at its original path, source inventory, receipt, screenshots, backups and managed state |
+
+Set **`CR_KEEP_TEST_ARTIFACTS=1` before launch** for qualification, named
+evidence, manual follow-up or any run that must reopen. Each command prints
+its private directory. Before removing anything, the runner saves
+`retention-started.json` with the intended targets. This record stays in
+the directory. On success, `retention.json` lists the removed targets and
+reports `compact`. A run with the keep setting writes only the final
+`retention.json` with status `kept` and an empty list of removals.
+A compact run supports inspection.
+Use a fresh run for replay. Temporary directories can expire independently.
+Keep required records in approved private storage and only share sanitized
+results and digests.
+
+Keep failed and interrupted attempts, uncertain shutdowns and changed
+payloads for diagnosis. A failed later scenario preserves batch staging
+and the failed attempt. Earlier successes may already be compact. Stop on
+a nonzero exit, a missing or invalid completion record or any
+`retention-failure.json`, even if the test result says it passed. A start
+record without confirmed completion means some files may already be gone.
+The failure record lists only fully removed targets. Preserve the directory
+as found. Never resume teardown or clear a guard or journal to finish cleanup.
+The lower-level runner leaves caller-supplied deployments alone.
+
+Review older runs separately. Preserve current, cited, live, active and
+unresolved runs, original packages, sources, profiles, backups, models and
+all recovery state. For a superseded success, verify the sealed inventory
+and shutdown first. Preserve its manifest outside the app, receipts and
+bound instance. Use Trash with a private list of original paths. Age or a
+screenshot alone cannot establish success. An exception for an unknown
+result requires explicit approval and a verified duplicate with a complete
+retained copy. Restore missing runtime files to their original paths and
+reverify before attempting to reopen.
+
+### Separate Claude Desktop profile demo
+
+The [standalone profile](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2a-follow-up-evidence)
+and [supervised dashboard relay](../plans/active/hcp-alignment/c8d-demo-profiles.md#checkpoint-2b-trial-evidence)
+used separate developer builds. Both used local permission. Neither gave Claude
+Desktop an HCP grant. The [offline SDK journey](../plans/active/hcp-alignment/c8d-demo-profiles.md#offline-verification)
+uses a simulated host. Preserve the original artifacts and their bound roots.
+Never point Claude at a sealed fixture, an installed HCP instance or a personal
+store for this demonstration.
+
+### Offline Desktop MCP
+
+Use the [C8d Desktop procedure](../plans/active/hcp-alignment/c8d-offline-recovery.md#desktop-mcp-rehearsal)
+with the [offline prerequisites and checks](#offline-callback-loss) below.
+Replace the final batch command with this invocation for Desktop alone.
+
+```sh
+node "$driver/fresh.mjs" desktop
+```
+
+This scenario uses the sealed static plan and the bundled MCP SDK.
+It skips the planner service. It starts a local SDK test peer for each
+action. It never reads Claude configuration or starts Claude. Expect
+scope inspection, SDK preference and work denial, two Activity reads,
+SDK fresh denial after revocation and a clean history check on reopen.
+Require the completed result file. Stop on any failed milestone, unexpected
+peer, timeout, changed bytes or port conflict. Preserve that isolated
+instance and never point a Desktop connector at it. The same receipt
+checks below apply.
+
+The separate [public diagnostic](../../apps/desktop/test/offline/desktop-probe.cjs)
+is tested without touching a client setup. After the offline backend
+build, run `node --test apps/backend/test/local-database/hcp-experiment/desktop-mcp.test.cjs`.
+The host simulation uses `/usr/bin/env -i`, the absolute Node executable,
+`--no-global-search-paths` and the absolute diagnostic path alone. On
+macOS the probe discards the system-added text encoding variable and
+requires an empty environment. Its single tool can only return a fixed
+connection message. It cannot access a grant through the adapter. No
+Desktop configuration or actual host use is part of this procedure.
+
+### Offline callback loss
+
+Use a dedicated Mac worktree, Node 24.21.0 arm64, pnpm 10.25.0, Xcode
+command-line tools and the local browser and OpenSSL pins above. Start with
+the frozen, offline install and verified cached Prisma engine. Keep the two
+ports free, including UDP 19443 and IPv6 TCP 19443 for the controls.
+Run these checks serially, separate from the supervision suite. Stop on
+any failed command. Never supply a client, model archive or credential.
+
+```sh
+pnpm check:toolchain
+pnpm install --frozen-lockfile --offline --ignore-scripts
+pnpm --filter backend prisma:generate
+pnpm --filter backend build
+pnpm --filter desktop build:native
+driver=apps/desktop/test/offline/recovery
+export PATH="/opt/homebrew/Cellar/openssl@3/3.6.0/bin:$PATH"
+node --test --test-concurrency=1 "$driver/planner.test.mjs" "$driver/deadlines.test.mjs" "$driver/network.test.mjs"
+node "$driver/fresh.mjs" review loss
+```
+
+The batch creates a new private work directory and deploys web and desktop
+dependencies offline with lifecycle scripts disabled. Follow the
+[retention policy](#synthetic-test-retention) before running it.
+
+For review and loss, the [runner](../../apps/desktop/test/offline/recovery/run.mjs)
+first contacts a disposable loopback planner with a fixed request. The service
+closes before staging. Each scenario builds a separate HCP-only test app
+with its own entry point, no vendor executable and a new private instance.
+The runner checks the offline profile, ad hoc signature, manifest and byte
+inventory before create and every reopen. The review scenario verifies the
+two reads and both denials. The loss scenario drops the exact callback,
+checks Back, reopens to revoke and reopens again to confirm. Preserve
+the private evidence directory and bound root, including on failure.
+Never force a reopen or copy browser data to a different trial.
+Keep only sanitized milestones and digests in shared notes. A missing
+`result.json` means the full sequence was not verified.
+
+For older runs without a separate manifest, use the original
+`HCP Recovery Test.app/Contents/Resources/package-manifest.json` in the trial.
+For independent verification, set `evidence` to the fresh evidence directory
+printed by the runner. Compare the file hashes below to its reported source,
+manifest and sealed digests in that order. The selected inputs include
+the native clock header. The full byte receipt covers the compiled
+executable. Stop if a hash or the expected source diff changes.
+
+```sh
+shasum -a 256 "$evidence/inputs.json" \
+  "$evidence/package-manifest.json" \
+  "$evidence/sealed.json"
+```
+
+### Repeating the pinned offline check
+
+The [test driver](../../apps/desktop/test/offline/pinned/stage.mjs) and
+[launcher](../../apps/desktop/test/offline/pinned/run-pinned.mjs) are
+test sources. Product packaging never includes these drivers. This
+procedure still requires the retained, verified C8c controlled bundle and
+external receipt, local pinned browser, OpenSSL and Node toolchain,
+and an approved temporary copy of the pinned vendor binary. Source alone
+cannot recreate those inputs. No download, personal configuration or
+live credential is part of the driver.
+
+Use a fresh private directory from
+`mktemp -d /private/tmp/cr-c8c-fix.XXXXXXXX` as `$trial`. Verify ownership,
+mode 0700 and a canonical path. Prepare an empty `harness-home` inside it.
+Place only the verified executable at `$trial/2.1.299` with mode 0500.
+Set `$controlled` to the retained controlled package directory with its
+`sealed-payload.json`. Use absolute paths and a clean environment with the
+pinned Node directory, system tools, `HOME=$trial/harness-home` and
+`TMPDIR=$trial`. From the repository root, build the backend with the
+reviewed inputs before preparing the test artifact.
+
+```sh
+driver=apps/desktop/test/offline/pinned
+node "$driver/stage.mjs" "$trial" "$controlled" pinned1
+```
+
+Check the source inventory, selected changes and package identities. Record
+the three reported SHA-256 values as `source`, `manifest` and `receipt`.
+Only with approval for the pinned offline check, both fixed ports free,
+and no concurrent native supervision tests, run
+
+```sh
+node "$driver/run-pinned.mjs" "$trial" pinned1 "$source" "$manifest" "$receipt"
+```
+
+The test seals an offline-only variant. It uses a fixed loopback fake
+service, scripted browser operator and a private host directory per guest.
+It checks the executable, code signature, package, local listeners and
+interface reservations. It still depends on stable, cooperative local
+conditions. Record the fixed outcomes and hashes. Preserve failure roots,
+receipts and markers. Remove only the approved temporary executable after
+verifying its exact path, ownership, single link and hash. Do not reuse a
+trial for a second launch or treat a pass as live clearance.

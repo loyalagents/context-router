@@ -20,6 +20,10 @@ import {
   assertCatalogState,
   assertGenerationStatesEqual,
   assertNonLoopbackUnreachable,
+  buildRestartOutputs,
+  runLocalRestartSuites,
+  runHostedRestarts,
+  serializeRestartJournal,
   buildRetryGenerationArguments,
   buildSmokeBackendEnvironment,
   buildSmokeBuildEnvironment,
@@ -38,6 +42,7 @@ import {
 } from "./restart-smoke.mjs";
 import { WEB_SUPPORT_BOUNDED_TERMINATION_BUDGET_MS } from "./web-support-smoke.mjs";
 import { hasLiveProcessGroupMembers, isProcessLive } from "./gate-runner.mjs";
+import { queryDatabase } from "./test-database.mjs";
 import {
   activateJournaledNodeChild,
   assertStateBytesUnchanged,
@@ -169,6 +174,370 @@ test("restart persistence is verified by opaque principal rather than legacy ema
     /SELECT user_id FROM users WHERE user_id = \$1/u,
   );
   assert.doesNotMatch(source, /@clients@m2m\.local/u);
+});
+
+test("restart diagnostics report independent intervals and forward only fixed numeric records", async () => {
+  const { restartTimer, forwardRestartTimings } = await import("./restart-timings.mjs");
+  const lines = [];
+  let clock = 10;
+  const start = restartTimer(line => lines.push(line), () => clock, () => ({}));
+  const web = start("web-build");
+  clock += 10;
+  const seed = start("catalog-seed-1");
+  clock += 4;
+  seed();
+  clock += 15;
+  web();
+  start("untrusted")();
+  assert.deepEqual(lines, ["restart-timing: phase=catalog-seed-1 elapsedMs=4", "restart-timing: phase=web-build elapsedMs=29"]);
+  const chromium = "chromium-install: depsMs=66 downloadMs=4 validationMs=3 wallMs=70";
+  const apt = "chromium-apt: mirror=azure indexMs=42 indexKB=5870 installMs=20 archiveMs=- archiveKB=-";
+  const dpkg = apt + " unpackMs=10 configureMs=2 triggersMs=-";
+  const detail = dpkg + " dpkgReadMs=1 libcMs=3 manDbMs=1 fontconfigMs=- otherTriggerMs=0";
+  const pressure = chromium + " cpuPressureMs=13 throttledMs=-";
+  const forwarded = [];
+  forwardRestartTimings([
+    "[stdout] " + lines[0], lines[1], "[stdout] " + chromium,
+    "[stdout] " + apt, apt + " private", apt.replace("azure", "untrusted"), apt.replace("42", "-1"),
+    detail, detail + " private", detail.replace("libcMs=3", "libcMs=-3"),
+    pressure, pressure + " private", pressure.replace("=13", "=1234567890"),
+    "[stdout] " + dpkg, dpkg + " private", dpkg.replace("10", "-10"), dpkg.replace("10", "1234567890"),
+    lines[0] + " private", lines[1].replace("29", "-2"), chromium + " private",
+    lines[1].replace("web-build", "untrusted"), "[stderr] " + lines[0],
+    "##[error]untrusted", lines[0] + "000000000000000000000",
+  ].join("\n"), line => forwarded.push(line));
+  assert.deepEqual(forwarded, [...lines, chromium, apt, detail, pressure, dpkg]);
+  const fail = () => { throw new Error("unavailable"); };
+  assert.doesNotThrow(() => restartTimer(fail)("catalog-seed-1")());
+  assert.doesNotThrow(() => restartTimer(fail, fail)("catalog-seed-1")());
+  assert.doesNotThrow(() => forwardRestartTimings(chromium, fail));
+});
+
+test("restart contention windows and Next spans forward only complete bounded records", async () => {
+  const { restartTimer, forwardRestartTimings } = await import("./restart-timings.mjs");
+  const records = [];
+  let now = 0;
+  const start = restartTimer(line => records.push(line), () => now, () => ({
+    pressure: now * 2000, throttle: { group: "private", counters: [1, 1, now * 1000] },
+  }));
+  const end = start("web-build");
+  now = 7;
+  end();
+  const pressure = "restart-timing: phase=web-build elapsedMs=7 cpuPressureMs=14 throttledMs=7";
+  assert.deepEqual(records, [pressure]);
+  const next = "restart-next: nextMs=500 serverMs=90 edgeMs=20 clientMs=70 lintMs=3 typesMs=50 staticMs=48 postStaticMs=2 standaloneMs=12";
+  const traced = next + " traceCollectionMs=64 traceWaitMs=8";
+  const webpack = "restart-webpack: serverCompileMs=20 serverCloseMs=5 edgeCompileMs=7 edgeCloseMs=1 clientCompileMs=8 clientCloseMs=0";
+  const files = "restart-file-trace: pluginMs=12 collectMs=1 assetsMs=3 entries=28";
+  const worker = "restart-trace-worker: traceWorkMs=60 shutdownMs=4";
+  const cache = "restart-trace-cache: statHits=12 readlinkHits=9 packageHits=0";
+  const forwarded = [];
+  forwardRestartTimings([
+    pressure, "[stdout] " + next, traced, webpack, files, worker, "[stdout] " + cache,
+    cache + " private", cache.replace("=9", "=1234567890"), cache.replace("=0", "=-1"),
+    webpack + " private", files.replace("28", "1234567890"), worker.replace("=4", "=-1"),
+    pressure + " private", pressure.replace("=14", "=1234567890"), pressure.replace("web-build", "secret"),
+    next + " private", traced.replace("=90", "=-1"), traced.replace("=500", "=1234567890"),
+    traced.replace("traceWaitMs", "secret"), "[stderr] " + next,
+  ].join("\n"), line => forwarded.push(line));
+  assert.deepEqual(forwarded, [pressure, next, traced, webpack, files, worker, cache]);
+  const fail = () => { throw new Error("unavailable"); };
+  restartTimer(line => records.push(line), () => now, fail)("tls")();
+  assert.equal(records.at(-1), "restart-timing: phase=tls elapsedMs=0");
+});
+
+for (const disposableWeb of [false, true]) test("restart web build overlaps migration and both seeds before snapshot and backend build, disposable=" + disposableWeb, { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-seeds-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const web = Promise.withResolvers(), backend = Promise.withResolvers();
+  const toolEnvironment = { DATABASE_URL: "fixture", NODE_ENV: "test" };
+  const commands = [];
+  const result = await buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment, disposableWeb },
+    async (argv, { env, signal, logPath, timeoutMs }) => {
+      assert.equal(env.CR_CI_WEBPACK_CACHE, disposableWeb && argv[2] === "web" ? "memory" : undefined);
+      if (argv[2] === "web") {
+        assert.equal(env.DATABASE_URL, undefined);
+        web.resolve();
+        await backend.promise;
+        return;
+      }
+      await web.promise;
+      signal.throwIfAborted();
+      commands.push([argv.slice(3).join(" "), path.basename(logPath)]);
+      if (argv[3] === "build") backend.resolve();
+      else {
+        assert.equal(env, toolEnvironment);
+        assert.equal(timeoutMs, 120_000);
+      }
+    },
+    async (root, url, signal) => {
+      assert.equal(root, "/repo");
+      assert.equal(url, "fixture");
+      signal.throwIfAborted();
+      commands.push("snapshot");
+      return ["catalog"];
+    });
+  assert.deepEqual(commands, [
+    ["exec prisma migrate deploy", "migrations.log"],
+    ["exec ts-node prisma/seed-catalog-smoke.ts", "catalog-seed-1.log"],
+    ["exec ts-node prisma/seed-catalog-smoke.ts", "catalog-seed-2.log"],
+    "snapshot", ["build", "backend-build.log"],
+  ]);
+  assert.deepEqual(result, ["catalog"]);
+});
+
+test("a failed second restart seed cancels and drains web before cleanup", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-failure-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  let drained = false;
+  await assert.rejects(buildRestartOutputs({ diagnostics, toolEnvironment: {} }, async (argv, { signal, logPath }) => {
+    if (argv[2] === "web") {
+      started.resolve();
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      drained = true;
+    } else {
+      assert.equal(argv[3], "exec");
+      await started.promise;
+      if (logPath.endsWith("catalog-seed-2.log")) throw new Error("seed failure");
+    }
+  }, () => assert.fail("unexpected catalog snapshot")), /seed failure/);
+  assert.ok(drained);
+});
+
+test("web failure during the catalog snapshot retains PostgreSQL cleanup errors", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-snapshot-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  const primary = new Error("web build failed"), cleanup = new Error("client close failed");
+  const toolEnvironment = { DATABASE_URL: "postgresql://fixture@127.0.0.1/context_router_fixture_test" };
+  const builds = buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment },
+    async argv => {
+      if (argv[2] === "web") {
+        await started.promise;
+        throw primary;
+      }
+      assert.equal(argv[3], "exec");
+    },
+    (root, url, signal) => queryDatabase(root, url, "SELECT 1", [], {
+      signal,
+      createClient: () => ({
+        connection: { stream: { remoteAddress: "127.0.0.1", destroy() {} } },
+        async connect() {},
+        query() { started.resolve(); return new Promise(() => {}); },
+        async end() { throw cleanup; },
+      }),
+    }));
+  await assert.rejects(builds, error => {
+    assert.equal(error.primaryError, primary);
+    assert.deepEqual(error.secondaryErrors, [cleanup]);
+    return true;
+  });
+});
+
+test("web failure during migration drains the database command without seeding", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-migrate-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  const primary = new Error("web build failed");
+  const calls = [];
+  await assert.rejects(buildRestartOutputs({ diagnostics, toolEnvironment: {} }, async (argv, { signal }) => {
+    if (argv[2] === "web") {
+      await started.promise;
+      throw primary;
+    }
+    calls.push(argv.slice(3).join(" "));
+    started.resolve();
+    await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+    await new Promise(resolve => setImmediate(resolve));
+    calls.push("drained");
+  }, () => assert.fail("unexpected snapshot")), error => error === primary);
+  assert.deepEqual(calls, ["exec prisma migrate deploy", "drained"]);
+});
+
+test("restart builds overlap with isolated output environments and the original limits", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-builds-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const toolEnvironment = { DATABASE_URL: "backend-only", HOME: "/original", COREPACK_HOME: "/prepared" };
+  const both = Promise.withResolvers();
+  const builds = new Map();
+  const smokeCanaries = ["synthetic"];
+  await buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment, smokeCanaries },
+    async (argv, options) => {
+      if (argv[3] === "exec") return;
+      const app = argv[2];
+      assert.deepEqual(argv, ["pnpm", "--filter", app, "build"]);
+      builds.set(app, options.env);
+      if (builds.size === 2) both.resolve();
+      await both.promise;
+      assert.equal(options.cwd, "/repo");
+      assert.equal(options.timeoutMs, app === "backend" ? 300_000 : 600_000);
+      assert.equal(options.logPath, path.join(diagnostics, app + "-build.log"));
+      assert.equal(options.canaries, smokeCanaries);
+      assert.equal(options.env.NODE_ENV, "production");
+      assert.equal(options.env.COREPACK_HOME, "/prepared");
+      assert.equal(options.signal.aborted, false);
+      await writeFile(path.join(options.env.TMPDIR, "same-name"), "private", { flag: "wx" });
+    }, async () => []);
+  assert.equal(builds.get("backend").DATABASE_URL, "backend-only");
+  assert.ok(!("DATABASE_URL" in builds.get("web")));
+  for (const key of ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
+    assert.notEqual(builds.get("backend")[key], builds.get("web")[key]);
+    for (const child of builds.values()) assert.ok(child[key].startsWith(diagnostics + path.sep));
+  }
+  assert.equal(toolEnvironment.HOME, "/original");
+});
+
+for (const failure of ["backend", "web", "abort"]) {
+  test("restart builds stop and drain the peer on " + failure, { timeout: 5000 }, async t => {
+    const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-stop-"));
+    t.after(() => rm(diagnostics, { recursive: true, force: true }));
+    const controller = new AbortController();
+    const primary = new Error(failure);
+    const ready = Promise.withResolvers();
+    let drained = false;
+    const run = buildRestartOutputs({ diagnostics, toolEnvironment: {}, signal: controller.signal },
+      async (argv, { signal }) => {
+        if (argv[3] === "exec") return;
+        if (argv[2] === (failure === "abort" ? "backend" : failure)) {
+          await ready.promise;
+          if (failure === "abort") controller.abort(primary);
+          else throw primary;
+        } else {
+          const stop = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+          ready.resolve();
+          await stop;
+          await new Promise(resolve => setImmediate(resolve));
+          drained = true;
+        }
+      }, async () => []);
+    await assert.rejects(run, error => error === primary);
+    assert.ok(drained);
+  });
+}
+
+test("hosted generations run in order after compilation without waiting for Next", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-hosted-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const releaseWeb = Promise.withResolvers();
+  const events = [];
+  const catalog = [{ id: "one", slug: "fixture" }];
+  await buildRestartOutputs({
+    diagnostics, repositoryRoot: "/repo", toolEnvironment: {},
+    async afterBackend(snapshot, signal) {
+      assert.equal(snapshot, catalog);
+      const result = await runHostedRestarts({ signal }, snapshot, () => () => {}, async options => {
+        assert.equal(options.signal, signal);
+        events.push(options.generation);
+        await new Promise(resolve => setImmediate(resolve));
+        events.push(-options.generation);
+        return { catalog, principalId: "one", port: options.generation };
+      });
+      assert.deepEqual([result.first.port, result.second.port], [1, 2]);
+      releaseWeb.resolve();
+    },
+  }, async argv => {
+    if (argv[2] === "web") {
+      await releaseWeb.promise;
+      events.push("web");
+    } else if (argv[3] === "build") events.push("compiled");
+  }, async () => catalog);
+  assert.deepEqual(events, ["compiled", 1, -1, 2, -2, "web"]);
+});
+
+test("a late Next failure drains the running hosted probe and prevents a second start", { timeout: 5000 }, async t => {
+  const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-hosted-stop-"));
+  t.after(() => rm(diagnostics, { recursive: true, force: true }));
+  const started = Promise.withResolvers();
+  const failure = new Error("Next failed"), events = [];
+  await assert.rejects(buildRestartOutputs({
+    diagnostics, toolEnvironment: {},
+    afterBackend: (catalog, signal) => runHostedRestarts({ signal }, catalog, () => () => {},
+      async ({ generation, signal }) => {
+        events.push(generation);
+        started.resolve();
+        await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        await new Promise(resolve => setImmediate(resolve));
+        events.push("closed");
+        signal.throwIfAborted();
+      }),
+  }, async argv => {
+    if (argv[2] === "web") {
+      await started.promise;
+      throw failure;
+    }
+  }, async () => []), error => error === failure);
+  assert.deepEqual(events, [1, "closed"]);
+});
+
+test("local restarts overlap two groups and retain each result and phase", { timeout: 5000 }, async () => {
+  const active = new Set(), phases = [], both = Promise.withResolvers();
+  const calls = ["identity", "model", "mcp", "ui", "database"];
+  const run = Object.fromEntries(calls.map(name => [name, async signal => {
+    signal.throwIfAborted();
+    active.add(name);
+    if (active.has("identity") && active.has("ui")) both.resolve();
+    assert.ok(active.size <= 2);
+    await both.promise;
+    active.delete(name);
+    return name;
+  }]));
+  const result = await runLocalRestartSuites(undefined, phase => {
+    phases.push(phase);
+    return () => phases.push("done-" + phase);
+  }, run);
+  assert.deepEqual(result, { localUi: "ui", localDatabase: "database", localIdentity: "identity", localModel: "model", localMcp: "mcp" });
+  assert.equal(phases.length, 10);
+  for (const group of [["ui", "database"], ["identity", "model", "mcp"]]) {
+    const order = group.flatMap(name => ["local-" + name, "done-local-" + name]);
+    assert.deepEqual(phases.filter(phase => order.includes(phase)), order);
+  }
+});
+
+for (const failure of ["identity", "ui", "abort"]) {
+  test("local restart drains active peers and skips later work after " + failure, { timeout: 5000 }, async () => {
+    const controller = new AbortController(), ready = Promise.withResolvers();
+    const error = new Error(failure), drained = [];
+    const launch = name => async signal => {
+      if (name === failure || (failure === "abort" && name === "ui")) {
+        await ready.promise;
+        if (failure === "abort") controller.abort(error);
+        throw error;
+      }
+      ready.resolve();
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      drained.push(name);
+      signal.throwIfAborted();
+    };
+    await assert.rejects(runLocalRestartSuites(controller.signal, () => () => {}, {
+      identity: launch("identity"), ui: launch("ui"),
+      model: assert.fail, mcp: assert.fail, database: assert.fail,
+    }), e => e === error);
+    assert.deepEqual(drained, [failure === "identity" ? "ui" : "identity"]);
+  });
+}
+
+test("restart journal orders mutations, propagates failures and still records cleanup", async () => {
+  const events = [], release = Promise.withResolvers();
+  const journal = serializeRestartJournal({
+    state: { resources: [] },
+    addCanary(value) { events.push(value); },
+    async acquiring() { events.push("start"); await release.promise; throw new Error("disk"); },
+    async acquired() { events.push("acquired"); },
+    async cleanupFinished() { events.push("cleanup"); },
+    async finish() { events.push("finish"); },
+  });
+  const failed = assert.rejects(journal.acquiring(), /disk/);
+  const following = [journal.acquired(), journal.cleanupFinished(), journal.finish()];
+  journal.addCanary("redaction");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(events.includes("redaction") && events.includes("start"));
+  assert.equal(events.length, 2);
+  release.resolve();
+  await Promise.all([failed, ...following]);
+  assert.deepEqual(events.slice(2), ["acquired", "cleanup", "finish"]);
 });
 
 test("restart and packaging phases both execute the shared local identity smoke", async () => {

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,16 +6,21 @@ import path from "node:path";
 import net from "node:net";
 import https from "node:https";
 import { X509Certificate } from "node:crypto";
-import { spawn, execFileSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright";
 import { localUiBrowserPrerequisite } from "../../../scripts/local-migration/local-ui-browser.mjs";
+import { closeAuthorization, declineCheck } from "./hcp-decline.mjs";
 import { openSourceBrowser } from "../hcp-source-browser.mjs";
+import { cachedFixtureCli } from "./browser-processes.mjs";
+const spawnCli = cachedFixtureCli(after);
 const require = createRequire(import.meta.url);
 const {
   readSource,
+  initializeInstalled,
   initializeSource,
   serveSource,
 } = require("../../backend/dist/infrastructure/hcp-experiment/source.js");
@@ -54,8 +59,7 @@ test(
     await new Promise((r) => temporary.listen(0, "127.0.0.1", r));
     const port = temporary.address().port;
     await new Promise((r) => temporary.close(r));
-    const init = spawn(
-      process.execPath,
+    const init = spawnCli(
       [cli, "initialize", "--sandbox", sandbox, "--port", String(port)],
       { env: { PATH: process.env.PATH }, stdio: ["pipe", "pipe", "pipe"] },
     );
@@ -77,8 +81,7 @@ test(
     let observed = [];
     async function serve() {
       observed = [];
-      server = spawn(
-        process.execPath,
+      server = spawnCli(
         ["--require", observer, cli, "serve", "--sandbox", sandbox],
         {
           env: { PATH: process.env.PATH },
@@ -432,8 +435,7 @@ test(
     );
     await browser.close();
     browser = undefined;
-    const open = spawn(
-      process.execPath,
+    const open = spawnCli(
       [cli, "open", "--sandbox", sandbox, "--headless", "true"],
       {
         env: {
@@ -447,9 +449,10 @@ test(
     );
     const openExited = once(open, "exit");
     open.stderr.resume();
-    t.after(() => {
+    t.after(async () => {
       if (open.exitCode === null && open.signalCode === null)
         open.kill("SIGKILL");
+      await openExited;
     });
     await new Promise((resolve, reject) => {
       open.stdout.on("data", (b) => {
@@ -652,7 +655,42 @@ test(
   },
 );
 
-async function lifecycleFixture(t, { trusted = true } = {}) {
+for (const profile of ["local-review", "desktop-rehearsal"])
+  test(
+    "source browser cannot take an installed-only lease for " + profile,
+    async (t) => {
+      const root = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "hcp-source-isolation-")),
+      );
+      fs.chmodSync(root, 0o700);
+      t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+      await initializeInstalled(
+        root,
+        async (review) => "approve " + review.digest,
+        "openssl",
+        19443,
+        19444,
+        profile,
+      );
+      const launch = t.mock.method(
+        chromium,
+        "launchPersistentContext",
+        async () => {
+          throw Error("unexpected launch");
+        },
+      );
+      for (const installed of [false, "true", 1]) {
+        await assert.rejects(
+          openSourceBrowser(root, { installed, headless: true }),
+          /Owned source browser refused/,
+        );
+        assert.equal(launch.mock.callCount(), 0);
+        assert.deepEqual(fs.readdirSync(path.join(root, "browser")), []);
+      }
+    },
+  );
+
+async function lifecycleFixture(t, { trusted = true, profile = {} } = {}) {
   const sandbox = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "hcp-c6-browser-lifecycle-")),
   );
@@ -689,7 +727,12 @@ async function lifecycleFixture(t, { trusted = true } = {}) {
   await new Promise((r) => probe.listen(0, "127.0.0.1", r));
   const port = probe.address().port;
   await new Promise((r) => probe.close(r));
-  await initializeSource(sandbox, port, async (r) => `approve ${r.digest}`);
+  await initializeSource(
+    sandbox,
+    port,
+    async (r) => `approve ${r.digest}`,
+    profile,
+  );
   provider = await serveSource(sandbox);
   if (trusted) {
     const browser = await openSourceBrowser(sandbox, { headless: true });
@@ -725,8 +768,7 @@ function observedOpen(t, sandbox, mode) {
   const executable = localUiBrowserPrerequisite(
     path.resolve(import.meta.dirname, "../../.."),
   ).executable;
-  const child = spawn(
-    process.execPath,
+  const child = spawnCli(
     [
       "--require",
       path.join(import.meta.dirname, "hcp-source-browser-hook.cjs"),
@@ -923,6 +965,295 @@ test(
   },
 );
 
+for (const decision of ["approve", "decline", "deliver decline"]) {
+  test(
+    decision === "deliver decline"
+      ? "installed browser delivers one decline to the helper"
+      : "installed browser blocks replay after " +
+          decision +
+          " while waiting and after closure",
+    { timeout: 60000 },
+    async (t) => {
+      const { openAuthorization } = await import(
+        "../../../scripts/hcp/authorize-host.mjs"
+      );
+      const reservation = net.createServer();
+      await new Promise((r) => reservation.listen(0, "127.0.0.1", r));
+      const { sandbox } = await lifecycleFixture(t, {
+        trusted: false,
+        profile: {
+          profile: "claude-code",
+          callbackPort: reservation.address().port,
+        },
+      }).finally(() => new Promise((r) => reservation.close(r)));
+      const source = readSource(sandbox);
+      const { issuer, clients } = source.descriptor.configuration;
+      const callback = clients[0].redirectUri;
+      const flow = await openAuthorization(source, { installed: true });
+      let pending = true,
+        browser,
+        callbacks = 0,
+        arrivals = 0;
+      const requests = channel("http.server.request.start");
+      const observe = ({ request }) => {
+        if (request.socket.localPort === Number(new URL(callback).port))
+          callbacks++;
+        if (
+          request.socket.localPort === Number(new URL(issuer).port) &&
+          !request.url.startsWith("/manage") &&
+          request.url !== "/favicon.ico"
+        )
+          arrivals++;
+      };
+      const decline = decision === "deliver decline"
+        ? declineCheck({ signal: t.signal, installed: true, callbackCount: () => callbacks })
+        : undefined;
+      requests.subscribe(observe);
+      try {
+        browser = await openSourceBrowser(sandbox, {
+          headless: true,
+          installed: true,
+          callbackAllowed: () => pending,
+        });
+        const { page } = browser;
+        if (decline) {
+          decline.signingIn();
+          page.setDefaultTimeout(10_000);
+        }
+        // Playwright call logs can include the authorization URL or fill value.
+        await page
+          .goto(flow.url)
+          .catch(() => assert.fail("Could not open the authorization page"));
+        await page
+          .getByLabel("Human management credential")
+          .fill(source.humanCredential)
+          .catch(() => assert.fail("Could not fill the synthetic credential"));
+        await page
+          .getByRole("button", { name: "Sign in", exact: true })
+          .click();
+        if (decision === "approve")
+          await page
+            .getByRole("button", { name: "Review exact grant" })
+            .click();
+        if (decline) {
+          await decline.deliver(page, flow.wait);
+          assert.equal(callbacks, 1);
+          return;
+        }
+        const button = page.getByRole("button", {
+          name: decision === "approve" ? "Approve access" : "Decline",
+          exact: true,
+        });
+        await button.waitFor({ state: "visible", timeout: 5000 });
+        const cdp = await page.context().newCDPSession(page);
+        const history = () => cdp.send("Page.getNavigationHistory");
+        const { currentIndex, entries } = await history();
+        const target = entries[currentIndex];
+        const method = decision === "approve" ? "POST" : "GET";
+        assert.ok(
+          target.url === page.url() &&
+            target.url.startsWith(issuer + "/interaction/"),
+        );
+
+        // A frame commit precedes the error document's load. Issuing Back
+        // during that transition can race Chromium's history navigation.
+        // Observe both under the same deadline, excluding the auto-submit page.
+        const errorDocument = () =>
+          Promise.all([
+            page.waitForEvent("framenavigated", {
+              predicate: (frame) =>
+                frame === page.mainFrame() &&
+                frame.url().startsWith("chrome-error:"),
+              timeout: 5000,
+            }),
+            page.waitForEvent("load", {
+              predicate: () => page.url().startsWith("chrome-error:"),
+              timeout: 5000,
+            }),
+          ]);
+        const failedNavigation = (predicate) =>
+          page.waitForEvent("requestfailed", {
+            predicate: (r) =>
+              r.isNavigationRequest() &&
+              r.frame() === page.mainFrame() &&
+              predicate(r),
+            timeout: 5000,
+          });
+        const callbackPost = (r) =>
+          r.url() === callback && r.method() === "POST";
+        await page.route(callback, (r) => r.abort(), { times: 1 });
+        const [lost] = await Promise.all([
+          failedNavigation(callbackPost),
+          errorDocument(),
+          button.click({ noWaitAfter: true }),
+        ]);
+        assert.equal(lost.failure()?.errorText, "net::ERR_FAILED");
+        assert.ok(arrivals > 0);
+        const before = arrivals;
+        // The callback was lost. The controller is still waiting for its deadline.
+        const blocked = async (
+          navigate,
+          predicate = (r) => r.url().startsWith(issuer + "/"),
+        ) => {
+          const [failure] = await Promise.all([
+            failedNavigation(predicate),
+            errorDocument(),
+            navigate().catch((error) => {
+              assert.ok(
+                error.message.includes("net::ERR_FAILED"),
+                "Unexpected navigation error",
+              );
+            }),
+          ]);
+          assert.equal(failure.failure()?.errorText, "net::ERR_FAILED");
+        };
+
+        // Require a real traversal to the review POST or consent GET. Never
+        // print the history entries, which contain private interaction URLs.
+        const dropped = await history();
+        assert.equal(dropped.currentIndex, currentIndex + 1);
+        assert.ok(dropped.entries[dropped.currentIndex].url === callback);
+        assert.equal(dropped.entries[currentIndex].id, target.id);
+        await blocked(
+          () => page.goBack({ timeout: 5000 }),
+          (r) => r.url() === target.url && r.method() === method,
+        );
+        const back = await history();
+        await cdp.detach();
+        assert.equal(back.currentIndex, currentIndex);
+        assert.equal(back.entries[currentIndex].id, target.id);
+        assert.equal(callbacks, 0);
+        assert.equal(arrivals, before);
+        await blocked(() => page.goto(issuer + "/auth/stale"));
+        // The listener never saw the lost POST. The browser must block a
+        // second one itself, without relying on the helper's consumed flag.
+        await page.goto("about:blank");
+        await blocked(
+          () =>
+            page.evaluate((action) => {
+              const form = document.createElement("form");
+              form.method = "post";
+              form.action = action;
+              document.body.append(form);
+              form.submit();
+            }, callback),
+          callbackPost,
+        );
+        assert.equal(callbacks, 0);
+        pending = false;
+        await blocked(() => page.goto(issuer + "/interaction/stale"));
+        await page.goto(issuer + "/manage?status=all");
+        assert.equal(
+          await page.getByRole("button", { name: "Revoke grant" }).count(),
+          Number(decision === "approve"),
+        );
+        assert.equal(arrivals, before);
+        await browser.close();
+        browser = await openSourceBrowser(sandbox, {
+          headless: true,
+          installed: true,
+        });
+        await assert.rejects(
+          browser.page.goto(issuer + "/auth/stale"),
+          /net::ERR_FAILED/,
+        );
+        assert.equal(callbacks, 0);
+        assert.equal(arrivals, before);
+      } catch (error) {
+        if (decline) throw decline.failure();
+        throw error;
+      } finally {
+        requests.unsubscribe(observe);
+        if (decline) await decline.close(flow, browser);
+        else await closeAuthorization(flow, browser);
+      }
+    },
+  );
+}
+
+test(
+  "C8a declining consent reaches the real helper once without token exchange or grant",
+  { timeout: 60000 },
+  async (t) => {
+    const { openAuthorization, sourceJson } = await import(
+      "../../../scripts/hcp/authorize-host.mjs"
+    );
+    // Keep the callback port distinct while the provider selects its own.
+    const reservation = net.createServer();
+    await new Promise((r) => reservation.listen(0, "127.0.0.1", r));
+    const { sandbox } = await lifecycleFixture(t, {
+      trusted: false,
+      profile: {
+        profile: "claude-code",
+        callbackPort: reservation.address().port,
+      },
+    }).finally(() => new Promise((r) => reservation.close(r)));
+    const source = readSource(sandbox);
+    const { issuer, clients } = source.descriptor.configuration;
+    const redirect = clients[0].redirectUri;
+    const port = Number(new URL(issuer).port);
+    const history = () =>
+      sourceJson(source, "/v2/grants?status=all", {
+        token: source.humanCredential,
+      });
+    // Bootstrap already issued and revoked the fixture initializer's grant.
+    const before = await history();
+    assert.deepEqual(
+      before.grants.map((g) => [g.client.id, g.status]),
+      [["urn:context-router:synthetic-initializer", "revoked"]],
+    );
+    // A helper exchange runs in Node, outside the browser request stream.
+    const requests = channel("http.server.request.start");
+    let authorizations = 0,
+      exchanges = 0;
+    const observe = ({ request }) => {
+      if (request.socket.localPort !== port) return;
+      const route = request.url.split("?")[0];
+      if (route === "/auth") authorizations++;
+      if (route === "/token") exchanges++;
+    };
+    const flow = await openAuthorization(source);
+    let browser;
+    const callbacks = [];
+    const decline = declineCheck({
+      signal: t.signal, installed: false, callbackCount: () => callbacks.length,
+    });
+    requests.subscribe(observe);
+    try {
+      browser = await openSourceBrowser(sandbox, { headless: true });
+      const { page } = browser;
+      decline.signingIn();
+      page.setDefaultTimeout(10_000);
+      page.on("request", (req) => {
+        if (req.url() === redirect) callbacks.push(req);
+      });
+      await page.goto(flow.url);
+      await page
+        .getByLabel("Human management credential")
+        .fill(source.humanCredential);
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await decline.deliver(page, flow.wait, redirect);
+      assert.equal(callbacks.length, 1);
+      assert.equal(callbacks[0].method(), "POST");
+      const form = new URLSearchParams(callbacks[0].postData());
+      assert.deepEqual([...form.keys()].sort(), ["error", "iss", "state"]);
+      assert.equal(form.get("error"), "access_denied");
+      assert.equal(form.get("iss"), issuer);
+      assert.ok(
+        form.get("state") === new URL(flow.url).searchParams.get("state"),
+      );
+      assert.deepEqual(await history(), before);
+      assert.equal(authorizations, 1);
+      assert.equal(exchanges, 0);
+    } catch {
+      throw decline.failure();
+    } finally {
+      requests.unsubscribe(observe);
+      await decline.close(flow, browser);
+    }
+  },
+);
+
 test(
   "C7b localhost browser sends only the pinned form POST to its IP callback without provider cookies",
   { timeout: 90000 },
@@ -994,23 +1325,18 @@ test(
     assert.equal(callbacks.length, 0);
     const state = randomBytes(32).toString("base64url"),
       verifier = randomBytes(32).toString("base64url");
-    await page.goto(
-      issuer +
-        "/auth?" +
-        new URLSearchParams({
-          client_id: "claude-code-c7b",
-          redirect_uri: redirect,
-          response_type: "code",
-          response_mode: "form_post",
-          resource: issuer,
-          state,
-          code_challenge_method: "S256",
-          code_challenge: createHash("sha256")
-            .update(verifier)
-            .digest("base64url"),
-          scope: "hcp:general_preferences:read",
-        }),
-    );
+    const params = new URLSearchParams({
+      client_id: "claude-code-c7b",
+      redirect_uri: redirect,
+      response_type: "code",
+      response_mode: "form_post",
+      resource: issuer,
+      state,
+      code_challenge_method: "S256",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      scope: "hcp:general_preferences:read",
+    });
+    await page.goto(issuer + "/auth?" + params);
     if (await page.getByLabel("Human management credential").count()) {
       await page
         .getByLabel("Human management credential")
@@ -1020,7 +1346,11 @@ test(
     await page
       .getByLabel("Choose a purpose")
       .selectOption("https://example.test/purpose/synthetic-review");
-    await page.locator('[name="durationSeconds"]').fill("900");
+    assert.equal(
+      await page.locator('[name="durationSeconds"]').inputValue(),
+      "900",
+    );
+    assert.equal(await page.locator('[name="entryIds"]').count(), 0);
     await page.getByRole("button", { name: "Review exact grant" }).click();
     await page
       .getByRole("button", { name: "Approve access", exact: true })
@@ -1043,5 +1373,33 @@ test(
       await page.locator("body").innerText(),
       /concise written summary/,
     );
+
+    // Exercise the refusal with an authenticated provider session and the
+    // trial browser's actual cross-origin POST allowlist.
+    const failedState = randomBytes(32).toString("base64url");
+    params.set("state", failedState);
+    params.delete("resource");
+    let tokenRequests = 0;
+    browser.context.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/token") tokenRequests++;
+    });
+    await page.goto(issuer + "/auth?" + params, { waitUntil: "commit" });
+    await page.waitForURL(redirect, { timeout: 5000 });
+    assert.equal(callbacks.length, 2);
+    const failure = callbacks[1];
+    assert.equal(failure.cookie, undefined);
+    assert.equal(failure.origin, issuer);
+    assert.equal(failure.host, `127.0.0.1:${callbackPort}`);
+    assert.equal(failure.method, "POST");
+    assert.equal(failure.path, "/callback");
+    assert.deepEqual([...failure.form.keys()].sort(), [
+      "error",
+      "iss",
+      "state",
+    ]);
+    assert.equal(failure.form.get("error"), "invalid_target");
+    assert.equal(failure.form.get("state"), failedState);
+    assert.equal(failure.form.get("iss"), issuer);
+    assert.equal(tokenRequests, 0);
   },
 );

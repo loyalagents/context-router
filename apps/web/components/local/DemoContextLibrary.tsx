@@ -8,16 +8,11 @@ import Link from 'next/link';
 import OriginChip, { OriginStory } from './OriginChip';
 import { useAssistantAccess, type AssistantAccess } from './useAssistantAccess';
 import { useSmartSearch } from './useSmartSearch';
+import { ContextFilters, ContextList, contextText } from './ContextList';
+export { contextText } from './ContextList';
 
 /** One-click tasks that show what local AI search is for. */
 const EXAMPLE_TASKS = ['plan my morning routine', 'order takeout', 'plan a family trip'];
-
-export function contextText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
-  if (Array.isArray(value) && value.every(item => typeof item === 'string')) return value.join(' · ');
-  return JSON.stringify(value, null, 2) ?? '';
-}
 
 const levelFor = (assistant: AssistantAccess, slug: string) => assistant.fields[slug]?.level ?? 'Unknown';
 /** The model may cite its private row numbers, which mean nothing outside its prompt. */
@@ -67,9 +62,10 @@ export default function DemoContextLibrary({ preferences, definitions, accessTok
   return <main className={`demo-page demo-context-page${toolsOpen ? ' demo-tools-open' : ''}`}>
     <header className="demo-page-header"><div><h1>Your context</h1><p>Memories your connected assistants can read, within the access you allow.</p></div><Link prefetch={false} className="demo-button demo-primary" href="/dashboard/permissions"><DemoIcon name="connections"/>Connect to AI</Link></header>
     <div className="demo-toolbar">
-      <label className="demo-search"><DemoIcon name="search"/><input aria-label="Search your context" placeholder="Search, or describe a task such as &quot;order takeout&quot;" maxLength={4000} value={search} disabled={interacting} onChange={event => { smart.reset(); setSearch(event.target.value); setSelectedId(null); }}/></label>
-      <button type="button" className="demo-button demo-primary" disabled={interacting || searching || !search.trim() || !smart.operation.available} title={smart.operation.available ? 'Runs on this Mac' : 'Local AI is not ready'} onClick={() => askAi()}>Ask local AI</button>
-      <select className="demo-category-select" aria-label="Context category" value={category} disabled={interacting} onChange={event => {smart.reset();setCategory(event.target.value);setSelectedId(null);}}><option value="">All categories</option>{categories.map(name => <option key={name} value={name}>{name}</option>)}</select>
+      <ContextFilters search={search} category={category} categories={categories} interacting={interacting}
+        placeholder='Search, or describe a task such as "order takeout"' maxLength={4000}
+        setSearch={value => {smart.reset();setSearch(value);setSelectedId(null);}} setCategory={value => {smart.reset();setCategory(value);setSelectedId(null);}}
+        action={<button type="button" className="demo-button demo-primary" disabled={interacting || searching || !search.trim() || !smart.operation.available} title={smart.operation.available ? 'Runs on this Mac' : 'Local AI is not ready'} onClick={() => askAi()}>Ask local AI</button>}/>
       <button className="demo-button" aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}><DemoIcon name="plus"/>Add or import</button>
     </div>
     <div className="demo-examples" role="group" aria-label="Example tasks"><span>Try:</span>{EXAMPLE_TASKS.map(text => <button type="button" key={text} disabled={interacting || searching || !smart.operation.available} onClick={() => { setSearch(text); askAi(text); }}>{text}</button>)}</div>
@@ -80,21 +76,9 @@ export default function DemoContextLibrary({ preferences, definitions, accessTok
     {status}
     <section ref={toolsPanel} tabIndex={-1} className="demo-context-tools" aria-label="Context tools" hidden={!toolsOpen}>{tools}</section>
     <div className="demo-library">
-      <section className="demo-context-list" aria-label="Saved context">
-        <div className="demo-list-heading">{ordered.length} {ordered.length === 1 ? 'memory' : 'memories'}{matched || normalized || category ? ' found' : ''}</div>
-        {ordered.length ? groups.map(({ name, members }) => {
-          if (!members.length) return null;
-          return <div key={name} className="demo-category-group"><h2 className="demo-category-heading">{name} <span>{members.length}</span></h2>{members.map(item => <button type="button" key={item.id} className="demo-context-row" tabIndex={selected?.id === item.id ? 0 : -1} aria-pressed={selected?.id === item.id} disabled={interacting && item.id !== selected?.id} onClick={() => choose(item.id)} onKeyDown={event => {
-            if (interacting || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
-            event.preventDefault();
-            const index = ordered.findIndex(row => row.id === item.id);
-            const next = event.key === 'Home' ? 0 : event.key === 'End' ? ordered.length - 1 : Math.max(0, Math.min(ordered.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
-            choose(ordered[next].id);
-            const buttons = event.currentTarget.closest('section')?.querySelectorAll<HTMLButtonElement>('.demo-context-row');
-            buttons?.[next]?.focus();
-          }}><span className="demo-row-origin"><OriginChip preference={item}/>{matched && <span className="demo-category-name">{item.category || 'Other'}</span>}{sensitive.has(item.definitionId) && <span className="demo-row-sensitive">Sensitive</span>}</span><span className="demo-context-value">{contextText(item.value)}</span>{!!assistants?.length && <span className="demo-row-access">{assistants.map(assistant => <span key={assistant.id} data-level={levelFor(assistant, item.slug)}>{`${assistant.name}: ${levelFor(assistant, item.slug)}`}</span>)}</span>}</button>)}</div>;
-        }) : <div className="demo-empty"><h2>{preferences.length ? 'No matching context' : 'Your context starts here'}</h2><p>{matched ? 'Describe the task another way, or show everything.' : preferences.length ? 'Try a different search or category.' : 'Add a memory or import a document to get started.'}</p></div>}
-      </section>
+      <ContextList categories={categories} filtering={Boolean(matched || normalized || category)} groups={groups} ordered={ordered} selected={selected}
+        interacting={interacting} choose={choose} empty={<div className="demo-empty"><h2>{preferences.length ? 'No matching context' : 'Your context starts here'}</h2><p>{matched ? 'Describe the task another way, or show everything.' : preferences.length ? 'Try a different search or category.' : 'Add a memory or import a document to get started.'}</p></div>}
+        renderItem={item => <><span className="demo-row-origin"><OriginChip preference={item}/>{matched && <span className="demo-category-name">{item.category || 'Other'}</span>}{sensitive.has(item.definitionId) && <span className="demo-row-sensitive">Sensitive</span>}</span><span className="demo-context-value">{contextText(item.value)}</span>{!!assistants?.length && <span className="demo-row-access">{assistants.map(assistant => <span key={assistant.id} data-level={levelFor(assistant, item.slug)}>{`${assistant.name}: ${levelFor(assistant, item.slug)}`}</span>)}</span>}</>}/>
       <aside className="demo-inspector" aria-label="Context details">{selected ? <PreferenceItem key={selected.id} preference={selected} detailSections={<>
         <OriginStory preference={selected}/>
         <section className="demo-detail-section" aria-label="Who can see it"><h3>Who can see it</h3>

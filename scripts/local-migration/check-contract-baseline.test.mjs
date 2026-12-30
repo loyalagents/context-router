@@ -651,7 +651,7 @@ test("packaging smoke has exact derived consumers, references, sinks, and curate
         "node-http-import": 1,
         "net-connect": 2,
         spawn: 2,
-        "subprocess-wrapper": 9,
+        "subprocess-wrapper": 11,
       },
     },
   ]);

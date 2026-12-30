@@ -1,5 +1,10 @@
 # MCP Client Setup
 
+This guide covers the existing local MCP service, assisted bridge and hosted
+OAuth clients. For controlled HCP query and get, use the [source checks](HCP_SOURCE.md#controlled-mcp-read-checks-c7a).
+The [Desktop profile trials](../plans/active/hcp-alignment/c8d-demo-profiles.md)
+used a separate local permission. They issued no HCP grant to Claude.
+
 For the unsigned installed Mac candidate, use the [installed runbook](INSTALLED_MAC_APP.md). Its menu app uses the same loopback port 8787; run its bundled native CLI after Quit. The source commands below do not administer managed installation roots.
 
 Local Claude Code/Codex CLI evidence does **not** qualify Claude Desktop or
@@ -120,7 +125,14 @@ Domain audit remains atomic with each mutation; access append is best effort. Lo
 
 Initial help/version inspection and user setup reported Claude Code **2.1.284** and Codex CLI **0.142.3**; Codex **0.160.0** was installed by later closeout, with the per-call transition unknown. Automated compatibility uses SDK 1.27.1 against the production local guard/HTTP/SQLite path. PR #166 records the user-run functional checks against `d7e9d65`, including durable shared state, permissions, independent revocation and bounded model checks. A client interruption and a successful result were both displayed during the cancellation attempt; server/native cancellation remains unconfirmed. Both clients and the backend/model processes were subsequently stopped. Official references: [Claude MCP](https://code.claude.com/docs/en/mcp), [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp), [2025-11-25 transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation).
 
-Cloud-backed CLI assistants may send tool results to their model providers. Use synthetic data for repository tests; the assisted pilot permits colleagues' own data with explicit destination/privacy guidance and narrow grants. Those client tests do not prove the whole assistant is offline. The local application is separately tested under source/relocated-package policies that deny hosted providers/DNS/other endpoints and permit only its literal loopback listener and selected pinned synthetic TLS peer.
+Cloud-backed CLI assistants may send tool results to their model providers.
+Use synthetic data for repository tests. The [next assisted pilot decision](../plans/active/colleague-pilot/README.md#next-decision)
+covers one read-only trial with synthetic text. Own-document use requires
+separate approval, explicit destination and privacy guidance, and narrow grants.
+Those client tests do not prove the whole assistant is offline. The local
+application is separately tested under source and relocated-package policies
+that deny hosted providers, DNS and other endpoints and permit only its literal
+loopback listener and selected pinned synthetic TLS peer.
 
 ## Search Result Confidence Compatibility
 
@@ -403,24 +415,33 @@ Then update the local backend configuration that advertises the MCP server URL b
 
 - MCP uses HTTP JSON-RPC. `POST /mcp` is the main transport.
 - OAuth metadata and DCR shim behavior live in `apps/backend/src/mcp/auth/`.
-- For current authorization behavior and tool inventory, read `docs/current/MCP_AUTHORIZATION.md`.
+- See [MCP authorization](../current/MCP_AUTHORIZATION.md) for the access rules and tool inventory.
 
 ## Shared Dashboard Composition
 
 [Local dashboard](LOCAL_UI.md) starts the same MCP edge alongside its independent
 browser listener. Use that one process instead of a second `local-mcp serve`
-instance. The browser can inspect and rename actual client IDs, narrow grants and revoke;
-provision and rotate remain CLI operations. The authenticated dashboard can also
-atomically edit maximum policy and grants after a server preview. Its browser bearer
-never authenticates MCP, and MCP retains native Origin denial. Hosted setup above
-is unchanged.
+instance. Its browser bearer never authenticates MCP, and MCP retains native
+Origin denial. Provision and rotate credentials with the CLI.
+
+To edit the maximum and rules together in the personal dashboard, use the
+combined editor. Individual **Save grant** and **Remove grant** actions under
+**Inspect authority** are separate and do not use this preview.
+
+1. Identify the instance by its full ID. Names can repeat. Compare the maximum
+   policy with the effective access summary when available. Choose **Edit permissions**.
+2. Review the proposed maximum and rules together. Choose **Preview resulting
+   access** and check for any widening before choosing **Save permissions**.
+3. If another edit conflicts, read current permissions, resolve the differences
+   and preview again. If Save was unconfirmed, inspect current access before
+   deciding what to do. A read cannot prove that the earlier request failed.
+   Do not replay it automatically.
+
+See [dashboard editing and recovery](LOCAL_UI.md#memory-schema-clients-and-history)
+for exceptions, draft handling and limits.
 
 ## Installed Historical Demo
 
-The native app now owns a separate persistent historical demo store. Its
-**Demo setup…** panel provides packaged generation/endpoint-bound A/B login and
-launch commands plus C Desktop prepare/apply. No checkout or manual token/config
-construction is needed for that flow. The existing source/manual recipes above
-remain independent. See [installed demo mode](INSTALLED_MAC_APP.md#historical-demo-mode)
-for lifecycle, explicit provider login, stale-command refusal, durable C snapshots
-and the remaining human acceptance limits.
+Use [installed demo mode](INSTALLED_MAC_APP.md#historical-demo-mode) for
+generation-bound login, launch and reviewed Desktop setup. Keep the installed
+demo's client credentials and settings separate from the source commands above.

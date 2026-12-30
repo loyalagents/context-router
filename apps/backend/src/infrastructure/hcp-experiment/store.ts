@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { REMOVAL_SCHEMA, removalEnabled } from "./logical-removal";
 import { withConfirmations } from "./entry-state";
 import { evaluateWrite, causalTransitions } from "./conflict-graph";
 import { storedEntry, CommitOutcomeUncertain } from "./writes";
@@ -36,6 +37,7 @@ import {
 import {
   AuthorizationRepository,
   expireGrants,
+  hash,
   type AuthorizationConfiguration,
 } from "./authority";
 import { AuthorityError } from "./policy";
@@ -58,10 +60,59 @@ export interface AuditEvent {
   data: any;
 }
 export interface ExperimentOptions {
+  logicalRemoval?: boolean;
   clock?: () => number;
   fault?: Fault;
   fixtures?: SyntheticFixture[];
   pendingApproval?: boolean;
+}
+export interface ProfileIdentity {
+  store: string;
+  subject: string;
+  provider: string;
+  root: string;
+  authorization: string;
+}
+function profileIdentity(
+  db: DatabaseSync,
+  configuration: AuthorizationConfiguration,
+  credential: string,
+): ProfileIdentity {
+  const row = db.prepare("SELECT * FROM store_metadata").get();
+  const settings = db
+    .prepare(
+      "SELECT configuration,human_verifier,secrets FROM authorization_settings",
+    )
+    .get();
+  const bootstrap = db
+    .prepare("SELECT mode,state,authority_id FROM fixture_bootstrap")
+    .get();
+  const subjects = db
+    .prepare(
+      "SELECT client_id,pseudonym FROM client_subjects ORDER BY client_id",
+    )
+    .all();
+  const key = settings && JSON.parse(String(settings.secrets))?.cursorKey;
+  const expectedClients = configuration.clients.map((client) => client.id);
+  if (bootstrap?.authority_id) expectedClients.push("urn:context-router:synthetic-initializer");
+  if (
+    settings?.configuration !== JSON.stringify(configuration) ||
+    settings?.human_verifier !== hash(credential) ||
+    typeof key !== "string" ||
+    !/^[\w-]{32}$/.test(key) ||
+    JSON.stringify(subjects.map((s) => s.client_id)) !==
+      JSON.stringify(expectedClients.sort()) ||
+    bootstrap?.mode !== "approved" ||
+    bootstrap.state !== "closed"
+  )
+    throw new Error("Profile binding refused");
+  return {
+    store: String(row.store_id),
+    subject: String(row.subject_id),
+    provider: String(row.provider_id),
+    root: String(row.root_id),
+    authorization: hash(JSON.stringify([settings.secrets, subjects])),
+  };
 }
 const uuid = () => `urn:uuid:${randomUUID()}`;
 const timestamp = (clock: () => number): string => {
@@ -69,13 +120,26 @@ const timestamp = (clock: () => number): string => {
   if (!Number.isSafeInteger(n)) throw new Error("Invalid experiment clock");
   return new Date(n).toISOString();
 };
-function dataConnection(lease: ExperimentLease): DatabaseSync {
+function dataConnection(
+  lease: ExperimentLease,
+  removal = false,
+  app = false,
+): DatabaseSync {
   const file = path.join(lease.root.path, DATA_FILE);
   const expected = lease.dataPin();
   inspectJournal(file + "-journal");
   const db = driver(file);
   try {
-    validateSchema(db, DATA_APPLICATION_ID, DATA_SCHEMA);
+    // Hold the app data file across the terminal prompt and publication.
+    // A competing SQLite writer must not replace a staged bundle or settings.
+    if (app) db.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT");
+    validateSchema(
+      db,
+      DATA_APPLICATION_ID,
+      removal ? REMOVAL_SCHEMA : DATA_SCHEMA,
+    );
+    if (removal && db.prepare("SELECT 1 FROM removal_permit").get())
+      throw new Error("Unexpected removal permit");
     const rows = db.prepare("SELECT * FROM store_metadata").all();
     if (
       rows.length !== 1 ||
@@ -95,15 +159,19 @@ function dataConnection(lease: ExperimentLease): DatabaseSync {
     throw e;
   }
 }
-function append(db: DatabaseSync, event: AuditEvent, fault?: Fault): void {
+function append(
+  db: DatabaseSync,
+  event: AuditEvent,
+  fault?: Fault,
+  acknowledgedAt?: string,
+): void {
   fault?.("before-audit");
-  db.prepare("INSERT INTO audit_events(event_id,event) VALUES(?,?)").run(
-    event.eventId,
-    JSON.stringify(event),
-  );
+  db.prepare(
+    "INSERT INTO audit_events(event_id,event,acknowledged_at) VALUES(?,?,?)",
+  ).run(event.eventId, JSON.stringify(event), acknowledgedAt ?? null);
   // Credential saves do not change semantic state; restored values cannot revive reviews.
   if (
-    /^(context\.(created|revised|recategorized|restricted|withdrawn|confirmed|expired|imported)|conflict\.|rule\.|directive\.)/.test(
+    /^(context\.(created|revised|recategorized|restricted|withdrawn|confirmed|expired|imported|logicalRemoval)|conflict\.|rule\.|directive\.)/.test(
       event.eventType,
     )
   )
@@ -129,11 +197,11 @@ function seed(
   db.prepare(
     "INSERT INTO fixture_bootstrap VALUES(1,?,?,?,NULL,NULL,NULL,NULL)",
   ).run(
-    pendingApproval ? "approved" : "simulated",
+    pendingApproval || !fixtures.length ? "approved" : "simulated",
     pendingApproval ? "pending" : "closed",
     JSON.stringify(fixtures),
   );
-  if (!pendingApproval)
+  if (!pendingApproval && fixtures.length)
     insertFixtures(db, fixtures, clock, (event) => append(db, event, fault));
 }
 
@@ -170,7 +238,33 @@ export class SyntheticExperiment {
   ): SyntheticExperiment {
     // Validate before creating a root or recording any fixture history.
     const fixtures = validateFixtures(options.fixtures ?? syntheticFixtures());
-    const lease = ExperimentLease.acquire(paths, true);
+    return this.initialize(paths, options, fixtures, false);
+  }
+  // Only the app can start without a sample. No initializer grant or events
+  // are fabricated, and the experiment and installed contracts stay strict.
+  static createProfile(
+    paths: ExperimentPaths,
+    sample: SyntheticFixture[] | null,
+  ) {
+    const fixtures = sample === null ? [] : validateFixtures(sample);
+    return this.initialize(
+      paths,
+      { pendingApproval: sample !== null },
+      fixtures,
+      true,
+    );
+  }
+  private static initialize(
+    paths: ExperimentPaths,
+    options: ExperimentOptions,
+    fixtures: SyntheticFixture[],
+    app: boolean,
+  ) {
+    const lease = ExperimentLease.acquire(
+      paths,
+      true,
+      app ? "cr-hcp-app" : undefined,
+    );
     let db: DatabaseSync | undefined;
     try {
       if (
@@ -189,7 +283,11 @@ export class SyntheticExperiment {
       db = driver(file);
       db.exec("BEGIN IMMEDIATE");
       try {
-        createSchema(db, DATA_APPLICATION_ID, DATA_SCHEMA);
+        createSchema(
+          db,
+          DATA_APPLICATION_ID,
+          options.logicalRemoval ? REMOVAL_SCHEMA : DATA_SCHEMA,
+        );
         seed(
           db,
           lease.rootId,
@@ -212,7 +310,7 @@ export class SyntheticExperiment {
       syncClosedFile(file);
       syncDirectory(lease.root);
       lease.transition("ready", storeId, filePin);
-      db = dataConnection(lease);
+      db = dataConnection(lease, options.logicalRemoval, app);
       const result = new SyntheticExperiment(db, lease, options);
       result.reconcile();
       return result;
@@ -226,13 +324,54 @@ export class SyntheticExperiment {
     paths: ExperimentPaths,
     options: ExperimentOptions = {},
   ): SyntheticExperiment {
-    const lease = ExperimentLease.acquire(paths);
+    return this.reopen(paths, options);
+  }
+  profileIdentity(
+    configuration: AuthorizationConfiguration,
+    credential: string,
+  ) {
+    this.#assert();
+    return profileIdentity(this.#db, configuration, credential);
+  }
+  static openProfile(
+    paths: ExperimentPaths,
+    identity: ProfileIdentity,
+    configuration: AuthorizationConfiguration,
+    credential: string,
+  ) {
+    return this.reopen(paths, {}, { identity, configuration, credential });
+  }
+  private static reopen(
+    paths: ExperimentPaths,
+    options: ExperimentOptions,
+    profile?: {
+      identity: ProfileIdentity;
+      configuration: AuthorizationConfiguration;
+      credential: string;
+    },
+  ) {
+    const lease = ExperimentLease.acquire(
+      paths,
+      false,
+      profile ? "cr-hcp-app" : undefined,
+    );
     let db: DatabaseSync | undefined;
     try {
       const state = lease.state();
       if (state.phase !== "ready" && state.phase !== "initializing")
         throw new Error("HCP store is not ready");
-      db = dataConnection(lease);
+      db = dataConnection(lease, options.logicalRemoval, Boolean(profile));
+      // Admission precedes claiming, expiry reconciliation and construction
+      // of the authority, which could otherwise initialize missing settings.
+      if (profile) {
+        if (
+          state.phase !== "ready" ||
+          JSON.stringify(
+            profileIdentity(db, profile.configuration, profile.credential),
+          ) !== JSON.stringify(profile.identity)
+        )
+          throw new Error("Profile binding refused");
+      }
       lease.claim();
       if (state.phase === "initializing") {
         // Complete transaction (including fixtures/audit) proved by its marker; no partial repair.
@@ -241,7 +380,7 @@ export class SyntheticExperiment {
         syncClosedFile(path.join(paths.root, DATA_FILE));
         syncDirectory(lease.root);
         lease.transition("ready", state.store_id, lease.dataPin());
-        db = dataConnection(lease);
+        db = dataConnection(lease, options.logicalRemoval);
       }
       const result = new SyntheticExperiment(db, lease, options);
       result.reconcile(); // No handle/read admission until overdue state AND audit commit.
@@ -271,6 +410,9 @@ export class SyntheticExperiment {
       this.#failed = true;
       throw e;
     }
+  }
+  sweepExpiry(): void {
+    this.reconcile();
   }
   private reconcile(): void {
     this.#assert();
@@ -365,7 +507,7 @@ export class SyntheticExperiment {
               grantId: null,
               data: {
                 version: row.current_version,
-                effectiveAt: new Date(Number(row.valid_until)).toISOString(),
+                validUntil: new Date(Number(row.valid_until)).toISOString(),
                 previousStatus: row.status,
                 status: "expired",
                 relationships: {
@@ -386,8 +528,11 @@ export class SyntheticExperiment {
             this.#fault,
           );
         }
-        expireGrants(this.#db, Date.parse(at), (event) =>
-          append(this.#db, event, this.#fault),
+        expireGrants(
+          this.#db,
+          Date.parse(at),
+          () => Date.parse(timestamp(this.#clock)),
+          (event) => append(this.#db, event, this.#fault),
         );
         this.#fault?.("before-commit");
         this.#assert();
@@ -439,8 +584,11 @@ export class SyntheticExperiment {
     humanCredential: string,
   ): AuthorizationRepository {
     // Method-only infrastructure boundary; no database handle reaches the HTTP composition.
+    const endings: (() => void)[] = [];
     return new AuthorizationRepository(
       {
+        logicalRemoval: removalEnabled(this.#db),
+        onGrantEnd: (action) => endings.push(action),
         assertUnchangedOwner: () => {
           this.#assertOwner();
         },
@@ -474,6 +622,7 @@ export class SyntheticExperiment {
             this.#fault?.("before-commit");
             this.#assert();
             if (beforeCommit) this.#fault?.("before-authorized-commit");
+            for (const end of endings) end();
             beforeCommit?.();
             commitAttempted = true;
             this.#db.exec("COMMIT");
@@ -504,18 +653,27 @@ export class SyntheticExperiment {
                 this.#db.exec("ROLLBACK");
                 rolledBack = true;
               } catch {
-                /* Admission remains closed; reopen must establish the outcome. */
+                // A failed rollback can leave staged rows visible to snapshots
+                // on this connection, including the notification worker.
+                this.#failed = true;
+                if (!commitAttempted) throw new Error("HCP rollback failed");
               }
             }
+            // Any denied transaction can cross a deadline. Only after confirmed
+            // rollback, commit overdue lifecycle work separately from the request.
+            if (rolledBack && error instanceof AuthorityError) this.reconcile();
             if (commitAttempted && !commitConfirmed && !rolledBack)
               throw new CommitOutcomeUncertain(
                 "Native commit outcome unresolved",
               );
             throw error;
+          } finally {
+            endings.length = 0;
           }
         },
         now: () => Date.parse(timestamp(this.#clock)),
-        append: (db, event) => append(db, event, this.#fault),
+        append: (db, event, acknowledgedAt) =>
+          append(db, event, this.#fault, acknowledgedAt),
       },
       configuration,
       humanCredential,

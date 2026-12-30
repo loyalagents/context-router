@@ -1,5 +1,7 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { fileIoFields, readSizeFields, sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
+import { cpuFields, cpuModelPattern, nextFields, pressureFields, traceCacheFields, tracedNextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
   'context-prepared',
@@ -28,6 +30,63 @@ export const PACKAGING_OPERATIONS = Object.freeze([
   'backend-deploy', 'local-ui-deploy', 'payload-copy', 'shared-file-exclusion',
   'native-inventory', 'stage-seal', 'stage-verify', 'source-verify', 'caller-verify',
 ]);
+
+// Keep this optional record independent of the original operation inventory.
+// Counts describe logical work, including files cloned by copy-on-write.
+const filesystemFields = [
+  'cloneWorkers', 'cloneFiles', 'cloneBytes', 'cloneFilesPerSecond',
+  'stageFiles', 'stageBytes', 'stageFilesPerSecond', 'removalMs',
+];
+const filesystemPrefix = 'packaging-smoke: filesystem ';
+const workerPrefix = 'packaging-smoke: workers ';
+const verifyPrefix = 'packaging-smoke: verify ';
+const readsPrefix = 'packaging-smoke: reads ';
+const fileIoPrefix = 'packaging-smoke: file-io ';
+const manifestPrefix = 'packaging-smoke: manifest ';
+const manifestFields = ['manifestReadMs', 'manifestParseMs', 'manifestHashMs', 'manifestCompareMs'];
+const waitPrefix = 'packaging-smoke: verify-wait ';
+const waitFields = ['treeWaitMs', 'manifestWaitMs'];
+const transportPrefix = 'packaging-smoke: transport ';
+const modelPrefix = 'packaging-smoke: cpu-model ';
+const sealPrefix = 'packaging-smoke: seal ';
+const workerFields = [
+  'stageBackendMs', 'stageLocalUiMs', 'stageWebMs',
+  'clone1Ms', 'clone2Ms', 'clone3Ms', 'clone4Ms',
+  'caller1Ms', 'caller2Ms', 'auditMs', 'stageRootMs',
+];
+const validCount = value => Number.isSafeInteger(value) && value >= 0;
+
+function parseNumericRecord(lines, prefix, names) {
+  const rows = lines.filter(line => line.startsWith(prefix));
+  if (rows.length !== 1) return;
+  const fields = rows[0].slice(prefix.length).split(' ');
+  if (fields.length !== names.length) return;
+  const result = {};
+  for (const [i, name] of names.entries()) {
+    const field = fields[i];
+    const value = Number(field.slice(name.length + 1));
+    if (!validCount(value) || field !== `${name}=${value}`) return;
+    result[name] = value;
+  }
+  return result;
+}
+
+function filesystemLine(clone, inventory, totals, removalMs) {
+  const rate = (files, { count, elapsedMs }) => elapsedMs ? Math.round(files * count * 1000 / elapsedMs) : 0;
+  let stageFiles = 0, stageBytes = 0;
+  for (const entry of inventory) {
+    if (entry.type !== 'file') continue;
+    if (!validCount(entry.size)) return;
+    stageFiles++;
+    stageBytes += entry.size;
+  }
+  const values = [
+    clone.workers, clone.files, clone.bytes, rate(clone.files, totals.get('dependency-clone')),
+    stageFiles, stageBytes, rate(stageFiles, totals.get('stage-verify')), removalMs,
+  ];
+  if (!values.every(validCount)) return;
+  return filesystemPrefix + filesystemFields.map((name, i) => `${name}=${values[i]}`).join(' ') + '\n';
+}
 
 function parseOperationTimings(lines, unfinished, truncated) {
   const operations = [];
@@ -107,11 +166,54 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const availability = complete ? 'complete' :
     (truncated || invalid || milestones.length) ? 'partial' : 'unavailable';
   const operationTimings = parseOperationTimings(lines, unfinished, truncated);
+  const filesystem = !truncated && parseNumericRecord(lines, filesystemPrefix, filesystemFields);
+  // Older captures included the coordinator in stageWebMs.
+  const workerTimings = !truncated && (parseNumericRecord(lines, workerPrefix, workerFields) ??
+    parseNumericRecord(lines, workerPrefix, workerFields.slice(0, -1)));
+  const verifyTimings = !truncated && parseNumericRecord(lines, verifyPrefix, verifyFields);
+  const readSizes = !truncated && parseNumericRecord(lines, readsPrefix, readSizeFields);
+  const fileIoTimings = !truncated && parseNumericRecord(lines, fileIoPrefix, fileIoFields);
+  const manifestTimings = !truncated && parseNumericRecord(lines, manifestPrefix, manifestFields);
+  const verificationWait = !truncated && parseNumericRecord(lines, waitPrefix, waitFields);
+  const transportTimings = !truncated && parseNumericRecord(lines, transportPrefix, transportFields);
+  const models = lines.filter(line => line.startsWith(modelPrefix));
+  const cpuModel = !truncated && models.length === 1 && models[0].slice(modelPrefix.length);
+  const sealTimings = !truncated && parseNumericRecord(lines, sealPrefix, sealFields);
+  const cpu = !truncated && parseNumericRecord(lines, 'packaging-smoke: cpu ', cpuFields);
+  const pressure = !truncated && parseNumericRecord(lines, 'packaging-smoke: pressure ', pressureFields);
+  const throttle = !truncated && parseNumericRecord(lines, 'packaging-smoke: throttle ', throttleFields);
+  const writes = {};
+  if (!truncated) {
+    for (const phase of writePhases) {
+      const record = parseNumericRecord(lines, "packaging-smoke: writes-" + phase + " ", writeFields);
+      if (record?.busyPermille <= 1000) writes[phase] = record;
+    }
+  }
+  const nextBuild = !truncated && (parseNumericRecord(lines, 'packaging-smoke: next ', tracedNextFields) ??
+    parseNumericRecord(lines, 'packaging-smoke: next ', nextFields));
+  const traceCache = !truncated && parseNumericRecord(lines, 'packaging-smoke: trace-cache ', traceCacheFields);
   return {
     schemaVersion: 1, availability, milestones,
     ...(!complete && { reason: truncated ? 'truncated' : invalid ? 'invalid-sequence' :
       earlyFailure ? 'failed-before-finalization' : milestones.length ? 'incomplete-sequence' : 'no-milestones' }),
     ...(operationTimings && { operationTimings }),
+    ...(filesystem && { filesystem }),
+    ...(workerTimings && { workerTimings }),
+    ...(verifyTimings && { verifyTimings }),
+    ...(readSizes && { readSizes }),
+    ...(fileIoTimings && { fileIoTimings }),
+    ...(manifestTimings && { manifestTimings }),
+    ...(verificationWait && { verificationWait }),
+    ...(transportTimings && { transportTimings }),
+    ...(cpuModel && cpuModelPattern.test(cpuModel) && { cpuModel }),
+    ...(sealTimings && { sealTimings }),
+    ...(cpu && cpu.availableCpus > 0 && cpu.buildBusyPermille <= 1000 &&
+      cpu.verifyBusyPermille <= 1000 && { cpu }),
+    ...(throttle && { throttle }),
+    ...(pressure && { pressure }),
+    ...(Object.keys(writes).length && { writes }),
+    ...(nextBuild && { nextBuild }),
+    ...(traceCache && { traceCache }),
   };
 }
 
@@ -121,6 +223,15 @@ export function createPackagingOperationTimer({
   write = (line) => writeSync(process.stdout.fd, line),
 } = {}) {
   const totals = new Map(PACKAGING_OPERATIONS.map((name) => [name, { count: 0, elapsedMs: 0 }]));
+  const removal = { count: 0, elapsedMs: 0 };
+  const workers = new Map(workerFields.map(name => [name, 0]));
+  const seal = new Map();
+  const details = [
+    [verifyPrefix, verifyFields], [readsPrefix, readSizeFields], [fileIoPrefix, fileIoFields],
+    [manifestPrefix, manifestFields], [waitPrefix, waitFields], [transportPrefix, transportFields],
+  ];
+  const detailTotals = new Map();
+  const detailKeys = new Set(details.flatMap(([, fields]) => fields));
   let failed = false;
   let finished = false;
   let active = 0;
@@ -138,8 +249,16 @@ export function createPackagingOperationTimer({
   };
   readClock();
   return {
+    recordWorker(name, ms) {
+      if (finished || !Number.isFinite(ms) || ms < 0) return;
+      if (sealFields.includes(name) && validCount(Math.round(ms))) seal.set(name, Math.round(ms));
+      const group = detailKeys.has(name) ? detailTotals : workers;
+      if (group === workers && !workers.has(name)) return;
+      const total = (group.get(name) ?? 0) + ms;
+      if (validCount(Math.round(total))) group.set(name, total);
+    },
     async measure(name, operation) {
-      const total = totals.get(name);
+      const total = name === 'private-root-removal' ? removal : totals.get(name);
       if (!total || finished) failed = true;
       const startedAt = readClock();
       active++;
@@ -159,7 +278,7 @@ export function createPackagingOperationTimer({
         }
       }
     },
-    finish() {
+    finish(clone, inventory) {
       if (finished) return;
       finished = true;
       if (active) failed = true;
@@ -169,6 +288,29 @@ export function createPackagingOperationTimer({
       }
       try { write(`packaging-smoke: operations=${failed ? 'partial' : 'complete'}\n`); }
       catch { failed = true; }
+      if (!failed && [...workers.values()].some(ms => ms > 0)) {
+        try {
+          write(workerPrefix + workerFields.map(name => `${name}=${Math.round(workers.get(name))}`).join(' ') + '\n');
+        } catch { /* Optional worker details do not affect the filesystem record. */ }
+      }
+      for (const [prefix, fields] of details) {
+        if (failed || !fields.every(name => detailTotals.has(name))) continue;
+        try {
+          write(prefix + fields.map(name => `${name}=${Math.round(detailTotals.get(name))}`).join(' ') + '\n');
+        } catch { /* Each diagnostic record is optional. */ }
+      }
+      if (!failed && seal.size === sealFields.length) {
+        try {
+          write(sealPrefix + sealFields.map(name => `${name}=${seal.get(name)}`).join(' ') + '\n');
+        } catch { /* Optional seal detail. */ }
+      }
+      if (!failed && inventory && removal.count === 1) {
+        try {
+          // Aggregate gate workspaces arrive pre-cloned.
+          const line = filesystemLine(clone ?? { workers: 0, files: 0, bytes: 0 }, inventory, totals, removal.elapsedMs);
+          if (line) write(line);
+        } catch { /* Diagnostics must never affect the verdict. */ }
+      }
     },
   };
 }

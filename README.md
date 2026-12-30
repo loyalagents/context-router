@@ -4,37 +4,33 @@ A local-first preference/context application: import documents, review suggested
 preferences, manage scoped access, and share context with MCP clients. The managed
 Apple Silicon Mac candidate runs its database, dashboard and selected model locally.
 
-Context Router is intended to adopt the
-[Human Context Protocol (HCP)](https://github.com/loyalagents/hcp-spec), an open
-interface for person-governed memory and context. Alignment is planned; current
-HCP conformance has not been established. See the
-[HCP integration reference](docs/useful/HCP_INTEGRATION.md) for the relationship,
-draft baseline, source gap analysis, proposed alignment plan, and open spec questions.
+For frontend work, run **`pnpm dev:demo`** after [contributor setup](#contributor-start).
+The [contributor app](docs/useful/CONTRIBUTOR_APP.md) runs React with Fast Refresh,
+the local HCP provider and fictional profiles on SQLite.
+The [Human Context Protocol (HCP)](https://github.com/loyalagents/hcp-spec)
+defines an open interface for person-governed memory and context. See the
+[integration reference](docs/useful/HCP_INTEGRATION.md) for the pinned draft
+and open requirements. HCP conformance remains unverified.
 
-The migration foundation and assisted install kit are delivered.
-**Assisted pilot acceptance is active.** The integrated `674750a` app passed its
-automated artifact checks. On October 29 the user confirmed full demo setup,
-including Claude Code 2.1.299, Claude Desktop and Codex connections in demo mode.
-On November 1, the bounded personal document/Claude read-only journey passed,
-including normal Quit/reopen and idle/explicit recovery on that unchanged app.
-See the [current acceptance and remaining actions](docs/plans/active/colleague-pilot/assisted-alpha.md#personal-acceptance-and-remaining-actions-2026-11-01).
-An approved colleague compatibility trial is next; this is not a qualified
-general release. See
-[current support and limitations](docs/current/LOCAL_APPLICATION.md).
+The assisted Mac kit is available for a bounded pilot. See
+[current support and safety limits](docs/IMPORTANT/CURRENT_STATE.md) and
+[remaining pilot decisions](docs/plans/active/colleague-pilot/README.md)
+before planning a trial. General distribution remains unqualified.
 
 ## Use Or Work On The App
 
-- [Installed Mac runbook](docs/useful/INSTALLED_MAC_APP.md): menu, model download,
-  unlock, installed CLI, restart, backup/restore and removal. The current candidate
-  has no Developer ID or notarization; broader hardware and distribution still need qualification.
-- [Local dashboard](docs/useful/LOCAL_UI.md) and [MCP setup](docs/useful/MCP_LOCAL_SETUP.md):
-  explicit manual/developer paths. Local MCP uses `http://127.0.0.1:8787/mcp`;
-  the installed dashboard opens at its current loopback address.
-- [Work portfolio](docs/plans/README.md): colleague pilot, parallel stabilization,
-  wanted future features. Active briefs are not blanket implementation approval.
-- [Contributor/hosted development](docs/useful/HOSTED_DEVELOPMENT.md): exact
-  toolchain, environment, commands and testing. **`pnpm dev` still starts the
-  retained hosted composition**, not the installed local application.
+For source work, complete [contributor setup](#contributor-start) first.
+
+| Goal | Where to start |
+| --- | --- |
+| Edit Context and Activity in React | [Start the contributor app](docs/useful/CONTRIBUTOR_APP.md), review a fictional memory and reopen the saved change. |
+| Exercise HCP protocol and consent fixtures offline | The [synthetic source dashboard](docs/useful/HCP_SOURCE.md) serves HTML from the provider. Use `hcp-source` with a fresh synthetic sandbox. |
+| Maintain the existing local React dashboard | The [manual dashboard](docs/useful/LOCAL_UI.md) uses the existing SQLite application. [Local MCP](docs/useful/MCP_LOCAL_SETUP.md) defaults to `http://127.0.0.1:8787/mcp`. |
+| Run the hosted service | Root `pnpm dev` starts the hosted backend and web dev servers. See [hosted development](docs/useful/HOSTED_DEVELOPMENT.md) for configuration, branches and tests. |
+| Use the installed Mac app | The [Mac runbook](docs/useful/INSTALLED_MAC_APP.md) covers the menu, dashboard, historical demo, model and administration. It runs separately and lacks Developer ID signing and notarization. |
+
+See the [application plan](docs/plans/active/hcp-app-migration/README.md)
+and [work portfolio](docs/plans/README.md) for scope and remaining decisions.
 
 ## Architecture
 
@@ -55,12 +51,13 @@ assistants operate offline.
 
 ## Contributor Start
 
-Read [AGENTS.md](AGENTS.md), run `./print-repo-structure.sh`, then read the short
-[Current State](docs/IMPORTANT/CURRENT_STATE.md) and [Docs Guide](docs/README.md).
-Use the task's current brief and [agent workflow](docs/useful/AGENT_WORKFLOW.md);
-obsolete numbered migration plans are historical, not current instructions.
+Start with [AGENTS.md](AGENTS.md) for the reading and checks your task requires.
+For a quick overview, run `./print-repo-structure.sh --depth 2` if needed.
+Read [Current State](docs/IMPORTANT/CURRENT_STATE.md) for local app or pilot
+work and the [Docs Guide](docs/README.md) for documentation changes.
 
-Use **Node 24.21.0 and pnpm 10.25.0 exactly**:
+From the repository root, install **Node 24.21.0 and pnpm 10.25.0 exactly**
+and the locked workspace dependencies.
 
 ```sh
 nvm install 24.21.0
@@ -71,13 +68,11 @@ pnpm check:toolchain
 pnpm install --frozen-lockfile
 ```
 
-Backend behavior changes are tests first. Validate affected behavior during
-iteration, then qualify a frozen candidate under the
-[policy for focused local checks and CI](docs/useful/AGENT_WORKFLOW.md#default-and-exceptions).
-The full `pnpm migration:gate` command remains available for its stated exceptions;
-contract fixtures and [affected Product CI checks](docs/current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles)
-remain in force despite the completed program.
-See [scoped closeout/evidence](docs/current/LOCAL_MIGRATION_CLOSEOUT.md).
+Write tests first for backend behavior changes. Use the
+[validation matrix](docs/useful/AGENT_WORKFLOW.md#default-and-exceptions)
+for final PR checks, including [applicable Product CI](docs/current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles).
+The [migration closeout](docs/current/LOCAL_MIGRATION_CLOSEOUT.md) preserves
+supported interfaces and regression coverage.
 
 ## License
 

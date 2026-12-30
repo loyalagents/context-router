@@ -22,6 +22,8 @@ import {
 import { constants as fsConstants, createWriteStream } from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
+import { recordWorkerTime, waitForDigest, waitForWorkerResult } from "./digest-worker.mjs";
 import { spawn } from "node:child_process";
 
 const DATABASE_NAME_PATTERN = /^context_router_[a-f0-9]{8,64}_test$/;
@@ -1864,7 +1866,48 @@ async function hashFile(filePath, signal) {
   return createHash("sha256").update(content).digest("hex");
 }
 
-async function hashPath(targetPath, signal) {
+// Only packaging source snapshots opt in. Keep directory order, including
+// entries before and after the store, exactly as in the single-worker walk.
+export async function splitSourceDigest(root, signal, start = workerData =>
+  new Worker(new URL("./caller-tree-worker.mjs", import.meta.url), { workerData, env: {}, execArgv: [] })) {
+  const modules = path.join(root, "node_modules");
+  const store = path.join(modules, ".pnpm");
+  const ancestors = [];
+  for (const directory of [root, modules, store]) {
+    signal?.throwIfAborted();
+    const info = await lstat(directory).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!info?.isDirectory()) return;
+    ancestors.push({ dev: info.dev, ino: info.ino });
+  }
+  const entries = (await readdir(store)).sort();
+  if (entries.length < 7) return;
+  const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const stop = new AbortController();
+  const cancellation = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  const results = await Promise.all([0, 1, 2].map(async slot => {
+    try {
+      cancellation.throwIfAborted();
+      const worker = start({ root, ancestors, entries, cursor, slot });
+      return await waitForWorkerResult(worker, "source inventory", value =>
+        Array.isArray(value?.groups) && (slot !== 0 || (Array.isArray(value.rows) &&
+          Number.isSafeInteger(value.offset) && value.offset >= 0 && value.offset <= value.rows.length)),
+      cancellation);
+    } catch (error) {
+      stop.abort(error);
+    }
+  }));
+  cancellation.throwIfAborted();
+  const { rows, offset } = results[0];
+  const groups = new Map(results.flatMap(result => result.groups));
+  if (groups.size !== entries.length || results.reduce((n, result) => n + result.groups.length, 0) !== entries.length ||
+      !entries.every(name => Array.isArray(groups.get(name)))) throw new Error("incomplete source store scan");
+  const ordered = rows.slice(0, offset).concat(entries.flatMap(name => groups.get(name)), rows.slice(offset));
+  return createHash("sha256").update(JSON.stringify(ordered)).digest("hex");
+}
+
+async function hashPath(targetPath, signal, sourceRoot) {
   throwIfAborted(signal, "caller integrity hashing aborted");
   let info;
   try {
@@ -1884,47 +1927,58 @@ async function hashPath(targetPath, signal) {
     };
   }
   if (info.isDirectory()) {
-    const entries = [];
-    async function visit(directory, relative = "") {
-      throwIfAborted(signal, "caller integrity hashing aborted");
-      for (const name of (await readdir(directory)).sort()) {
-        throwIfAborted(signal, "caller integrity hashing aborted");
-        const absolute = path.join(directory, name);
-        const childRelative = path.join(relative, name);
-        const child = await lstat(absolute);
-        if (child.isDirectory()) await visit(absolute, childRelative);
-        else if (child.isFile()) {
-          entries.push([childRelative, await hashFile(absolute, signal)]);
-        }
-        else if (child.isSymbolicLink()) entries.push([childRelative, `link:${await readlink(absolute)}`]);
-      }
+    throwIfAborted(signal, "caller integrity hashing aborted");
+    if (targetPath === sourceRoot) {
+      const digest = await splitSourceDigest(targetPath, signal);
+      if (digest) return { exists: true, kind: "directory", sha256: digest };
     }
-    await visit(targetPath);
+    const worker = new Worker(new URL("./caller-tree-worker.mjs", import.meta.url), {
+      workerData: targetPath, env: {}, execArgv: [],
+    });
     return {
       exists: true,
       kind: "directory",
-      sha256: createHash("sha256").update(JSON.stringify(entries)).digest("hex"),
+      sha256: await waitForDigest(worker, "caller", signal),
     };
   }
   return { exists: true, kind: "other", mode: info.mode };
 }
 
-export async function captureCallerIntegrity(paths, { signal } = {}) {
-  const snapshot = new Map();
-  for (const targetPath of paths) {
-    throwIfAborted(signal, "caller integrity capture aborted");
-    snapshot.set(targetPath, await hashPath(targetPath, signal));
+// Packaging can read independent roots in two slots. Preserve the caller's
+// order regardless of completion order and drain cancelled workers on error.
+export async function readCallerPaths(paths, { signal, parallel, recordWorker, sourceRoot }, read = hashPath) {
+  const results = new Array(paths.length);
+  const failure = new AbortController();
+  const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
+  let next = 0;
+  async function run(slot) {
+    const start = performance.now();
+    try {
+      while (!stop.aborted && next < paths.length) {
+        const index = next++;
+        results[index] = await read(paths[index], stop, sourceRoot);
+      }
+    } catch (error) {
+      failure.abort(error);
+    }
+    recordWorkerTime(recordWorker, `caller${slot}Ms`, performance.now() - start);
   }
-  return snapshot;
+  await Promise.all(parallel ? [run(1), run(2)] : [run(1)]);
+  stop.throwIfAborted();
+  return results;
 }
 
-export async function assertCallerIntegrity(snapshot, { signal } = {}) {
-  const changed = [];
-  for (const [targetPath, before] of snapshot) {
-    throwIfAborted(signal, "caller integrity assertion aborted");
-    const after = await hashPath(targetPath, signal);
-    if (JSON.stringify(before) !== JSON.stringify(after)) changed.push(targetPath);
-  }
+export async function captureCallerIntegrity(paths, options = {}) {
+  const targets = [...paths];
+  const results = await readCallerPaths(targets, options);
+  return new Map(targets.map((target, index) => [target, results[index]]));
+}
+
+export async function assertCallerIntegrity(snapshot, options = {}) {
+  const paths = [...snapshot.keys()];
+  const results = await readCallerPaths(paths, options);
+  const changed = paths.filter((target, index) =>
+    JSON.stringify(snapshot.get(target)) !== JSON.stringify(results[index]));
   if (changed.length) throw new Error(`caller path changed during disposable gate: ${changed.join(", ")}`);
 }
 
@@ -1933,19 +1987,35 @@ function pathIsWithin(root, candidate) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-async function cloneDirectoryIsolated(source, target, allowedSourceRoot, signal) {
-  await mkdir(target, { recursive: true });
-  for (const name of (await readdir(source)).sort()) {
-    if (signal?.aborted) throw signal.reason ?? new Error("dependency clone aborted");
+const cloneIO = { mkdir, readdir, lstat, readlink, symlink, copyFile };
+
+// The same traversal and link policy apply inside workers and to ordinary
+// gate copies. Only the coordinator can delegate a complete directory listing.
+export async function cloneDirectoryIsolated(source, target, allowedSourceRoot, options, entries) {
+  const { signal, io = cloneIO, copy = io.copyFile, splitStore, counts } = options;
+  throwIfAborted(signal, "dependency clone aborted");
+  await io.mkdir(target, { recursive: true });
+  const names = entries ?? (await io.readdir(source)).sort();
+  if (splitStore && source === path.join(allowedSourceRoot, "node_modules", ".pnpm") && names.length >= 4) {
+    return splitStore(source, target, allowedSourceRoot, names);
+  }
+  for (const name of names) {
+    throwIfAborted(signal, "dependency clone aborted");
     const sourcePath = path.join(source, name);
     const targetPath = path.join(target, name);
-    const info = await lstat(sourcePath);
+    const info = await io.lstat(sourcePath);
+    throwIfAborted(signal, "dependency clone aborted");
     if (info.isDirectory()) {
-      await cloneDirectoryIsolated(sourcePath, targetPath, allowedSourceRoot, signal);
+      await cloneDirectoryIsolated(sourcePath, targetPath, allowedSourceRoot, options);
     } else if (info.isFile()) {
-      await copyFile(sourcePath, targetPath, fsConstants.COPYFILE_FICLONE);
+      await copy(sourcePath, targetPath, fsConstants.COPYFILE_FICLONE);
+      if (counts) {
+        counts.files++;
+        counts.bytes += info.size;
+      }
     } else if (info.isSymbolicLink()) {
-      const linkTarget = await readlink(sourcePath);
+      const linkTarget = await io.readlink(sourcePath);
+      throwIfAborted(signal, "dependency clone aborted");
       if (path.isAbsolute(linkTarget)) {
         throw new Error(`absolute dependency symlink is forbidden: ${sourcePath}`);
       }
@@ -1953,7 +2023,7 @@ async function cloneDirectoryIsolated(source, target, allowedSourceRoot, signal)
       if (!pathIsWithin(allowedSourceRoot, resolved)) {
         throw new Error(`dependency symlink escapes the repository: ${sourcePath}`);
       }
-      await symlink(linkTarget, targetPath);
+      await io.symlink(linkTarget, targetPath);
     } else {
       throw new Error(`unsupported dependency entry: ${sourcePath}`);
     }
@@ -1989,29 +2059,83 @@ export async function cloneCorepackCache(
       `offline migration gate requires cached pnpm ${requiredPnpmVersion}`,
     );
   }
-  await cloneDirectoryIsolated(sourceRoot, target, sourceRoot, signal);
+  await cloneDirectoryIsolated(sourceRoot, target, sourceRoot, { signal });
   return cachedPnpmVersions.map((entry) => entry.name).sort();
+}
+
+function startCopyWorker(workerData) {
+  return new Worker(new URL("./dependency-copy-worker.mjs", import.meta.url), {
+    workerData, env: {}, execArgv: [],
+  });
 }
 
 export async function cloneDependencyTrees(
   sourceRoot,
   targetRoot,
   relativeRoots,
-  { signal } = {},
+  { signal, copy = copyFile, parallelStore = false, startWorker = startCopyWorker, recordWorker } = {},
 ) {
-  const allowedSourceRoot = await realpath(sourceRoot);
-  for (const relativeRoot of relativeRoots) {
-    const source = path.join(allowedSourceRoot, relativeRoot, "node_modules");
-    try {
-      const info = await stat(source);
-      if (!info.isDirectory()) continue;
-    } catch {
-      continue;
-    }
-    const target = path.join(targetRoot, relativeRoot, "node_modules");
-    await mkdir(path.dirname(target), { recursive: true });
-    await cloneDirectoryIsolated(source, target, allowedSourceRoot, signal);
+  // One limit covers every depth and workspace root. The two pools never
+  // overlap, and an error stops discovery without racing root cleanup.
+  const limit = 4;
+  const counts = { files: 0, bytes: 0, workers: 0 };
+  const failure = new AbortController();
+  const stop = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
+  const pending = new Set();
+  async function schedule(from, to, flags) {
+    stop.throwIfAborted();
+    const done = copy(from, to, flags)
+      .catch(error => failure.abort(error))
+      .finally(() => pending.delete(done));
+    pending.add(done);
+    if (pending.size === limit) await Promise.race(pending);
+    stop.throwIfAborted();
   }
+
+  async function splitStore(source, target, allowedSourceRoot, names) {
+    await Promise.all(pending);
+    stop.throwIfAborted();
+    const cursor = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+    await Promise.all(Array.from({ length: limit }, async (_, index) => {
+      const start = performance.now();
+      try {
+        stop.throwIfAborted();
+        const worker = startWorker({ source, target, allowedSourceRoot, entries: names, cursor });
+        const result = await waitForWorkerResult(worker, "dependency copy", value =>
+          Number.isSafeInteger(value?.files) && value.files >= 0 &&
+          Number.isSafeInteger(value?.bytes) && value.bytes >= 0, stop);
+        counts.files += result.files;
+        counts.bytes += result.bytes;
+        counts.workers++;
+        recordWorkerTime(recordWorker, `clone${index + 1}Ms`, performance.now() - start);
+      } catch (error) {
+        failure.abort(error);
+      }
+    }));
+    stop.throwIfAborted();
+  }
+
+  stop.throwIfAborted();
+  const allowedSourceRoot = await realpath(sourceRoot);
+  try {
+    for (const relativeRoot of relativeRoots) {
+      stop.throwIfAborted();
+      const source = path.join(allowedSourceRoot, relativeRoot, "node_modules");
+      const info = await stat(source).catch(error => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!info?.isDirectory()) continue;
+      const target = path.join(targetRoot, relativeRoot, "node_modules");
+      await cloneDirectoryIsolated(source, target, allowedSourceRoot, {
+        signal: stop, copy: schedule, counts, splitStore: parallelStore ? splitStore : undefined,
+      });
+    }
+  } finally {
+    await Promise.all(pending);
+  }
+  stop.throwIfAborted();
+  return counts;
 }
 
 export async function prepareOwnedTemporaryDirectory(

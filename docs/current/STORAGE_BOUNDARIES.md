@@ -90,7 +90,7 @@ prior generation files are never automatically reclaimed. See the
 
 ## Isolated HCP C1 Experiment
 
-The [active HCP brief](../plans/active/hcp-alignment/README.md#c1-activation-and-implementation-plan-2026-11-08)
+The [C1 design record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c1-activation-and-implementation-plan-2026-11-08)
 tracks a separate, non-listening synthetic composition at
 `apps/backend/src/composition/hcp-experiment.ts`. Existing Nest, GraphQL, MCP,
 document/model and installed-app roots do not receive its store. It has no HTTP,
@@ -106,7 +106,10 @@ disclosures. Unknown JSON is preserved without interpreting it as authority.
 An explicit private synthetic root holds a fixed ownership manifest, a permanent
 SQLite coordination lease (no HCP content or authority), and the entries database.
 The lease retains exclusive ownership across commits and checks prior owners are
-stopped before reuse. Admitted data transactions use DELETE journal, synchronous
+stopped before reuse. If the initial exclusive transaction reports SQLite busy,
+the contender closes its connection before waiting and rechecking the pinned
+files. The retry window is one second and covers only lease acquisition.
+Admitted data transactions use DELETE journal, synchronous
 EXTRA and fullfsync with private files. Fullfsync is enabled before the first
 schema-dependent pragma; native replay initially uses FULL plus fullfsync, followed
 by directory sync before admission. Native hot-journal recovery can change bytes

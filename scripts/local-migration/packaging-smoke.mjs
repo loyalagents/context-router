@@ -1,13 +1,22 @@
 #!/usr/bin/env node
+import { runPairedTasks, runSmokePair } from "./smoke-pair.mjs";
+import { localUiBrowserPrerequisite } from "./local-ui-browser.mjs";
+import { forwardRestartTimings } from "./restart-timings.mjs";
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
+import { createCpuMonitor, measureWrites, reportCpuModel, reportNextBuild } from './build-diagnostics.mjs';
+import { webBuildEnvironment } from './build-next.mjs';
 import { createPackagingOperationTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
+import { recordWorkerTime } from './digest-worker.mjs';
 
 import assert from "node:assert/strict";
+import {
+  assertNoSharedRegularFiles, copyPayloadInWorker, normalizedRelative, pathIsWithin, prepareRemovalInWorker,
+  sha256, sealInWorker, verificationBatch, verifyTreeInWorker,
+} from "./packaging-tree.mjs";
 import { execFile, spawn } from "node:child_process";
 import {
-  createHash,
   generateKeyPairSync,
   randomBytes,
 } from "node:crypto";
@@ -15,17 +24,13 @@ import { createWriteStream } from "node:fs";
 import {
   access,
   chmod,
-  cp,
   copyFile,
   lstat,
   mkdtemp,
   mkdir,
-  open,
   readFile,
   readdir,
-  readlink,
   realpath,
-  rename,
   rm,
   stat,
   symlink,
@@ -107,27 +112,6 @@ export const BACKEND_DEPLOY_ARGV_PREFIX = Object.freeze([
 export const PACKAGED_SMOKE_PHASE_TIMEOUT_MS = 1_500_000;
 export const PACKAGED_SMOKE_TERMINATION_GRACE_MS = 180_000;
 
-function sha256(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function pathIsWithin(root, candidate) {
-  const relative = path.relative(root, candidate);
-  return (
-    relative === "" ||
-    (!relative.startsWith("..") && !path.isAbsolute(relative))
-  );
-}
-
-function normalizedRelative(root, candidate) {
-  const relative = path.relative(root, candidate);
-  return relative ? relative.split(path.sep).join("/") : ".";
-}
-
-function normalizedMode(info) {
-  return info.mode & 0o777;
-}
-
 function validateAbsoluteDirectory(value, label) {
   if (!path.isAbsolute(value)) {
     throw new Error(`${label} must be an absolute path`);
@@ -158,6 +142,8 @@ export const PACKAGING_CHILD_COMMAND_IDS = Object.freeze([
   "source-clone",
   "source-read-tree",
   "prisma-generate",
+  "web-prebuild",
+  "chromium-install",
   "backend-build",
   "web-build",
   "backend-deploy",
@@ -168,7 +154,7 @@ export const PACKAGING_CHILD_COMMAND_IDS = Object.freeze([
 
 export function approvedPackagingChildArgv(
   id,
-  { repositoryRoot, sourceRoot, stageBackend, stageLocalUi } = {},
+  { repositoryRoot, sourceRoot, stageBackend, stageLocalUi, yieldToWeb } = {},
 ) {
   switch (id) {
     case "source-clone":
@@ -188,10 +174,15 @@ export function approvedPackagingChildArgv(
       return ["git", "read-tree", "HEAD"];
     case "prisma-generate":
       return ["pnpm", "--filter", "backend", "prisma:generate"];
+    case "web-prebuild":
+      return ["pnpm", "--filter", "web", "run", "prebuild"];
+    case "chromium-install":
+      return ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"];
     case "backend-build":
+      if (yieldToWeb === true) return ["/usr/bin/nice", "-n", "5", "pnpm", "--filter", "backend", "build"];
       return ["pnpm", "--filter", "backend", "build"];
     case "web-build":
-      return ["pnpm", "--filter", "web", "build"];
+      return ["pnpm", "--filter", "web", "exec", "node", "../../scripts/local-migration/build-next.mjs"];
     case "backend-deploy":
       return buildBackendDeployArgv(stageBackend);
     case "local-ui-deploy":
@@ -253,153 +244,7 @@ export function deriveStandaloneLayout({ repositoryRoot, webRoot, stageRoot }) {
   };
 }
 
-async function walkTree(root, { includeRoot = false } = {}) {
-  const rootReal = await realpath(root);
-  const rows = [];
-  let stopped = false;
-  async function* visit(absolute, relative) {
-    if (stopped) return;
-    const info = await lstat(absolute);
-    if (stopped) return;
-    const rowPath = relative || ".";
-    if (info.isDirectory()) {
-      if (relative || includeRoot) {
-        rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
-      }
-      for (const name of (await readdir(absolute)).sort()) {
-        if (stopped) return;
-        yield* visit(path.join(absolute, name), relative ? `${relative}/${name}` : name);
-      }
-      return;
-    }
-    if (info.isFile()) {
-      yield { absolute, rowPath, info };
-      return;
-    }
-    if (info.isSymbolicLink()) {
-      const target = await readlink(absolute);
-      if (stopped) return;
-      if (path.isAbsolute(target)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      const lexicalTarget = path.resolve(path.dirname(absolute), target);
-      if (!pathIsWithin(rootReal, lexicalTarget)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      const resolved = await realpath(absolute).catch((error) => {
-        if (error.code === "ENOENT") {
-          throw new Error(`dangling stage symlink: ${rowPath}`);
-        }
-        if (error.code === "ELOOP") {
-          throw new Error(`ambiguous stage symlink cycle: ${rowPath}`);
-        }
-        throw error;
-      });
-      if (stopped) return;
-      if (!pathIsWithin(rootReal, resolved)) {
-        throw new Error(`stage symlink escapes the stage: ${rowPath}`);
-      }
-      rows.push({
-        path: rowPath,
-        type: "symlink",
-        mode: normalizedMode(info),
-        target: normalizedRelative(path.dirname(absolute), lexicalTarget),
-      });
-      return;
-    }
-    throw new Error(`unsupported staged entry type: ${rowPath}`);
-  }
-  const iterator = visit(rootReal, "");
-  // Prefetch only the next file's metadata. Content reads and hashes stay serial,
-  // and a later metadata error cannot overtake an earlier DFS content error.
-  const next = () => iterator.next().then(
-    (result) => ({ result }),
-    (error) => ({ failed: true, error }),
-  );
-  let pending;
-  let failed = false;
-  let failure;
-  try {
-    pending = next();
-    while (true) {
-      const entry = await pending;
-      pending = null;
-      if (entry.failed) throw entry.error;
-      if (entry.result.done) break;
-      const { absolute, rowPath, info } = entry.result.value;
-      pending = next();
-      const content = await readFile(absolute);
-      rows.push({
-        path: rowPath,
-        type: "file",
-        mode: normalizedMode(info),
-        size: info.size,
-        sha256: sha256(content),
-      });
-    }
-  } catch (error) {
-    failed = true;
-    failure = error;
-  } finally {
-    // Finish in-flight metadata before callers remove or reseal the tree.
-    // Unexpected iterator cleanup failures must not mask the primary error.
-    stopped = true;
-    try { await pending; }
-    catch (error) { if (!failed) { failed = true; failure = error; } }
-    try { await iterator.return(); }
-    catch (error) { if (!failed) { failed = true; failure = error; } }
-  }
-  if (failed) throw failure;
-  return rows.sort((left, right) =>
-    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
-  );
-}
-
-export async function assertNoSharedRegularFiles(
-  stageRoot,
-  referenceRoots,
-  { signal } = {},
-) {
-  const stage = await realpath(stageRoot);
-  const suspicious = new Map();
-  async function collectStage(directory) {
-    for (const name of await readdir(directory)) {
-      if (signal?.aborted) throw signal.reason ?? new Error("hardlink audit aborted");
-      const candidate = path.join(directory, name);
-      const info = await lstat(candidate);
-      if (info.isDirectory()) await collectStage(candidate);
-      else if (info.isFile() && info.nlink > 1) {
-        suspicious.set(`${info.dev}:${info.ino}`, normalizedRelative(stage, candidate));
-      }
-    }
-  }
-  await collectStage(stage);
-  if (!suspicious.size) return;
-
-  async function inspectReference(directory) {
-    for (const name of await readdir(directory)) {
-      if (signal?.aborted) throw signal.reason ?? new Error("hardlink audit aborted");
-      const candidate = path.join(directory, name);
-      const info = await lstat(candidate);
-      if (info.isDirectory()) await inspectReference(candidate);
-      else if (info.isFile()) {
-        const stagedPath = suspicious.get(`${info.dev}:${info.ino}`);
-        if (stagedPath) {
-          throw new Error(
-            `staged regular file ${stagedPath} is a hardlink to mutable source/store content`,
-          );
-        }
-      }
-    }
-  }
-  for (const root of referenceRoots) {
-    const reference = await realpath(root).catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    if (reference) await inspectReference(reference);
-  }
-}
+export { assertNoSharedRegularFiles };
 
 export async function assertNoStageAncestorNodeModules(
   stageBackend,
@@ -424,111 +269,65 @@ export async function assertNoStageAncestorNodeModules(
   assert.equal(foundPrivateRoot, true, "private root must be a stage ancestor");
 }
 
-async function sealPayloadDirectory(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  for (const entry of entries) {
-    const candidate = path.join(directory, entry.name);
-    const info = await lstat(candidate);
-    if (info.isDirectory()) {
-      await sealPayloadDirectory(candidate);
-      await chmod(candidate, 0o555);
-    } else if (info.isFile()) {
-      await chmod(candidate, 0o444);
-    } else if (!info.isSymbolicLink()) {
-      throw new Error(`unsupported staged entry type: ${candidate}`);
-    }
+// Only cache the expected side of an owned, worker-cloned seal. Freezing a
+// Date or another object with internal state would not make it immutable.
+const expectedManifests = new WeakMap();
+function freezeSeal(value) {
+  if (value === null || typeof value !== "object") return true;
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (!Object.values(value).every(freezeSeal)) return false;
+  Object.freeze(value);
+  return true;
+}
+
+export async function sealAndDescribeStage(stageRoot, metadata, recordWorker) {
+  const sealed = await sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata, recordWorker);
+  if (freezeSeal(sealed)) {
+    // Reconstruct the publisher's exact format from the frozen object. Never
+    // retain a disk read or expose this buffer to a reader or worker.
+    expectedManifests.set(sealed, Buffer.from(JSON.stringify(sealed.manifest, null, 2) + "\n"));
   }
+  return sealed;
 }
 
-async function atomicWriteReadonlyJson(filePath, value) {
-  const temporary = path.join(
-    path.dirname(filePath),
-    `.${path.basename(filePath)}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`,
-  );
-  let handle;
-  try {
-    handle = await open(temporary, "wx", 0o600);
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf8");
-    await handle.sync();
-    await handle.close();
-    handle = null;
-    await chmod(temporary, 0o444);
-    await rename(temporary, filePath);
-  } finally {
-    await handle?.close().catch(() => {});
-    await rm(temporary, { force: true }).catch(() => {});
-  }
-}
-
-async function finalStageSnapshot(stageRoot) {
-  const rows = await walkTree(stageRoot, { includeRoot: true });
-  return {
-    rows,
-    sha256: sha256(JSON.stringify(rows)),
-  };
-}
-
-export async function sealAndDescribeStage(stageRoot, metadata) {
+export async function verifySealedStage(stageRoot, expected, recordWorker, createWorker) {
   const stage = validateAbsoluteDirectory(stageRoot, "stage root");
-  const manifestPath = path.join(stage, "manifest.json");
-  const existingManifest = await lstat(manifestPath).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (existingManifest) throw new Error("stage manifest already exists");
-  const payloads = ["backend", "web"];
-  const localUi = await lstat(path.join(stage, "local-ui")).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (localUi || metadata.localUiEntrypoint) payloads.push("local-ui");
-  for (const required of payloads) {
-    const info = await lstat(path.join(stage, required)).catch(() => null);
-    if (!info?.isDirectory() || info.isSymbolicLink()) {
-      throw new Error(`staged ${required} payload must be a real directory`);
-    }
-  }
-
-  // Validate the complete unsealed payload before changing its modes.
-  await walkTree(stage);
-  for (const required of payloads) {
-    const directory = path.join(stage, required);
-    await sealPayloadDirectory(directory);
-    await chmod(directory, 0o555);
-  }
-  const inventory = (await walkTree(stage)).filter(
-    ({ path: entry }) => entry !== "manifest.json",
-  );
-  const manifest = {
-    ...metadata,
-    inventoryExcludes: ["manifest.json"],
-    inventory,
-  };
-  await atomicWriteReadonlyJson(manifestPath, manifest);
-  await chmod(stage, 0o555);
-
-  const manifestContent = await readFile(manifestPath);
-  const finalTree = await finalStageSnapshot(stage);
-  return {
-    manifest,
-    manifestSha256: sha256(manifestContent),
-    stageTreeSha256: finalTree.sha256,
-  };
+  return verifyStageContents(expected,
+    () => readFile(path.join(stage, "manifest.json")),
+    () => verifyTreeInWorker(stage, recordWorker, undefined, createWorker), recordWorker);
 }
 
-export async function verifySealedStage(stageRoot, expected) {
-  const stage = validateAbsoluteDirectory(stageRoot, "stage root");
-  const manifestContent = await readFile(path.join(stage, "manifest.json"));
-  const actual = {
-    manifest: JSON.parse(manifestContent.toString("utf8")),
-    manifestSha256: sha256(manifestContent),
-    stageTreeSha256: (await finalStageSnapshot(stage)).sha256,
-  };
-  if (
-    actual.manifestSha256 !== expected.manifestSha256 ||
-    actual.stageTreeSha256 !== expected.stageTreeSha256 ||
-    JSON.stringify(actual.manifest) !== JSON.stringify(expected.manifest)
-  ) {
+// The tree digest independently covers manifest.json as well. Always drain the
+// worker before reporting a manifest failure or allowing cleanup to start.
+export async function verifyStageContents(expected, readManifest, scanTree, recordWorker) {
+  let manifestDone, treeDone;
+  const [manifest, tree] = await Promise.allSettled([
+    (async () => {
+      const start = performance.now();
+      const bytes = await readManifest();
+      const read = performance.now();
+      const parsed = JSON.parse(bytes.toString("utf8"));
+      const parse = performance.now();
+      const digest = sha256(bytes);
+      const hash = performance.now();
+      const canonical = expectedManifests.get(expected);
+      const matches = canonical ? bytes.equals(canonical)
+        : JSON.stringify(parsed) === JSON.stringify(expected.manifest);
+      const compare = performance.now();
+      recordWorkerTime(recordWorker, "manifestReadMs", read - start);
+      recordWorkerTime(recordWorker, "manifestParseMs", parse - read);
+      recordWorkerTime(recordWorker, "manifestHashMs", hash - parse);
+      recordWorkerTime(recordWorker, "manifestCompareMs", compare - hash);
+      return digest === expected.manifestSha256 && matches;
+    })().finally(() => { manifestDone = performance.now(); }),
+    Promise.resolve().then(scanTree).finally(() => { treeDone = performance.now(); }),
+  ]);
+  // Only the time after the first branch settles is exclusive to the other.
+  recordWorkerTime(recordWorker, "treeWaitMs", Math.max(0, treeDone - manifestDone));
+  recordWorkerTime(recordWorker, "manifestWaitMs", Math.max(0, manifestDone - treeDone));
+  if (manifest.status === "rejected") throw manifest.reason;
+  if (tree.status === "rejected") throw tree.reason;
+  if (!manifest.value || tree.value !== expected.stageTreeSha256) {
     throw new Error("stage integrity changed after sealing");
   }
   return expected;
@@ -649,6 +448,8 @@ export function buildPackagedRuntimeEnvironment(
   return environment;
 }
 
+const backendReadyType = "context-router.backend.ready";
+
 export function parseBackendReadinessLine(line) {
   let value;
   try {
@@ -656,7 +457,7 @@ export function parseBackendReadinessLine(line) {
   } catch {
     return null;
   }
-  if (value?.type !== "context-router.backend.ready") return null;
+  if (value?.type !== backendReadyType) return null;
   if (
     value.version !== 1 ||
     !isLoopbackAddress(value.address) ||
@@ -990,32 +791,26 @@ async function assertGeneratedPathOutsideProtectedRoots(
   }
 }
 
-async function makeTreeWritable(candidate) {
-  const info = await lstat(candidate).catch((error) => {
+export async function removeOwnedTree(directory, identity) {
+  if (!directory) return;
+  const before = identity ?? await lstat(directory).catch((error) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  if (!info || info.isSymbolicLink()) return;
-  if (info.isDirectory()) {
-    await chmod(candidate, 0o700).catch(() => {});
-    for (const name of await readdir(candidate).catch(() => [])) {
-      await makeTreeWritable(path.join(candidate, name));
-    }
+  if (!before) return;
+  await prepareRemovalInWorker(directory, before);
+  const after = await lstat(directory);
+  if (!after.isDirectory() || before.dev !== after.dev || before.ino !== after.ino) {
+    throw new Error("cleanup directory changed identity");
   }
-  // On supported POSIX hosts unlink requires writable parent directories, not
-  // writable files. Never chmod file inodes that may be linked outside this tree.
-}
-
-export async function removeOwnedTree(directory) {
-  if (!directory) return;
-  await makeTreeWritable(directory);
   await rm(directory, { recursive: true, force: true });
 }
 
 export async function removePackagingPrivateRootAfterCleanup(ownership, state) {
   assertLocalUiParentCleanupSafe(state);
+  const identity = await lstat(ownership.directory);
   await assertPackagingPrivateRootOwnership(ownership);
-  await removeOwnedTree(ownership.directory);
+  await removeOwnedTree(ownership.directory, identity);
 }
 
 async function removeFreshDirectoryAllocation(directory, identity) {
@@ -1032,7 +827,7 @@ async function removeFreshDirectoryAllocation(directory, identity) {
   ) {
     throw new Error("fresh directory allocation changed identity before rollback");
   }
-  await removeOwnedTree(directory);
+  await removeOwnedTree(directory, identity);
 }
 
 export async function preparePackagingDiagnosticsDirectory(
@@ -1395,14 +1190,46 @@ export async function createPackagingExecutionRoot({ diagnostics, onPrivateRoot,
   );
 }
 
+// The optional CI filesystem holds only the disposable build and stage.
+// The runtime, secrets, diagnostics and their recovery records stay on disk.
+export async function allocatePackagingScratch(parent, journal, protectedRoots) {
+  await journal.acquiring({
+    id: "build-root", type: "packaging-build-root", owned: true, identity: {},
+    recovery: "Check the recorded marker and nonce before removing the packaging build root.",
+  });
+  try {
+    return await createPackagingPrivateRoot(path.join(parent, "build-"), async ownership => {
+      await journal.acquired("build-root", { identity: {
+        path: ownership.directory, markerPath: ownership.markerPath, nonce: ownership.nonce,
+      } });
+    }, { protectedRoots });
+  } catch (error) {
+    const status = error.allocationRolledBack ? "removed" : "failed";
+    try { await journal.cleanupFinished("build-root", { status, error }); }
+    catch (journalError) { throw combineFailures(error, [journalError], "build root rollback"); }
+    throw error;
+  }
+}
+
+export async function removePackagingRoots(primary, scratch, journal) {
+  if (scratch) {
+    await assertPackagingPrivateRootOwnership(primary);
+    await removePackagingPrivateRootAfterCleanup(scratch, journal.state);
+    await journal.cleanupFinished("build-root");
+  }
+  await removePackagingPrivateRootAfterCleanup(primary, journal.state);
+}
+
 async function prepareExecutionContext({
   repositoryRoot,
   environment,
   diagnostics,
   signal,
   onPrivateRoot = () => {},
+  allocateScratch,
   protectedRoots = [],
   measure,
+  recordWorker,
 }) {
   const gate = await verifyGateWorkspaceOwnership(repositoryRoot, environment);
   const storeRoot = await readObservedPnpmStore(repositoryRoot);
@@ -1426,7 +1253,7 @@ async function prepareExecutionContext({
         path.join(gate.workspace, "apps/local-orchestrator/node_modules"),
         gate.corepackHome,
         storeRoot,
-      ])),
+      ], { signal, parallel: true, recordWorker })),
     };
   }
 
@@ -1461,9 +1288,10 @@ async function prepareExecutionContext({
       storeRoot,
       sourceCorepack,
     }),
-    { signal },
+    { signal, parallel: true, recordWorker },
   ));
-  const sourceRoot = path.join(privateRoot, "source");
+  const buildRoot = allocateScratch ? await allocateScratch(privateRoot) : privateRoot;
+  const sourceRoot = path.join(buildRoot, "source");
   await runCommand(
     assertApprovedPackagingChildCommand(
       "source-clone",
@@ -1497,19 +1325,21 @@ async function prepareExecutionContext({
     presentFiles,
     { signal },
   ));
-  await measure('dependency-clone', () => cloneDependencyTrees(
+  const dependencyCounts = await measure('dependency-clone', () => measureWrites('clone', () => cloneDependencyTrees(
     repositoryRoot,
     sourceRoot,
     ["", "apps/backend", "apps/web", "apps/local-orchestrator"],
-    { signal },
-  ));
-  const corepackHome = path.join(privateRoot, "corepack");
+    { signal, parallelStore: true, recordWorker },
+  )));
+  const corepackHome = path.join(buildRoot, "corepack");
   await measure('corepack-clone', () => cloneCorepackCache(sourceCorepack, corepackHome, {
     signal,
     requiredPnpmVersion: EXPECTED_PNPM_VERSION,
   }));
   return {
     mode: "direct",
+    buildRoot,
+    dependencyCounts,
     sourceRoot,
     privateRoot,
     privateRootOwnership,
@@ -1544,6 +1374,62 @@ export function strictToolEnvironment(
   };
 }
 
+// Only the hosted packaging job installs a browser. Run from the checkout,
+// outside the offline source copy, with no database or build credentials.
+export async function preparePackagingBuild(environment, diagnostics, signal, build, {
+  mode, platform = process.platform,
+  install = (argv, options) => runCommand(argv, options), probe = localUiBrowserPrerequisite,
+} = {}) {
+  const { GITHUB_ACTIONS, GITHUB_JOB, RUNNER_OS, RUNNER_TEMP, PACKAGING_RUNNER,
+    PLAYWRIGHT_BROWSERS_PATH, LOCAL_UI_BROWSER_EXECUTABLE, PATH, HOME, LANG } = environment;
+  if (PACKAGING_RUNNER === undefined && !(GITHUB_ACTIONS === "true" && GITHUB_JOB === "packaging")) {
+    await build(signal, false);
+    return environment;
+  }
+  if (PACKAGING_RUNNER !== "github-hosted" || GITHUB_ACTIONS !== "true" || GITHUB_JOB !== "packaging" ||
+      RUNNER_OS !== "Linux" || !path.isAbsolute(RUNNER_TEMP ?? "") ||
+      PLAYWRIGHT_BROWSERS_PATH !== path.join(RUNNER_TEMP, "playwright") || LOCAL_UI_BROWSER_EXECUTABLE) {
+    throw new Error("Invalid CI packaging browser configuration");
+  }
+  // The web build normally finishes last. Let it lead the shorter Nest
+  // build and the installer only on the validated standalone Linux job.
+  const yieldToWeb = platform === "linux" && mode === "direct";
+  await runPairedTasks(signal, "packaging build and Chromium", stop => build(stop, yieldToWeb), async stop => {
+    const result = await install(assertApprovedPackagingChildCommand(
+      "chromium-install", ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"],
+    ), {
+      cwd: defaultRepositoryRoot, signal: stop, timeoutMs: 600_000, terminationGraceMs: 10_000,
+      env: { CI: "true", PATH, HOME, LANG, PLAYWRIGHT_BROWSERS_PATH },
+      logPath: path.join(diagnostics, "chromium-install.log"),
+    });
+    forwardRestartTimings(result.outputTail);
+  });
+  const { executable } = probe(defaultRepositoryRoot, environment, PLAYWRIGHT_BROWSERS_PATH);
+  return { ...environment, LOCAL_UI_BROWSER_EXECUTABLE: executable };
+}
+
+// Codegen reads the tracked SDL. Join both writers before either compiler
+// starts, charging active prebuild time to the original web deadline.
+export async function generatePackagingInputs(root, env, signal, prisma, prebuild, now = () => performance.now()) {
+  let remaining = 600_000;
+  await runSmokePair(root, env, signal, "generate", prisma, async (child, stop) => {
+    const start = now();
+    await prebuild(child, stop, remaining);
+    remaining -= Math.ceil(now() - start);
+    if (remaining <= 0) throw new Error("Packaging web build deadline expired");
+  });
+  return remaining;
+}
+
+export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, web) {
+  return runSmokePair(runtimeRoot, env, signal, "build", backend, web);
+}
+
+export async function deployPackagingOutputs(root, env, signal, backend, web, standalone) {
+  return runPairedTasks(signal, "deployments and standalone copy",
+    stop => runSmokePair(root, env, stop, "deploy", backend, web), standalone);
+}
+
 async function sha256File(filePath) {
   return sha256(await readFile(filePath));
 }
@@ -1557,6 +1443,14 @@ async function assertRegularFile(filePath, label) {
     throw new Error(`${label} must be a regular file`);
   }
   return info;
+}
+
+// Parallel Next tracing can finish before this generated file enters the
+// server trace lists. Both real payloads still need the CommonJS boundary.
+export async function assertNextModuleType(appRoot) {
+  const marker = path.join(appRoot, ".next/package.json");
+  await assertRegularFile(marker, "Next module type marker");
+  assert.equal(JSON.parse(await readFile(marker, "utf8")).type, "commonjs");
 }
 
 async function findFiles(root, predicate) {
@@ -1781,10 +1675,7 @@ async function collectNativeEvidence(
 // pnpm injected workspace packages may be source hardlinks even with copy mode.
 // Copy into fresh inodes before any sealing/chmod; retain internal relative links.
 export async function copyLocalUiDeployment(deploymentRoot, stageLocalUi) {
-  await cp(deploymentRoot, stageLocalUi, {
-    recursive: true, dereference: false, verbatimSymlinks: true,
-    errorOnExist: true, force: false,
-  });
+  await copyPayloadInWorker(deploymentRoot, stageLocalUi, "deployment");
 }
 
 async function assembleAndSealStage({
@@ -1797,22 +1688,47 @@ async function assembleAndSealStage({
   storeRoot,
   signal,
   measure,
+  recordWorker,
 }) {
   const stageRoot = path.join(privateRoot, "stage");
   const stageBackend = path.join(stageRoot, "backend");
   await mkdir(stageRoot, { recursive: true, mode: 0o700 });
   await chmod(stageRoot, 0o700);
-  await measure('backend-deploy', () => runCommand(assertApprovedPackagingChildCommand(
-    "backend-deploy",
-    buildBackendDeployArgv(stageBackend),
-    { stageBackend },
-  ), {
-    cwd: sourceRoot,
-    env: toolEnvironment,
-    timeoutMs: 180_000,
-    logPath: path.join(diagnostics, "backend-deploy.log"),
-    signal,
-  }));
+  const deploymentRoot = path.join(privateRoot, 'local-ui-deploy');
+  const webRoot = path.join(sourceRoot, "apps/web");
+  const layout = deriveStandaloneLayout({ repositoryRoot: sourceRoot, webRoot, stageRoot });
+  const stagedStatic = path.join(layout.stagedAppRoot, ".next/static");
+  const sourcePublic = path.join(webRoot, "public");
+  const publicInfo = await lstat(sourcePublic).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (publicInfo && (!publicInfo.isDirectory() || publicInfo.isSymbolicLink())) {
+    throw new Error("apps/web/public must be a real directory when present");
+  }
+  await measureWrites('deploy', () => deployPackagingOutputs(privateRoot, toolEnvironment, signal,
+    (env, childSignal) => measure('backend-deploy', () => runCommand(assertApprovedPackagingChildCommand(
+      "backend-deploy", buildBackendDeployArgv(stageBackend), { stageBackend },
+    ), { cwd: sourceRoot, env, timeoutMs: 180_000,
+      logPath: path.join(diagnostics, 'backend-deploy.log'), signal: childSignal })),
+    (env, childSignal) => measure('local-ui-deploy', () => runCommand(assertApprovedPackagingChildCommand(
+      "local-ui-deploy", buildLocalUiDeployArgv(deploymentRoot), { stageLocalUi: deploymentRoot },
+    ), { cwd: sourceRoot, env, timeoutMs: 180_000,
+      logPath: path.join(diagnostics, 'local-ui-deploy.log'), signal: childSignal })),
+    // This branch only writes stage/web. Finish any in-flight worker on
+    // cancellation before allowing the audit, seal or cleanup to proceed.
+    async stop => {
+      const copy = (source, target) => {
+        stop.throwIfAborted();
+        return measure('payload-copy', () => copyPayloadInWorker(source, target));
+      };
+      await copy(layout.standaloneRoot, layout.stagedWebRoot);
+      stop.throwIfAborted();
+      await assertNextModuleType(layout.stagedAppRoot);
+      await mkdir(path.dirname(stagedStatic), { recursive: true });
+      await copy(path.join(webRoot, ".next/static"), stagedStatic);
+      if (publicInfo) await copy(sourcePublic, path.join(layout.stagedAppRoot, "public"));
+    },
+  ));
   assert.deepEqual((await readdir(stageBackend)).sort(), [
     "LICENSE",
     "dist",
@@ -1829,19 +1745,13 @@ async function assembleAndSealStage({
   // Custom Next servers are outside standalone tracing. Materialize a separate
   // production web workspace closure, then copy only the immutable build output.
   const stageLocalUi = path.join(stageRoot, 'local-ui');
-  const deploymentRoot = path.join(privateRoot, 'local-ui-deploy');
-  await measure('local-ui-deploy', () => runCommand(assertApprovedPackagingChildCommand(
-    "local-ui-deploy", buildLocalUiDeployArgv(deploymentRoot), { stageLocalUi: deploymentRoot },
-  ), { cwd: sourceRoot, env: toolEnvironment, timeoutMs: 180_000,
-    logPath: path.join(diagnostics, 'local-ui-deploy.log'), signal }));
   await measure('payload-copy', () => copyLocalUiDeployment(deploymentRoot, stageLocalUi));
   assert.deepEqual((await readdir(stageLocalUi)).sort(),
     ['LICENSE', 'local-ui.mjs', 'next.config.mjs', 'node_modules', 'package.json', 'pnpm-lock.yaml']);
   assert.deepEqual(await readFile(path.join(stageLocalUi, 'LICENSE')), projectLicense);
-  await measure('payload-copy', () => cp(path.join(sourceRoot, 'apps/web/.next'), path.join(stageLocalUi, '.next'), {
-    recursive: true, dereference: false, verbatimSymlinks: true,
-    filter: (candidate) => !['cache', 'standalone'].includes(path.relative(path.join(sourceRoot, 'apps/web/.next'), candidate).split(path.sep)[0]),
-  }));
+  await measure('payload-copy', () => copyPayloadInWorker(
+    path.join(sourceRoot, 'apps/web/.next'), path.join(stageLocalUi, '.next'), 'next',
+  ));
   const uiRequire = createRequire(path.join(stageLocalUi, 'local-ui.mjs'));
   for (const name of ['next', 'backend/dist/bootstrap/local-ui.js']) {
     const resolved = await realpath(uiRequire.resolve(name));
@@ -1849,41 +1759,9 @@ async function assembleAndSealStage({
   }
   await assertRegularFile(path.join(stageLocalUi, '.next/BUILD_ID'), 'local UI production build');
 
-  const layout = deriveStandaloneLayout({
-    repositoryRoot: sourceRoot,
-    webRoot: path.join(sourceRoot, "apps/web"),
-    stageRoot,
-  });
-  await measure('payload-copy', () => cp(layout.standaloneRoot, layout.stagedWebRoot, {
-    recursive: true,
-    dereference: false,
-    verbatimSymlinks: true,
-  }));
-  const sourceStatic = path.join(sourceRoot, "apps/web/.next/static");
-  const stagedStatic = path.join(layout.stagedAppRoot, ".next/static");
-  await mkdir(path.dirname(stagedStatic), { recursive: true });
-  await measure('payload-copy', () => cp(sourceStatic, stagedStatic, {
-    recursive: true,
-    dereference: false,
-    verbatimSymlinks: true,
-  }));
-  const sourcePublic = path.join(sourceRoot, "apps/web/public");
-  const publicInfo = await lstat(sourcePublic).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
+  await assertNextModuleType(stageLocalUi);
   if (publicInfo) {
-    if (!publicInfo.isDirectory() || publicInfo.isSymbolicLink()) {
-      throw new Error("apps/web/public must be a real directory when present");
-    }
-    await measure('payload-copy', () => cp(sourcePublic, path.join(stageLocalUi, "public"), {
-      recursive: true, dereference: false, verbatimSymlinks: true,
-    }));
-    await measure('payload-copy', () => cp(sourcePublic, path.join(layout.stagedAppRoot, "public"), {
-      recursive: true,
-      dereference: false,
-      verbatimSymlinks: true,
-    }));
+    await measure('payload-copy', () => copyPayloadInWorker(sourcePublic, path.join(stageLocalUi, "public")));
   }
   await assertRegularFile(
     path.join(stageBackend, backendEntrypointRelative),
@@ -1907,7 +1785,7 @@ async function assembleAndSealStage({
     path.join(stageBackend, "dist/config/preferences.catalog.json"),
     "staged preference catalog",
   );
-  await measure('shared-file-exclusion', () => assertNoSharedRegularFiles(stageRoot, [sourceRoot, storeRoot], { signal }));
+  await measure('shared-file-exclusion', () => assertNoSharedRegularFiles(stageRoot, [sourceRoot, storeRoot], { signal, recordWorker }));
   await assertBuiltPublicUrls(stagedStatic, proxyOrigin);
   const stagedWebPackages = await measure('native-inventory', async () => {
     const packages = [];
@@ -1988,7 +1866,7 @@ async function assembleAndSealStage({
     schemaSha256: await sha256File(sourceSchemaPath),
     catalogSha256: sourceCatalogHash,
     native,
-  }));
+  }, recordWorker));
   await writeSanitizedJson(
     path.join(diagnostics, "stage-integrity.json"),
     {
@@ -2146,6 +2024,24 @@ export async function startManagedChild({
     error: null,
     abortSignalError: null,
   };
+  // Record when the parent first observes readiness, not when the child
+  // emitted it. The diagnostic tail can roll over before shutdown finishes.
+  function observeReady() {
+    status.readinessObserved ??= status.shutdownRequested ? "after" : "before";
+  }
+  function watchOutput(output) {
+    let suffix = "";
+    return chunk => {
+      // Preserve detection on both streams, including split, malformed and
+      // unterminated records. Never store the line in the lifecycle journal.
+      if (readinessParser && !status.readinessObserved) {
+        const text = suffix + chunk;
+        if (text.includes(backendReadyType)) observeReady();
+        suffix = text.slice(1 - backendReadyType.length);
+      }
+      output.write(chunk);
+    };
+  }
   let lineBuffer = "";
   let resolveReady;
   let rejectReady;
@@ -2161,8 +2057,8 @@ export async function startManagedChild({
   readyPromise?.catch(() => {});
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
+  child.stdout.on("data", watchOutput(stdout));
   child.stdout.on("data", (chunk) => {
-    stdout.write(chunk);
     if (!readinessParser) return;
     lineBuffer += chunk;
     const lines = lineBuffer.split(/\r?\n/);
@@ -2171,6 +2067,7 @@ export async function startManagedChild({
       try {
         const ready = readinessParser(line);
         if (ready) {
+          observeReady();
           resolveReady?.(ready);
           resolveReady = null;
           rejectReady = null;
@@ -2182,7 +2079,7 @@ export async function startManagedChild({
       }
     }
   });
-  child.stderr.on("data", (chunk) => stderr.write(chunk));
+  child.stderr.on("data", watchOutput(stderr));
   const closePromise = new Promise((resolve) => {
     child.once("error", (error) => {
       status.exited = true;
@@ -2203,6 +2100,7 @@ export async function startManagedChild({
     });
   });
   const abort = () => {
+    if (status.groupExited) return;
     try {
       signalProcessTree(child, "SIGTERM");
     } catch (error) {
@@ -2257,6 +2155,7 @@ export async function stopManagedChild(
   const errors = [];
   let escalated = false;
   let signalDelivered = false;
+  managed.status.shutdownRequested = true;
   try {
     signalDelivered = signalProcessTree(managed.child, signalName);
   } catch (error) {
@@ -2275,12 +2174,14 @@ export async function stopManagedChild(
   }
   try {
     await waitForProcessGroupExit(managed.child.pid, timeoutMs);
+    managed.status.groupExited = true;
   } catch (error) {
     escalated = true;
     errors.push(error);
     try {
       signalProcessTree(managed.child, "SIGKILL");
       await waitForProcessGroupExit(managed.child.pid, 2_000);
+      managed.status.groupExited = true;
       if (!managed.status.exited) {
         await waitWithTimeout(
           managed.closePromise,
@@ -2298,13 +2199,16 @@ export async function stopManagedChild(
     errors.push(error);
   }
   if (managed.status.abortSignalError) errors.push(managed.status.abortSignalError);
+  // A failed probe assertion (e.g. wrong exit code) need not imply an
+  // outstanding resource. Keep delivery, exit and escalation checks strict.
+  managed.status.cleanupComplete = managed.status.exited && managed.status.groupExited &&
+    !managed.status.error && errors.length === 0;
+  let assertionError;
   if (requireRunning && alreadyExited) {
-    errors.push(new Error(`${managed.name} exited before shutdown was requested`));
+    assertionError = new Error(`${managed.name} exited before shutdown was requested`);
   }
   if (requireRunning && !alreadyExited && !signalDelivered) {
-    errors.push(
-      new Error(`${managed.name} exited before ${signalName} could be delivered`),
-    );
+    assertionError = new Error(`${managed.name} exited before ${signalName} could be delivered`);
   }
   const signalNumber = os.constants.signals[signalName];
   const exitedForRequestedSignal =
@@ -2320,10 +2224,8 @@ export async function stopManagedChild(
     managed.status.exitCode !== 0 &&
     !exitedForRequestedSignal
   ) {
-    errors.push(
-      new Error(
-        `${managed.name} exited unexpectedly (${managed.status.exitCode ?? managed.status.signal ?? managed.status.error ?? "unknown"})`,
-      ),
+    assertionError = new Error(
+      `${managed.name} exited unexpectedly (${managed.status.exitCode ?? managed.status.signal ?? managed.status.error ?? "unknown"})`,
     );
   }
   if (managed.status.error) {
@@ -2332,7 +2234,7 @@ export async function stopManagedChild(
   if (escalated) {
     errors.push(new Error(`${managed.name} required SIGKILL escalation`));
   }
-  const combined = combineFailures(null, errors, `${managed.name} shutdown`);
+  const combined = combineFailures(assertionError, errors, `${managed.name} shutdown`);
   if (combined) throw combined;
   return { exitCode: managed.status.exitCode, signal: managed.status.signal };
 }
@@ -3074,6 +2976,69 @@ async function probeGeneration({
   return result;
 }
 
+const startupSignalId = (childType, signalName) => `startup-${childType}-${signalName.toLowerCase()}`;
+
+export async function runStartupSignalProbe({ childType, signalName, journal, start, signal }) {
+  const id = startupSignalId(childType, signalName);
+  await journal.acquiring({
+    id,
+    type: `staged-${childType}-startup-process`,
+    owned: true,
+    identity: { signal: signalName },
+    recovery: `Verify the recorded PID belongs to ${id}, then signal only its owned process group.`,
+  });
+  let managed;
+  let primaryError;
+  const cleanupErrors = [];
+  try {
+    managed = await start(id);
+    // The intent is already durable. Signal in the same turn as the PID
+    // write, then join both before making any subsequent journal update.
+    const [saved, stopped] = await Promise.allSettled([
+      Promise.try(() => journal.acquired(id, { identity: { pid: managed.child.pid } })),
+      stopManagedChild(managed, signalName),
+    ]);
+    const observed = managed.status.readinessObserved;
+    if (childType === "backend" && observed) {
+      primaryError = new Error(`${id} readiness observed ${observed} requesting ${signalName}`);
+    }
+    if (stopped.status === "rejected") {
+      if (!primaryError && managed.status.cleanupComplete) primaryError = stopped.reason;
+      else cleanupErrors.push(stopped.reason);
+    }
+    if (saved.status === "rejected") cleanupErrors.push(saved.reason);
+  } catch (error) {
+    primaryError = error;
+  }
+  // Never signal a group again after its exit was verified. This includes
+  // readiness and journal errors reported after successful shutdown.
+  if (managed && !managed.status.groupExited) {
+    try {
+      await stopManagedChild(managed, "SIGTERM", { requireRunning: false });
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+  }
+  const resource = journal.state.resources.find(item => item.id === id);
+  if (resource?.status === "acquiring") {
+    try {
+      await journal.acquired(id, { identity: { pid: managed?.child.pid ?? null } });
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+  }
+  try {
+    await journal.cleanupFinished(id, managed?.status.cleanupComplete
+      ? { status: "exited" }
+      : { status: "failed", error: cleanupErrors[0] ?? primaryError });
+  } catch (error) {
+    cleanupErrors.push(error);
+  }
+  const failure = combineFailures(primaryError, cleanupErrors, id);
+  if (failure) throw failure;
+  throwIfAborted(signal);
+}
+
 async function runStartupSignalMatrix({
   stage,
   hostileCwd,
@@ -3089,7 +3054,7 @@ async function runStartupSignalMatrix({
   const evidence = [];
   for (const childType of ["web", "backend"]) {
     for (const signalName of ["SIGINT", "SIGTERM"]) {
-      const id = `startup-${childType}-${signalName.toLowerCase()}`;
+      const id = startupSignalId(childType, signalName);
       const home = path.join(runtimeRoot, id);
       const temp = path.join(home, "tmp");
       await mkdir(temp, { recursive: true, mode: 0o700 });
@@ -3115,17 +3080,10 @@ async function runStartupSignalMatrix({
               PORT: String(webPort),
             }
           : runtimeEnvironment;
-      await journal.acquiring({
-        id,
-        type: `staged-${childType}-startup-process`,
-        owned: true,
-        identity: { signal: signalName },
-        recovery: `Verify the recorded PID belongs to ${id}, then signal only its owned process group.`,
-      });
-      let managed;
-      try {
-        managed = await startManagedChild({
-          name: id,
+      await runStartupSignalProbe({
+        childType, signalName, journal, signal,
+        start: name => startManagedChild({
+          name,
           entrypoint,
           cwd: hostileCwd,
           environment: childEnvironment,
@@ -3134,46 +3092,9 @@ async function runStartupSignalMatrix({
           readinessParser:
             childType === "backend" ? parseBackendReadinessLine : undefined,
           signal,
-        });
-        managed.readyPromise?.catch(() => {});
-        await journal.acquired(id, { identity: { pid: managed.child.pid } });
-        await stopManagedChild(managed, signalName);
-        if (
-          childType === "backend" &&
-          managed.outputTail().includes("context-router.backend.ready")
-        ) {
-          throw new Error(`${id} reached readiness before the startup signal`);
-        }
-        await journal.cleanupFinished(id, { status: "exited" });
-        evidence.push({ childType, signal: signalName, escalated: false });
-      } catch (error) {
-        const cleanupErrors = [];
-        if (managed) {
-          try {
-            await stopManagedChild(managed, "SIGTERM", {
-              requireRunning: false,
-            });
-          } catch (cleanupError) {
-            cleanupErrors.push(cleanupError);
-          }
-        }
-        const resource = journal.state.resources.find((item) => item.id === id);
-        if (resource?.status === "acquiring") {
-          try {
-            await journal.acquired(id, {
-              identity: { pid: managed?.child.pid ?? null },
-            });
-          } catch (journalError) {
-            cleanupErrors.push(journalError);
-          }
-        }
-        try {
-          await journal.cleanupFinished(id, { status: "failed", error });
-        } catch (journalError) {
-          cleanupErrors.push(journalError);
-        }
-        throw combineFailures(error, cleanupErrors, `${id} cleanup`);
-      }
+        }),
+      });
+      evidence.push({ childType, signal: signalName, escalated: false });
     }
   }
   return evidence;
@@ -3262,7 +3183,7 @@ async function runOccupiedPortFailure({
       signal,
     );
     await managed.finishLog();
-    if (managed.status.exitCode === 0 || managed.outputTail().includes("context-router.backend.ready")) {
+    if (managed.status.exitCode === 0 || managed.status.readinessObserved) {
       throw new Error("occupied-port backend unexpectedly reached readiness or exited zero");
     }
     await requireTcpConnection({
@@ -3806,7 +3727,11 @@ async function runPackagingSmokeWithPrivateUmask({
   const startedAt = Date.now();
   const progress = createPackagingProgressReporter();
   const operationTimer = createPackagingOperationTimer();
-  const { measure } = operationTimer;
+  reportCpuModel();
+  const cpu = createCpuMonitor();
+  const { measure, recordWorker } = operationTimer;
+  const workers = process.platform === "linux" && environment.GITHUB_ACTIONS === "true" &&
+    environment.PACKAGING_RUNNER === "github-hosted" ? verificationBatch() : undefined;
   const requestedDiagnostics =
     diagnosticsDirectory ?? environment.MIGRATION_PACKAGING_SMOKE_DIAGNOSTICS_DIR;
   const protectedStoreRoot = await readObservedPnpmStore(repositoryRoot);
@@ -3841,6 +3766,7 @@ async function runPackagingSmokeWithPrivateUmask({
   });
   let context;
   let ownedPrivateRootOwnership;
+  let scratchOwnership;
   let privateRootRolledBack = false;
   let sourceSnapshot;
   let proxy;
@@ -3873,13 +3799,20 @@ async function runPackagingSmokeWithPrivateUmask({
       identity: {},
       recovery: `Verify the recorded path, nonce, and marker, then remove only that packaging root.`,
     });
+    const scratch = process.platform === "linux" && environment.GITHUB_ACTIONS === "true" &&
+      environment.PACKAGING_RUNNER === "github-hosted" && environment.CI_PACKAGING_SCRATCH;
     context = await prepareExecutionContext({
+      allocateScratch: scratch ? async privateRoot => {
+        scratchOwnership = await allocatePackagingScratch(scratch, journal, [...protectedRoots, diagnostics, privateRoot]);
+        return scratchOwnership.directory;
+      } : undefined,
       repositoryRoot,
       environment,
       diagnostics,
       signal,
       protectedRoots,
       measure,
+      recordWorker,
       async onPrivateRoot(ownership) {
         ownedPrivateRootOwnership = ownership;
         await journal.acquired("private-root", {
@@ -3943,44 +3876,46 @@ async function runPackagingSmokeWithPrivateUmask({
       proxyOrigin: proxy.origin,
     });
     const commandCanaries = expandedCanaries(canaries);
-    await measure('prisma-generate', () => runCommand(assertApprovedPackagingChildCommand(
-      "prisma-generate",
-      ["pnpm", "--filter", "backend", "prisma:generate"],
-    ), {
-      cwd: context.sourceRoot,
-      env: toolEnvironment,
-      timeoutMs: 120_000,
-      logPath: path.join(diagnostics, "prisma-generate.log"),
-      canaries: commandCanaries,
-      signal,
-    }));
-    await measure('backend-build', () => runCommand(assertApprovedPackagingChildCommand(
-      "backend-build",
-      ["pnpm", "--filter", "backend", "build"],
-    ), {
-      cwd: context.sourceRoot,
-      env: toolEnvironment,
-      timeoutMs: 300_000,
-      logPath: path.join(diagnostics, "backend-build.log"),
-      canaries: commandCanaries,
-      signal,
-    }));
-    const { DATABASE_URL: _databaseUrl, ...webBuildEnvironment } = toolEnvironment;
-    await measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
-      "web-build",
-      ["pnpm", "--filter", "web", "build"],
-    ), {
-      cwd: context.sourceRoot,
-      env: webBuildEnvironment,
-      timeoutMs: 600_000,
-      logPath: path.join(diagnostics, "web-build.log"),
-      canaries: commandCanaries,
-      signal,
-    }));
-
+    const webBudget = await generatePackagingInputs(runtimeRoot, toolEnvironment, signal,
+      (env, stop) => measure('prisma-generate', () => runCommand(assertApprovedPackagingChildCommand(
+        "prisma-generate", ["pnpm", "--filter", "backend", "prisma:generate"],
+      ), {
+        cwd: context.sourceRoot, env, timeoutMs: 120_000,
+        logPath: path.join(diagnostics, "prisma-generate.log"), canaries: commandCanaries, signal: stop,
+      })),
+      (env, stop, timeoutMs) => measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
+        "web-prebuild", ["pnpm", "--filter", "web", "run", "prebuild"],
+      ), {
+        cwd: context.sourceRoot, env, timeoutMs,
+        logPath: path.join(diagnostics, "web-prebuild.log"), canaries: commandCanaries, signal: stop,
+      })),
+    );
+    const build = async (stop, yieldToWeb) => {
+      const finishBuild = cpu.begin('build');
+      await buildPackagingOutputs(runtimeRoot, toolEnvironment, stop,
+        (env, childSignal) => measure('backend-build', () => runCommand(assertApprovedPackagingChildCommand(
+          "backend-build", [...(yieldToWeb ? ["/usr/bin/nice", "-n", "5"] : []),
+            "pnpm", "--filter", "backend", "build"], { yieldToWeb },
+        ), {
+          cwd: context.sourceRoot, env, timeoutMs: 300_000,
+          logPath: path.join(diagnostics, "backend-build.log"),
+          canaries: commandCanaries, signal: childSignal,
+        })),
+        (env, childSignal) => measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
+          "web-build", ["pnpm", "--filter", "web", "exec", "node", "../../scripts/local-migration/build-next.mjs"],
+        ), {
+          cwd: context.sourceRoot, env: webBuildEnvironment(env, yieldToWeb), timeoutMs: webBudget,
+          logPath: path.join(diagnostics, "web-build.log"),
+          canaries: commandCanaries, signal: childSignal,
+        })),
+      );
+      finishBuild();
+    };
+    const browserEnvironment = await preparePackagingBuild(environment, diagnostics, signal, build, { mode: context.mode });
+    await reportNextBuild(path.join(context.sourceRoot, "apps/web/.next"));
     sourceSnapshot = await measure('source-snapshot', () => captureCallerIntegrity(
       [context.sourceRoot, context.corepackHome],
-      { signal },
+      { signal, sourceRoot: context.sourceRoot },
     ));
     progress('build-complete');
 
@@ -3993,7 +3928,7 @@ async function runPackagingSmokeWithPrivateUmask({
     });
     stage = await assembleAndSealStage({
       sourceRoot: context.sourceRoot,
-      privateRoot: context.privateRoot,
+      privateRoot: context.buildRoot ?? context.privateRoot,
       diagnostics,
       environment,
       toolEnvironment,
@@ -4001,6 +3936,7 @@ async function runPackagingSmokeWithPrivateUmask({
       storeRoot: context.storeRoot,
       signal,
       measure,
+      recordWorker,
     });
     await journal.acquired("sealed-stage", {
       identity: {
@@ -4008,7 +3944,21 @@ async function runPackagingSmokeWithPrivateUmask({
         stageTreeSha256: stage.sealed.stageTreeSha256,
       },
     });
-    await measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed));
+    const checkStage = () => measure('stage-verify', async () => {
+      const finishVerify = cpu.begin('verify');
+      try {
+        return await verifySealedStage(stage.stageRoot, stage.sealed, recordWorker, workers?.take);
+      } finally {
+        finishVerify();
+        await workers?.close();
+      }
+    });
+    const verifyArtifact = async () => {
+      const verified = await checkStage();
+      if (!signal?.aborted) workers?.warm();
+      return verified;
+    };
+    await verifyArtifact();
     progress('stage-sealed');
 
     administration = await prepareTestAdministration({
@@ -4254,7 +4204,7 @@ async function runPackagingSmokeWithPrivateUmask({
           localDatabaseUrl,
           "local-identity-database-migrate.log",
         ),
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-identity-complete');
     const localDatabase = await runLocalDatabaseSmoke({
@@ -4266,21 +4216,21 @@ async function runPackagingSmokeWithPrivateUmask({
       journal,
       environment,
       signal,
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-database-complete');
     const localModel = await runLocalModelSmoke({
       entrypoint: stage.localDatabaseEntrypoint, cwd: hostileCwd,
       home: path.join(runtimeRoot, 'local-model-home'), temporaryDirectory: path.join(runtimeRoot, 'local-model-tmp'),
       stateParent: secretDirectory, journal, environment, signal,
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-model-complete');
     const localMcp = await runLocalMcpSmoke({
       entrypoint: stage.localMcpEntrypoint, cwd: hostileCwd,
       home: path.join(runtimeRoot, 'local-mcp-home'), temporaryDirectory: path.join(runtimeRoot, 'local-mcp-tmp'),
       stateParent: secretDirectory, journal, environment, signal,
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      verifyArtifact,
     });
     progress('local-mcp-complete');
     const localUi = await runLocalUiSmoke({
@@ -4288,8 +4238,8 @@ async function runPackagingSmokeWithPrivateUmask({
       // Chromium appends its singleton socket path to TMPDIR. Keep this short
       // enough for Linux's 108-byte sockaddr_un, inside the same owned tree.
       home: path.join(runtimeRoot, 'local-ui-home'), temporaryDirectory: path.join(runtimeRoot, 'ui'),
-      stateParent: secretDirectory, journal, environment, signal,
-      verifyArtifact: () => measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed)),
+      stateParent: secretDirectory, journal, environment: browserEnvironment, signal,
+      verifyArtifact,
     });
     progress('local-ui-complete');
     assert.equal(localDatabase.sqlite, stage.native.sqlite.version);
@@ -4298,8 +4248,8 @@ async function runPackagingSmokeWithPrivateUmask({
       localDatabase.compileOptionsDigest,
       stage.native.sqlite.compileOptionsDigest,
     );
-    await measure('stage-verify', () => verifySealedStage(stage.stageRoot, stage.sealed));
-    await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { signal }));
+    await checkStage();
+    await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { sourceRoot: context.sourceRoot, signal }));
     assert.equal(
       await readFile(path.join(hostileCwd, "src/schema.gql"), "utf8"),
       `type ${filenameSecret} { poisoned: String }\n`,
@@ -4369,6 +4319,8 @@ async function runPackagingSmokeWithPrivateUmask({
     };
   } finally {
     progress('cleanup-started');
+    try { await workers?.close(); }
+    catch (error) { cleanupErrors.push(error); }
     const cleanupSignal = getCleanupSignal();
     if (database && administration && context) {
       let error;
@@ -4437,7 +4389,7 @@ async function runPackagingSmokeWithPrivateUmask({
     }
     if (sourceSnapshot) {
       try {
-        await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { signal: cleanupSignal }));
+        await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { sourceRoot: context.sourceRoot, signal: cleanupSignal }));
       } catch (error) {
         cleanupErrors.push(error);
       }
@@ -4462,7 +4414,8 @@ async function runPackagingSmokeWithPrivateUmask({
         }
       } else {
         try {
-          await removePackagingPrivateRootAfterCleanup(privateRootOwnership, journal.state);
+          await measure('private-root-removal', () => measureWrites('remove', () =>
+            removePackagingRoots(privateRootOwnership, scratchOwnership, journal)));
           for (const id of ["sealed-stage", "synthetic-secrets"]) {
             const resource = journal.state.resources.find((item) => item.id === id);
             if (!resource) continue;
@@ -4480,7 +4433,10 @@ async function runPackagingSmokeWithPrivateUmask({
           await journal.cleanupFinished("private-root", { status: "removed" });
         } catch (error) {
           cleanupErrors.push(error);
+          const scratchRemoved = journal.state.resources.some(item =>
+            item.id === "build-root" && item.cleanup?.status === "removed");
           for (const id of [
+            scratchOwnership && !scratchRemoved ? "build-root" : null,
             journal.state.resources.some((item) => item.id === "sealed-stage")
               ? "sealed-stage"
               : null,
@@ -4490,7 +4446,11 @@ async function runPackagingSmokeWithPrivateUmask({
             "private-root",
           ].filter(Boolean)) {
             try {
-              await journal.cleanupFinished(id, { status: "failed", error });
+              if (id === "sealed-stage" && scratchRemoved) {
+                await journal.cleanupFinished(id, { status: "removed" });
+              } else {
+                await journal.cleanupFinished(id, { status: "failed", error });
+              }
             } catch (journalError) {
               cleanupErrors.push(journalError);
             }
@@ -4500,10 +4460,10 @@ async function runPackagingSmokeWithPrivateUmask({
       if (context) {
         try {
           if (sourceSnapshot && context.mode === "aggregate-gate") {
-            await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { signal: cleanupSignal }));
+            await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { sourceRoot: context.sourceRoot, signal: cleanupSignal }));
           }
           await measure('caller-verify', () => assertCallerIntegrity(context.callerIntegrity, {
-            signal: cleanupSignal,
+            signal: cleanupSignal, parallel: true, recordWorker,
           }));
           if (
             context.callerStatusBefore &&
@@ -4535,7 +4495,8 @@ async function runPackagingSmokeWithPrivateUmask({
       canaries,
     });
     progress('finalization-complete');
-    operationTimer.finish();
+    operationTimer.finish(context?.dependencyCounts, stage?.sealed?.manifest?.inventory);
+    cpu.report();
   }
 
   if (

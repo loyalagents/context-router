@@ -6,7 +6,9 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -24,6 +26,200 @@ async function readJson(relativePath) {
     await readFile(path.join(repositoryRoot, relativePath), "utf8"),
   );
 }
+
+test("disposable production web builds can use memory cache without changing tracing or compiler workers", async () => {
+  const configUrl = new URL("../../apps/web/next.config.mjs", import.meta.url);
+  const script = `
+    const {default: config} = await import(process.argv[1]);
+    const webpack = {cache: {type: "filesystem"}, sentinel: true};
+    process.stdout.write(JSON.stringify({
+      cache: config.webpack?.(webpack) ?? webpack, custom: !!config.webpack,
+      experimental: config.experimental, output: config.output,
+      root: config.outputFileTracingRoot, excludes: config.outputFileTracingExcludes,
+    }));
+  `;
+  for (const [ci, mode, cache, active] of [
+    ["1", "production", "memory", true],
+    ["true", "production", "memory", true], ["true", "production", "", false],
+    ["true", "development", "memory", false], ["", "production", "memory", false],
+  ]) {
+    const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script, configUrl.href], {
+      env: { CI: ci, NODE_ENV: mode, CR_CI_WEBPACK_CACHE: cache },
+    });
+    const result = JSON.parse(stdout);
+    assert.equal(result.custom, active);
+    assert.deepEqual(result.cache, { cache: { type: active ? "memory" : "filesystem" }, sentinel: true });
+    assert.equal(result.experimental.webpackBuildWorker, active ? true : undefined);
+    assert.equal(result.experimental.parallelServerBuildTraces, true);
+    assert.equal(result.experimental.parallelServerCompiles, true);
+    assert.equal(result.output, "standalone");
+    assert.equal(result.root, repositoryRoot);
+    assert.equal(result.excludes, undefined);
+  }
+});
+
+test("trace cache stays inside real immutable dependencies and a single trace invocation", async t => {
+  const { default: { cacheLookups } } = await import("./trace-worker.cjs");
+  const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "next-trace-")));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const store = path.join(base, "node_modules/.pnpm");
+  const root = path.join(store, "dep/node_modules/dep");
+  await mkdir(root, { recursive: true });
+  await writeFile(path.join(root, "package.json"), "{}");
+  await writeFile(path.join(root, "index.js"), "code");
+  await writeFile(path.join(base, "package.json"), "mutable");
+  await symlink(base, path.join(root, "workspace"));
+  await symlink(path.join(base, "package.json"), path.join(root, "linked"));
+  let calls = 0;
+  const read = async () => ++calls;
+  const options = { base, readFile: read, stat: read, readlink: read, ignore: () => true };
+  const cache = cacheLookups(options);
+  assert.equal(cache.ignore, options.ignore);
+  const file = path.join(root, "package.json");
+  for (const key of ["stat", "readlink", "readFile"]) {
+    const [a, b] = await Promise.all([cache[key](file), cache[key](file)]);
+    assert.equal(a, b);
+    assert.equal(await cache[key](file), a);
+    assert.notEqual(await cacheLookups(options)[key](file), a);
+  }
+  assert.equal(calls, 6);
+  for (const mutable of [path.join(root, "linked"), path.join(root, "workspace/package.json"),
+    path.join(base, "package.json"), path.join(base, ".next/package.json"), store + "-other/package.json",
+    root + "/../dep/package.json", path.join(root, "missing")]) {
+    assert.notEqual(await cache.stat(mutable), await cache.stat(mutable));
+  }
+  const code = path.join(root, "index.js");
+  assert.notEqual(await cache.readFile(code), await cache.readFile(code));
+  let attempts = 0;
+  const unstable = cacheLookups({ ...options, stat: async () => {
+    if (++attempts === 1) throw new Error("no result");
+    return attempts === 2 ? null : attempts;
+  } });
+  await assert.rejects(unstable.stat(file), /no result/);
+  assert.equal(await unstable.stat(file), null);
+  assert.equal(await unstable.stat(file), 3);
+  const other = path.join(base, "other");
+  await mkdir(other);
+  await symlink(path.join(base, "node_modules"), path.join(other, "node_modules"));
+  const linked = cacheLookups({ ...options, base: other });
+  const escaped = path.join(other, "node_modules/.pnpm/dep/node_modules/dep/package.json");
+  assert.notEqual(await linked.stat(escaped), await linked.stat(escaped));
+});
+
+test("pinned trace uses real store metadata only for canonical nonlinks and counts avoided callbacks", async t => {
+  const { default: { traceFiles } } = await import("./trace-worker.cjs");
+  const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "next-metadata-")));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = path.join(base, "node_modules/.pnpm/dep/node_modules/dep");
+  const file = path.join(root, "package.json");
+  await mkdir(root, { recursive: true });
+  await writeFile(file, "{}");
+  await symlink(file, path.join(root, "link"));
+  await symlink(root, path.join(root, "workspace"));
+  const fallback = async () => { throw new Error("original callback"); };
+  let reads = 0;
+  const options = { base, stat: fallback, readlink: fallback,
+    readFile: async p => { reads++; return readFile(p, "utf8"); } };
+  const hits = { statHits: 0, readlinkHits: 0, packageHits: 0 };
+  const run = () => traceFiles(hits, (_, callbacks) => callbacks, [], options);
+  const cache = run();
+  const [first, second] = await Promise.all([cache.stat(file), cache.stat(file)]);
+  assert.equal(first, second);
+  assert.equal(first.isFile(), true);
+  assert.equal(first.size, 2);
+  assert.equal((await cache.stat(root)).isDirectory(), true);
+  assert.equal(await cache.readlink(file), null);
+  assert.equal(await cache.readlink(root), null);
+  assert.deepEqual(await Promise.all([cache.readFile(file), cache.readFile(file)]), ["{}", "{}"]);
+  assert.equal(reads, 1);
+  for (const dir of [".next", ".prisma", ".cache"]) {
+    await mkdir(path.join(root, dir));
+    await writeFile(path.join(root, dir, "file"), "");
+  }
+  for (const name of ["link", "workspace/", "workspace/package.json", "missing", "../dep/package.json",
+    ".next", ".next/file", ".prisma", ".prisma/file", ".cache", ".cache/file"]) {
+    await assert.rejects(cache.stat(root + "/" + name), /original callback/);
+    await assert.rejects(cache.readlink(root + "/" + name), /original callback/);
+  }
+  assert.deepEqual(hits, { statHits: 3, readlinkHits: 2, packageHits: 1 });
+  await writeFile(file, "changed");
+  assert.equal((await run().stat(file)).size, 7);
+  assert.equal(await run().readFile(file), "changed");
+});
+
+test("pinned trace reuses only exact, verified nonlink directory answers for the three store ancestors", async t => {
+  const { default: { traceFiles } } = await import("./trace-worker.cjs");
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), "trace-ancestors-")));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const base = path.join(tmp, "repo"), modules = path.join(base, "node_modules"), store = path.join(modules, ".pnpm");
+  await mkdir(store, { recursive: true });
+  const hits = { statHits: 0, readlinkHits: 0, packageHits: 0 };
+  const original = async () => "fallback";
+  const run = root => traceFiles(hits, (_, callbacks) => callbacks, [], {
+    base: root, stat: original, readlink: original, readFile: original,
+  });
+  const cache = run(base);
+  for (const dir of [base, modules, store]) {
+    assert.deepEqual(await Promise.all([cache.readlink(dir), cache.readlink(dir)]), [null, null]);
+    assert.equal(await cache.stat(dir), "fallback");
+    assert.equal(await cache.readlink(dir + "/"), "fallback");
+  }
+  for (const other of [tmp, base + "/.", base + "/app", base + "/node_modules/../node_modules"])
+    assert.equal(await cache.readlink(other), "fallback");
+  const link = path.join(tmp, "link");
+  await symlink(base, link);
+  for (const dir of [link, link + "/node_modules", link + "/node_modules/.pnpm"])
+    assert.equal(await run(link).readlink(dir), "fallback");
+  const alias = path.join(tmp, "alias");
+  await symlink(tmp, alias);
+  assert.equal(await run(alias + "/repo").readlink(alias + "/repo"), "fallback");
+  await rm(store, { recursive: true });
+  assert.equal(await run(base).readlink(store), "fallback");
+  await writeFile(store, "file");
+  assert.equal(await run(base).readlink(store), "fallback");
+  await rm(store);
+  await symlink(tmp, store);
+  assert.equal(await run(base).readlink(store), "fallback");
+  assert.deepEqual(hits, { statHits: 0, readlinkHits: 6, packageHits: 0 });
+});
+
+test("only disposable web commands opt into memory caching and pinned worker interception", async () => {
+  const { webBuildEnvironment, withTraceShutdown } = await import("./build-next.mjs");
+  const { default: { instrumentCollector } } = await import("./trace-worker.cjs");
+  const env = { NODE_ENV: "production", CI: "1" };
+  const hosted = webBuildEnvironment(env, true);
+  assert.equal(hosted.CR_CI_WEBPACK_CACHE, "memory");
+  assert.deepEqual(webBuildEnvironment(hosted, false), env);
+  assert.deepEqual(env, { NODE_ENV: "production", CI: "1" });
+  const source = await readFile(path.join(repositoryRoot, "apps/web/node_modules/next/dist/build/index.js"), "utf8");
+  const collector = await readFile(path.join(repositoryRoot, "apps/web/node_modules/next/dist/build/collect-build-traces.js"), "utf8");
+  assert.match(instrumentCollector(collector), /traceFiles/);
+  assert.throws(() => instrumentCollector(collector + " "), /Review/);
+  assert.match(withTraceShutdown(source, true), /trace-worker\.cjs/);
+  assert.doesNotMatch(withTraceShutdown(source), /trace-worker\.cjs/);
+});
+
+test("only the web build applies the pinned Next trace worker shutdown fix", async () => {
+  const { withTraceShutdown } = await import("./build-next.mjs");
+  const manifest = await readJson("apps/web/package.json");
+  assert.equal(manifest.scripts.build, "node ../../scripts/local-migration/build-next.mjs");
+  assert.equal(manifest.scripts.postbuild, undefined, "Include new lifecycle work in the split CI web build");
+  const source = await readFile(path.join(repositoryRoot, "apps/web/node_modules/next/dist/build/index.js"), "utf8");
+  const expected = "}).finally(()=>nextBuildSpan.traceChild('ci-trace-shutdown').traceAsyncFn(()=>buildTraceWorker.end()))).catch((err)=>{";
+  const fixed = withTraceShutdown(source);
+  assert.equal(fixed.split(expected).length, 2);
+  const start = "nextBuildSpan.traceChild('ci-trace-collection').traceAsyncFn(()=>buildTraceWorker.collectBuildTraces(";
+  const wait = "await nextBuildSpan.traceChild('ci-trace-wait').traceAsyncFn(()=>buildTracesPromise);";
+  assert.equal(fixed.split(start).length, 2);
+  assert.equal(fixed.split(wait).length, 2);
+  assert.equal(fixed.replace(expected, "}).catch((err)=>{").replace(start, "buildTraceWorker.collectBuildTraces(")
+    .replace(wait, "await buildTracesPromise;"), source);
+  for (const changed of [source + source, source.replace("buildTraceWorker", "other"), fixed, ""]) {
+    assert.throws(() => withTraceShutdown(changed), /review.*Next/i);
+  }
+  assert.doesNotMatch(await readFile(path.join(repositoryRoot, "pnpm-workspace.yaml"), "utf8"),
+    /next@15\.5\.7/);
+});
 
 function actionSelections(workflowText, actionName) {
   const lines = workflowText.split(/\r?\n/);
@@ -374,4 +570,24 @@ test("CI and supported Docker stages select only the exact pair", async () => {
     readFile(path.join(repositoryRoot, "Dockerfile.dev"), "utf8"),
     { code: "ENOENT" },
   );
+});
+
+test("workspace tests finish the backend build and tests before desktop or web consume dist", async () => {
+  const { scripts } = await readJson("package.json");
+  // The backend integration tests themselves rebuild dist. A separate prebuild
+  // alone would still let consumers race a deletion during the backend suite.
+  const [first, remaining] = scripts.test.split(" && ");
+  assert.equal(first, "pnpm --filter backend test");
+  assert.equal(remaining, "pnpm -r --filter './apps/**' --filter '!backend' test");
+  const { stdout } = await execFileAsync("pnpm", [
+    "-r", "--filter", "./apps/**", "--filter", "!backend", "list", "--depth=-1", "--json",
+  ], { cwd: repositoryRoot });
+  const selected = JSON.parse(stdout).map(p => p.name).sort();
+  const applications = await readdir(path.join(repositoryRoot, "apps"), {withFileTypes:true});
+  const expected = [];
+  for (const entry of applications.filter(entry => entry.isDirectory())) {
+    const pkg = await readJson(`apps/${entry.name}/package.json`);
+    if (pkg.name !== "backend" && pkg.scripts.test) expected.push(pkg.name);
+  }
+  assert.deepEqual(selected, expected.sort());
 });

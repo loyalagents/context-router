@@ -228,7 +228,7 @@ describe("C5 distinct persistence and fixed credential families", () => {
     store.close();
     store = SyntheticExperiment.open(paths(), { clock: () => now });
     a = store.authorization(config, human);
-    expect(a.ownGrant(grant.grantId, "a").grants[0].status).toBe("active");
+    expect(a.ownGrant(grant.grantId, "a").grant.status).toBe("active");
   });
   it("consumed refresh reuse revokes only its HCP grant and never extends the fixed family", () => {
     const one = persist(),
@@ -250,7 +250,7 @@ describe("C5 distinct persistence and fixed credential families", () => {
     expect(a.protocolFind("RefreshToken", token).consumed).toBeDefined();
     expect(() => a.protocolConsume("RefreshToken", token)).toThrow();
     expect(() => a.ownGrant(one.grantId, "a")).toThrow();
-    expect(a.ownGrant(two.grantId, "a").grants[0].status).toBe("active");
+    expect(a.ownGrant(two.grantId, "a").grant.status).toBe("active");
     expect(() =>
       a.protocolUpsert(
         "RefreshToken",
@@ -295,6 +295,6 @@ describe("C5 distinct persistence and fixed credential families", () => {
     a = store.authorization(config, human);
     expect(() => a.ownGrant(one.grantId, "a")).toThrow();
     expect(a.protocolFind("RefreshToken", token + "next")).toBeUndefined();
-    expect(a.ownGrant(two.grantId, "a").grants[0].status).toBe("active");
+    expect(a.ownGrant(two.grantId, "a").grant.status).toBe("active");
   });
 });

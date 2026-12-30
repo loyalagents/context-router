@@ -1,11 +1,13 @@
 # Main product checks run once, in isolated jobs. The legacy aggregate name
 # remains the final required verdict; ci.yml covers only hosted maintenance.
 name: Product CI
+run-name: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true && format('Draft preview {0}', github.ref) || 'Product CI' }}
 on:
   push:
     branches:
       - main
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
 permissions:
@@ -16,16 +18,22 @@ concurrency:
 jobs:
   validation-selection:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 5
     outputs:
       profile: ${{ steps.selection.outputs.profile }}
       binding: ${{ steps.selection.outputs.binding }}
       lanes: ${{ steps.selection.outputs.lanes }}
+      tooling: ${{ steps.selection.outputs.tooling }}
     steps:
-      - uses: actions/checkout@v4
+      # A Mac that never acquires a runner has no checkout step of its own.
+      - name: Check out ${{ github.sha }} for ${{ github.ref }}
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
@@ -33,6 +41,8 @@ jobs:
         run: node scripts/local-migration/ci-validation-policy.mjs --select
         timeout-minutes: 2
         id: selection
+        env:
+          CI_MAC_SCHEDULE: daily
   contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -54,7 +64,7 @@ jobs:
         run: pnpm install --frozen-lockfile
         timeout-minutes: 10
       - name: Test documentation and CI mechanisms
-        run: node --test scripts/check-markdown-links.test.mjs scripts/print-repo-structure.test.mjs scripts/local-migration/check-contract-baseline.test.mjs scripts/local-migration/gate-runner.test.mjs scripts/local-migration/gate-phases.test.mjs scripts/local-migration/restart-smoke.test.mjs scripts/local-migration/test-database.test.mjs scripts/local-migration/web-support-smoke.test.mjs scripts/local-migration/eval-test-discovery.test.mjs scripts/local-migration/toolchain-contract.test.mjs scripts/local-migration/ci-path-filters.test.mjs scripts/local-migration/runtime-process.test.mjs scripts/local-migration/web-runtime-config.test.mjs scripts/local-migration/runtime-resources.test.mjs scripts/local-migration/packaging-smoke.test.mjs scripts/local-migration/local-database-smoke.test.mjs scripts/local-migration/local-model-smoke.test.mjs scripts/local-migration/local-mcp-smoke.test.mjs scripts/local-migration/local-ui-smoke.test.mjs
+        run: bash scripts/local-migration/ci-contract-tests.sh
         timeout-minutes: 5
       - name: Test backend documentation consumers
         run: pnpm --fail-if-no-match --filter backend exec jest --selectProjects unit --runInBand --runTestsByPath test/contracts/runtime-composition.spec.ts
@@ -106,19 +116,124 @@ jobs:
       - name: Unit tests
         run: pnpm --filter backend test:unit
         timeout-minutes: 5
-      - name: SQLite persistence and workers
-        run: pnpm --filter backend test:local-database:tests-only
-        timeout-minutes: 10
-      - name: Local model boundary
-        run: pnpm --filter backend test:local-model
-        timeout-minutes: 5
-      - name: Local MCP boundary
-        run: pnpm --filter backend test:local-mcp
-        timeout-minutes: 5
+      - name: Local model and MCP boundaries
+        run: node scripts/local-migration/ci-backend-pair.mjs
+        timeout-minutes: 6
       - name: Local browser boundary
         run: pnpm --filter backend test:local-ui
         timeout-minutes: 5
     name: backend-tests
+  sqlite:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).sqlite) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build backend
+        run: pnpm --filter backend build
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+      - name: SQLite persistence, workers and HCP OAuth
+        run: node scripts/local-migration/ci-sqlite-suites.mjs sqlite
+        timeout-minutes: 10
+    name: sqlite-tests
+  hcp:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).hcp) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build backend
+        run: pnpm --filter backend build
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+      - name: SQLite HCP boundary suites
+        run: node scripts/local-migration/ci-sqlite-suites.mjs hcp
+        timeout-minutes: 10
+    name: sqlite-hcp-tests
+  governance:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).governance) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        timeout-minutes: 10
+      - name: Generate Prisma client
+        run: pnpm --filter backend prisma:generate
+        timeout-minutes: 5
+      - name: Build backend
+        run: pnpm --filter backend build
+        timeout-minutes: 5
+        env:
+          NODE_ENV: production
+      - name: SQLite governance, source and portable desktop contracts
+        run: node scripts/local-migration/ci-governance.mjs
+        timeout-minutes: 11
+    name: sqlite-governance-tests
   postgres:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).postgres) }}
@@ -146,13 +261,14 @@ jobs:
           pnpm --filter backend prisma:generate
           pnpm --filter backend typecheck:seed
         timeout-minutes: 5
-      - name: Migrate isolated fixture
+      - &migrate-postgres
+        name: Migrate isolated fixture
         run: pnpm --filter backend exec prisma migrate deploy
         timeout-minutes: 3
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
       - name: PostgreSQL integration
-        run: pnpm --filter backend test:integration
+        run: CI_POSTGRES_PARTITION=postgres pnpm --filter backend test:integration --filter=../../scripts/local-migration/ci-postgres-filter.cjs
         timeout-minutes: 8
         env:
           NODE_ENV: test
@@ -172,7 +288,7 @@ jobs:
           NODE_ENV: test
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
     name: postgres-tests
-    services:
+    services: &postgres-service
       postgres:
         image: postgres:15-alpine
         env:
@@ -181,10 +297,10 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
-  web:
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test" --health-interval 2s --health-timeout 5s --health-retries 25
+  identity:
     needs: validation-selection
-    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).web) }}
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).identity) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -198,62 +314,235 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
-      - name: Prepare private pinned Node
-        run: bash scripts/local-migration/ci-private-node.sh
-        timeout-minutes: 1
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         timeout-minutes: 10
-      - name: Bind tracked schema before generation
-        run: |-
-          echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
-          echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-        timeout-minutes: 1
-      - name: Generate backend Prisma client
+      - name: Generate Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
-      - name: Build backend
-        run: pnpm --filter backend build
-        timeout-minutes: 5
+      - *migrate-postgres
+      - name: PostgreSQL local identity and TLS
+        run: CI_POSTGRES_PARTITION=identity pnpm --filter backend test:integration --filter=../../scripts/local-migration/ci-postgres-filter.cjs
+        timeout-minutes: 8
         env:
-          NODE_ENV: production
-      - name: Install pinned Chromium
-        run: pnpm --filter web exec playwright install --with-deps chromium
-        timeout-minutes: 10
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - name: Build web
-        run: pnpm --filter web build
-        timeout-minutes: 5
-        env:
-          NODE_ENV: production
-      - name: Authenticated dashboard and browser helpers
-        run: pnpm --filter web test:local-ui
-        timeout-minutes: 10
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - name: Historical demo without provider sessions
-        run: node --test --test-concurrency=1 examples/demo-10-2026/*.test.mjs
-        timeout-minutes: 5
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-      - name: Verify generated clients and tracked SDL
-        run: node scripts/local-migration/check-generated-integrity.mjs
-        timeout-minutes: 5
-    name: frontend-build
-  desktop:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/context_router_test
+    name: postgres-identity-tests
+    services: *postgres-service
+  web:
     needs: validation-selection
-    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).desktop) }}
-    runs-on: macos-15
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).web) }}
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - name: Bind tracked schema before generation
+        run: |-
+          echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+          echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+        timeout-minutes: 1
+      - &web-downloads
+        name: Restore pnpm downloads
+        uses: actions/cache/restore@v5
+        id: downloads
+        with: &web-downloads-key
+          path: ${{ runner.temp }}/web-pnpm
+          key: web-pnpm-v2-${{ runner.os }}-${{ runner.arch }}-node24.21.0-pnpm10.25.0-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'package.json', 'scripts/local-migration/ci-web-store.mjs') }}
+        timeout-minutes: 2
+      - &font-image
+        name: Identify Ubuntu runner image
+        id: fonts
+        run: |
+          # Only on fresh hosted Ubuntu runners. Keep package indexes and signatures enabled.
+          printf '%s\n' 'Acquire::Languages "none";' 'Acquire::IndexTargets::deb::Translations::DefaultEnabled "false";' |
+            sudo -n tee /etc/apt/apt.conf.d/99context-router-ci-languages >/dev/null
+          . /etc/os-release
+          echo "image=$VERSION_CODENAME-${ImageVersion:-default}" >> "$GITHUB_OUTPUT"
+        timeout-minutes: 1
+      - &font-cache
+        name: Cache Chromium font downloads
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/playwright-fonts
+          # Older keys on this exact runner image are also untrusted downloads.
+          restore-keys: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-
+          key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
+        timeout-minutes: 2
+      - name: Install dependencies, generate Prisma, build both apps and install pinned Chromium
+        run: node scripts/local-migration/ci-frontend-overlap.mjs web
+        env:
+          CI_APT_RUNNER: ${{ runner.environment }}
+          WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+        timeout-minutes: 22
+      - &font-save
+        name: Collect verified Ubuntu font archives
+        run: node scripts/local-migration/ci-chromium-fonts.mjs save
+        timeout-minutes: 1
+      - name: Prepare pnpm indexes for publication
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'
+        run: node scripts/local-migration/ci-web-store.mjs --publish
+        timeout-minutes: 2
+      - name: Save pnpm downloads from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with: *web-downloads-key
+        timeout-minutes: 2
+      - name: AI, contributor, client names, browser helpers and saved snapshots
+        run: node scripts/local-migration/ci-frontend-pair.mjs web
+        timeout-minutes: 11
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
+      - name: Verify generated clients and tracked SDL
+        run: node scripts/local-migration/check-generated-integrity.mjs
+        timeout-minutes: 5
+    name: frontend-build
+  browser:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).browser) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - *font-image
+      - *font-cache
+      - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity and permissions
+        run: node scripts/local-migration/ci-frontend-overlap.mjs browser
+        timeout-minutes: 25
+        env:
+          CI_APT_RUNNER: ${{ runner.environment }}
+          WEB_PNPM_CACHE: miss
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
+      - *font-save
+    name: frontend-browser-tests
+  dashboard:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).dashboard) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - *font-image
+      - *font-cache
+      # Browser and dashboard use fresh stores. Web and demo restore verified downloads.
+      - name: Install dependencies, generate Prisma, build both apps and install pinned Chromium
+        run: node scripts/local-migration/ci-frontend-overlap.mjs dashboard
+        env:
+          CI_APT_RUNNER: ${{ runner.environment }}
+          WEB_PNPM_CACHE: miss
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+        timeout-minutes: 22
+      - *font-save
+      - name: Historical recovery, then home alongside dashboard, launch, session and uncertain refresh
+        run: node scripts/local-migration/ci-frontend-pair.mjs dashboard
+        timeout-minutes: 16
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
+    name: frontend-dashboard-tests
+  demo:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).demo) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v6.0.8
+        with:
+          version: 10.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Prepare private pinned Node
+        run: bash scripts/local-migration/ci-private-node.sh
+        timeout-minutes: 1
+      - name: Verify toolchain
+        run: node scripts/check-toolchain.mjs
+        timeout-minutes: 1
+      - *web-downloads
+      - *font-image
+      - *font-cache
+      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants and historical demos
+        run: node scripts/local-migration/ci-frontend-overlap.mjs demo
+        timeout-minutes: 25
+        env:
+          CI_APT_RUNNER: ${{ runner.environment }}
+          WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
+      - *font-save
+    name: frontend-demo-tests
+  desktop:
+    needs: validation-selection
+    # A selection error fails the aggregate and runs all Linux jobs. It
+    # cannot request a Mac as a side effect of a broken comparison.
+    if: ${{ !cancelled() && needs.validation-selection.result == 'success' && fromJSON(needs.validation-selection.outputs.lanes).desktop }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      # GitHub reports the PR head on the run. Record the actual tested merge in job metadata.
+      - name: Check out ${{ github.sha }} for ${{ github.ref }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
           version: 10.25.0
@@ -267,7 +556,7 @@ jobs:
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm --filter context-router-monorepo --filter 'backend...' --filter 'desktop...' install --frozen-lockfile
         timeout-minutes: 10
       - name: Assert supported native architecture
         run: node -e "if(process.platform!=='darwin'||process.arch!=='arm64')process.exit(1)"
@@ -278,93 +567,77 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter backend prisma:generate
         timeout-minutes: 5
-      - name: Build backend
-        run: pnpm --filter backend build
-        timeout-minutes: 5
-        env:
-          NODE_ENV: production
-      - name: Portable desktop contracts
-        run: pnpm --filter desktop test
-        timeout-minutes: 8
       - name: Build native guardian and shell
-        run: pnpm --filter desktop build:native
-        timeout-minutes: 5
+        run: node scripts/local-migration/ci-build-desktop.mjs
+        timeout-minutes: 6
       - name: Headless native fixtures
         run: pnpm --filter desktop test:native
         timeout-minutes: 8
     name: desktop-native
-  orchestrator:
-    needs: validation-selection
-    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).orchestrator) }}
+  # Leave the first wave of a full Linux run to the longer suites. Contract
+  # failure must not suppress any of these checks. Narrow runs need no delay.
+  tooling:
+    needs: [validation-selection, contracts]
+    if: ${{ !cancelled() && needs.validation-selection.result == 'success' && needs.validation-selection.outputs.tooling == 'deferred' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
+    timeout-minutes: 35
+    outputs: &tooling-outputs
+      orchestrator: ${{ steps.orchestrator.outcome }}
+      eval: ${{ steps.eval.outcome }}
+      harbor: ${{ steps.harbor.outcome }}
+    steps: &tooling-steps
       - uses: actions/checkout@v4
+        id: checkout
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: pnpm/action-setup@v6.0.8
+        if: &node-tools ${{ needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).orchestrator || fromJSON(needs.validation-selection.outputs.lanes).eval }}
         with:
           version: 10.25.0
       - uses: actions/setup-node@v4
+        if: *node-tools
         with:
           node-version: 24.21.0
       - name: Verify toolchain
+        if: *node-tools
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
       - name: Install dependencies
+        id: install
+        if: *node-tools
         run: pnpm install --frozen-lockfile
         timeout-minutes: 10
+      - name: Evaluation fixture tests and validation
+        id: eval
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).eval) }}
+        run: pnpm eval:verify
+        timeout-minutes: 5
       - name: Developer orchestrator
+        id: orchestrator
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).orchestrator) }}
         run: |-
           pnpm --filter local-orchestrator test
           pnpm --filter local-orchestrator lint
           pnpm --filter local-orchestrator build
         timeout-minutes: 5
-    name: local-orchestrator-checks
-  eval:
-    needs: validation-selection
-    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).eval) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6.0.8
-        with:
-          version: 10.25.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.21.0
-      - name: Verify toolchain
-        run: node scripts/check-toolchain.mjs
-        timeout-minutes: 1
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        timeout-minutes: 10
-      - name: Evaluation fixture tests and validation
-        run: pnpm eval:verify
-        timeout-minutes: 5
-    name: eval-fixture-checks
-  harbor:
-    needs: validation-selection
-    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).harbor) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
       - uses: actions/setup-python@v5
+        id: python
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).harbor) }}
         with:
           python-version: "3.12"
       - name: Harbor static checks
+        id: harbor
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         run: bash examples/eval-harbor/scripts/check_static.sh
         timeout-minutes: 5
-    name: eval-harbor-checks
+  tooling-selective:
+    needs: validation-selection
+    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || needs.validation-selection.outputs.tooling == 'immediate') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs: *tooling-outputs
+    steps: *tooling-steps
   packaging:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).packaging) }}
@@ -374,16 +647,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Initialize private runner caches
-        run: |-
-          {
-            echo "COREPACK_HOME=$RUNNER_TEMP/corepack"
-            echo "npm_config_store_dir=$RUNNER_TEMP/pnpm-store"
-            echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"
-            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright"
-          } >> "$GITHUB_ENV"
+        run: bash scripts/local-migration/ci-private-caches.sh
         timeout-minutes: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
@@ -397,29 +663,36 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        timeout-minutes: 10
+      - *font-image
+      - *font-cache
+      - &browser-dependencies
+        name: Install dependencies, probe Ubuntu mirrors and verify cached fonts
+        run: bash scripts/local-migration/ci-prepare-web.sh dependencies
+        env:
+          CI_APT_RUNNER: ${{ runner.environment }}
+        timeout-minutes: 11
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Seed offline package manager and native engine
-        run: |-
-          corepack prepare pnpm@10.25.0 --activate
-          pnpm --filter backend exec prisma --version
+      - name: Seed offline package manager
+        run: corepack prepare pnpm@10.25.0 --activate
         timeout-minutes: 5
-      - name: Install pinned Chromium
-        run: pnpm --filter web exec playwright install --with-deps chromium
-        timeout-minutes: 10
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - name: Seed Prisma engine before packaging
+        run: pnpm --filter backend exec prisma --version
+        timeout-minutes: 5
       - name: Sealed package lifecycle and dependency closure
-        run: pnpm migration:smoke:packaging
+        run: |-
+          source scripts/local-migration/ci-packaging-scratch.sh
+          prepare_packaging_mount
+          pnpm migration:smoke:packaging
         timeout-minutes: 35
         env:
+          PACKAGING_RUNNER: ${{ runner.environment }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           MIGRATION_GATE_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           MIGRATION_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5433/postgres
           MIGRATION_GATE_PYTHON_BIN: python3
+      - *font-save
     name: packaging-qualification
     services:
       postgres:
@@ -430,7 +703,7 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test" --health-interval 2s --health-timeout 5s --health-retries 25
   restart:
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).restart) }}
@@ -442,14 +715,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Initialize private runner caches
-        run: |-
-          {
-            echo "COREPACK_HOME=$RUNNER_TEMP/corepack"
-            echo "npm_config_store_dir=$RUNNER_TEMP/pnpm-store"
-            echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"
-            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright"
-          } >> "$GITHUB_ENV"
+        run: bash scripts/local-migration/ci-private-caches.sh
         timeout-minutes: 1
       - uses: pnpm/action-setup@v6.0.8
         with:
@@ -463,29 +729,31 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        timeout-minutes: 10
+      - *font-image
+      - *font-cache
+      - *browser-dependencies
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Seed offline package manager and native engine
-        run: |-
-          corepack prepare pnpm@10.25.0 --activate
-          pnpm --filter backend exec prisma --version
+      - name: Seed offline package manager
+        run: corepack prepare pnpm@10.25.0 --activate
         timeout-minutes: 5
-      - name: Install pinned Chromium
-        run: pnpm --filter web exec playwright install --with-deps chromium
-        timeout-minutes: 10
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+      - name: Seed Prisma engine before workspace preparation
+        run: pnpm --filter backend exec prisma --version
+        timeout-minutes: 5
       - name: Source hosted OAuth and restart contracts
-        run: pnpm migration:smoke:restart
-        timeout-minutes: 20
+        run: |-
+          source scripts/local-migration/ci-packaging-scratch.sh
+          prepare_restart_mount
+          pnpm migration:smoke:restart
+        timeout-minutes: 31
         env:
+          CI_RESTART_INSTALL_CHROMIUM: ${{ runner.environment }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           MIGRATION_GATE_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           MIGRATION_TEST_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5433/postgres
           MIGRATION_GATE_PYTHON_BIN: python3
+      - *font-save
     name: restart-smoke
     services:
       postgres:
@@ -496,19 +764,29 @@ jobs:
           POSTGRES_DB: context_router_test
         ports:
           - 5433:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test" --health-interval 2s --health-timeout 5s --health-retries 25
   local-migration-baseline:
+    name: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true && 'draft-linux-preview' || 'local-migration-baseline' }}
+    permissions:
+      contents: read
+      actions: read
     needs:
       - validation-selection
       - contracts
       - backend
+      - sqlite
+      - hcp
+      - governance
       - postgres
+      - identity
       - web
+      - browser
+      - dashboard
+      - demo
       - packaging
       - desktop
-      - orchestrator
-      - eval
-      - harbor
+      - tooling
+      - tooling-selective
       - restart
     if: always()
     runs-on: ubuntu-latest
@@ -518,11 +796,18 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
+      - name: Report Linux and Mac queue and execution times
+        run: node scripts/local-migration/ci-mac-queue.mjs || echo 'mac-queue status=unavailable'
+        timeout-minutes: 1
+        env:
+          CI_TIMING_TOKEN: ${{ github.token }}
       - name: Require actual outcomes for independently selected checks
         run: node scripts/local-migration/ci-validation-policy.mjs --aggregate
         timeout-minutes: 2
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          CI_MAC_SCHEDULE: daily

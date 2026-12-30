@@ -9,12 +9,19 @@ export function startNotifications(
   let stopped = false,
     running: Promise<void> | undefined,
     active: ReturnType<typeof request> | undefined;
-  const deliver = (job: any): Promise<{ status: number; error?: string }> =>
+  type Receipt = {
+    status: number;
+    error?: string;
+    observedAt?: number;
+    refused?: boolean;
+  };
+  const deliver = (job: any): Promise<Receipt> =>
     new Promise((resolve) => {
       const endpoint = new URL(job.endpoint);
       if (
         !authority.configuration.clients.some(
-          (c) => c.notificationEndpoint === endpoint.href,
+          (c) =>
+            c.id === job.clientId && c.notificationEndpoint === endpoint.href,
         ) ||
         endpoint.protocol !== "https:" ||
         !["client-a.hcp.test", "client-b.hcp.test"].includes(
@@ -26,12 +33,12 @@ export function startNotifications(
         endpoint.username ||
         endpoint.password
       ) {
-        resolve({ status: 0 });
+        resolve({ status: 0, refused: true });
         return;
       }
       let settled = false,
         terminalStatus = 0;
-      const finish = (result: { status: number; error?: string }) => {
+      const finish = (result: Receipt) => {
         if (settled) return;
         settled = true;
         clearTimeout(deadline);
@@ -63,8 +70,9 @@ export function startNotifications(
           if (res.statusCode === 202 || res.statusCode === 400)
             terminalStatus = res.statusCode;
           if (terminalStatus === 202) {
+            const observedAt = authority.notificationTime();
             res.destroy();
-            finish({ status: 202 });
+            finish({ status: 202, observedAt });
             return;
           }
           let size = 0;
@@ -102,8 +110,16 @@ export function startNotifications(
       const job = authority.prepareNotification();
       if (!job || stopped) return;
       const result = await deliver(job);
-      if (!stopped)
-        authority.finishNotification(job.grantId, result.status, result.error);
+      if (stopped) return;
+      if (result.refused)
+        authority.deferNotification(job.grantId, "destination");
+      else
+        authority.finishNotification(
+          job.grantId,
+          result.status,
+          result.error,
+          result.observedAt,
+        );
     })()
       .catch(() => {
         /* Local revocation already committed; retain the pending job. */

@@ -1,6 +1,10 @@
 # C7b Isolated Claude Code Trial
 
-- Status: merged in PR #217; bounded implementation and November 25 live query/get, scope-denial and explicit-revocation/read-denial trial complete. Owned processes stopped and retained HCP grants revoked; final CI and broader qualification are separate.
+**Complete for the November 25 trial.** [PR #217 and its final CI results](#completion-and-merge-2026-11-25)
+cover the bounded implementation. The live trial verified query/get, scope
+denial and a denied read after explicit revocation. Broader qualification
+remains open.
+
 - Implementation owner: C7b chat `01a200ed-ae48-78f0-a7a6-31fa72e895d6` retains its worktree and trial evidence; orchestrator `01a1b827-ae7c-7b23-9160-d7b69d0ee2b0` retains sequencing. Earlier sole-writer/publication wording below records the completed assignment.
 - Checkout: `/Users/lucasnovak/.codex/worktrees/25a5/context-router`, branch `codex/hcp-c7b-host-trial`, clean starting base `7381ba9d70a9d3597543ae033451920631fab028` (merged C7a, PR #212).
 - Requested coordinator/writer and boundary reviewer: Astra/xhigh. Chat creation requested `gpt-6-astra`/`xhigh`; actual execution settings are unverified.
@@ -21,14 +25,18 @@ The owned host/browser stopped and all retained HCP grants were revoked; this
 does not assert revocation of the separate subscription token. Preserve the trial
 roots and receipts. No additional live run is needed for the bounded milestone.
 
-At handoff, standard CI, desktop-native, UI and packaging qualification had passed,
-while [source qualification](https://github.com/loyalagents/context-router/actions/runs/45695052287)
-was still in progress. This completion record does not recheck or assert all-green
-final CI. Earlier pending-publication/execution statements are historical;
-implementation and live acceptance are complete, while broader HCP, installed-app
-and personal-data qualification remain outside this result. The next planned
-checkpoint is [C7c](README.md#c7c-activity-and-permission-visibility), with separate
-activation and ownership; C8/C9 obligations remain unchanged.
+At handoff, standard CI, desktop-native, UI and packaging qualification had
+passed. Source qualification was still running.
+
+**Final automated results.** For PR head `318a2793`,
+[CI](https://github.com/loyalagents/context-router/actions/runs/45695052138)
+passed. [Source qualification](https://github.com/loyalagents/context-router/actions/runs/45695052287/job/139490308099)
+also passed and the [baseline gate](https://github.com/loyalagents/context-router/actions/runs/45695052287)
+completed successfully. These results leave the original trial limits intact.
+Earlier publication and execution instructions are historical. Broader HCP,
+installed-app and personal-data qualification remain outside this result.
+[C7c](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c7c-activity-and-permission-visibility)
+later merged in #218. See [current obligations](README.md#work-still-owned).
 
 ## Outcome And Isolation
 

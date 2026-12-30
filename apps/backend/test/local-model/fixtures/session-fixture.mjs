@@ -13,10 +13,30 @@ const template = await readFile(new URL('./qwen35-template.txt', import.meta.url
 const send = (response, value) => response.write(`data: ${JSON.stringify(value)}\n\n`);
 export async function fixture(t, managedConfiguration) {
   const credentials = await createTlsFixture();
-  const roots = await realpath(await mkdtemp(join(tmpdir(), 'local-model-app-test-')));
+  // A speculative fixture can fail after binding but before it is claimed.
+  // Register one disposer immediately and never remove a managed destination.
+  let roots, server, service;
+  let transferred = false;
+  t.after(async () => {
+    try { await service?.onModuleDestroy(); }
+    finally {
+      try {
+        if (server?.listening) {
+          const closed = new Promise(resolve => server.close(resolve));
+          server.closeAllConnections();
+          await closed;
+        }
+      } finally {
+        try { if (!transferred) await credentials.remove(); }
+        finally { if (roots) await rm(roots, { recursive: true, force: true }); }
+      }
+    }
+  });
+  roots = await mkdtemp(join(tmpdir(), 'local-model-app-test-'));
+  roots = await realpath(roots);
   await mkdir(join(roots, 'identity')); await mkdir(join(roots, 'database'));
   const state = { calls: [], completionBodies: [], reply: '{"answer":"ok"}', hook: null, tokens: 10, authBypass: null, auth: [] };
-  const server = https.createServer({ key: credentials.key, cert: credentials.cert }, async (request, response) => {
+  server = https.createServer({ key: credentials.key, cert: credentials.cert }, async (request, response) => {
     state.calls.push(request.url);
     state.auth.push(request.headers.authorization);
     if (state.authBypass && await state.authBypass(request, response)) return;
@@ -38,11 +58,13 @@ export async function fixture(t, managedConfiguration) {
     send(response, { index: 0, stop: true, content: state.reply, tokens_predicted: 2, tokens_evaluated: state.tokens, stop_type: 'eos', truncated: false }); response.end();
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
-  if (managedConfiguration) await rename(credentials.root, managedConfiguration.root);
+  if (managedConfiguration) {
+    await rename(credentials.root, managedConfiguration.root);
+    transferred = true;
+  }
   const config = { root: await realpath(managedConfiguration?.root ?? credentials.root),
     identityRoot: managedConfiguration?.identityRoot ?? join(roots, 'identity'),
     databaseRoot: managedConfiguration?.databaseRoot ?? join(roots, 'database'), port: server.address().port };
-  const service = new LocalModelService(config);
-  t.after(async () => { await service.onModuleDestroy(); server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); await credentials.remove(); await rm(roots, { recursive: true, force: true }); });
+  service = new LocalModelService(config);
   return { service, state, config, credentials };
 }

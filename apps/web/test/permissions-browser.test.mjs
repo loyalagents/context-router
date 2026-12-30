@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { browserFixture } from "./browser-fixture.mjs";
+import { browserFixture as createFixture } from "./browser-fixture.mjs";
+import { demoClientsFixture, openDemo } from "./demo-browser-fixture.mjs";
+// Only plain manual fixtures can claim the next isolated store.
+const browserFixture = (t, options) => createFixture(t, { nextManual: "prepared", ...options });
 const clients = (f) => JSON.parse(f.cli("local-mcp.js", "list").stdout).result;
-async function open(f, id = clients(f)[0].id) {
+async function open(f, id = f.initialClient.id) {
   f.page.setDefaultTimeout(10000);
   await f.page.goto(f.ready.origin + "/dashboard/permissions");
   await f.page.getByLabel("Unlock token").fill(f.bootstrap);
@@ -49,7 +52,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     f.cli(
       "local-mcp.js",
       "permissions",
@@ -122,7 +125,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     f.cli(
       "local-mcp.js",
       "permissions",
@@ -180,7 +183,7 @@ for (const mode of ["committed-lost", "unforwarded", "malformed"])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t),
-        client = clients(f)[0],
+        client = f.initialClient,
         panel = await open(f, client.id);
       let saves = 0,
         reads = 0;
@@ -196,20 +199,26 @@ for (const mode of ["committed-lost", "unforwarded", "malformed"])
           });
         else await route.abort("failed");
       });
+      const isInspection = (req) =>
+        req.url() === f.ready.origin + "/api/local/mcp/inspect" &&
+        req.method() === "POST" &&
+        req.postDataJSON().id === client.id;
       f.page.on("request", (req) => {
-        if (req.url().endsWith("/api/local/mcp/inspect")) reads++;
+        if (isInspection(req)) reads++;
       });
+      async function clickAndWaitForInspection(name) {
+        const [response] = await Promise.all([
+          f.page.waitForResponse((res) => isInspection(res.request())),
+          panel.getByRole("button", { name, exact: true }).click(),
+        ]);
+        assert.equal(response.status(), 200);
+        assert.equal(await response.finished(), null);
+      }
       await preview(panel);
-      await panel
-        .getByRole("button", { name: "Save permissions", exact: true })
-        .click();
+      // Finish the automatic read so it cannot satisfy the manual read's wait.
+      await clickAndWaitForInspection("Save permissions");
       await panel.getByText("Save not confirmed", { exact: true }).waitFor();
-      await panel
-        .getByRole("button", { name: "Read current permissions" })
-        .waitFor();
-      await panel
-        .getByRole("button", { name: "Read current permissions" })
-        .click();
+      await clickAndWaitForInspection("Read current permissions");
       assert.equal(saves, 1);
       assert.ok(reads >= 2);
       await panel.getByText("Save not confirmed", { exact: true }).waitFor();
@@ -225,7 +234,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0],
+      client = f.initialClient,
       panel = await open(f, client.id);
     let release, entered, settled;
     const waiting = new Promise((r) => (entered = r)),
@@ -365,7 +374,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0],
+      client = f.initialClient,
       panel = await open(f);
     await f.page.route("**/api/local/mcp/save", (route) =>
       route.fulfill({
@@ -400,7 +409,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const personal = await browserFixture(t),
-      f = await browserFixture(t, { demo: true });
+      f = await browserFixture(t, { demo: true, demoSample: "readable-work" });
     const personalBefore = clients(personal),
       before = clients(f),
       receipt = fs.readFileSync(path.join(f.root, "demo/generation.json"));
@@ -443,7 +452,7 @@ test(
   async (t) => {
     const f = await browserFixture(t);
     await f.page.setViewportSize({ width: 390, height: 844 });
-    const client = clients(f)[0],
+    const client = f.initialClient,
       panel = await open(f, client.id);
     await panel.getByLabel("Maximum value access").selectOption("Write");
     await preview(panel);
@@ -482,7 +491,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0],
+      client = f.initialClient,
       panel = await open(f, client.id);
     let saves = 0,
       reads = 0;
@@ -644,7 +653,7 @@ test(
     );
     await f.page
       .getByRole("button", {
-        name: "Edit permissions " + clients(f)[0].id,
+        name: "Edit permissions " + f.initialClient.id,
         exact: true,
       })
       .click();
@@ -676,7 +685,7 @@ for (const mode of ["confirmed", "committed-lost"])
     { timeout: 60000 },
     async (t) => {
       const f = await browserFixture(t),
-        client = clients(f)[0],
+        client = f.initialClient,
         first = await open(f, client.id);
       const second = await f.context.newPage();
       second.setDefaultTimeout(5000);
@@ -800,7 +809,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     f.cli(
       "local-mcp.js",
       "permissions",
@@ -875,7 +884,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await browserFixture(t),
-      client = clients(f)[0];
+      client = f.initialClient;
     f.cli(
       "local-mcp.js",
       "permissions",
@@ -992,7 +1001,7 @@ test(
 );
 
 test('personal inline access remains available during rename and closing scrolls its trigger into view', {timeout:60000},async t=>{
- const f=await browserFixture(t),id=clients(f)[0].id,panel=await open(f,id);
+ const f=await browserFixture(t),id=f.initialClient.id,panel=await open(f,id);
  await panel.getByRole('button',{name:'Cancel',exact:true}).click();
  await f.page.getByRole('button',{name:'Rename '+id,exact:true}).click();
  const trigger=f.page.getByRole('button',{name:'Edit permissions '+id,exact:true});assert.equal(await trigger.isDisabled(),false);await trigger.click();
@@ -1000,4 +1009,144 @@ test('personal inline access remains available during rename and closing scrolls
  await panel.getByRole('button',{name:'Cancel',exact:true}).click();
  assert.equal(await trigger.evaluate(el=>el===document.activeElement),true);
  assert.ok(await trigger.evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}));
+});
+
+test("temporary sharing from a dashboard edit through a simulated MCP connection", { timeout: 60000 }, async t => {
+  const f = await browserFixture(t, { sharing: true });
+  const { page } = f;
+  page.setDefaultTimeout(10000);
+  const call = async params => {
+    const reply = new Promise(resolve => f.child.once("message", resolve));
+    f.child.send(params);
+    return reply;
+  };
+  await page.goto(f.ready.origin + "/dashboard/schema");
+  await page.getByLabel("Unlock token").fill(f.bootstrap);
+  await page.getByRole("button", { name: "Unlock local dashboard" }).click();
+  await page.getByRole("button", { name: "+ Add Definition", exact: true }).click();
+  await page.getByLabel("Slug", { exact: true }).fill("response.format");
+  await page.getByLabel("Description", { exact: true }).fill("Synthetic response format");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByText("response.format", { exact: true }).waitFor();
+  await page.goto(f.ready.origin + "/dashboard/preferences");
+  await page.getByLabel("Slug", { exact: true }).fill("response.format");
+  await page.getByLabel("Value", { exact: true }).fill("Begin with Beacon 27");
+  await page.getByRole("button", { name: "Save Preference", exact: true }).click();
+  await page.getByText('"Begin with Beacon 27"', { exact: true }).waitFor();
+  await f.graphql('mutation { createPreferenceDefinition(input:{slug:"work.project",description:"Unshared field",valueType:STRING,scope:GLOBAL}) { id } }');
+  await f.graphql('mutation { setPreference(input:{slug:"work.project",value:"Never shown"}) { id } }');
+  // Only advance browser polling. The service and peer keep their real clocks.
+  await page.clock.install();
+  await page.goto(f.ready.origin + "/dashboard/permissions");
+  async function pollStatus() {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith("/api/local/mcp/temporary") &&
+        r.request().method() === "POST" && r.request().postDataJSON().action === "status"),
+      page.clock.runFor(2050),
+    ]);
+    assert.equal(response.status(), 200);
+    await response.finished();
+  }
+  const panel = page.getByRole("region", { name: "Temporary sharing" });
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await panel.getByText("No access", { exact: true }).waitFor();
+  assert.deepEqual(clients(f), []);
+  assert.deepEqual((await call("list")).tools.map(t => t.name), ["request_access", "read_preference"]);
+  const read = () => call({ name: "read_preference" });
+  async function review(value) {
+    const code = (await call({ name: "request_access" })).content[0].text;
+    assert.match(code, /^[A-F0-9]{8}$/);
+    await pollStatus();
+    await panel.getByLabel("Connection code").fill(code);
+    await button("Review preference").click();
+    await panel.getByText(value, { exact: true }).waitFor();
+    assert.equal((await read()).isError, true);
+  }
+  await review("Begin with Beacon 27");
+  await button("Allow for 15 minutes").click();
+  await button("Revoke access").waitFor();
+  assert.equal((await read()).content[0].text, "Begin with Beacon 27");
+  const denied = await call({ name: "read_preference", arguments: { field: "work.project" } });
+  assert.equal(denied.isError, true);
+  assert.doesNotMatch(JSON.stringify(denied), /Beacon|Never shown/);
+  await pollStatus();
+  await panel.getByText("Read admitted", { exact: true }).waitFor();
+  await panel.getByText("Request denied", { exact: true }).first().waitFor();
+  await button("Revoke access").click();
+  await panel.getByText("Access revoked", { exact: true }).waitFor();
+  assert.equal((await read()).isError, true);
+  await panel.getByText("No access", { exact: true }).waitFor();
+  await f.graphql('mutation { setPreference(input:{slug:"response.format",value:"Finish with Beacon 28"}) { id } }');
+  await review("Finish with Beacon 28");
+  await button("Allow for 15 minutes").click();
+  await button("Revoke access").waitFor();
+  assert.equal((await read()).content[0].text, "Finish with Beacon 28");
+  await f.graphql('mutation { setPreference(input:{slug:"response.format",value:"Replaced"}) { id } }');
+  assert.equal((await read()).isError, true);
+  await pollStatus();
+  await panel.getByText("Saved data changed", { exact: true }).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Beacon|Never shown/);
+  assert.deepEqual(clients(f), []);
+  await review("Replaced");
+  await button("Allow for 15 minutes").click();
+  await button("Revoke access").waitFor();
+  await button("Review removal").click();
+  await panel.getByText("Replaced", { exact: true }).waitFor();
+  await button("Remove from this fixture").click();
+  await panel.getByText("Preference removed locally", { exact: true }).waitFor();
+  await panel.getByText("No access", { exact: true }).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Beacon|Replaced|Never shown/);
+  assert.equal((await read()).isError, true);
+  assert.equal((await call({ name: "request_access" })).isError, true);
+  await assert.rejects(f.graphql('mutation { setPreference(input:{slug:"response.format",value:"Replaced"}) { id } }'),
+    error => error.code === "ERR_ASSERTION" && Array.isArray(error.actual) &&
+      error.actual[0]?.message === "This response format was removed. Start a fresh synthetic fixture to save it again.");
+  await page.goto(f.ready.origin + "/dashboard/preferences");
+  await page.getByLabel("Slug", { exact: true }).fill("response.format");
+  await page.getByLabel("Value", { exact: true }).fill("Replaced");
+  await page.getByRole("button", { name: "Save Preference", exact: true }).click();
+  await page.getByText("This response format was removed. Start a fresh synthetic fixture to save it again.", { exact: true }).waitFor();
+  const remaining = await f.graphql('query { activePreferences { value } }');
+  assert.deepEqual(remaining.activePreferences, [{value:"Never shown"}]);
+});
+
+test('demo session permission change links to Activity without requests, survives reload, and interleaves a real denied request', {timeout:60000},async t=>{
+ const f=await demoClientsFixture(t,{nextManual:'prepared'});await openDemo(f);
+ const id=f.b;
+ // Use the dashboard to create a searchable record without putting a request
+ // in the reader's timeline before the permission change.
+ await f.graphql('mutation { createPreferenceDefinition(input:{slug:"travel.demo001.destination",description:"Synthetic destination",valueType:STRING,scope:GLOBAL,isSensitive:false}) { id } }');
+ await f.graphql('mutation { setPreference(input:{slug:"travel.demo001.destination",value:"Lisbon"}) { id } }');
+ const {connect}=await import('../../backend/scripts/demo/mcp-import.mjs');
+ const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.readerToken);
+ t.after(()=>peer.close());
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
+ await f.page.getByRole('button',{name:'Edit permissions '+id,exact:true}).click();const editor=f.page.getByRole('region',{name:'Edit permissions',exact:true});
+ await editor.getByLabel('Maximum value access').selectOption('Blocked');await editor.getByRole('button',{name:'Preview resulting access',exact:true}).click();await editor.getByRole('region',{name:'Resulting access preview'}).waitFor();
+ await editor.getByRole('button',{name:'Save permissions',exact:true}).click();const link=editor.getByRole('link',{name:'View change in Activity',exact:true});await link.waitFor();const href=await link.getAttribute('href');assert.match(href,new RegExp('#mcp-client='+id+'&change=[a-f0-9]{32}$'));
+ await link.click();const panel=f.page.getByRole('tabpanel',{name:'Assistant access',exact:true});const row=panel.locator('[data-permission-change]');await row.waitFor();assert.equal(await row.count(),1);assert.equal(await row.getAttribute('open'),'');assert.match(await row.innerText(),/to Blocked \(was Read\)/);
+ assert.equal(await panel.locator('.demo-history-row').count(),0,'permission changes appear even before any assistant request');
+ await f.page.reload();await row.waitFor();assert.equal(await row.count(),1);
+ const denied=await peer.callTool({name:'searchPreferences',arguments:{query:'travel.demo001.'}});assert.equal(denied.isError,true);
+ await panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await panel.locator('.demo-outcome').filter({hasText:'Blocked'}).waitFor();
+ const deniedRow=panel.locator('.demo-history-row').filter({hasText:'Blocked'});
+ assert.equal(await deniedRow.locator('[title="local:'+id+'"]').count(),1);
+ assert.match(await deniedRow.innerText(),/attempted to search context/);
+ assert.equal(await row.count(),1);const order=await panel.locator('[data-permission-change], .demo-history-row').evaluateAll(nodes=>nodes.map(n=>n.hasAttribute('data-permission-change')?'change':'request'));assert.deepEqual(order,['request','change']);
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();await f.page.waitForFunction(()=>location.hash==='');await f.page.goBack();await row.waitFor();assert.equal(new URL(f.page.url()).hash,href.slice(href.indexOf('#')));
+ if(process.env.ACTIVITY_DEMO_SCREENSHOT)await f.page.screenshot({path:process.env.ACTIVITY_DEMO_SCREENSHOT,fullPage:true});
+ await f.page.getByText('History maintenance',{exact:true}).click();f.page.once('dialog',dialog=>dialog.accept());await f.page.getByRole('button',{name:'Clear session permission changes',exact:true}).click();await f.page.getByText('Session permission changes cleared. New changes may appear.',{exact:true}).waitFor();
+ await row.waitFor({state:'hidden'});await panel.getByText('This permission change is no longer available in this app session.',{exact:true}).waitFor();assert.equal(await panel.locator('.demo-outcome').filter({hasText:'Blocked'}).count(),1);
+});
+
+test('demo session permission rows respect client and request filters and remain after a lost Save response', {timeout:60000},async t=>{
+ const f=await demoClientsFixture(t,{nextManual:'none'});await openDemo(f);
+ const id=f.b;
+ await f.page.route('**/api/local/mcp/save',async route=>{await route.fetch();await route.abort();});
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();await f.page.getByRole('button',{name:'Edit permissions '+id,exact:true}).click();const editor=f.page.getByRole('region',{name:'Edit permissions',exact:true});
+ await editor.getByLabel('Maximum value access').selectOption('Blocked');await editor.getByRole('button',{name:'Preview resulting access',exact:true}).click();await editor.getByRole('region',{name:'Resulting access preview'}).waitFor();await editor.getByRole('button',{name:'Save permissions',exact:true}).click();await editor.getByText('Save not confirmed',{exact:true}).waitFor();assert.equal(await editor.getByRole('link',{name:'View change in Activity',exact:true}).count(),0);
+ await f.page.goto(f.ready.origin+'/dashboard/history#mcp-client='+id);const panel=f.page.getByRole('tabpanel',{name:'Assistant access',exact:true});const row=panel.locator('[data-permission-change]');await row.waitFor();
+ await panel.getByText('Filter activity',{exact:true}).click();await panel.getByLabel('Operation',{exact:true}).fill('searchPreferences');await panel.getByRole('button',{name:'Apply',exact:true}).click();await row.waitFor({state:'hidden'});await panel.getByText('Permission changes are hidden while request-specific filters are active.',{exact:true}).waitFor();
+ await f.page.goto(f.ready.origin+'/dashboard/history#mcp-client='+f.a);await panel.getByText('No assistant activity matches these filters.',{exact:true}).waitFor();assert.equal(await row.count(),0);
+ await f.page.goto(f.ready.origin+'/dashboard/history#mcp-client='+id);await row.waitFor();assert.equal(await row.count(),1);
 });

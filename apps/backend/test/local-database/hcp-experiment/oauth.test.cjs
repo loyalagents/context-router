@@ -1,6 +1,11 @@
+const { validCandidate } = require("./candidate-contract.cjs");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { fixture, OAuthDriver } = require("./authorization-fixture.cjs");
+const {
+  ACCESS_TYPE,
+  PURPOSES,
+} = require("../../../dist/infrastructure/hcp-experiment/policy.js");
+const { fixture, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 
 test("invalid TLS startup releases the owned store for same-process reopen and reset", async (t) => {
   const fs = require("node:fs"),
@@ -59,7 +64,10 @@ test("real HTTPS RAR and scope-only affirmative consent, actor isolation, own gr
   assert.ok(a1.json.expires_in > 0 && a1.json.expires_in <= 3600);
   const ownA1 = await f.context("/v2/grants", a1.json.access_token);
   assert.equal(ownA1.status, 200);
-  assert.deepEqual(a1.json.authorization_details, ownA1.json.grants[0].access);
+  validCandidate("operations/read-own-grant-result.json", ownA1.json);
+  assert.deepEqual(Object.keys(ownA1.json).sort(), ["directives", "grant"]);
+  assert.deepEqual(ownA1.json.directives, []);
+  assert.deepEqual(a1.json.authorization_details, ownA1.json.grant.access);
   await a.begin({ scopeOnly: true });
   assert.equal(
     a.stage,
@@ -72,25 +80,40 @@ test("real HTTPS RAR and scope-only affirmative consent, actor isolation, own gr
   const b1 = await b.consentAndExchange();
   const ownA2 = await f.context("/v2/grants", a2.json.access_token),
     ownB = await f.context("/v2/grants", b1.json.access_token);
-  assert.equal(
-    ownA1.json.grants[0].subject.id,
-    ownA2.json.grants[0].subject.id,
+  assert.equal(ownA1.json.grant.subject.id, ownA2.json.grant.subject.id);
+  assert.notEqual(ownA1.json.grant.subject.id, ownB.json.grant.subject.id);
+  const list = (await f.management("/v2/grants")).json;
+  validCandidate("operations/grants-list-result.json", list);
+  assert.deepEqual(Object.keys(list), ["grants"]);
+  assert.equal(list.grants.length, 3);
+  assert.deepEqual(
+    list.grants.map((g) => g.grantId),
+    [ownA1, ownA2, ownB].map((r) => r.json.grant.grantId),
   );
-  assert.notEqual(
-    ownA1.json.grants[0].subject.id,
-    ownB.json.grants[0].subject.id,
-  );
-  assert.equal((await f.management("/v2/grants")).json.grants.length, 3);
-  const grant = ownA1.json.grants[0].grantId;
+  const grant = ownA1.json.grant.grantId;
   assert.equal(
     (
       await f.context(
-        `/v2/grants/${ownA2.json.grants[0].grantId}`,
+        `/v2/grants/${ownA2.json.grant.grantId}`,
         a1.json.access_token,
         { method: "DELETE" },
       )
     ).status,
     403,
+  );
+  const refused = await f.management(`/v2/grants/${grant}`, {
+    method: "DELETE",
+    headers: { "hcp-version": "9.9" },
+  });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.headers["hcp-version"], "2.0-draft-4");
+  assert.equal(
+    refused.json.type,
+    "https://hcp.example/problems/unsupported-version",
+  );
+  assert.deepEqual(
+    (await f.context("/v2/grants", a1.json.access_token)).json,
+    ownA1.json,
   );
   const revoke = await f.management(`/v2/grants/${grant}`, {
     method: "DELETE",
@@ -127,6 +150,241 @@ test("real HTTPS RAR and scope-only affirmative consent, actor isolation, own gr
     f.callbacks.every((c) => !c.cookie),
     "authorization/human cookies must never reach callbacks",
   );
+});
+
+function localError(response, error) {
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.location, undefined);
+  assert.match(response.headers["content-type"], /^application\/json\b/);
+  assert.deepEqual(response.json, { error });
+}
+
+test("C8a unsafe or ambiguous authorization destinations stay local", async (t) => {
+  const f = await fixture(t),
+    a = new OAuthDriver(f, "a");
+  for (const patch of [
+    { client_id: "unknown" },
+    { client_id: null },
+    { redirect_uri: null },
+    { redirect_uri: f.redirects.b },
+    { redirect_uri: f.redirects.a + "?next=spoof" },
+    { redirect_uri: "https://foreign.test" },
+    { state: "unsafe" },
+    { state: null },
+    { response_type: "token" },
+    { response_type: null },
+    { response_mode: "query" },
+    { response_mode: null },
+  ])
+    localError(
+      await a.begin({
+        patch: { resource: null, ...patch },
+        expectFailure: true,
+      }),
+      "invalid_request",
+    );
+  const url = new URL("/auth", f.issuer);
+  url.search = new URLSearchParams({
+    client_id: "a",
+    redirect_uri: f.redirects.a,
+    state: "x".repeat(43),
+    response_type: "code",
+    response_mode: "form_post",
+    scope: "hcp:unknown:read",
+    resource: f.issuer,
+    code_challenge_method: "S256",
+    code_challenge: "c".repeat(43),
+  });
+  for (const field of [
+    "client_id",
+    "redirect_uri",
+    "state",
+    "response_type",
+    "response_mode",
+  ]) {
+    const duplicate = new URL(url);
+    duplicate.searchParams.append(field, url.searchParams.get(field));
+    localError(await f.request(duplicate.href), "invalid_request");
+  }
+  assert.equal(f.callbacks.length, 0);
+  assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+});
+
+test("C8a verified scope and detail errors post only error, state and issuer", async (t) => {
+  const f = await fixture(t),
+    a = new OAuthDriver(f, "a");
+  for (const scopeOnly of [false, true]) {
+    const reject = async (patch, error) => {
+      const response = await a.begin({ scopeOnly, patch, expectFailure: true });
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.location, undefined);
+      assert.match(response.headers["content-type"], /^text\/html/);
+      assert.equal(response.headers["cache-control"], "no-store");
+      assert.match(
+        response.headers["content-security-policy"],
+        /frame-ancestors 'none'/,
+      );
+      assert.match(response.text, /method="post"/i);
+      assert.equal(response.text.match(/<form\b/g)?.length, 1);
+      assert.equal(/action="([^"]+)"/.exec(response.text)?.[1], f.redirects.a);
+      assert.deepEqual(inputs(response.text), {
+        error,
+        state: a.state,
+        iss: f.issuer,
+      });
+      assert.doesNotMatch(
+        response.text,
+        /foreign\.test|spoof|purchase_history_preferences|injected/,
+      );
+    };
+    for (const resource of [
+      null,
+      "https://foreign.test/<injected>",
+      f.issuer + "/v2/mcp",
+    ])
+      await reject({ resource }, "invalid_target");
+    for (const patch of [
+      { client_name: "spoof" },
+      { operator: "spoof" },
+      { operator_name: "spoof" },
+      { code_challenge: null },
+      { code_challenge: "too-short" },
+      { code_challenge_method: null },
+      { code_challenge_method: "plain" },
+    ])
+      await reject(patch, "invalid_request");
+    if (scopeOnly) {
+      await reject({ scope: null }, "invalid_request");
+      for (const category of ["purchase_history_preferences", "unknown"])
+        await reject({ scope: `hcp:${category}:read` }, "invalid_scope");
+    } else {
+      await reject(
+        { scope: "hcp:general_preferences:read" },
+        "invalid_request",
+      );
+      await reject(
+        { authorization_details: "{" },
+        "invalid_authorization_details",
+      );
+      const detail = {
+        type: ACCESS_TYPE,
+        actions: ["read"],
+        categories: ["general_preferences"],
+        purposes: [PURPOSES[0]],
+      };
+      const missingPurposes = { ...detail, purposes: undefined };
+      await reject(
+        { authorization_details: JSON.stringify([detail, missingPurposes]) },
+        "invalid_authorization_details",
+      );
+      for (const extra of [
+        { type: "https://example.test/unknown" },
+        { actions: undefined },
+        missingPurposes,
+        { purposes: [] },
+        { categories: "general_preferences" },
+        { categories: ["purchase_history_preferences"] },
+        { client_name: "spoof" },
+        { operator: { name: "spoof" } },
+      ])
+        await reject(
+          {
+            authorization_details: JSON.stringify([{ ...detail, ...extra }]),
+          },
+          "invalid_authorization_details",
+        );
+    }
+  }
+  assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+  assert.equal(
+    (await f.management("/v2/audit")).json.events.some((e) =>
+      ["grant.issued", "context.read"].includes(e.eventType),
+    ),
+    false,
+  );
+});
+
+test("C8a scope-only requires a purpose and preserves the exact choice and registered identities", async (t) => {
+  const f = await fixture(t),
+    a = new OAuthDriver(f, "a");
+  await a.begin({ scopeOnly: true });
+  await a.login();
+  const { id, name, operator } = f.clients[0];
+  for (const label of [name, operator.id, operator.name])
+    assert.ok(a.page.text.includes(label));
+  for (const form of [{}, { purposes: "" }]) {
+    const refused = await a.request(a.interactionPath + "/review", {
+      method: "POST",
+      headers: { origin: f.issuer },
+      form: { csrf: inputs(a.page.text).csrf, ...form },
+    });
+    assert.equal(refused.status, 400);
+  }
+  assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+  const response = await a.consentAndExchange({ purposes: PURPOSES[1].code });
+  assert.equal(response.status, 200);
+  const access = [
+    {
+      type: ACCESS_TYPE,
+      actions: ["read"],
+      categories: ["general_preferences"],
+      purposes: [PURPOSES[1]],
+    },
+  ];
+  assert.deepEqual(response.json.authorization_details, access);
+  const { grant } = (await f.context("/v2/grants", response.json.access_token))
+    .json;
+  assert.deepEqual(grant.access, access);
+  assert.deepEqual(grant.client, { id, name, operator });
+  assert.deepEqual((await f.management("/v2/grants")).json.grants, [grant]);
+  const issued = (await f.management("/v2/audit")).json.events.filter(
+    (e) => e.eventType === "grant.issued",
+  );
+  assert.equal(issued.length, 1);
+  assert.equal(issued[0].grantId, grant.grantId);
+  assert.deepEqual(issued[0].data.access, access);
+  assert.deepEqual(issued[0].data.client, grant.client);
+});
+
+test("C8a malformed token details return a local error without spending the code", async (t) => {
+  const f = await fixture(t);
+  const a = new OAuthDriver(f, "a");
+  await a.begin();
+  await a.login();
+  await a.consent();
+  for (const purposes of [[], undefined]) {
+    const refused = await a.exchange({
+      authorization_details: JSON.stringify([
+        {
+          type: ACCESS_TYPE,
+          actions: ["read"],
+          categories: ["general_preferences"],
+          purposes,
+        },
+      ]),
+    });
+    localError(refused, "invalid_authorization_details");
+  }
+  assert.equal((await a.exchange()).status, 200);
+});
+
+test("C8a a bad target cannot spend the code or weaken replay protection", async (t) => {
+  const f = await fixture(t);
+  for (const resource of [null, "https://foreign.test"]) {
+    const a = new OAuthDriver(f, "a");
+    await a.begin();
+    await a.login();
+    await a.consent();
+    const refused = await a.exchange({ resource });
+    const accepted = await a.exchange();
+    assert.equal(accepted.status, 200);
+    localError(refused, "invalid_target");
+    assert.equal((await a.exchange()).status, 400);
+    assert.equal(
+      (await f.context("/v2/grants", accepted.json.access_token)).status,
+      401,
+    );
+  }
 });
 
 test("rejects bad OAuth binding, unsupported flows and credential capacity substitutions", async (t) => {
@@ -344,16 +602,19 @@ test("token exchange rejects extra authority, foreign issuer/resource, cross-cli
     "client_credentials",
     "password",
     "urn:ietf:params:oauth:grant-type:device_code",
-  ])
+  ]) {
+    const response = await f.request("/token", {
+      method: "POST",
+      form: { grant_type, client_id: "a", resource: f.issuer },
+    });
+    assert.equal(response.status, 400);
     assert.equal(
-      (
-        await f.request("/token", {
-          method: "POST",
-          form: { grant_type, client_id: "a", resource: f.issuer },
-        })
-      ).status,
-      400,
+      response.json.error,
+      grant_type === "refresh_token"
+        ? "invalid_request"
+        : "unsupported_grant_type",
     );
+  }
 });
 
 test("own-grant and token restrictions use only this grant refs; policy withdrawal wins before exchange", async (t) => {
@@ -367,13 +628,13 @@ test("own-grant and token restrictions use only this grant refs; policy withdraw
   assert.equal(token.status, 200);
   const own = await f.context("/v2/grants", token.json.access_token);
   assert.equal(own.status, 200);
-  assert.deepEqual(token.json.authorization_details, own.json.grants[0].access);
+  assert.deepEqual(token.json.authorization_details, own.json.grant.access);
   assert.equal(
     JSON.stringify(token.json.authorization_details).includes(privateId),
     false,
   );
   assert.match(
-    own.json.grants[0].access[0].narrowedTo.entryIds[0],
+    own.json.grant.access[0].narrowedTo.entryIds[0],
     /^r_[A-Za-z0-9_-]{32}$/,
   );
   await a.begin();
@@ -388,4 +649,192 @@ test("own-grant and token restrictions use only this grant refs; policy withdraw
     (await f.context("/v2/grants", token.json.access_token)).status,
     401,
   );
+});
+
+test("C8b one consent decision wins even when the competing POST body arrives later", async (t) => {
+  const f = await fixture(t);
+  for (const first of ["decline", "approve"]) {
+    const d = new OAuthDriver(f, "a");
+    await d.begin();
+    await d.login();
+    const csrf = inputs(d.page.text).csrf;
+    await d.review();
+    const post = (action, holdBody) =>
+      d.request(d.interactionPath + "/" + action, {
+        method: "POST",
+        headers: {
+          origin: f.issuer,
+          ...(holdBody ? { expect: "100-continue" } : {}),
+        },
+        form: action === "approve" ? d.reviewed : { csrf },
+        holdBody,
+      });
+    let response;
+    const losing = await post(
+      first === "approve" ? "decline" : "approve",
+      async () => {
+        response = await d.follow(await post(first));
+      },
+    );
+    assert.ok(losing.status >= 400 && losing.status < 500);
+    if (first === "decline")
+      assert.equal(inputs(response.text).error, "access_denied");
+    else assert.ok(inputs(response.text).code);
+    assert.equal(
+      (await f.management("/v2/grants")).json.grants.length,
+      first === "approve" ? 1 : 0,
+    );
+  }
+});
+test("C8b malformed approval and revoke fields cannot take valid revocation offline", async (t) => {
+  const f = await fixture(t),
+    d = new OAuthDriver(f, "a");
+  await d.begin();
+  await d.login();
+  await d.consentAndExchange();
+  const [grant] = (await f.management("/v2/grants")).json.grants;
+  await d.begin();
+  const csrf = inputs(d.page.text).csrf;
+  await d.review();
+  const post = (path, form) =>
+    d.request(path, { method: "POST", headers: { origin: f.issuer }, form });
+  for (const action of ["persist", "approve"])
+    for (const form of [
+      { csrf },
+      { reviewId: d.reviewed.reviewId },
+      { reviewId: "", csrf },
+    ]) {
+      const r = await post(d.interactionPath + "/" + action, form);
+      assert.ok(r.status >= 400 && r.status < 500);
+    }
+  assert.ok(
+    [400, 403, 422].includes((await post("/manage/revoke", { csrf })).status),
+  );
+  assert.equal((await f.management("/v2/grants")).json.grants.length, 1);
+  assert.equal(
+    (await f.management("/v2/grants/" + grant.grantId, { method: "DELETE" }))
+      .status,
+    204,
+  );
+});
+
+test("C8b relinquishment authenticates each retry independently and isolates sibling grants", async (t) => {
+  const f = await fixture(t),
+    a = new OAuthDriver(f, "a");
+  await a.begin();
+  await a.login();
+  const token = (await a.consentAndExchange()).json.access_token;
+  const grant = (await f.context("/v2/grants", token)).json.grant;
+  await a.begin();
+  const sibling = (await a.consentAndExchange()).json.access_token;
+  const path = "/v2/grants/" + grant.grantId;
+  const del = (token) => f.context(path, token, { method: "DELETE" });
+  assert.equal((await del(sibling)).status, 403);
+  assert.equal((await del(token)).status, 204);
+  assert.equal((await del(token)).status, 401);
+  assert.equal((await del(sibling)).status, 403);
+  assert.equal((await f.management(path, { method: "DELETE" })).status, 204);
+  assert.equal((await f.context("/v2/grants", sibling)).status, 200);
+  const events = (await f.management("/v2/audit?eventType=grant.revoked")).json
+    .events;
+  assert.equal(events.length, 1);
+  assert.equal(events[0].participants.initiator.role, "context-client");
+});
+
+for (const action of ["review", "decline", "persist", "approve", "revoke"]) {
+  test(
+    "C8b rejects duplicate decoded JSON fields before " + action,
+    async (t) => {
+      const f = await fixture(t),
+        d = new OAuthDriver(f, "a");
+      await d.begin();
+      await d.login();
+      const post = (route, raw) =>
+        d.request(route, {
+          method: "POST",
+          headers: { origin: f.issuer, "content-type": "application/json" },
+          raw,
+        });
+      const unchanged = async (route, raw) => {
+        const before = (await f.management("/v2/audit")).json;
+        const rejected = await post(route, raw);
+        assert.ok(
+          rejected.status >= 400 && rejected.status < 500,
+          String(rejected.status),
+        );
+        assert.deepEqual((await f.management("/v2/audit")).json, before);
+      };
+      if (action === "decline") {
+        const route = d.interactionPath + "/decline";
+        for (const raw of [
+          "{}",
+          '{"csrf":""}',
+          '{"csrf":null}',
+          '{"csrf":{}}',
+          '{"csrf":"bad","csrf":' +
+            JSON.stringify(inputs(d.page.text).csrf) +
+            "}",
+        ])
+          await unchanged(route, raw);
+      }
+      if (action === "review") {
+        await unchanged(
+          d.interactionPath + "/review",
+          '{"durationSeconds":"901","durationSeconds":"900","csrf":' +
+            JSON.stringify(inputs(d.page.text).csrf) +
+            "}",
+        );
+      }
+      await d.review();
+      if (action === "approve" || action === "persist") {
+        await unchanged(
+          d.interactionPath + "/" + action,
+          '{"review\\u0049d":"bad",' + JSON.stringify(d.reviewed).slice(1),
+        );
+      }
+      await d.capture(await d.approve());
+      assert.equal((await d.exchange()).status, 200);
+      const [g] = (await f.management("/v2/grants")).json.grants;
+      const form = {
+        csrf: inputs((await d.request("/manage")).text).csrf,
+        grantId: g.grantId,
+      };
+      if (action === "revoke") {
+        await unchanged(
+          "/manage/revoke",
+          '{"grant\\u0049d":"bad",' + JSON.stringify(form).slice(1),
+        );
+      }
+      assert.equal((await f.management("/v2/grants")).json.grants.length, 1);
+      assert.equal(
+        (
+          await d.request("/manage/revoke", {
+            method: "POST",
+            headers: { origin: f.issuer },
+            form,
+          })
+        ).status,
+        303,
+      );
+      assert.deepEqual((await f.management("/v2/grants")).json.grants, []);
+    },
+  );
+}
+
+test("TLS material is reused only as private copies, without sharing fixture state", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const first = await fixture(t);
+  const original = Buffer.from(first.tls.cert);
+  first.tls.cert.fill(0);
+  fs.writeFileSync(path.join(first.sandbox, "tls", "leaf.pem"), "changed");
+  const second = await fixture(t);
+  assert.ok(original.equals(second.tls.cert));
+  assert.notEqual(first.sandbox, second.sandbox);
+  assert.ok(first.human !== second.human);
+  assert.notEqual(first.issuer, second.issuer);
+  const file = path.join(second.sandbox, "tls", "leaf.pem");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.ok(original.equals(fs.readFileSync(file)));
+  assert.equal((await second.management("/v2/audit")).status, 200);
 });

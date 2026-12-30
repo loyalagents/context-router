@@ -14,22 +14,33 @@ import {
 import { PREFERENCE_CATALOG } from "../../src/config/preferences-catalog-data";
 import type { PreferenceDefinition } from "../../src/config/preferences-catalog-data";
 import { buildPrismaClientOptions } from "../../src/infrastructure/prisma/prisma-client-options";
+import { testDatabaseTarget } from "./test-database-target";
 
-let prismaClient: PrismaClient | null = null;
+let connection: {
+  client: PrismaClient;
+  databaseUrl: string;
+  database: string;
+} | null = null;
+
+function testConnection() {
+  const { databaseUrl, database } = testDatabaseTarget();
+  if (connection && connection.databaseUrl !== databaseUrl) {
+    throw new Error("Unsafe test database target");
+  }
+  connection ??= {
+    client: new PrismaClient(buildPrismaClientOptions({ databaseUrl })),
+    databaseUrl,
+    database,
+  };
+  return connection;
+}
 
 /**
  * Get or create a singleton PrismaClient for tests.
  * Uses the DATABASE_URL from .env.test (loaded via setupFiles).
  */
 export function getPrismaClient(): PrismaClient {
-  if (!prismaClient) {
-    prismaClient = new PrismaClient(
-      buildPrismaClientOptions({
-        databaseUrl: process.env.DATABASE_URL,
-      }),
-    );
-  }
-  return prismaClient;
+  return testConnection().client;
 }
 
 /**
@@ -37,37 +48,37 @@ export function getPrismaClient(): PrismaClient {
  * Call this in afterAll to clean up connections.
  */
 export async function disconnectPrisma(): Promise<void> {
-  if (prismaClient) {
-    await prismaClient.$disconnect();
-    prismaClient = null;
+  if (connection) {
+    await connection.client.$disconnect();
+    connection = null;
   }
 }
 
 /**
  * Reset the database by truncating all tables except _prisma_migrations.
  * Uses TRUNCATE ... CASCADE to handle foreign key constraints.
- *
- * @param prisma - Optional PrismaClient instance (defaults to singleton)
  */
-export async function resetDb(prisma?: PrismaClient): Promise<void> {
-  const client = prisma || getPrismaClient();
+export async function resetDb(): Promise<void> {
+  const { client, database } = testConnection();
 
-  // Get all table names in the public schema, excluding Prisma's migration table
-  const tables = await client.$queryRaw<Array<{ tablename: string }>>`
-    SELECT tablename
-    FROM pg_tables
-    WHERE schemaname = 'public'
-    AND tablename != '_prisma_migrations'
-  `;
+  // Check the server and perform the reset on the same pooled connection.
+  await client.$transaction(async (tx) => {
+    const [target] = await tx.$queryRaw<{ database: string }[]>`
+      SELECT pg_catalog.current_database() AS database
+    `;
+    if (target?.database !== database)
+      throw new Error("Unsafe test database target");
 
-  if (tables.length === 0) {
-    return;
-  }
-
-  // Build a single TRUNCATE statement for all tables
-  const tableNames = tables.map((t) => `"${t.tablename}"`).join(", ");
-
-  await client.$executeRawUnsafe(`TRUNCATE ${tableNames} CASCADE`);
+    const tables = await tx.$queryRaw<{ tablename: string }[]>`
+      SELECT tablename FROM pg_catalog.pg_tables
+      WHERE schemaname = 'public' AND tablename != '_prisma_migrations'
+    `;
+    if (!tables.length) return;
+    const names = tables.map(
+      ({ tablename }) => `"public"."${tablename.replaceAll('"', '""')}"`,
+    );
+    await tx.$executeRawUnsafe(`TRUNCATE ${names.join(", ")} CASCADE`);
+  });
 }
 
 const VALUE_TYPE_MAP: Record<string, PreferenceValueType> = {

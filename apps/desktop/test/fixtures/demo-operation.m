@@ -33,10 +33,20 @@ static int deterministicKill(pid_t pid,int number){
  }
  if(pid<0)groupSignals++;return kill(pid,number);
 }
+// Keep the operation clock still through fixture startup. The driver below
+// continues to enforce its real watchdog, including during cancellation.
+static BOOL controlledClock;
+static double operationTime, resumedAt;
+static double fixtureNow(void){
+ if(!controlledClock)return CRLifecycleNow();
+ return operationTime+(resumedAt ? CRLifecycleNow()-resumedAt : 0);
+}
+#define CRLifecycleNow fixtureNow
 #define getpgid deterministicGetpgid
 #define waitid deterministicWaitid
 #define kill deterministicKill
 #import <demo-operation.m>
+#undef CRLifecycleNow
 #undef getpgid
 #undef waitid
 #undef kill
@@ -78,11 +88,30 @@ int main(int argc,const char **argv){@autoreleasepool{@try{
  int leak=open("/dev/null",O_RDONLY);if(leak<0)return 2;
  BOOL inventoryCase=[kind hasPrefix:@"inventory-"],lostWait=[kind isEqual:@"lost-wait"];Class type=inventoryCase?UncertainInventoryOperation.class:(pendingKill?PendingKillOperation.class:CRDemoOperation.class);
  NSString *childKind=(inventoryCase||lostWait)?@"normal":(forceExitRace?@"exit-race":((killTransient||pendingKill)?@"exit-race-tree":(repeatSignalESRCH?@"silent":kind)));
+ controlledClock=[@[@"normal",@"changed-group",@"silent",@"pipe",@"overflow",@"graceful",@"stubborn"] containsObject:kind];
  CRDemoOperation *op=[[type alloc] initWithExecutable:file arguments:@[childKind] directory:file.stringByDeletingLastPathComponent environment:@{@"PATH":@"/usr/bin:/bin"} timeout:0.4 grace:0.15];
  if(inventoryCase)((UncertainInventoryOperation *)op).inventory=[kind isEqual:@"inventory-empty"]?0:-1;
  if(lostWait){int status;while(waitpid(op.pid,&status,0)<0&&errno==EINTR){}}
- double began=CRLifecycleNow(),deadline=began+8;BOOL requested=NO;if(cancelTransient)[op cancel:@"User cancelled during exit observation."];
- while(!op.finished&&!op.ownershipLost&&CRLifecycleNow()<deadline){[op pump];if([kind isEqual:@"graceful"]&&!requested&&op.output.length){requested=YES;[op cancel:@"User cancelled setup."];}usleep(5000);}
+ double began=CRLifecycleNow(),deadline=began+8;
+ BOOL requested=NO,graceful=[kind isEqual:@"graceful"];
+ if(cancelTransient)[op cancel:@"User cancelled during exit observation."];
+ while(!op.finished&&!op.ownershipLost&&CRLifecycleNow()<deadline){
+  [op pump];
+  if(controlledClock&&!resumedAt){
+   // The child flushes this line only after installing its signal disposition.
+   if(!requested&&(graceful||[kind isEqual:@"stubborn"])&&op.output.length){
+    requested=YES;
+    if(graceful)[op cancel:@"User cancelled setup."];
+    else operationTime=0.4;
+   }
+   if(!op.finished&&!op.ownershipLost&&!op.cancelled&&CRLifecycleNow()-began>4)
+    [op cancel:@"Fixture readiness failed."];
+   // Let the graceful handler exit before advancing to KILL. The real
+   // watchdog still permits escalation for cleanup if that handler breaks.
+   if(op.cancelled&&(!graceful||CRLifecycleNow()-began>4))resumedAt=CRLifecycleNow();
+  }
+  usleep(5000);
+ }
  close(leak);if(([kind isEqual:@"exit-race"]||transient||killTransient||pendingKill)&&!exitRaceInjected)return 6;
  if(transient&&(!maskedExits||groupSignals))return 7;
  if(stuck){if(!op.ownershipLost||op.finished||CRLifecycleNow()-began<4.9||CRLifecycleNow()-began>7)return 8;int status;if(waitpid(op.pid,&status,0)!=op.pid)return 9;puts("{\"ownershipLost\":true,\"finished\":false}");return 0;}
@@ -94,12 +123,15 @@ int main(int argc,const char **argv){@autoreleasepool{@try{
   // changed foreign group. Production correctly retains uncertain ownership.
   siginfo_t exact={0};if(waitid(P_PID,(id_t)op.pid,&exact,WEXITED|WNOHANG|WNOWAIT))return 12;
   if(repeatSignalESRCH){if(exact.si_pid!=op.pid||[op groupMembers]<1)return 13;kill(-op.pid,SIGKILL);double settle=CRLifecycleNow()+2;while([op groupMembers]>1&&CRLifecycleNow()<settle)usleep(1000);if([op groupMembers]!=1)return 14;}
-  else if(!exact.si_pid)kill(op.pid,SIGKILL);
+  else if(!exact.si_pid){
+   expected=expected&&getpgid(op.pid)==getpgrp();
+   kill(op.pid,SIGKILL);
+  }else expected=NO;
   int status;if(waitpid(op.pid,&status,0)!=op.pid)return 15;if(!expected)return 16;puts("{\"ownershipLost\":true,\"finished\":false}");return 0;
  }
  if(inventoryCase||lostWait){if(!op.ownershipLost||op.finished)return 4;int status;pid_t waited=waitpid(op.pid,&status,0);if(inventoryCase&&waited!=op.pid)return 5;puts("{\"ownershipLost\":true,\"finished\":false}");return 0;}
  if(!op.finished){fprintf(stderr,"not settled: %s\n",op.failure.UTF8String);return 3;}
  int status=0;BOOL reaped=waitpid(op.pid,&status,WNOHANG)==-1&&errno==ECHILD;
- NSDictionary *result=@{@"success":@(op.success),@"finished":@(op.finished),@"reaped":@(reaped),@"cancelled":@(op.cancelled),@"outputBytes":@(op.output.length),@"output":[[NSString alloc] initWithData:op.output encoding:NSUTF8StringEncoding]?:@""};
+ NSDictionary *result=@{@"success":@(op.success),@"finished":@(op.finished),@"reaped":@(reaped),@"cancelled":@(op.cancelled),@"failure":op.failure?:@"",@"groupSignals":@(groupSignals),@"outputBytes":@(op.output.length),@"output":[[NSString alloc] initWithData:op.output encoding:NSUTF8StringEncoding]?:@""};
  NSData *bytes=[NSJSONSerialization dataWithJSONObject:result options:0 error:nil];fwrite(bytes.bytes,1,bytes.length,stdout);return 0;
 }@catch(NSException *e){fprintf(stderr,"%s\n",e.reason.UTF8String);return 1;}}}

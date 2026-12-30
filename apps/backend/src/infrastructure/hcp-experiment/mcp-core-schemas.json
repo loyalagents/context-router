@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "ae20d35c95ebbd53c5b29956b11cdebcf80475c5",
+  "sourceRevision": "3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad",
   "status": "Adopted HCP 2.0-draft-4 schemas for the bounded synthetic Context Router source.",
   "schemas": {
     "operations/query-request.json": {
@@ -17,7 +17,8 @@
           "type": "array",
           "items": {
             "$ref": "../common.json#/$defs/category"
-          }
+          },
+          "minItems": 1
         },
         "purpose": {
           "$ref": "../common.json#/$defs/purposeCode"
@@ -412,7 +413,7 @@
             },
             {
               "format": "uri",
-              "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
+              "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]+$"
             }
           ]
         },
@@ -523,7 +524,8 @@
               "type": "string"
             },
             "name": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             },
             "operator": {
               "$ref": "common.json#/$defs/named"

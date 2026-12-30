@@ -5,13 +5,19 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 
+import { clang, suiteDriver } from '../fixtures/suite-driver.mjs';
+
+const native = path.resolve(import.meta.dirname, '../../native');
+const copyDriver = suiteDriver(output => clang([
+  '-Wall', '-Wextra', '-Werror', '-fobjc-arc', '-framework', 'Foundation', '-framework', 'Security', '-I', native,
+  path.resolve(import.meta.dirname, '../fixtures/demo-envelope.m'), path.join(native, 'envelope.m'),
+  path.join(native, 'package.m'), '-o', output,
+]));
+
 async function fixture(t) {
   const top = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cr-demo-native-')));
   t.after(() => fs.rm(top, { recursive: true, force: true }));
-  const native = path.resolve(import.meta.dirname, '../../native'), exe = path.join(top, 'envelope');
-  const result = spawnSync('/usr/bin/clang', ['-Wall', '-Wextra', '-Werror', '-fobjc-arc', '-framework', 'Foundation', '-framework', 'Security', '-I', native,
-    path.resolve(import.meta.dirname, '../fixtures/demo-envelope.m'), path.join(native, 'envelope.m'), path.join(native, 'package.m'), '-o', exe], { encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
+  const exe = copyDriver(path.join(top, 'envelope'));
   const root = path.join(top, 'managed-v1');
   const run = command => spawnSync(exe, [command, root], { env: {}, encoding: 'utf8' });
   const first = run('fresh'); assert.equal(first.status, 0, first.stderr);

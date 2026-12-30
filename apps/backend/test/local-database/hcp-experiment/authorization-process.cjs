@@ -15,17 +15,20 @@ const {
 } = require("../../../dist/infrastructure/hcp-experiment/authority.js");
 for (const name of [
   "approve",
+  "decline",
   "approveConfirmation",
   "approveKeepBoth",
   "confirmEntry",
   "listGrants",
   "revoke",
+  "relinquish",
   "replacePolicy",
   "protocolUpsert",
   "protocolConsume",
   "protocolDestroy",
   "protocolFind",
   "ownGrant",
+  "prepareRead",
   "releaseRead",
   "commitWrite",
   "audit",
@@ -69,6 +72,8 @@ for (const name of [
         ? ":" + args[0]
         : "");
     try {
+      // After receipt in the HTTPS worker but before any repository default time.
+      if (name === "finishNotification") fault("before-operation");
       const result = original.apply(this, args);
       if (
         armed?.point === "during-management-serialization" &&
@@ -105,13 +110,22 @@ for (const name of [
             }
           },
         });
-      fault("after-operation");
+      if (name !== "prepareNotification" || result) fault("after-operation");
       return result;
     } finally {
       phase = previous;
     }
   };
 }
+// Advance time after a selected token binding, including the final lookup
+// after an own-grant response has already been serialized.
+const protocolBinding = AuthorizationRepository.prototype.protocolBinding;
+AuthorizationRepository.prototype.protocolBinding = function (...args) {
+  const result = protocolBinding.apply(this, args);
+  if (phase === "protocolFind:AccessToken" || phase === "prepareRead")
+    fault("after-binding");
+  return result;
+};
 // Exercise the final HTML render boundary separately from result JSON serialization.
 const replace = String.prototype.replace;
 String.prototype.replace = function (...args) {
@@ -177,6 +191,24 @@ let uncertainCommit;
 const { DatabaseSync } = require("node:sqlite");
 const nativeExec = DatabaseSync.prototype.exec;
 DatabaseSync.prototype.exec = function (sql) {
+  // Observe the transaction after deferred grant endings have actually run.
+  if (
+    sql === "COMMIT" &&
+    phase === "revoke" &&
+    armed?.point === "before-revocation-commit" &&
+    this.prepare(
+      `SELECT 1 FROM revocation_outbox o JOIN grants g ON g.id=o.grant_id
+      JOIN audit_events a ON json_extract(a.event,'$.grantId')=g.id
+      WHERE g.status='revoked' AND o.state='pending' AND json_extract(a.event,'$.eventType')='grant.revoked'`,
+    ).get()
+  )
+    fault("before-revocation-commit");
+  if (
+    sql === "ROLLBACK" &&
+    armed?.point === "before-rollback" &&
+    this.prepare("SELECT 1 FROM revocation_outbox WHERE state='pending'").get()
+  )
+    fault("before-rollback");
   const result = nativeExec.call(this, sql);
   if (sql === "COMMIT" && uncertainCommit) {
     if (uncertainCommit.now !== undefined) fixedTime = uncertainCommit.now;
@@ -193,6 +225,10 @@ function fault(point) {
     (armed.operation && armed.operation !== phase)
   )
     return;
+  if (armed.skip > 0) {
+    armed.skip--;
+    return;
+  }
   const action = armed;
   armed = undefined;
   if (action.action === "uncertain-commit") {
@@ -208,11 +244,13 @@ function fault(point) {
   if (action.action === "advance") {
     fixedTime = action.now;
     nextTime = action.nextNow;
+    if (action.nextFault) armed = action.nextFault;
     return;
   }
   if (action.action === "throw")
     throw new Error("Injected C2 persistence failure");
   fs.writeSync(1, JSON.stringify({ boundary: point }) + "\n");
+  if (action.action === "observe") return;
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 // Observe the complete protected MCP envelope, not just its inner HCP object.
@@ -309,7 +347,10 @@ process.on("message", async ({ id, command, value }) => {
     process.send({ id, ok: true, result }, () => {
       if (command === "close") process.disconnect();
     });
-  } catch {
-    process.send({ id, ok: false });
+  } catch (error) {
+    // Never forward messages, stacks, addresses or credentials over IPC.
+    const code = command === "start" && error?.code === "EADDRINUSE"
+      ? "EADDRINUSE" : undefined;
+    process.send({ id, ok: false, code });
   }
 });

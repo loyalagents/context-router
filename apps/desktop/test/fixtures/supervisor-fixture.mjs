@@ -7,9 +7,37 @@ import path from 'node:path';import os from 'node:os';
 import {writeSignedFixture} from './signed-package.mjs';
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function ended(child){let timer;try{return await Promise.race([child.ended,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('exact guardian exit deadline')),6000);})]);}finally{clearTimeout(timer);}}
-export async function fixture(t,variant='normal') {
+// Three serial test processes can run guardians concurrently. The default
+// group keeps the ports used by occupied-port and invalid-origin scenarios.
+export function fixture(t, variant = 'normal', edit) {
+  return buildFixture(t, variant, edit, { ui: '3210', mcp: '3211', demo: '3213' });
+}
+
+export function maintenanceFixture(t, variant = 'normal', edit) {
+  return buildFixture(t, variant, edit, { ui: '3220', mcp: '3221', demo: '3223' });
+}
+
+export function lifecycleFixture(t, variant = 'normal', edit) {
+  return buildFixture(t, variant, edit, { ui: '3230', mcp: '3231', demo: '3233' });
+}
+
+async function buildFixture(t, variant, edit, ports) {
   const top=await realpath(await mkdtemp(path.join(os.tmpdir(),'desktop-supervisor-'))),bundle=path.join(top,'Fixture.app'),envelope=path.join(top,'managed-v1');
   const executable=path.join(bundle,'Contents/MacOS/context-router'),resources=path.join(bundle,'Contents/Resources'),runtime=path.join(resources,'desktop/runtime');
+  const children=[],accepted=[];let retainEvidence=false;
+  t.after(async()=>{
+    let uncertain=false;
+    for(const child of children){if(child.exitCode===null&&child.signalCode===null)child.stdin.end();const deadline=performance.now()+28000;
+      while(child.exitCode===null&&child.signalCode===null&&performance.now()<deadline)await wait(20);
+      if(child.exitCode===null&&child.signalCode===null){uncertain=true;child.kill('SIGTERM');}
+      else await child.ended;
+    }
+    if(uncertain)throw new Error(`Fixture ownership uncertain; preserve ${top}`);
+    let journal;try{journal=JSON.parse(await readFile(path.join(envelope,'owner.json')));}catch(error){if(error.code!=='ENOENT')throw error;}
+    if(journal&&(journal.lifecycle!=='quiescent'||(!accepted.some(j=>JSON.stringify(j)===JSON.stringify(journal))&&!children.some(child=>child.events.some(event=>event.type==='stopped'&&event.generation===journal.generation&&event.outcome===journal.outcome)))))throw new Error(`Cohort quiescence unproved; preserve ${top}`);
+    if(retainEvidence)t.diagnostic(`Expected uncertain control outcome retained: ${top}`);
+    else await rm(top,{recursive:true,force:true});
+  });
   for(const dir of [path.dirname(executable),runtime,path.join(resources,'bin'),path.join(resources,'model'),path.join(resources,'app')])await mkdir(dir,{recursive:true});
   await copyFile(path.resolve(import.meta.dirname,'../../build/context-router'),executable);
   await copyFile(process.execPath,path.join(resources,'bin/node'));
@@ -28,7 +56,7 @@ if(cap.mode==='demo'&&(${JSON.stringify(variant)}==='demo-prepare-failure'||JSON
 await control.send('prepared',{targetId:cap.mode==='demo'?'D'.repeat(43):'A'.repeat(43),modelEnabled:false,modelPort:Number(process.argv[2])});await control.close();`);
   await writeFile(path.join(runtime,'application.mjs'),common+`
 const unlockFile=path.join(cap.envelope,'exports',cap.generation,'unlock-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa.token');fs.writeFileSync(unlockFile,'fixture',{mode:0o600});
-await control.send('ready',{origin:'http://127.0.0.1:3210',mcpOrigin:'http://127.0.0.1:'+process.argv[3]+'/mcp',unlockFile,modelEnabled:false});
+await control.send('ready',{origin:'http://127.0.0.1:'+process.argv[2],mcpOrigin:'http://127.0.0.1:'+process.argv[3]+'/mcp',unlockFile,modelEnabled:false});
 if(cap.mode==='demo'&&['demo-drained-failure','demo-undrained-failure'].includes(${JSON.stringify(variant)})){await control.send('failed',{category:'application-failed'});if(${JSON.stringify(variant)}==='demo-drained-failure')await control.send('drained');await control.close();process.exit(1);}
 ${variant==='busy'?"await control.send('model-status',{state:'busy'});":''}
 ${variant==='lost-app' ? 'process.exit(2);' : variant==='status-eof' ? 'await control.stopped;await control.close();' : variant==='unsolicited-drain' ? "await control.send('drained');await control.stopped;await control.close();" : "await control.stopped;await control.send('drained');await control.close();"+(variant==='failed-exit'?'process.exitCode=2;':'')}`);
@@ -68,27 +96,16 @@ else {fs.writeFileSync(path.join(cap.envelope,'demo',cap.storeId,'generation.jso
 const code=\`const fs=require('node:fs');const fds=[];for(let i=20;i<24;i++){try{fs.fstatSync(i);fds.push(i);}catch{}}console.log(JSON.stringify({fds,env:process.env}));\`;
 const child=spawnSync(process.execPath,['-e',code],{env:{PATH:'',CR_DEMO_TOKEN:'synthetic-demo-only'},stdio:['ignore','pipe','pipe'],encoding:'utf8'});
 const fds=[];for(let i=20;i<24;i++){try{fs.fstatSync(i);fds.push(i);}catch{}}console.log(JSON.stringify({wrapper:process.env,argv:process.argv.slice(2),fds,child:JSON.parse(child.stdout)}));`);
+  // Apply test-specific edits before inventory and signing. Only expose
+  // paths until the signed fixture is ready to launch.
+  if (edit) await edit(runtime, { top, envelope, executable });
   await writeSignedFixture(bundle);
-  const children=[],accepted=[];let retainEvidence=false;
-  t.after(async()=>{
-    let uncertain=false;
-    for(const child of children){if(child.exitCode===null&&child.signalCode===null)child.stdin.end();const deadline=performance.now()+28000;
-      while(child.exitCode===null&&child.signalCode===null&&performance.now()<deadline)await wait(20);
-      if(child.exitCode===null&&child.signalCode===null){uncertain=true;child.kill('SIGTERM');}
-      else await child.ended;
-    }
-    if(uncertain)throw new Error(`Fixture ownership uncertain; preserve ${top}`);
-    let journal;try{journal=JSON.parse(await readFile(path.join(envelope,'owner.json')));}catch(error){if(error.code!=='ENOENT')throw error;}
-    if(journal&&(journal.lifecycle!=='quiescent'||(!accepted.some(j=>JSON.stringify(j)===JSON.stringify(journal))&&!children.some(child=>child.events.some(event=>event.type==='stopped'&&event.generation===journal.generation&&event.outcome===journal.outcome)))))throw new Error(`Cohort quiescence unproved; preserve ${top}`);
-    if(retainEvidence)t.diagnostic(`Expected uncertain control outcome retained: ${top}`);
-    else await rm(top,{recursive:true,force:true});
-  });
   function launch(){
-    const child=spawn(executable,['guardian','--root',envelope,'--ui-port','3210','--mcp-port','3211','--demo-mcp-port','3213'],{env:{},stdio:['pipe','pipe','pipe']});children.push(child);child.ended=once(child,'close');
+    const child=spawn(executable,['guardian','--root',envelope,'--ui-port',ports.ui,'--mcp-port',ports.mcp,'--demo-mcp-port',ports.demo],{env:{},stdio:['pipe','pipe','pipe']});children.push(child);child.ended=once(child,'close');
     const events=[];child.events=events;let pending='',diagnostic='';child.stdin.on('error',()=>{});child.stderr.on('data',bytes=>{diagnostic+=bytes;});child.stdout.on('data',bytes=>{pending+=bytes;let end;while((end=pending.indexOf('\n'))>=0){events.push(JSON.parse(pending.slice(0,end)));pending=pending.slice(end+1);}});
     const event=async(type,after=0)=>{const deadline=performance.now()+6000;while(!events.slice(after).some(e=>e.type===type)){assert.ok(child.exitCode===null&&child.signalCode===null,diagnostic);assert.ok(performance.now()<deadline,JSON.stringify(events)+(await readFile(path.join(top,'fixture-error.json'),'utf8').catch(()=>'')));await wait(10);}return events.slice(after).find(e=>e.type===type);};
     const send=(command,generation)=>child.stdin.write(JSON.stringify({version:1,generation,command})+'\n');
     return{child,event,events,send};
   }
-  return{launch,envelope,executable,top,acceptQuiescent:journal=>{assert.equal(journal.lifecycle,'quiescent');accepted.push(journal);},retainQuiescent:journal=>{assert.equal(journal.lifecycle,'quiescent');assert.equal(journal.outcome,'uncertain');accepted.push(journal);retainEvidence=true;}};
+  return{launch,envelope,executable,top,runtime,acceptQuiescent:journal=>{assert.equal(journal.lifecycle,'quiescent');accepted.push(journal);},retainQuiescent:journal=>{assert.equal(journal.lifecycle,'quiescent');assert.equal(journal.outcome,'uncertain');accepted.push(journal);retainEvidence=true;}};
 }

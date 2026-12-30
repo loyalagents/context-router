@@ -18,6 +18,7 @@ import {
 import DemoShell from './DemoShell';
 
 export interface LocalCapabilities {
+  syntheticSharing?: true;
   runtime?: { mode: 'personal' | 'demo'; launcher: 'native' | 'terminal'; generation?: string; storeId?: string };
   remainingMilliseconds: number;
   operations: {

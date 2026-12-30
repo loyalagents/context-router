@@ -363,6 +363,19 @@ test('browser temporary cleanup removes a leftover socket only after reaping and
   }
 });
 
+test('restart refuses a browser symlink that escapes the private install before running it', async t => {
+  const { mkdtemp, symlink, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const root = await mkdtemp(path.join(tmpdir(), 'restart-browser-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const executable = path.join(root, 'chromium');
+  await symlink(process.execPath, executable);
+  assert.throws(() => localUiBrowserPrerequisite(process.cwd(), {
+    LOCAL_UI_BROWSER_EXECUTABLE: executable,
+  }, root), /private installation/);
+});
+
 test('missing Chromium fails as an explicit prerequisite, without installation fallback', () => {
   assert.throws(
     () =>

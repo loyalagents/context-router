@@ -111,6 +111,27 @@ function nestedFixture(t) {
   return { root, higher, middle, parent, file: nested };
 }
 
+for (const change of ['sibling', 'permission', 'hardlink']) {
+  test(`credential read during a concurrent ${change} change`, t => {
+    const { higher, root, file } = nestedFixture(t);
+    const read = fs.readSync;
+    let changed = false;
+    t.mock.method(fs, 'readSync', function (...args) {
+      const count = read.apply(this, args);
+      if (!changed) {
+        changed = true;
+        if (change === 'sibling') fs.mkdirSync(path.join(higher, 'another-fixture'));
+        if (change === 'permission') fs.chmodSync(higher, 0o770);
+        if (change === 'hardlink') fs.linkSync(file, path.join(root, 'alias'));
+      }
+      return count;
+    });
+    if (change === 'sibling') assert.equal(readCredential(file), token);
+    else assert.throws(() => readCredential(file), /Credential unavailable/);
+    assert.equal(changed, true);
+  });
+}
+
 test('credential reader refuses a group- or world-writable higher ancestor', (t) => {
   const { higher, parent, file } = nestedFixture(t);
   for (const mode of [0o770, 0o707]) {

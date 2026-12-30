@@ -1,4 +1,4 @@
-/** Bounded JSON reader for query, MCP and principal-rule updates. OAuth and human form parsing stay separate. */
+/** Bounded JSON reader and duplicate-member check for structured requests. */
 import type { IncomingMessage } from "node:http";
 
 export class RequestJsonError extends Error {

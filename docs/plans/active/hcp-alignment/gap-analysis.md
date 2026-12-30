@@ -1,13 +1,29 @@
 # Context Router And HCP: Gap Analysis
 
-- Status: historical source assessment plus C6 inventory and merged bounded source evidence; demo-first C6–C9 routing below; no conformance established
-- Assessed: 2026-11-07
+Use the [P0 inventory](#p0-application-consumer-inventory) for application
+changes and the [Draft 4 matrix](#draft-4-adoption) for protocol obligations.
+The November assessment and checkpoint records retain their dated scope.
+No conformance has been established.
+
 - Plan and decisions: [HCP alignment brief](README.md)
 - Relationship: [HCP integration reference](../../../useful/HCP_INTEGRATION.md)
 
 ## Draft 4 adoption
 
-[CR #226](https://github.com/loyalagents/context-router/pull/226) selects the
+[C8a](c8a-draft4-adoption.md) selects the [December 25 working revision](https://github.com/loyalagents/hcp-spec/tree/3b35be43f98a4cd9c1e3f221ac4ff9c92732b2ad)
+for both pins. The plan maps all 32 review items, including the existing
+OAuth and audit gaps and the new #103 read and grant contracts. The
+synthetic source keeps its experimental discovery pointer and makes no
+binding or interoperability claim. [C8b](c8b-grants-and-permissions.md) covers G02–G05,
+G09 and G13–G16 for the synthetic journey. `source-host.test.cjs` checks
+bounded issuance, the returned reference, exact Activity and fresh denial
+after revocation and restart. `read-contract.test.cjs` covers uncertain
+directives. `activity.test.cjs` and `governance.test.cjs` distinguish
+Activity associations from client participation and bind audit cursors
+to the caller, view, filters and snapshot. The [alignment plan](README.md#start-here)
+separates C8c and C8d HCP evidence from the local Claude Desktop trials.
+
+Previously [CR #226](https://github.com/loyalagents/context-router/pull/226) selected the
 [merged Draft 4 snapshot](https://github.com/loyalagents/hcp-spec/tree/ae20d35c95ebbd53c5b29956b11cdebcf80475c5)
 for requirements and adoption materials. See the [C8 decision and evidence](c8-resolution-brief.md#draft-4-adoption-2026-12-18).
 The original assessment below remains a Draft 3 record.
@@ -28,11 +44,63 @@ gaps and test them before C9 qualification. Earlier gates still apply.
 | Requirement | Comparison and next check |
 | --- | --- |
 | Read release (#2, §6.2.2) | `releaseRead` serializes and orders authority checks with revocation, then checks deadlines before transport handoff. `read-recovery.test.cjs` and `mcp-release.test.cjs` cover both orderings and deadline crossings. Recheck any future cached read path. |
-| Dormant expiry (#3, §§8.1–8.2) | Expiry still takes effect on time. The recording window counts 24 running hours, with overdue work committed before serving after restart. CR reconciles on startup but records `effectiveAt`. Implement and verify `grant.expired.data.expiredAt` and `context.expired.data.validUntil` with actual append timestamps and the first-access deadline. |
-| Hard deletion (#23, #39, §§5.4.2, 8.7, 9.6) | D3 must remove disclosing results, retain content-free duplicate protection, deny retries, redact copied audit content and reasons as prescribed, and preserve other entries' facts. Verify restart and shared events before **any personal-data extension**. Withdrawal retains history. |
-| Notifications (#41, §9.9) | CR caches the signed token. Sign each attempt with fresh `iat`, stable `jti` and event. Test receiver deduplication, retry duration, actual attempt count and resumption before independent receivers. |
-| Sharing reports (#42, §§5.2.8, 8.2) | CR requires active read authority and records prohibited reports. Before real sharing, support report-only authentication through the last copy deadline, evaluate terms at `sharedAt`, record receipt time, deduplicate and prove access stays revoked. |
-| Revocation (#58, §§6.2–6.4, 9.9) | Management retries of revoked grants already avoid duplicate events. CR can still revoke an expired grant. Implement the required no-op for expired grants, check unknown IDs, combined standing rules, relinquishment load isolation and notice reasons. Review delegation end rules before enabling delegation. |
+| Dormant expiry (#3, §§8.1–8.2) | C8b reconciles on startup, access and hourly during service. `expiry.spec.ts` and recovery tests cover idle recording, failure and restart. `grant.expired.data.expiredAt` and `context.expired.data.validUntil` retain the original deadlines alongside actual append time. |
+| Hard deletion (#23, #39, §§5.4.2, 8.7, 9.6) | D3 must remove disclosing results, retain content-free duplicate protection, deny retries, redact copied audit content and reasons as prescribed, and preserve other entries' facts. [4B](c8d-demo-profiles.md#phase-4b-synthetic-logical-removal) covers isolated synthetic logical removal and clean reopen only. Verify durable erasure, recovery and shared events across supported paths before **any personal-data extension**. Withdrawal retains history. |
+| Notifications (#41, §9.9) | C8b signs each attempt with fresh `iat`, stable `jti` and event. `notifications.spec.ts` and `notifications.test.cjs` cover recipient binding, late retries, uncertain sends, deduplication and per-grant cutoffs. Independent receivers remain outside this fixture. |
+| Sharing reports (#42, #44, §§5.2.8, 8.2) | CR requires active read authority and records prohibited reports in the older format. The current recipient parser rejects `recipient.identifiedBy` and `recipient.statement` before audit. A valid new report can return 422 without a `context.shared` event. The sharing-report owner must validate both identification methods, preserve reported statement URLs and record attributable prohibited reports exactly once with `permitted: false` and 403. Before sharing or C9 qualification, also support report-only authentication through the last copy deadline, evaluate terms at `sharedAt`, record receipt time, deduplicate and prove access stays revoked. |
+| Revocation (#58, §§6.2–6.4, 9.9) | C8b keeps both terminal states unchanged on authorized deletion. Activity, expiry and governance tests cover access checks, stale bearers, standing rules, self-relinquishment and notice suppression. Review delegation end rules before enabling delegation. |
+
+## P0 application consumer inventory
+
+Source review on 2026-12-29 at [CR `95f3af4b`](https://github.com/loyalagents/context-router/commit/95f3af4b2fdd6614cfa32a45cd3f7b1c8e52f592).
+Use this map with the [P1–P4 exit checks](../hcp-app-migration/README.md).
+The [C6 inventory](#c6-current-access-path-inventory-2026-11-15) records
+individual callers and storage paths at its earlier revision. The tests
+below identify coverage to retain or extend. P0 ran no app or client trial.
+
+### Replace as each flow moves
+
+| Current consumer | Replacement owner and boundary | Check before retirement |
+| --- | --- | --- |
+| [Source launcher](../../../../apps/backend/src/hcp-source.ts), provider HTML in `management-presentation.ts` and [browser helper](../../../../apps/web/hcp-source-browser.mjs) | P1 integrator reuses [authorization](../../../../apps/backend/src/composition/hcp-authorization.ts), HTTP and storage behind React. Retire separate initialize, serve and open steps when their last users move. The [Mac packager](../../../../apps/desktop/src/stage-hcp.mjs) still ships the helper. | Transfer `hcp-source-browser.test.mjs` review, cancellation and reopen checks. Test hot reload, origin, session, CSRF, stale reviews, failed saves and restart. Preserve [deferred human checks](README.md#prior-evidence). |
+| [Marina and Rowan](../../../../scripts/hcp/profile-samples.mjs), standalone profile selection, [fixture inspection and reset](../../../../apps/backend/src/composition/hcp-experiment.ts) | P1 storage owner uses the fictional values with fresh, separate SQLite stores. P2 completes profile creation and switching. Keep fixture controls private and [installed.ts](../../../../apps/backend/src/infrastructure/hcp-experiment/installed.ts) fixed to two memories. | Save and reopen Marina. Check Rowan and an empty profile for data, credentials and Activity. Reset only the selected disposable sample. Switch during a request and prove the old connection cannot follow. |
+| [React shell and library](../../../../apps/web/components/local/), `LocalPage`, `LocalSession`, profile and preference forms, inbox, [`localGraphql` and `authenticatedFetch`](../../../../apps/web/lib/authenticated-fetch.ts), [generated GraphQL types](../../../../apps/web/codegen.ts) and caches | P1 UI owner reuses navigation, search and draft handling. Replace legacy queries and mutations as each screen moves. P2 completes the selected flows. Keep unselected proposal and schema controls out. | Test create, exact review, correction, withdrawal and refresh. Check stale IDs and cached data across profiles. Repeat with legacy GraphQL unavailable. |
+| [Desktop access request](../../../../apps/desktop/src/profiles/protocol.mjs), [HCP MCP server](../../../../apps/backend/src/infrastructure/hcp-experiment/mcp.ts) and [demo policy](../../../../apps/backend/src/infrastructure/hcp-experiment/policy.ts) | `server/discover` is public. `tools/list` requires a bearer. P1 integrator defines how an enrolled assistant requests access before a grant. P2 authorization owner binds consent to exact reviewed versions. The demo policy rejects entry narrowing. A result limit leaves other entries in scope. | Extend `policy.spec.ts`, `source-host.test.cjs` and `mcp-release.test.cjs`. Test two assistants, denied work, edits followed by undo, expiry, reconnect and revocation overtaking a pending read while another read remains. |
+| `McpClients`, `McpPermissionsEditor`, `TemporarySharingPanel`, [local management](../../../../apps/backend/src/local-ui/local-ui-management.ts), `temporary-sharing.ts` and `sqlite-temporary-sharing.ts` | P2 replaces local client administration, labels, policy preview, grant and save with enrollment and reviewed temporary access in the new app. Keep the [two-tool test peer](../../../../apps/backend/test/local-ui/synthetic-peer.cjs) distinct from the supervised relay. | Transfer `permissions-browser.test.mjs` and `temporary-sharing.test.mjs` cases for decline, races, wrong session, disconnect, restart and permission loss. Verify independent access for the second enrollment. |
+| `SessionPermissionActivity`, `DemoMcpExchange`, `DemoSensitiveAccess`, `HistoryTabs`, audit and access exports | P2 Activity owner records durable decisions and outcomes by enrollment. Exclude raw exchange details, temporary sensitive access, history clearing and legacy exports from the new app. | Extend `activity.test.cjs` and browser checks. Reopen after denial, expiry and revocation. Check attribution, absence of secrets and that an admitted read is never presented as proof of delivery. |
+| [Standalone screen and dashboard launchers](../../../../apps/desktop/src/profiles/) including `build.mjs`, `dashboard.mjs` and `dashboard-access.mjs` | P3a owns the Desktop cutover. Reuse peer verification, relay and consent experience. Retire the separate profile store, local permissions and staged launchers after coverage transfers. Keep the [sealed SDK adapter](../../../../apps/desktop/src/desktop-mcp.mjs) as an independent check. | Preserve `profile-journey.mjs`, `dashboard-journey.mjs` and [trial limits](c8d-demo-profiles.md#checkpoint-2b-trial-evidence). Verify the new provider offline, then an approved ordinary conversation, fresh denial, disconnect and restoration. |
+| [Claude Code trial launcher and subscription probes](../../../../scripts/hcp/), [packaged host](../../../../apps/desktop/runtime/hcp/) | P3b reviews redundant launchers after Code works. Keep authorization, trial protocol, host boundary, model relay and observer helpers while packaging or offline tests use them. | Retain `host-helper.test.cjs`, `source-host.test.cjs`, [pinned fake-service evidence](c8c-installed-claude-demo.md#pr-237-review-corrections) and [local recovery](c8d-offline-recovery.md). Verify Code independently offline and in a separately approved ordinary coding session, including restoration. |
+
+### Keep isolated from first startup
+
+The P1 integrator must keep these paths outside the new app from day one.
+P4 rechecks reachability with legacy services stopped. Keep supported clients
+working under [interface evolution](../../../useful/INTERFACE_EVOLUTION.md).
+The [clean break](README.md#historical-data-and-shared-paths) permits retiring
+superseded interfaces in the fresh app without a compatibility adapter.
+Preserve existing installations, trials, failed runs and evidence under
+their original owners.
+
+| Consumer or storage path | Owner and required isolation check |
+| --- | --- |
+| [Local web launcher](../../../../apps/web/local-ui.mjs), Nest roots, legacy identity and inference, [six MCP tools](../../../../apps/backend/src/mcp/mcp-tool.providers.ts), schema and capabilities resources, CLI and bridge | P1/P4 integrator checks startup imports, handles and credentials. Extend [isolation.spec.ts](../../../../apps/backend/test/local-database/hcp-experiment/isolation.spec.ts) including a renamed store. Retain local MCP tool, admin and bridge tests. Prove old credentials cannot read or mutate a new profile. |
+| [Hosted development](../../../useful/HOSTED_DEVELOPMENT.md), OAuth, PostgreSQL/Prisma, Vertex AI and `local-identity:postgres-reference` | Hosted and reference owners retain separate startup, clients and contracts. Check `runtime-composition.spec.ts`, hosted identity and MCP tests. New startup needs none of these services or credentials. |
+| [Assisted pilot](../colleague-pilot/README.md), native menu, [installed demo](../../../useful/INSTALLED_MAC_APP.md#historical-demo-mode), `apps/desktop/runtime/demo*.mjs`, [source example](../../../../examples/demo-10-2026/README.md) and importer | Pilot and demo owners retain their stores, launchers, login, client setup, browser and package tests. [Importer evidence](../../../../examples/demo-10-2026/runtime.mjs) hashes the example and backend demo and bridge directories. Check that setup, seed and reset cannot select an HCP store. |
+| Identity seed (`seedInitialProfileMemory` and `createInitialProfileValue`), catalog and Prisma seeds, definition and sensitivity edits, location cascades | C6 storage owner keeps these legacy writers outside the profile. Attempt first login, direct seed, archive and location deletion against isolated fixtures. Check entry versions, authority and audit remain unchanged. |
+| Document upload, suggestions, V1 apply through `PreferenceService`, V2 [reviewed apply](../../../current/DOCUMENT_ANALYSIS.md) through `compareAndSetActive`, orchestrator, consolidation, search, model prompts and PDF form fill | C6 workflow owner retains both `reviewed-apply.spec.ts` suites and orchestrator tests. Before selecting any workflow, verify neither apply path bypasses review. Keep proposals separate from entries. Check synthetic markers never reach old prompts, schemas, PDFs or output files. |
+| Eval ingestion, exports and snapshots, Harbor memory sidecar, direct database scripts and administrative probes | Evaluation and tooling owners test the input and output boundaries. Use a distinct synthetic marker per profile and check old snapshots, diagnostics and exports for disclosure. Keep HCP fixture `producer.ts` private. |
+| User reset, history clear, [installed maintenance](../../../../apps/desktop/runtime/maintenance.mjs), backup, restore and [4B/4C recovery fixtures](c8d-demo-profiles.md#phase-4c3-recovery-decision) | Storage and C5 owners verify isolation on reset and restore. Keep the incompatible logical removal fixture out of normal stores. Preserve `recovery.test.cjs` and the [D3 obligations](#intervening-draft-4-requirements). Withdrawal retains history. |
+
+**Gap in the explicit route checks.** The [source browser test](../../../../apps/web/test/hcp-source-browser.test.mjs)
+probes 16 of the 28 API routes registered in [local UI HTTP](../../../../apps/backend/src/local-ui/local-ui-http.ts).
+The other 12 cover Claude and Codex open and status (4), temporary sharing
+and preference removal (2), exchange lookup (1), changes list and clear (2)
+and sensitive access status, start and end (3). This counts test cases only.
+The [P1 browser suite](../../../../apps/web/test/app-contributor-browser.test.mjs)
+extracts all 28 registrations, tries GET and POST with anonymous, current
+session and legacy credentials, checks empty refusal responses and compares
+entries and Activity before and after. Repeat against actual registrations
+at P4. The original source harness retains its narrower coverage.
 
 ## Baseline And Method
 
@@ -58,12 +126,10 @@ behavior are unverified. These groups are planning IDs, not an exhaustive list o
 every normative MUST or a compliance score. C0 expands the selected requirements
 into executable evidence; normative text governs schema differences.
 
-The [alignment plan](README.md#outcome-and-scope) now permits direct HCP redesign
-without backwards compatibility. Current-evidence cells remain observations of
-the assessed revision, not promises to retain those interfaces. Prospective work
-below follows that direction: fresh stores, permission to delete all existing CR
-application data and database migrations, and coordinated replacement of affected
-application consumers. Historical conversion is outside the planned scope.
+The [alignment plan](README.md#outcome-and-scope) allows a fresh design
+without historical conversion. Current-evidence cells describe the assessed
+revision. The [application plan](../hcp-app-migration/README.md#starting-point-and-decisions)
+keeps existing installations and retained stores intact.
 
 ## Authorization And Consent
 
@@ -93,10 +159,10 @@ See [local runtime boundaries](../../../current/LOCAL_APPLICATION.md).
 
 ### Historical Adoption And Bypass Inventory
 
-Fresh HCP stores are the target; all existing CR application data and database
-migrations may be discarded during implementation. Preservation, backups, and
-historical conversion are not delivery requirements. This documentation phase
-performs no deletion. Historical CR data is not an HCP v1 export. If conversion is
+Fresh stores need no legacy records or migration chain. The [shared path
+rules](README.md#historical-data-and-shared-paths) and [pilot reset policy](../colleague-pilot/README.md#pilot-reset-policy)
+still apply. This inventory grants no deletion authority.
+Historical CR data is not an HCP v1 export. If conversion is
 requested as later additional scope, faithful adoption depends on the facts
 available for each record. Keep unrepresentable records outside HCP-managed data;
 never manufacture authorization or assertion history. A deliberate fresh person
@@ -173,7 +239,7 @@ controls. Schema validation or tests mirroring new helper functions are insuffic
 C0 adds this prospective matrix at CR base `cb9d3f9fc36a6c90dcc5bcf96dbdd33e9bf70fa2`;
 **the assessed source evidence above is unchanged**. D8 now selects local SQLite
 only. Every row is an acceptance obligation or reasoned exclusion, **not a test
-pass**. The [scope record](README.md#c0-scope-record) fixes the contracts; this
+pass**. The [scope record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c0-scope-record) fixes the contracts; this
 matrix supplies observable checks. `Build` means build for C3, `Contract` means
 fixed at C0, `Deferred` names the disabled capability/dependency, and `N/A` means
 inapplicable to this bounded slice. CR-Q1's read contract was selected on
@@ -234,7 +300,7 @@ is the only selected HCP adapter. This is historical C1 evidence, not a C2 pass.
 
 ## C2 Requirement Selection (2026-11-08)
 
-The [concrete C2 plan](README.md#c2-activation-and-concrete-plan-2026-11-08) is
+The [concrete C2 plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c2-activation-and-concrete-plan-2026-11-08) is
 activated from merged C1 at `077d0a13b223d9f450e1464076e7a7a5b3ac4c05` and was
 independently reviewed before implementation. The canonical brief records focused
 C2 implementation evidence and corrections; final review/qualification passed
@@ -259,7 +325,7 @@ private entry IDs. C3 public retrieval is now activated by the November 9 instru
 ## C3 Requirement Selection (2026-11-09)
 
 Activated from C2 merge `6a7db3f5531557a489e6398945b352952e0220a0`; the
-[concrete plan](README.md#c3-concrete-implementation-plan) maps R04–R15/R17/R18
+[concrete plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c3-concrete-implementation-plan) maps R04–R15/R17/R18
 and renews affected C1/C2 authority/durability/isolation evidence (R01–R03/R16).
 The checkpoint table is an acceptance plan, not test results. Public writes,
 confirmations, inference and durable mutation replay remain R19/C4; full governance,
@@ -275,7 +341,7 @@ their deferred/inapplicable scope. No normative pin or conformance claim changes
 | R06/R10/R13 | Serialized final authority/policy revalidation, durable attempted-read audit, postcommit token/grant/current/selected/copy deadlines; revoke/policy races, slow recipient, injected failure and kill/reap/reopen | Receipt/client compliance and physical host loss not proved; pinned dormant deadline discrepancy unresolved |
 | R14/R15/R17/R18 | Independent human paginated history and conservative copy deadline, governance denial for context credentials, TLS-verified Chromium A1/A2/B journey and legacy route/credential rejection | No installed integration, notifications, canonical discovery or conformance claim |
 
-The [canonical checkpoint record](README.md#c3-implementation-checkpoints-2026-11-09)
+The [canonical checkpoint record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c3-implementation-checkpoints-2026-11-09)
 owns freeze-time commands, passed checks and carry-forward. Final review/CI and
 the human merge of PR #206 are recorded in the C4 activation; older pending
 statements retain their historical scope.
@@ -285,7 +351,7 @@ application candidate, not package/profile or independent-host interoperability.
 ## C4 Requirement Selection (2026-11-09)
 
 Activated from C3 merge `a1ad0c6c248af74f8353c26c7a86f2f43f1ee2ec` under
-the [concrete C4 plan](README.md#c4-activation-and-concrete-plan-2026-11-09).
+the [concrete C4 plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c4-activation-and-concrete-plan-2026-11-09).
 This expands C0-R19 and affected shared contracts, not a claim that they pass.
 Lucas selected CR-Q2 permission-change response-cache invalidation on November 11;
 on November 13 he selected original-request completion-only success with separately
@@ -308,7 +374,7 @@ No dependent backend changes precede those gates; C5–C8 remain unactivated.
 
 ### C4 Implementation Evidence (2026-11-13)
 
-The [local implementation/adoption record](README.md#c4-local-implementation-and-adoption-record-2026-11-13)
+The [local implementation/adoption record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c4-local-implementation-and-adoption-record-2026-11-13)
 maps the selected rows to person/model writes, exact human review and retained
 history, private controlled staging, per-edge conflict handling, durable retry
 receipts and original-channel minimal completion. The 57 focused write/graph tests,
@@ -326,11 +392,11 @@ completion behavior but does not alter the pinned normative target.
 ## C5 Planning Requirement Expansion (2026-11-14)
 
 C4 is merged in PR #207 at `666f9d1b5ff3dde322ad4c368b44d2f4399f203e`;
-its [merge/evidence record](README.md#c4-merge-and-c5-planning-ownership-2026-11-14)
+its [merge/evidence record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c4-merge-and-c5-planning-ownership-2026-11-14)
 supersedes earlier candidate-era pending statements. This table expands C0-R20 and
 affected shared rows for **the activated bounded C5 implementation**, at that base and the unchanged normative
 pin. The user authorized runtime after independent plan approval; this table is not a test result. The original source assessment
-above remains historical. The [C5 plan](README.md#c5-planning-and-decisions-2026-11-14)
+above remains historical. The [C5 plan](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-planning-and-decisions-2026-11-14)
 owns selected D1–D6 directions, including D3 hard-delete deferral, checkpoints,
 copy inventory and validation. These product selections do not resolve the named spec dependencies.
 
@@ -358,16 +424,19 @@ used to waive a MUST. Required source/OS/browser/persistence evidence, independe
 complete-diff review and all applicable exact-candidate CI follow the unchanged
 workflow. The original planning-only checks remain historical; the activated runtime
 candidate and focused evidence are recorded in the
-[C5 implementation checkpoint](README.md#c5-implementation-checkpoint-2026-11-15-utc).
+[C5 implementation checkpoint](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-implementation-checkpoint-2026-11-15-utc).
 C5-R01–R12/R14/R15 are implemented within the stated experimental boundaries,
-with final review/CI passed in merged PR #208; the [C5 merge record](README.md#c5-merge-and-c6-planning-ownership-2026-11-15) preserves scope and local aggregate crashes. C5-R13 remains an explicit capability gap.
+with final review/CI passed in merged PR #208; the [C5 merge record](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c5-merge-and-c6-planning-ownership-2026-11-15) preserves scope and local aggregate crashes. C5-R13 remains an explicit capability gap.
 
 ## C6 Current Access-Path Inventory (2026-11-15)
+
+**Historical C6 scope.** Follow the [P0 inventory](#p0-application-consumer-inventory)
+for replacement owners, current consumers and isolation checks.
 
 Refreshed by read-only source inspection at CR C5 merge
 `c3c953a769596930b5b760735344f3f89626fd55`. This supersedes the historical bypass
 inventory for C6 planning, not its original source observations. The
-[concrete proposal](README.md#c6-application-planning-2026-11-15) selects an isolated
+[concrete proposal](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c6-application-planning-2026-11-15) selects an isolated
 source dashboard only. No runtime was launched and no new behavior is proved here.
 Paths below are relative to the repository, primarily under `apps/backend/src/`.
 The inventory groups every current producer/consumer family, including direct
@@ -443,7 +512,7 @@ checks, the proposed freeze milestone and remaining platform/artifact evidence.
 ### C6 Merged Source Evidence
 
 The inventory above remains the application disposition for the first slice.
-The [implementation checkpoint](README.md#c6-source-implementation-checkpoint-2026-11-15)
+The [implementation checkpoint](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c6-source-implementation-checkpoint-2026-11-15)
 and [source runbook](../../../useful/HCP_SOURCE.md) now supersede planning-only
 availability statements for that slice. C6-R01/R02 have source dashboard inspection,
 view-only guard, exact replacement and authority tests. R03/R04 have actual source
@@ -451,9 +520,9 @@ process/SQLite fault, lost-reply, duplicate-suppression and reopen evidence. R05
 exact import isolation, real old-adapter denials and source-origin route denials.
 R06 has owned Chromium/TLS/lease checks and R07 has truthful source controls/runbook
 limits. Both fresh reviews approved the corrected source candidate in the
-[final handoff](README.md#c6-reviewed-source-handoff-2026-11-15); each result remains
+[final handoff](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#c6-reviewed-source-handoff-2026-11-15); each result remains
 bounded by its test inputs. PR #209 source CI passed; the
-[current status](README.md#demo-first-continuation-2026-11-19) records the accepted
+[November 19 status](https://github.com/loyalagents/context-router/blob/9dc2cb9f902b302ec5a5b3218a75d64c7e516bd8/docs/plans/active/hcp-alignment/README.md#demo-first-continuation-2026-11-19) records the accepted
 bounded human correction journey and deferred human Ctrl-C/full stop-reopen checks.
 The existing add-statement route is available code, not part of that human pass.
 No C5 pass is relabelled C6, and
@@ -461,11 +530,10 @@ no full-C6, installed-delivery, real-model or conformance claim is made.
 
 ### Current Completion Routing
 
-The first demo can reuse the existing management/read/review/write/release seams;
-small presentation separation permits independent UI ownership without a framework
-rewrite. C6 owns early UI handoff and polished source launch/navigation, memory
-browsing/detail, selected add/edit/review/history/grant flows and clear failure or
-uncertain results. Add and any newly selected controls need their own evidence.
+**Historical C6 handoff.** The assignments below describe the first source
+demo. [P1–P4](../hcp-app-migration/README.md) now own the shared app and
+client sequence. [HCP alignment](README.md#work-still-owned) retains the
+outstanding C5, C6, C8 and C9 obligations.
 
 | Remaining requirement/work | Owner and trigger |
 | --- | --- |
@@ -481,16 +549,17 @@ state, model, installed delivery or upstream change is activated by this plan.
 
 ## Assessment Boundary And Next Use
 
-C8 is now active under its [resolution/adoption brief](c8-resolution-brief.md).
-Batch A renews C4-R07 and C5-R11/R12/R14 for completion, duplicate suppression,
+The [C8 resolution and adoption record](c8-resolution-brief.md) tracks
+Batch A's renewal of C4-R07 and C5-R11/R12/R14 for completion, duplicate suppression,
 current authority and consumed-import recovery. It does not qualify write-only
 grants, hard deletion, the full MCP binding or additional governance completion
 contracts. The [Draft 4 adoption](#draft-4-adoption) supersedes the C0 pins.
 Earlier evidence keeps its original scope. C9 retains the remaining mandatory
 capability and profile work.
 
-The [alignment plan](README.md) owns architecture choices, activation decisions,
-checkpoint order, adoption evaluation, and validation. The [local question record][questions]
+The [application plan](../hcp-app-migration/README.md) owns the cutover.
+The [alignment plan](README.md) owns protocol decisions, adoption evaluation
+and qualification. The [local question record][questions]
 owns open protocol questions and example/tooling findings while we test the current
 HCP materials. Concrete adoption evidence can support later focused upstream
 improvements. Neither document changes the specification or activates the migration.

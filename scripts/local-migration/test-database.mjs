@@ -153,8 +153,10 @@ export async function withVerifiedPostgresClient(
       endpoint,
       client.connection?.stream?.remoteAddress ?? null,
     );
-    result = await awaitWithSignal(() => callback(client), signal, () =>
-      client.connection?.stream?.destroy(),
+    result = await awaitWithSignal(
+      () => callback(client, pinnedConnectionString),
+      signal,
+      () => client.connection?.stream?.destroy(),
     );
   } catch (error) {
     primaryError = error;
@@ -205,7 +207,24 @@ export async function validateAdministrationDatabase(
   return withVerifiedPostgresClient(
     repositoryRoot,
     administrationUrl,
-    async () => undefined,
+    async (client, pinnedConnectionString) => {
+      // pg can inherit PGPORT. The isolated Prisma process does not.
+      const url = new URL(pinnedConnectionString);
+      const port = client.port;
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error("Cannot pin the verified PostgreSQL administration port");
+      }
+      if (!url.port) {
+        // A hostless socket URL needs an authority to carry the port.
+        // The verified host query parameter still selects the socket.
+        if (!url.hostname && url.searchParams.get("host")) url.hostname = "127.0.0.1";
+        url.port = String(port);
+      }
+      if (url.port !== String(port)) {
+        throw new Error("Cannot pin the verified PostgreSQL administration port");
+      }
+      return url.href;
+    },
     options,
   );
 }
@@ -435,6 +454,8 @@ export async function prepareTestAdministration({
   repositoryRoot,
   diagnosticsDirectory,
   environment = process.env,
+  lookup,
+  createClient,
   signal,
   cleanupSignal,
   lifecycle,
@@ -455,14 +476,16 @@ export async function prepareTestAdministration({
     });
     try {
       if (signal?.aborted) throw signal.reason;
-      await validateAdministrationDatabase(
+      // Keep creation, Prisma and cleanup on the same address even when
+      // localhost resolves to more than one loopback server.
+      const administrationUrl = await validateAdministrationDatabase(
         repositoryRoot,
         environment.MIGRATION_TEST_ADMIN_URL,
-        { signal },
+        { signal, lookup, createClient },
       );
       await lifecycle?.acquired?.(resourceId);
       return {
-        administrationUrl: environment.MIGRATION_TEST_ADMIN_URL,
+        administrationUrl,
         source: "supplied-loopback-administration-url",
         cleanup: async () => {},
       };

@@ -49,7 +49,182 @@ import {
   formatPreflightEvidence,
   terminationGraceForPhase,
 } from "./migration-gate.mjs";
-import { RESTART_SMOKE_BOUNDED_CLEANUP_BUDGET_MS } from "./restart-smoke.mjs";
+import { RESTART_SMOKE_BOUNDED_CLEANUP_BUDGET_MS, waitForRestartBrowser } from "./restart-smoke.mjs";
+
+const restartRunner = {
+  GITHUB_ACTIONS: "true", GITHUB_JOB: "restart", RUNNER_OS: "Linux",
+  CI_RESTART_INSTALL_CHROMIUM: "github-hosted", RUNNER_TEMP: "/private/runner",
+  PLAYWRIGHT_BROWSERS_PATH: "/private/runner/playwright", PATH: "/bin", HOME: "/runner",
+  MIGRATION_TEST_ADMIN_URL: "private", DATABASE_URL: "private", GITHUB_TOKEN: "private",
+};
+
+test("restart joins the pinned browser install and the isolated workspace before probing", { timeout: 5000 }, async () => {
+  const ready = Promise.withResolvers(), installing = Promise.withResolvers();
+  let finished = false;
+  const workspace = { workspace: "/disposable" };
+  const result = await timingGate.prepareRestartWorkspace("/logs", new AbortController().signal, {}, {
+    environment: restartRunner,
+    async prepare(directory, signal, options) {
+      assert.equal(directory, "/logs");
+      assert.equal(options.parallelStore, true);
+      ready.resolve();
+      await installing.promise;
+      signal.throwIfAborted();
+      return workspace;
+    },
+    async commandRunner(argv, options) {
+      assert.deepEqual(argv, [process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"]);
+      assert.equal(options.timeoutMs, 600_000);
+      assert.equal(options.env.PLAYWRIGHT_BROWSERS_PATH, restartRunner.PLAYWRIGHT_BROWSERS_PATH);
+      assert.ok(!Object.values(options.env).includes("private"));
+      assert.equal(options.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS, undefined);
+      installing.resolve();
+      await ready.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      finished = true;
+      return { outputTail: "ignored" };
+    },
+  });
+  assert.equal(result, workspace);
+  assert.ok(finished);
+});
+
+test("restart starts the child during install and verifies the private browser before probes", { timeout: 5000 }, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "restart-install-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const events = [], building = Promise.withResolvers();
+  const result = await timingGate.prepareRestartWorkspace(root, undefined, {}, {
+    environment: restartRunner,
+    prepare: async () => ({ workspace: "/source" }),
+    async commandRunner() {
+      await building.promise;
+      events.push("installed");
+      return { outputTail: "" };
+    },
+    async runSmoke(prepared, signal, browser) {
+      assert.equal(prepared.workspace, "/source");
+      assert.ok(browser.remainingMs > 0 && browser.remainingMs <= 600_000);
+      events.push("building");
+      building.resolve();
+      return waitForRestartBrowser(prepared.workspace, {
+        PLAYWRIGHT_BROWSERS_PATH: browser.root, MIGRATION_RESTART_BROWSER_READY: browser.ready,
+      }, signal, (workspace, env, privateRoot) => {
+        assert.equal(workspace, "/source");
+        assert.equal(env.PLAYWRIGHT_BROWSERS_PATH, restartRunner.PLAYWRIGHT_BROWSERS_PATH);
+        assert.equal(privateRoot, restartRunner.PLAYWRIGHT_BROWSERS_PATH);
+        events.push("verified");
+        return { executable: "/verified/chromium" };
+      });
+    },
+  });
+  assert.equal(result, "/verified/chromium");
+  assert.deepEqual(events, ["building", "installed", "verified"]);
+});
+
+test("restart cannot use a file, symlink or cancelled installation as readiness", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "restart-marker-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ready = path.join(root, "ready");
+  const env = { MIGRATION_RESTART_BROWSER_READY: ready, PLAYWRIGHT_BROWSERS_PATH: "/private/playwright" };
+  const check = signal => waitForRestartBrowser("/source", env, signal, assert.fail);
+  await writeFile(ready, "stale");
+  await assert.rejects(check(), /browser readiness/);
+  await rm(ready);
+  await symlink(root, ready);
+  await assert.rejects(check(), /browser readiness/);
+  await rm(ready);
+  const controller = new AbortController();
+  const pending = check(controller.signal);
+  controller.abort(new Error("cancelled browser"));
+  await assert.rejects(pending, /cancelled browser/);
+});
+
+test("installer failure cancels and drains an already running restart child", { timeout: 5000 }, async () => {
+  const building = Promise.withResolvers();
+  let drained = false;
+  await assert.rejects(timingGate.prepareRestartWorkspace("/logs", undefined, {}, {
+    environment: restartRunner,
+    prepare: async () => ({}),
+    async commandRunner() { await building.promise; throw new Error("install failed"); },
+    async runSmoke(_, signal) {
+      building.resolve();
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      await new Promise(resolve => setImmediate(resolve));
+      drained = true;
+      signal.throwIfAborted();
+    },
+  }), /install failed/);
+  assert.equal(drained, true);
+});
+
+test("restart accepts only the original private scratch mount and ignores it locally", async () => {
+  const root = "/tmp/cr-restart.abcdefgh";
+  const config = { CI_RESTART_SCRATCH: root, CI_RESTART_SCRATCH_ID: "11:23" };
+  const info = { uid: process.getuid(), mode: 0o700, dev: 11n, ino: 23n, isDirectory: () => true };
+  const check = (overrides, resolved = root) =>
+    timingGate.restartWorkspaceParent(config, async () => ({ ...info, ...overrides }), async () => resolved);
+  assert.equal(await check({}), root);
+  assert.equal(await timingGate.restartWorkspaceParent({}), undefined);
+  for (const change of [{ uid: info.uid + 1 }, { mode: 0o755 }, { dev: 12n }, { ino: 24n }, { isDirectory: () => false }]) {
+    await assert.rejects(check(change), /changed identity/);
+  }
+  await assert.rejects(check({}, "/other"), /changed identity/);
+  await assert.rejects(timingGate.restartWorkspaceParent({ ...config, CI_RESTART_SCRATCH: "/tmp" }), /Invalid/);
+  await timingGate.prepareRestartWorkspace("/logs", undefined, {}, {
+    environment: config,
+    prepare: async (_, signal, options) => assert.equal(options.workspaceParent, undefined),
+  });
+});
+
+test("local smoke keeps its prepared browser and CI refuses ambiguous installation targets", async () => {
+  const invoke = environment => timingGate.prepareRestartWorkspace("/logs", new AbortController().signal, {}, {
+    environment, prepare: async (_, signal, options) => options.parallelStore,
+    commandRunner: () => assert.fail("unexpected installer"),
+  });
+  assert.equal(await invoke({}), true);
+  for (const overrides of [
+    { RUNNER_OS: "macOS" }, { CI_RESTART_INSTALL_CHROMIUM: "self-hosted" },
+    { CI_RESTART_INSTALL_CHROMIUM: undefined }, { GITHUB_JOB: "packaging" },
+    { RUNNER_TEMP: "relative" }, { PLAYWRIGHT_BROWSERS_PATH: "/other" },
+    { LOCAL_UI_BROWSER_EXECUTABLE: "/other" }, { GITHUB_ACTIONS: "false" },
+  ]) await assert.rejects(invoke({ ...restartRunner, ...overrides }), /restart browser/);
+});
+
+for (const failure of ["install", "workspace", "abort"]) {
+  test("restart setup cancels and drains both tasks on " + failure, { timeout: 5000 }, async () => {
+    const controller = new AbortController();
+    const ready = Promise.withResolvers();
+    const primary = new Error(failure);
+    let drained = false, ownership;
+    async function task(branch, signal) {
+      if (branch === failure || (failure === "abort" && branch === "install")) {
+        await ready.promise;
+        if (failure === "abort") controller.abort(primary);
+        else throw primary;
+      } else {
+        const stopped = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+        ready.resolve();
+        await stopped;
+        await new Promise(resolve => setImmediate(resolve));
+        drained = true;
+      }
+      signal.throwIfAborted();
+    }
+    const run = timingGate.prepareRestartWorkspace("/logs", controller.signal, {
+      onWorkspaceCreated: item => { ownership = item; },
+    }, {
+      environment: restartRunner,
+      prepare: (_, signal, options) => {
+        options.onWorkspaceCreated("partial");
+        return task("workspace", signal);
+      },
+      commandRunner: (_, { signal }) => task("install", signal),
+    });
+    await assert.rejects(run, error => error === primary);
+    assert.equal(ownership, "partial");
+    assert.ok(drained);
+  });
+}
 
 const manifest = JSON.parse(
   await readFile(new URL("./gate-phases.json", import.meta.url), "utf8"),

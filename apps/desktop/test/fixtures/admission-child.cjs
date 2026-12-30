@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
+const { observeRevocation } = require('./model-revocation.cjs');
 const { DatabaseSync } = require('node:sqlite');
 const base = path.resolve(__dirname, '../../../backend/dist');
 const managed = require(path.join(base, 'infrastructure/managed/managed-admission.js'));
@@ -100,19 +101,22 @@ const paths = { databaseRoot: path.join(envelope, 'stores', 'a'.repeat(32), 'dat
     if (action.endsWith('-malformed')) fs.writeFileSync(file, '{', { mode: 0o600 });
     if (action.endsWith('-missing')) fs.unlinkSync(file);
     let denied = false;
-    if (action.startsWith('model-worker-revoke')) {
+    const viaWorker = action.startsWith('model-worker-revoke');
+    if (viaWorker) {
       const worker = new Worker(`const {workerData,parentPort}=require('node:worker_threads');try {require(workerData.module).admitManagedWorker(workerData.admission);parentPort.postMessage(false);}catch{parentPort.postMessage(true);}`, {
         eval: true, env: {}, workerData: { module: path.join(base, 'infrastructure/managed/managed-admission.js'), admission: workerAdmission },
       });
       worker.on('message', value => { denied = value; });
       await new Promise((resolve, reject) => { worker.once('exit', resolve); worker.once('error', reject); });
     } else try { managed.managedWorkerAdmission(); } catch { denied = true; }
-    connection.close();
-    const aborted = authority.signal.aborted;
-    // Bound the assertion itself; always close the service and actual fixture sockets.
-    const cancelled = await Promise.race([result, new Promise(resolve => { const timer = setTimeout(() => resolve(false), 1500); timer.unref(); })]);
-    for (const close of cleanup) await close();
-    return console.log(JSON.stringify({ admitted: true, denied, aborted, cancelled }));
+    try {
+      const observed = observeRevocation(authority.signal, result, viaWorker ? workerAdmission.stop : undefined);
+      connection.close();
+      const { aborted, cancelled } = await observed;
+      return console.log(JSON.stringify({ admitted: true, denied, aborted, cancelled }));
+    } finally {
+      for (const close of cleanup) await close();
+    }
   }
   if (action === 'identity-denied' || action === 'identity-revoke') {
     const { LocalIdentityFileStore } = require(path.join(base, 'modules/auth/local-identity-filesystem.js'));

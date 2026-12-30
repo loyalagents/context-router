@@ -2517,6 +2517,136 @@
       ]
     },
     {
+      "id": "product-ci-native-evidence",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-native-reuse.mjs",
+          "fingerprints": [
+            "await fetch(`https://api.github.com/repos/${repository}/${endpoint}`",
+            "redirect: 'error', signal: AbortSignal.timeout(8000)"
+          ]
+        }
+      ],
+      "destination": "GitHub REST API for this repository, only during Product CI main push selection and aggregation",
+      "payload": "Read-only Actions token, repository name, commit and workflow identifiers for merged PR, job and Git tree verification",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
+      "id": "product-ci-mac-retry",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-retry-macos.mjs",
+          "fingerprints": [
+            "await fetchImpl(`https://api.github.com/repos/${repository}/${endpoint}`",
+            "redirect: 'error', signal: AbortSignal.timeout(10000)",
+            "await github(`actions/jobs/${mac.id}/rerun`, 'POST')"
+          ]
+        }
+      ],
+      "destination": "GitHub REST API for this repository from the default-branch Mac capacity retry workflow",
+      "payload": "Job-scoped Actions token with rerun permission and repository, workflow, commit, pull request, check and job identifiers. The sole write requests a rerun of an unassigned Product CI native job and its aggregate or the single unassigned scheduled native qualification job.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
+      "id": "product-ci-apt-mirrors",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-apt-mirrors.mjs",
+          "fingerprints": [
+            "environment.CI_APT_RUNNER !== 'github-hosted'",
+            "fetchImpl(url, { signal, redirect: 'error', credentials: 'omit' })",
+            "'-updates/InRelease'",
+            "execFileSync('sudo', ['-n', 'sh', '-ec'",
+            "'prefer-archive', digest(before), digest(after)",
+            "sha256sum --check --status"
+          ]
+        }
+      ],
+      "destination": "Existing regional and archive Ubuntu mirrors and the local APT mirror list on disposable hosted Ubuntu Product CI runners",
+      "payload": "Two credential-free GET requests for the public updates InRelease index using the runner distribution codename. A fixed privileged command receives two expected digests to swap only the archive priorities while preserving all fallback URLs.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
+      "id": "product-ci-chromium-fonts",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-chromium-fonts.mjs",
+          "fingerprints": [
+            "execFileSync('apt-cache', ['--no-all-versions', 'show', ...packages]",
+            "execFileSync('sudo', ['-n', 'sh', '-ec'",
+            "sha256sum --check --status"
+          ]
+        }
+      ],
+      "destination": "Local APT index and privileged archive cache on disposable Ubuntu Product CI runners",
+      "payload": "Fixed font package names and inherited runner environment for local subprocesses. Archive publication receives only the APT filename, expected digest and verified public font bytes.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
+      "id": "product-ci-chromium-install",
+      "sources": [
+        {
+          "path": "scripts/local-migration/migration-gate.mjs",
+          "fingerprints": [
+            "commandRunner([process.execPath, \"scripts/local-migration/ci-install-chromium.mjs\", \"smoke\"]"
+          ]
+        },
+        {
+          "path": "scripts/local-migration/ci-install-chromium.mjs",
+          "fingerprints": [
+            "spawn(process.execPath, [cli, ...args], { env, stdio: apt ? ['inherit', 'pipe', 'inherit'] : 'inherit' })",
+            "run(['install-deps', 'chromium'])",
+            "const validationMs = await run(install)"
+          ]
+        }
+      ],
+      "destination": "Workspace Playwright CLI, Ubuntu package repositories and Playwright browser distribution on disposable Ubuntu Product CI runners",
+      "payload": "Pinned Chromium installation and dependency commands, runner environment and private browser directory. Prefetch defers host validation until both installation tasks settle.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
+      "id": "product-ci-web-tests",
+      "sources": [
+        {
+          "path": "scripts/local-migration/ci-test-partitions.mjs",
+          "fingerprints": [
+            "spawnSync(process.execPath, args, { stdio: 'inherit' })",
+            "historicalArguments(lane) : webArguments(lane)",
+            "'--unhandled-rejections=strict', '--test', '--test-concurrency=2'",
+            "return ['--test', '--test-concurrency=1', ...partition(files, lane)]",
+            "return ['--test', '--test-concurrency=2', ...partition(files, lane)]"
+          ]
+        }
+      ],
+      "destination": "The current Node executable on the web test runner",
+      "payload": "Node test flags with at most two concurrent files (two serial workers for paired historical demos), strict unhandled rejections for web suites, selected web or historical demo test paths and the inherited test environment.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "02"
+      ]
+    },
+    {
       "id": "migration-gate-loopback-probes",
       "sources": [
         {
@@ -2563,6 +2693,7 @@
           "path": "scripts/local-migration/restart-smoke.mjs",
           "fingerprints": [
             "net.connect({ host, port })",
+            "commandRunner([\"pnpm\", \"--filter\", ...args]",
             "spawn(process.execPath, [BACKEND_PRODUCTION_ENTRYPOINT]",
             "const response = await fetch(url, { ...options, signal })"
           ]
@@ -3357,7 +3488,7 @@
         {
           "path": "apps/backend/src/infrastructure/hcp-experiment/source.ts",
           "fingerprints": [
-            "execFileSync(\"openssl\", args",
+            "execFileSync(openssl, args",
             "timeout: 15_000"
           ]
         },
@@ -3370,8 +3501,29 @@
           ]
         }
       ],
-      "destination": "Explicit source-only synthetic sandbox. OpenSSL creates a private seven-day local fixture CA/leaf without a network call. Existing pinned Playwright Chromium opens only the configured as.hcp.test loopback origin with profile-local CA trust, no OS trust change, no download, and separate bounded browser ownership. No installed/personal composition.",
-      "payload": "Exactly human-approved synthetic fixtures and browser management forms. Credential value stays in its private file until a person enters it in the owned sign-in page; no credentials in argv, URL, environment or launcher output. Browser page requests to other origins are aborted. Chromium background networking is disabled by the pinned Playwright defaults; this is not whole-system egress qualification.",
+      "destination": "Source sandbox with a private seven-day fixture CA and local-only Playwright trust. Chromium visits the configured loopback provider and the registered callback. The installed composition has separate controls below.",
+      "payload": "Synthetic fixtures, consent and management forms. Source credentials and TLS keys remain private to their sandbox. The browser has a dedicated profile and no OS trust changes. Whole-system egress is unqualified.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "09"
+      ]
+    },
+    {
+      "id": "isolated-hcp-contributor",
+      "sources": [
+        {
+          "path": "apps/web/contributor/Session.tsx",
+          "fingerprints": [
+            "'/manage/app/'",
+            "mode: 'same-origin'",
+            "credentials: 'omit'",
+            "redirect: 'error'"
+          ]
+        }
+      ],
+      "destination": "The explicitly started contributor dashboard's own ephemeral IPv4 loopback origin, limited to its private management API.",
+      "payload": "Synthetic profile data, a single-use unlock or run-local browser session and CSRF, review input and one-use handles. Provider, OAuth and MCP credentials remain outside React.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
@@ -3412,6 +3564,117 @@
       "disposition": "RETAIN",
       "ownerSteps": [
         "07"
+      ]
+    },
+    {
+      "id": "isolated-profile-connection",
+      "sources": [
+        {
+          "path": "apps/desktop/src/profiles/build.mjs",
+          "fingerprints": [
+            "\"/usr/bin/clang\"",
+            "assert.equal(hash(process.execPath), pin)"
+          ]
+        },
+        {
+          "path": "apps/desktop/src/profiles/dashboard.mjs",
+          "fingerprints": [
+            "chromium.launch({",
+            "serviceWorkers: \"block\"",
+            "url.origin !== ui.origin",
+            "app.mcpPort === 0"
+          ]
+        },
+        {
+          "path": "apps/desktop/src/profiles/main.mjs",
+          "fingerprints": [
+            "chromium.launch({",
+            "offline: true",
+            "spawn(here(\"verify\")",
+            "execFileSync(here(\"verify\")",
+            "net.createServer("
+          ]
+        },
+        {
+          "path": "apps/desktop/src/profiles/peer.c",
+          "fingerprints": [
+            "LOCAL_PEERTOKEN",
+            "proc_pidpath_audittoken",
+            "sandbox_init(\"(version 1)(deny default)\"",
+            "socket(AF_UNIX",
+            "htonl(INADDR_LOOPBACK)"
+          ]
+        }
+      ],
+      "destination": "Opt-in private Mac installation for local synthetic profiles. The separate dashboard stage uses its own fresh model-free loopback dashboard with HTTP MCP disabled. The app launches an isolated Playwright browser and a local clock and Unix peer verifier. A confined stdio relay connects to the app socket. A denied outbound probe targets loopback port zero.",
+      "payload": "Tool descriptions, pairing code before approval, fixed denials and the explicitly approved synthetic response preference. The host may send these to an external model. Require separate authorization before connecting it. The management view and Activity remain local. No HCP or personal stores.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "09"
+      ]
+    },
+    {
+      "id": "installed-hcp-controlled-demo",
+      "sources": [
+        {
+          "path": "apps/desktop/native/hcp.m",
+          "fingerprints": [
+            "posix_spawn(&pid",
+            "POSIX_SPAWN_CLOEXEC_DEFAULT",
+            "socketpair(AF_UNIX"
+          ]
+        },
+        {
+          "path": "apps/desktop/runtime/hcp/controller.mjs",
+          "fingerprints": [
+            "await startModelRelay({",
+            "check(!local && offline && test && permission === \"inspect\")",
+            "upstream: fixture.upstream",
+            "session().guardReads",
+            "await serveInstalled("
+          ]
+        },
+        {
+          "path": "apps/desktop/runtime/hcp/host.mjs",
+          "fingerprints": [
+            "profile.offline === true",
+            "!profile.localReview",
+            "await peer(launch)",
+            "verifyHost(binary)"
+          ]
+        },
+        {
+          "path": "apps/desktop/runtime/hcp/local-review.mjs",
+          "fingerprints": [
+            "https.request(",
+            "new URL(\"/v2/mcp\", issuer)",
+            "rejectUnauthorized: true",
+            "address: \"127.0.0.1\"",
+            "authorization: \"Bearer \" + token"
+          ]
+        },
+        {
+          "path": "scripts/hcp/authorize-host.mjs",
+          "fingerprints": [
+            "server.listen(Number(callback.port), \"127.0.0.1\""
+          ]
+        },
+        {
+          "path": "scripts/hcp/model-relay.mjs",
+          "fingerprints": [
+            "https://api.anthropic.com",
+            "server.listen(0, \"127.0.0.1\"",
+            "conversation.authorize()"
+          ]
+        }
+      ],
+      "destination": "Explicit installed HCP demo only. The native supervisor starts the bundled controller. The local client connects to the TLS provider and callback on IPv4 loopback. Only the separate controlled offline fixture starts a guest and a relay with a mandatory fake loopback upstream. There is no live planner or model connection.",
+      "payload": "The local HCP bearer authenticates grant inspection, tool listing and fixed synthetic calls. References, results and denials remain local. Private control channels carry lifecycle commands, status and the permitted local answer. Only the controlled fixture uses synthetic guest and relay credentials. The test-only planner runs before staging with fixed instructions, outside the installed runtime.",
+      "defaultRuntime": false,
+      "disposition": "RETAIN",
+      "ownerSteps": [
+        "09"
       ]
     }
   ],
@@ -4571,6 +4834,30 @@
       "reference": "/mcp"
     },
     {
+      "path": "apps/desktop/runtime/hcp/conversation.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-protected-resource"
+    },
+    {
+      "path": "apps/desktop/runtime/hcp/discovery.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-authorization-server"
+    },
+    {
+      "path": "apps/desktop/runtime/hcp/discovery.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-protected-resource"
+    },
+    {
+      "path": "apps/desktop/runtime/hcp/local-review.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-protected-resource"
+    },
+    {
       "path": "apps/local-orchestrator/src/server/analysis-client.ts",
       "contract": "http",
       "kind": "route",
@@ -4581,6 +4868,18 @@
       "contract": "http",
       "kind": "route",
       "reference": "/graphql"
+    },
+    {
+      "path": "apps/desktop/src/profiles/dashboard.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/logout"
+    },
+    {
+      "path": "apps/desktop/src/profiles/dashboard.mjs",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/temporary"
     },
     {
       "path": "apps/web/.env.example",
@@ -4841,6 +5140,18 @@
       "reference": "/api/local/mcp/changes/clear"
     },
     {
+      "path": "apps/web/components/local/TemporarySharingPanel.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/temporary"
+    },
+    {
+      "path": "apps/web/components/local/TemporarySharingPanel.tsx",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/preferences/removal"
+    },
+    {
       "path": "apps/web/lib/authenticated-fetch.ts",
       "contract": "http",
       "kind": "route",
@@ -4965,6 +5276,18 @@
       "contract": "http",
       "kind": "route",
       "reference": "/api/local/mcp/targets"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/temporary"
+    },
+    {
+      "path": "apps/web/lib/local-transport.ts",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/preferences/removal"
     },
     {
       "path": "apps/web/lib/local-transport.ts",
@@ -5199,6 +5522,30 @@
       "contract": "http",
       "kind": "route",
       "reference": "/api/local/mcp/changes/clear"
+    },
+    {
+      "path": "docs/plans/active/hcp-alignment/c8c-installed-claude-demo.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-authorization-server"
+    },
+    {
+      "path": "docs/plans/active/hcp-alignment/c8c-installed-claude-demo.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/.well-known/oauth-protected-resource"
+    },
+    {
+      "path": "docs/plans/active/hcp-alignment/c8d-demo-profiles.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/mcp/temporary"
+    },
+    {
+      "path": "docs/plans/active/hcp-alignment/c8d-demo-profiles.md",
+      "contract": "http",
+      "kind": "route",
+      "reference": "/api/local/preferences/removal"
     },
     {
       "path": "docs/plans/active/mcp-client-names/README.md",
@@ -5799,6 +6146,12 @@
       }
     },
     {
+      "path": "apps/desktop/native/hcp.m",
+      "sinks": {
+        "native-exec": 1
+      }
+    },
+    {
       "path": "apps/desktop/native/menu.m",
       "sinks": {
         "native-task-launch": 1,
@@ -5831,6 +6184,13 @@
       }
     },
     {
+      "path": "apps/desktop/runtime/hcp/local-review.mjs",
+      "sinks": {
+        "http-client": 1,
+        "node-http-import": 1
+      }
+    },
+    {
       "path": "apps/desktop/runtime/lifetime.mjs",
       "sinks": {
         "exec-file": 1
@@ -5858,6 +6218,25 @@
       "path": "apps/desktop/src/package.mjs",
       "sinks": {
         "subprocess-wrapper": 1
+      }
+    },
+    {
+      "path": "apps/desktop/src/profiles/build.mjs",
+      "sinks": {
+        "exec-file": 1
+      }
+    },
+    {
+      "path": "apps/desktop/src/profiles/main.mjs",
+      "sinks": {
+        "exec-file": 1,
+        "spawn": 1
+      }
+    },
+    {
+      "path": "apps/desktop/src/profiles/peer.c",
+      "sinks": {
+        "native-connect": 4
       }
     },
     {
@@ -5894,6 +6273,12 @@
       "path": "apps/web/app/dashboard/preferences/PreferencesClient.tsx",
       "sinks": {
         "apollo-http-link": 1
+      }
+    },
+    {
+      "path": "apps/web/contributor/Session.tsx",
+      "sinks": {
+        "fetch": 1
       }
     },
     {
@@ -6035,6 +6420,43 @@
       "path": "scripts/local-migration/check-generated-integrity.mjs",
       "sinks": {
         "subprocess-wrapper": 4
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-apt-mirrors.mjs",
+      "sinks": {
+        "exec-file": 1,
+        "fetch": 1
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-chromium-fonts.mjs",
+      "sinks": {
+        "exec-file": 2
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-install-chromium.mjs",
+      "sinks": {
+        "spawn": 1
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-native-reuse.mjs",
+      "sinks": {
+        "fetch": 1
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-retry-macos.mjs",
+      "sinks": {
+        "fetch": 1
+      }
+    },
+    {
+      "path": "scripts/local-migration/ci-test-partitions.mjs",
+      "sinks": {
+        "spawn": 1
       }
     },
     {
@@ -6280,7 +6702,7 @@
       "path": "scripts/local-migration/migration-gate.mjs",
       "sinks": {
         "exec-file": 1,
-        "subprocess-wrapper": 6
+        "subprocess-wrapper": 7
       }
     },
     {
@@ -6292,7 +6714,7 @@
         "net-connect": 2,
         "node-http-import": 1,
         "spawn": 2,
-        "subprocess-wrapper": 9
+        "subprocess-wrapper": 11
       }
     },
     {
@@ -6302,7 +6724,7 @@
         "net-connect": 1,
         "node-http-import": 1,
         "spawn": 1,
-        "subprocess-wrapper": 10
+        "subprocess-wrapper": 7
       }
     },
     {

@@ -1,0 +1,4 @@
+(version 1)
+(allow default)
+(deny network*)
+(deny mach-lookup (global-name "com.apple.dnssd.service"))

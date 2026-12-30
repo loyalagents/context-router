@@ -4,14 +4,16 @@ import path from 'node:path';
 const fail = () => {
   throw new Error('Credential unavailable');
 };
-const same = (a, b) =>
+// Creating a sibling directory can change an ancestor's link count without
+// changing its identity or permissions. File link counts must remain stable.
+const sameIdentity = (a, b) =>
   a.dev === b.dev &&
   a.ino === b.ino &&
   a.uid === b.uid &&
-  a.mode === b.mode &&
-  a.nlink === b.nlink;
+  a.mode === b.mode;
+const sameFile = (a, b) => sameIdentity(a, b) && a.nlink === b.nlink;
 const stable = (a, b) =>
-  same(a, b) &&
+  sameFile(a, b) &&
   a.size === b.size &&
   a.mtimeMs === b.mtimeMs &&
   a.ctimeMs === b.ctimeMs;
@@ -83,7 +85,7 @@ export function readCredential(file) {
     const after = fs.fstatSync(fd);
     if (
       length !== opened.size ||
-      !same(opened, after) ||
+      !sameFile(opened, after) ||
       opened.size !== after.size ||
       opened.mtimeMs !== after.mtimeMs ||
       opened.ctimeMs !== after.ctimeMs ||
@@ -91,7 +93,7 @@ export function readCredential(file) {
     )
       fail();
     for (const ancestor of ancestors)
-      if (!same(ancestor.stat, fs.lstatSync(ancestor.name))) fail();
+      if (!sameIdentity(ancestor.stat, fs.lstatSync(ancestor.name))) fail();
     if (fs.realpathSync(parent) !== parent) fail();
     const text = new TextDecoder('utf-8', { fatal: true }).decode(
       bytes.subarray(0, length),

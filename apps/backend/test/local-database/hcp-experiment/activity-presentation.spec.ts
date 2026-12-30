@@ -1,5 +1,26 @@
 import { activityPage } from "../../../src/infrastructure/hcp-experiment/activity-presentation";
 
+it("labels synthetic logical removal without exposing free text", () => {
+  const html = activityPage(
+    {
+      events: [
+        {
+          eventId: "event",
+          eventType: "context.logicalRemoval",
+          timestamp: "2026-11-25T12:00:00Z",
+          data: { reason: "PRIVATE-REASON" },
+        },
+      ],
+      associations: [{}],
+      filters: {},
+      nextCursor: null,
+    },
+    20,
+  );
+  expect(html).toContain("Memory removed from this fixture");
+  expect(html).not.toMatch(/Recorded event|PRIVATE-REASON/);
+});
+
 it.each([
   ["2026-11-25T11:59:59Z", true],
   ["2026-11-25T12:00:00Z", true],
@@ -163,6 +184,13 @@ it("describes notification acknowledgements and zero-import outcomes without cla
   expect(
     render("revocation.notified", { outcome: "delivered", attempts: 1 }),
   ).toContain("endpoint acknowledged delivery");
+  expect(
+    render("revocation.notified", {
+      outcome: "delivered",
+      attempts: 1,
+      lastUseUntil: "2026-11-25T12:55:00Z",
+    }),
+  ).toContain("Original last copy deadline");
   expect(
     render("context.imported", {
       outcomes: [{ id: "entry", outcome: "skipped" }],

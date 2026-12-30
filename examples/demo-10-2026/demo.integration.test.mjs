@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { prepareDemo, backend, readManifest, verifyDemo, history, configuration } from './runtime.mjs';
+import { prepareDemo as prepareDemoFixture, backend, readManifest, verifyDemo as verifyDemoFixture, history, configuration } from './runtime.mjs';
 import { loadDemoPlan, defaultInput } from './records.mjs';
 import { connect, call, importEntries } from './mcp-import.mjs';
+import { timedHistorical } from '../../scripts/local-migration/ci-frontend-timing.mjs';
+
+const prepareDemo = timedHistorical('integration', 'prepareDemo', prepareDemoFixture);
+const verifyDemo = timedHistorical('integration', 'verifyDemo', verifyDemoFixture);
 
 test('fresh demo uses real SQLite/MCP: complete import, independent clients, portable update, scoped denial, persistence', async t => {
   const parent = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cr-demo-integration-')));

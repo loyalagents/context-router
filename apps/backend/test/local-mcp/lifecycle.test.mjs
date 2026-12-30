@@ -456,10 +456,14 @@ test('demo capture does not invent a reply after cancellation or a disconnected 
   const held=hold(f.runtime.application.get(PreferenceSearchTool));f.cleanups.push(held.release);
   const pending=call(f,a,0); await until(()=>held.entered===1); await cancel(f,a,0);
   assert.equal((await pending).text,'');
+  const disconnected = f.watchNextDisconnect();
   const request=http.request(f.url,{method:'POST',headers:{authorization:`Bearer ${a.token}`,accept:'application/json, text/event-stream','content-type':'application/json',...a.headers}});
   request.on('error',()=>{});request.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'searchPreferences',arguments:{}}}));
-  await until(()=>held.entered===2);const closed=new Promise(resolve=>request.once('close',resolve));request.destroy();await closed;
-  await pause(30);held.release();await until(()=>f.runtime.http.diagnostics.active===0);
+  await until(() => held.entered === 2);
+  request.destroy();
+  await until(disconnected);
+  held.release();
+  await until(() => f.runtime.http.diagnostics.active === 0);
   assert.equal(captures.length,0);
 });
 

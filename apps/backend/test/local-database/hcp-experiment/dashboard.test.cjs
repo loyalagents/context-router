@@ -55,7 +55,7 @@ test("C6 demo navigation, empty grants and readable retained inspection use exis
   assert.match(grants.text, /No active grants/);
   assert.match(grants.text, /All retained grants/);
   const token = await authorize(f, "a", [detail(["general_preferences"])]);
-  const grant = (await f.context("/v2/grants", token)).json.grants[0];
+  const grant = (await f.context("/v2/grants", token)).json.grant;
   const inspected = await browser.request(
     `/manage?grantId=${encodeURIComponent(grant.grantId)}`,
   );
@@ -178,7 +178,7 @@ test("C6 a client-created model-inferred string can be reviewed as a new person 
   const token = await authorize(f, "a", [
     detail(["general_preferences"], undefined, { actions: ["read", "write"] }),
   ]);
-  const grant = (await f.context("/v2/grants", token)).json.grants[0];
+  const grant = (await f.context("/v2/grants", token)).json.grant;
   const value = "Synthetic model suggestion to review as a person.";
   const created = await f.context("/v2/entries", token, {
     method: "POST",
@@ -408,7 +408,7 @@ for (const [stage, title] of [
       );
     const protectedGrant =
       stage === "grants"
-        ? (await f.context("/v2/grants", await authorize(f))).json.grants[0]
+        ? (await f.context("/v2/grants", await authorize(f))).json.grant
         : undefined;
     let reviewed;
     if (stage === "saved") reviewed = await review(f, browser, entry);
