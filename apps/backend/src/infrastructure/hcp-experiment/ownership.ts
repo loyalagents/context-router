@@ -149,7 +149,7 @@ export class ExperimentLease {
   static acquire(
     options: ExperimentPaths,
     allowCreate = false,
-    kind: "cr-hcp-synthetic-c1" | "cr-hcp-app" = "cr-hcp-synthetic-c1",
+    kind: "cr-hcp-synthetic-c1" | "cr-hcp-app-v2" = "cr-hcp-synthetic-c1",
   ): ExperimentLease {
     checkPaths(options);
     if (heldRoots.has(options.root)) refused();

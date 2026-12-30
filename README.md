@@ -23,7 +23,7 @@ For source work, complete [contributor setup](#contributor-start) first.
 
 | Goal | Where to start |
 | --- | --- |
-| Edit Context and Activity in React | [Start the contributor app](docs/useful/CONTRIBUTOR_APP.md), review a fictional memory and reopen the saved change. |
+| Work on the React contributor app | [Start with a fictional profile](docs/useful/CONTRIBUTOR_APP.md), edit a memory, try temporary access with two simulated assistants, inspect Activity and switch profiles. |
 | Exercise HCP protocol and consent fixtures offline | The [synthetic source dashboard](docs/useful/HCP_SOURCE.md) serves HTML from the provider. Use `hcp-source` with a fresh synthetic sandbox. |
 | Maintain the existing local React dashboard | The [manual dashboard](docs/useful/LOCAL_UI.md) uses the existing SQLite application. [Local MCP](docs/useful/MCP_LOCAL_SETUP.md) defaults to `http://127.0.0.1:8787/mcp`. |
 | Run the hosted service | Root `pnpm dev` starts the hosted backend and web dev servers. See [hosted development](docs/useful/HOSTED_DEVELOPMENT.md) for configuration, branches and tests. |

@@ -1,6 +1,6 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createProtocolMaterial } from "./protocol-material";
 import { parseRequestJson } from "./request-json";
-import { AuthorizationRepository, random } from "./authority";
+import { AuthorizationRepository } from "./authority";
 import {
   ACCESS_TYPE,
   AuthorityError,
@@ -17,22 +17,7 @@ const { Provider, interactionPolicy, errors } = require("oidc-provider");
 export function authorizationProvider(authority: AuthorizationRepository): any {
   const { issuer, resource, clients } = authority.configuration;
   const scopes = CONTEXT_SCOPES;
-  const material = authority.protocolSecrets(() => {
-    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    return {
-      jwks: {
-        keys: [
-          {
-            ...privateKey.export({ format: "jwk" }),
-            kid: random(),
-            use: "sig",
-            alg: "RS256",
-          },
-        ],
-      },
-      cookies: [random(), random()],
-    };
-  });
+  const material = authority.protocolSecrets(createProtocolMaterial);
   const policy = interactionPolicy.base();
   policy.get("consent").checks.clear();
   policy

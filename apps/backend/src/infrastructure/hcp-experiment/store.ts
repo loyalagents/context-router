@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import type { AppBinding } from "./app-enrollment";
 import { REMOVAL_SCHEMA, removalEnabled } from "./logical-removal";
 import { withConfirmations } from "./entry-state";
 import { evaluateWrite, causalTransitions } from "./conflict-graph";
@@ -16,6 +17,8 @@ import {
 } from "../filesystem/private-files";
 import { inspectJournal, syncClosedFile } from "../storage/sqlite/sqlite-files";
 import {
+  APP_APPLICATION_ID,
+  APP_SCHEMA,
   DATA_APPLICATION_ID,
   DATA_SCHEMA,
   createSchema,
@@ -37,6 +40,7 @@ import {
 import {
   AuthorizationRepository,
   expireGrants,
+  finishAppRequests,
   hash,
   type AuthorizationConfiguration,
 } from "./authority";
@@ -67,6 +71,7 @@ export interface ExperimentOptions {
   pendingApproval?: boolean;
 }
 export interface ProfileIdentity {
+  profile: string;
   store: string;
   subject: string;
   provider: string;
@@ -75,6 +80,7 @@ export interface ProfileIdentity {
 }
 function profileIdentity(
   db: DatabaseSync,
+  app: AppBinding,
   configuration: AuthorizationConfiguration,
   credential: string,
 ): ProfileIdentity {
@@ -92,26 +98,34 @@ function profileIdentity(
       "SELECT client_id,pseudonym FROM client_subjects ORDER BY client_id",
     )
     .all();
-  const key = settings && JSON.parse(String(settings.secrets))?.cursorKey;
+  const secrets = settings && JSON.parse(String(settings.secrets));
+  const key = secrets?.cursorKey;
   const expectedClients = configuration.clients.map((client) => client.id);
-  if (bootstrap?.authority_id) expectedClients.push("urn:context-router:synthetic-initializer");
+  if (bootstrap?.authority_id)
+    expectedClients.push("urn:context-router:synthetic-initializer");
   if (
     settings?.configuration !== JSON.stringify(configuration) ||
     settings?.human_verifier !== hash(credential) ||
     typeof key !== "string" ||
     !/^[\w-]{32}$/.test(key) ||
+    !secrets.protocol?.jwks?.keys?.[0]?.kid ||
+    secrets.protocol?.cookies?.length !== 2 ||
     JSON.stringify(subjects.map((s) => s.client_id)) !==
       JSON.stringify(expectedClients.sort()) ||
     bootstrap?.mode !== "approved" ||
     bootstrap.state !== "closed"
   )
     throw new Error("Profile binding refused");
+  app.read(db);
   return {
+    profile: app.id,
     store: String(row.store_id),
     subject: String(row.subject_id),
     provider: String(row.provider_id),
     root: String(row.root_id),
-    authorization: hash(JSON.stringify([settings.secrets, subjects])),
+    authorization: hash(
+      JSON.stringify([settings.configuration, settings.secrets, subjects]),
+    ),
   };
 }
 const uuid = () => `urn:uuid:${randomUUID()}`;
@@ -135,8 +149,8 @@ function dataConnection(
     if (app) db.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT");
     validateSchema(
       db,
-      DATA_APPLICATION_ID,
-      removal ? REMOVAL_SCHEMA : DATA_SCHEMA,
+      app ? APP_APPLICATION_ID : DATA_APPLICATION_ID,
+      app ? APP_SCHEMA : removal ? REMOVAL_SCHEMA : DATA_SCHEMA,
     );
     if (removal && db.prepare("SELECT 1 FROM removal_permit").get())
       throw new Error("Unexpected removal permit");
@@ -224,6 +238,7 @@ export class SyntheticExperiment {
     db: DatabaseSync,
     lease: ExperimentLease,
     options: ExperimentOptions,
+    private readonly app?: AppBinding,
   ) {
     this.#db = db;
     this.#lease = lease;
@@ -238,32 +253,33 @@ export class SyntheticExperiment {
   ): SyntheticExperiment {
     // Validate before creating a root or recording any fixture history.
     const fixtures = validateFixtures(options.fixtures ?? syntheticFixtures());
-    return this.initialize(paths, options, fixtures, false);
+    return this.initialize(paths, options, fixtures);
   }
   // Only the app can start without a sample. No initializer grant or events
   // are fabricated, and the experiment and installed contracts stay strict.
   static createProfile(
     paths: ExperimentPaths,
     sample: SyntheticFixture[] | null,
+    app: AppBinding,
   ) {
     const fixtures = sample === null ? [] : validateFixtures(sample);
     return this.initialize(
       paths,
       { pendingApproval: sample !== null },
       fixtures,
-      true,
+      app,
     );
   }
   private static initialize(
     paths: ExperimentPaths,
     options: ExperimentOptions,
     fixtures: SyntheticFixture[],
-    app: boolean,
+    app?: AppBinding,
   ) {
     const lease = ExperimentLease.acquire(
       paths,
       true,
-      app ? "cr-hcp-app" : undefined,
+      app ? "cr-hcp-app-v2" : undefined,
     );
     let db: DatabaseSync | undefined;
     try {
@@ -285,8 +301,12 @@ export class SyntheticExperiment {
       try {
         createSchema(
           db,
-          DATA_APPLICATION_ID,
-          options.logicalRemoval ? REMOVAL_SCHEMA : DATA_SCHEMA,
+          app ? APP_APPLICATION_ID : DATA_APPLICATION_ID,
+          app
+            ? APP_SCHEMA
+            : options.logicalRemoval
+              ? REMOVAL_SCHEMA
+              : DATA_SCHEMA,
         );
         seed(
           db,
@@ -297,7 +317,9 @@ export class SyntheticExperiment {
           options.fault,
           options.pendingApproval,
         );
+        app?.initialize(db);
         options.fault?.("before-commit");
+        app?.checkOwner();
         lease.assertHeld();
         db.exec("COMMIT");
         options.fault?.("after-data-commit");
@@ -310,8 +332,8 @@ export class SyntheticExperiment {
       syncClosedFile(file);
       syncDirectory(lease.root);
       lease.transition("ready", storeId, filePin);
-      db = dataConnection(lease, options.logicalRemoval, app);
-      const result = new SyntheticExperiment(db, lease, options);
+      db = dataConnection(lease, options.logicalRemoval, Boolean(app));
+      const result = new SyntheticExperiment(db, lease, options, app);
       result.reconcile();
       return result;
     } catch (e) {
@@ -331,15 +353,16 @@ export class SyntheticExperiment {
     credential: string,
   ) {
     this.#assert();
-    return profileIdentity(this.#db, configuration, credential);
+    return profileIdentity(this.#db, this.app, configuration, credential);
   }
   static openProfile(
     paths: ExperimentPaths,
     identity: ProfileIdentity,
     configuration: AuthorizationConfiguration,
     credential: string,
+    app: AppBinding,
   ) {
-    return this.reopen(paths, {}, { identity, configuration, credential });
+    return this.reopen(paths, {}, { identity, configuration, credential, app });
   }
   private static reopen(
     paths: ExperimentPaths,
@@ -348,12 +371,13 @@ export class SyntheticExperiment {
       identity: ProfileIdentity;
       configuration: AuthorizationConfiguration;
       credential: string;
+      app: AppBinding;
     },
   ) {
     const lease = ExperimentLease.acquire(
       paths,
       false,
-      profile ? "cr-hcp-app" : undefined,
+      profile ? "cr-hcp-app-v2" : undefined,
     );
     let db: DatabaseSync | undefined;
     try {
@@ -367,10 +391,16 @@ export class SyntheticExperiment {
         if (
           state.phase !== "ready" ||
           JSON.stringify(
-            profileIdentity(db, profile.configuration, profile.credential),
+            profileIdentity(
+              db,
+              profile.app,
+              profile.configuration,
+              profile.credential,
+            ),
           ) !== JSON.stringify(profile.identity)
         )
           throw new Error("Profile binding refused");
+        profile.app.checkOwner();
       }
       lease.claim();
       if (state.phase === "initializing") {
@@ -382,8 +412,12 @@ export class SyntheticExperiment {
         lease.transition("ready", state.store_id, lease.dataPin());
         db = dataConnection(lease, options.logicalRemoval);
       }
-      const result = new SyntheticExperiment(db, lease, options);
+      const result = new SyntheticExperiment(db, lease, options, profile?.app);
       result.reconcile(); // No handle/read admission until overdue state AND audit commit.
+      if (profile)
+        result
+          .authorization(profile.configuration, profile.credential)
+          .endPreviousAppRun(profile.credential);
       return result;
     } catch (e) {
       if (db) db.close();
@@ -393,6 +427,7 @@ export class SyntheticExperiment {
   }
   #assertOwner(): void {
     if (this.#closed) throw new Error("HCP store closed");
+    this.app?.checkOwner();
     this.#lease.assertHeld();
     if (
       !samePin(
@@ -435,7 +470,14 @@ export class SyntheticExperiment {
             )
             .get(Date.parse(at)).n,
         );
-        if (!overdue.length && !expiredGrants) return;
+        const expiredRequest =
+          this.app &&
+          this.#db
+            .prepare(
+              "SELECT 1 FROM consent_reviews WHERE consumed=0 AND expires_at<=? AND json_type(document,'$.app')='object' LIMIT 1",
+            )
+            .get(Date.parse(at));
+        if (!overdue.length && !expiredGrants && !expiredRequest) return;
         this.#db.exec("BEGIN IMMEDIATE");
         const providerId = String(
           this.#db.prepare("SELECT provider_id FROM store_metadata").get()
@@ -528,6 +570,13 @@ export class SyntheticExperiment {
             this.#fault,
           );
         }
+        if (expiredRequest)
+          finishAppRequests(
+            this.#db,
+            Date.parse(at),
+            (e) => append(this.#db, e, this.#fault),
+            "expiry",
+          );
         expireGrants(
           this.#db,
           Date.parse(at),
@@ -537,6 +586,7 @@ export class SyntheticExperiment {
         this.#fault?.("before-commit");
         this.#assert();
         this.#db.exec("COMMIT");
+        if (this.app) this.#assert();
         this.#fault?.("after-data-commit");
       }
     } catch (e) {
@@ -587,6 +637,7 @@ export class SyntheticExperiment {
     const endings: (() => void)[] = [];
     return new AuthorizationRepository(
       {
+        app: this.app,
         logicalRemoval: removalEnabled(this.#db),
         onGrantEnd: (action) => endings.push(action),
         assertUnchangedOwner: () => {
@@ -623,10 +674,12 @@ export class SyntheticExperiment {
             this.#assert();
             if (beforeCommit) this.#fault?.("before-authorized-commit");
             for (const end of endings) end();
+            if (this.app) this.#assert();
             beforeCommit?.();
             commitAttempted = true;
             this.#db.exec("COMMIT");
             commitConfirmed = true;
+            if (this.app) this.#assert();
             for (const decision of this.#pendingWriteDisclosures) {
               try {
                 decision.invalidated ||=
