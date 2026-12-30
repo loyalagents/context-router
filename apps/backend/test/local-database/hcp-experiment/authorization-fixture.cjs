@@ -112,8 +112,8 @@ const listen = (server) =>
   });
 const close = (server) =>
   new Promise((resolve) => {
-    server.closeAllConnections();
     server.close(resolve);
+    server.closeAllConnections();
   });
 function request(url, tls, options = {}) {
   return new Promise((resolve, reject) => {
@@ -184,13 +184,18 @@ async function fixture(t, options = {}) {
     notificationRequests = [],
     notificationHandled = new Set();
   let notificationNow;
-  let server;
+  let server, callbackServer;
   t.after(async () => {
-    if (server) await server.close();
-    await close(callbackServer);
+    try {
+      await server?.close();
+    } finally {
+      // A refused child close must not keep node:test alive until its deadline.
+      if (callbackServer?.listening) await close(callbackServer);
+    }
+    // Leave the sandbox intact when shutdown could not be confirmed.
     fs.rmSync(sandbox, { recursive: true });
   });
-  const callbackServer = https.createServer(tls, async (req, res) => {
+  callbackServer = https.createServer(tls, async (req, res) => {
     const host = req.headers.host;
     if (
       options.notifications &&

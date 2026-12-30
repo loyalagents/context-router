@@ -347,7 +347,10 @@ process.on("message", async ({ id, command, value }) => {
     process.send({ id, ok: true, result }, () => {
       if (command === "close") process.disconnect();
     });
-  } catch {
-    process.send({ id, ok: false });
+  } catch (error) {
+    // Never forward messages, stacks, addresses or credentials over IPC.
+    const code = command === "start" && error?.code === "EADDRINUSE"
+      ? "EADDRINUSE" : undefined;
+    process.send({ id, ok: false, code });
   }
 });
