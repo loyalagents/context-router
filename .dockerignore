@@ -4,6 +4,7 @@ npm-debug.log
 .env
 .env.local
 .cr-dev-demo
+.cr-dev-demo-v2
 .git
 .gitignore
 README.md

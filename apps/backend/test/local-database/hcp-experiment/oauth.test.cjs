@@ -7,6 +7,48 @@ const {
 } = require("../../../dist/infrastructure/hcp-experiment/policy.js");
 const { fixture, OAuthDriver, inputs } = require("./authorization-fixture.cjs");
 
+test("app profile survives real OAuth initialization, reopen and reviewed replacement", async () => {
+  const fs = require("node:fs"),
+    path = require("node:path"),
+    os = require("node:os");
+  const {
+    openProfile,
+  } = require("../../../dist/infrastructure/hcp-experiment/app-profiles.js");
+  const {
+    authorizationProvider,
+  } = require("../../../dist/infrastructure/hcp-experiment/oauth.js");
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "cr-profile-oauth-")),
+  );
+  fs.chmodSync(root, 0o700);
+  const sample = {
+    id: "marina",
+    label: "Marina",
+    preference: "Checklist",
+    work: "Lighthouse",
+  };
+  const approve = async (text) =>
+    text.startsWith("Reset ") ? "reset marina" : "approve";
+  async function start(review, reset = false) {
+    const profile = await openProfile(root, sample, review, reset);
+    try {
+      authorizationProvider(profile.authority);
+      const material = profile.authority.protocolSecrets(() =>
+        assert.fail("missing keys"),
+      );
+      return material.jwks.keys[0].kid;
+    } finally {
+      profile.close();
+    }
+  }
+  const original = await start(approve);
+  assert.equal(
+    await start(async () => assert.fail("unexpected reseed")),
+    original,
+  );
+  assert.notEqual(await start(approve, true), original);
+});
+
 test("invalid TLS startup releases the owned store for same-process reopen and reset", async (t) => {
   const fs = require("node:fs"),
     os = require("node:os"),

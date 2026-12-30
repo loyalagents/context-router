@@ -190,6 +190,13 @@ export function selectRead(
   const selected: any[] = [];
   for (const row of rows) {
     const currentEntry = storedEntry(db, row.id);
+    if (
+      grant.app &&
+      request.kind === "get" &&
+      request.version !== undefined &&
+      request.version !== currentEntry.record.version
+    )
+      denied();
     const classification = currentEntry.classification;
     if (!evaluateEntry(grant, currentEntry, request.purpose, rules, now))
       continue;

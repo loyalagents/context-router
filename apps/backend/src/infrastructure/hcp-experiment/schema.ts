@@ -136,6 +136,16 @@ export const DATA_SCHEMA = [
   `CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT,'append-only audit'); END`,
   `CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT,'append-only audit'); END`,
 ];
+// Contributor generations alone own this extra state. Keep the source
+// experiment and installed fixtures on their existing exact schema.
+export const APP_APPLICATION_ID = 0x43524132;
+export const APP_SCHEMA = [
+  ...DATA_SCHEMA,
+  `CREATE TABLE app_profile (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    profile_id TEXT NOT NULL, enrollment_mac TEXT NOT NULL
+  ) STRICT`,
+];
 export const LEASE_SCHEMA = [
   `CREATE TABLE lease (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), root_id TEXT NOT NULL,

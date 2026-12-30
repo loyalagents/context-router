@@ -4,6 +4,7 @@ node_modules/
 
 # Build outputs (monorepo)
 /.cr-dev-demo/
+/.cr-dev-demo-v2/
 /apps/web/contributor/next-env.d.ts
 dist/
 **/dist/
