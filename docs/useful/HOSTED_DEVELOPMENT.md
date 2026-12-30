@@ -267,7 +267,7 @@ The focused web groups must form an exact, disjoint census of `test/*.test.mjs`.
 Classify a new suite in the `apps/web/package.json` focused scripts; an unclassified, missing or
 duplicate file fails focused selection. The umbrella keeps independent glob
 discovery. For a specific browser case, pass Node's option, for example
-`pnpm --filter web exec node --unhandled-rejections=strict --test --test-concurrency=1 --test-name-pattern='client names' test/client-names.test.mjs`.
+`pnpm --filter web exec node --unhandled-rejections=strict --test --test-concurrency=1 --test-name-pattern='client names' test/client-names-history.test.mjs test/client-names.test.mjs`.
 Keep Node test options before the filenames; appending them to the focused package
 script does not filter its explicit file list.
 Focused commands do not replace required final CI or the

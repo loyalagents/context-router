@@ -8,6 +8,7 @@ import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
 import { createCpuMonitor, measureWrites, reportCpuModel, reportNextBuild } from './build-diagnostics.mjs';
 import { webBuildEnvironment } from './build-next.mjs';
 import { createPackagingOperationTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
+import { recordWorkerTime } from './digest-worker.mjs';
 
 import assert from "node:assert/strict";
 import {
@@ -141,6 +142,7 @@ export const PACKAGING_CHILD_COMMAND_IDS = Object.freeze([
   "source-clone",
   "source-read-tree",
   "prisma-generate",
+  "web-prebuild",
   "chromium-install",
   "backend-build",
   "web-build",
@@ -172,13 +174,15 @@ export function approvedPackagingChildArgv(
       return ["git", "read-tree", "HEAD"];
     case "prisma-generate":
       return ["pnpm", "--filter", "backend", "prisma:generate"];
+    case "web-prebuild":
+      return ["pnpm", "--filter", "web", "run", "prebuild"];
     case "chromium-install":
       return ["/usr/bin/nice", "-n", "10", process.execPath, "scripts/local-migration/ci-install-chromium.mjs", "smoke"];
     case "backend-build":
       if (yieldToWeb === true) return ["/usr/bin/nice", "-n", "5", "pnpm", "--filter", "backend", "build"];
       return ["pnpm", "--filter", "backend", "build"];
     case "web-build":
-      return ["pnpm", "--filter", "web", "build"];
+      return ["pnpm", "--filter", "web", "exec", "node", "../../scripts/local-migration/build-next.mjs"];
     case "backend-deploy":
       return buildBackendDeployArgv(stageBackend);
     case "local-ui-deploy":
@@ -278,7 +282,11 @@ function freezeSeal(value) {
 
 export async function sealAndDescribeStage(stageRoot, metadata, recordWorker) {
   const sealed = await sealInWorker(validateAbsoluteDirectory(stageRoot, "stage root"), metadata, recordWorker);
-  if (freezeSeal(sealed)) expectedManifests.set(sealed, JSON.stringify(sealed.manifest));
+  if (freezeSeal(sealed)) {
+    // Reconstruct the publisher's exact format from the frozen object. Never
+    // retain a disk read or expose this buffer to a reader or worker.
+    expectedManifests.set(sealed, Buffer.from(JSON.stringify(sealed.manifest, null, 2) + "\n"));
+  }
   return sealed;
 }
 
@@ -286,18 +294,30 @@ export async function verifySealedStage(stageRoot, expected, recordWorker, creat
   const stage = validateAbsoluteDirectory(stageRoot, "stage root");
   return verifyStageContents(expected,
     () => readFile(path.join(stage, "manifest.json")),
-    () => verifyTreeInWorker(stage, recordWorker, undefined, createWorker));
+    () => verifyTreeInWorker(stage, recordWorker, undefined, createWorker), recordWorker);
 }
 
 // The tree digest independently covers manifest.json as well. Always drain the
 // worker before reporting a manifest failure or allowing cleanup to start.
-export async function verifyStageContents(expected, readManifest, scanTree) {
+export async function verifyStageContents(expected, readManifest, scanTree, recordWorker) {
   const [manifest, tree] = await Promise.allSettled([
     (async () => {
+      const start = performance.now();
       const bytes = await readManifest();
+      const read = performance.now();
       const parsed = JSON.parse(bytes.toString("utf8"));
-      return sha256(bytes) === expected.manifestSha256 &&
-        JSON.stringify(parsed) === (expectedManifests.get(expected) ?? JSON.stringify(expected.manifest));
+      const parse = performance.now();
+      const digest = sha256(bytes);
+      const hash = performance.now();
+      const canonical = expectedManifests.get(expected);
+      const matches = canonical ? bytes.equals(canonical)
+        : JSON.stringify(parsed) === JSON.stringify(expected.manifest);
+      const compare = performance.now();
+      recordWorkerTime(recordWorker, "manifestReadMs", read - start);
+      recordWorkerTime(recordWorker, "manifestParseMs", parse - read);
+      recordWorkerTime(recordWorker, "manifestHashMs", hash - parse);
+      recordWorkerTime(recordWorker, "manifestCompareMs", compare - hash);
+      return digest === expected.manifestSha256 && matches;
     })(),
     Promise.resolve().then(scanTree),
   ]);
@@ -1384,14 +1404,26 @@ export async function preparePackagingBuild(environment, diagnostics, signal, bu
   return { ...environment, LOCAL_UI_BROWSER_EXECUTABLE: executable };
 }
 
-// Prisma is ready before the fork. Nest writes backend/dist, while Next and
-// codegen use the tracked SDL and write only to the web workspace.
+// Codegen reads the tracked SDL. Join both writers before either compiler
+// starts, charging active prebuild time to the original web deadline.
+export async function generatePackagingInputs(root, env, signal, prisma, prebuild, now = () => performance.now()) {
+  let remaining = 600_000;
+  await runSmokePair(root, env, signal, "generate", prisma, async (child, stop) => {
+    const start = now();
+    await prebuild(child, stop, remaining);
+    remaining -= Math.ceil(now() - start);
+    if (remaining <= 0) throw new Error("Packaging web build deadline expired");
+  });
+  return remaining;
+}
+
 export async function buildPackagingOutputs(runtimeRoot, env, signal, backend, web) {
   return runSmokePair(runtimeRoot, env, signal, "build", backend, web);
 }
 
-export async function deployPackagingOutputs(root, env, signal, backend, web) {
-  return runSmokePair(root, env, signal, "deploy", backend, web);
+export async function deployPackagingOutputs(root, env, signal, backend, web, standalone) {
+  return runPairedTasks(signal, "deployments and standalone copy",
+    stop => runSmokePair(root, env, stop, "deploy", backend, web), standalone);
 }
 
 async function sha256File(filePath) {
@@ -1659,6 +1691,16 @@ async function assembleAndSealStage({
   await mkdir(stageRoot, { recursive: true, mode: 0o700 });
   await chmod(stageRoot, 0o700);
   const deploymentRoot = path.join(privateRoot, 'local-ui-deploy');
+  const webRoot = path.join(sourceRoot, "apps/web");
+  const layout = deriveStandaloneLayout({ repositoryRoot: sourceRoot, webRoot, stageRoot });
+  const stagedStatic = path.join(layout.stagedAppRoot, ".next/static");
+  const sourcePublic = path.join(webRoot, "public");
+  const publicInfo = await lstat(sourcePublic).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (publicInfo && (!publicInfo.isDirectory() || publicInfo.isSymbolicLink())) {
+    throw new Error("apps/web/public must be a real directory when present");
+  }
   await measureWrites('deploy', () => deployPackagingOutputs(privateRoot, toolEnvironment, signal,
     (env, childSignal) => measure('backend-deploy', () => runCommand(assertApprovedPackagingChildCommand(
       "backend-deploy", buildBackendDeployArgv(stageBackend), { stageBackend },
@@ -1668,6 +1710,20 @@ async function assembleAndSealStage({
       "local-ui-deploy", buildLocalUiDeployArgv(deploymentRoot), { stageLocalUi: deploymentRoot },
     ), { cwd: sourceRoot, env, timeoutMs: 180_000,
       logPath: path.join(diagnostics, 'local-ui-deploy.log'), signal: childSignal })),
+    // This branch only writes stage/web. Finish any in-flight worker on
+    // cancellation before allowing the audit, seal or cleanup to proceed.
+    async stop => {
+      const copy = (source, target) => {
+        stop.throwIfAborted();
+        return measure('payload-copy', () => copyPayloadInWorker(source, target));
+      };
+      await copy(layout.standaloneRoot, layout.stagedWebRoot);
+      stop.throwIfAborted();
+      await assertNextModuleType(layout.stagedAppRoot);
+      await mkdir(path.dirname(stagedStatic), { recursive: true });
+      await copy(path.join(webRoot, ".next/static"), stagedStatic);
+      if (publicInfo) await copy(sourcePublic, path.join(layout.stagedAppRoot, "public"));
+    },
   ));
   assert.deepEqual((await readdir(stageBackend)).sort(), [
     "LICENSE",
@@ -1699,29 +1755,9 @@ async function assembleAndSealStage({
   }
   await assertRegularFile(path.join(stageLocalUi, '.next/BUILD_ID'), 'local UI production build');
 
-  const layout = deriveStandaloneLayout({
-    repositoryRoot: sourceRoot,
-    webRoot: path.join(sourceRoot, "apps/web"),
-    stageRoot,
-  });
-  await measure('payload-copy', () => copyPayloadInWorker(layout.standaloneRoot, layout.stagedWebRoot));
-  await assertNextModuleType(layout.stagedAppRoot);
   await assertNextModuleType(stageLocalUi);
-  const sourceStatic = path.join(sourceRoot, "apps/web/.next/static");
-  const stagedStatic = path.join(layout.stagedAppRoot, ".next/static");
-  await mkdir(path.dirname(stagedStatic), { recursive: true });
-  await measure('payload-copy', () => copyPayloadInWorker(sourceStatic, stagedStatic));
-  const sourcePublic = path.join(sourceRoot, "apps/web/public");
-  const publicInfo = await lstat(sourcePublic).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
   if (publicInfo) {
-    if (!publicInfo.isDirectory() || publicInfo.isSymbolicLink()) {
-      throw new Error("apps/web/public must be a real directory when present");
-    }
     await measure('payload-copy', () => copyPayloadInWorker(sourcePublic, path.join(stageLocalUi, "public")));
-    await measure('payload-copy', () => copyPayloadInWorker(sourcePublic, path.join(layout.stagedAppRoot, "public")));
   }
   await assertRegularFile(
     path.join(stageBackend, backendEntrypointRelative),
@@ -3836,17 +3872,20 @@ async function runPackagingSmokeWithPrivateUmask({
       proxyOrigin: proxy.origin,
     });
     const commandCanaries = expandedCanaries(canaries);
-    await measure('prisma-generate', () => runCommand(assertApprovedPackagingChildCommand(
-      "prisma-generate",
-      ["pnpm", "--filter", "backend", "prisma:generate"],
-    ), {
-      cwd: context.sourceRoot,
-      env: toolEnvironment,
-      timeoutMs: 120_000,
-      logPath: path.join(diagnostics, "prisma-generate.log"),
-      canaries: commandCanaries,
-      signal,
-    }));
+    const webBudget = await generatePackagingInputs(runtimeRoot, toolEnvironment, signal,
+      (env, stop) => measure('prisma-generate', () => runCommand(assertApprovedPackagingChildCommand(
+        "prisma-generate", ["pnpm", "--filter", "backend", "prisma:generate"],
+      ), {
+        cwd: context.sourceRoot, env, timeoutMs: 120_000,
+        logPath: path.join(diagnostics, "prisma-generate.log"), canaries: commandCanaries, signal: stop,
+      })),
+      (env, stop, timeoutMs) => measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
+        "web-prebuild", ["pnpm", "--filter", "web", "run", "prebuild"],
+      ), {
+        cwd: context.sourceRoot, env, timeoutMs,
+        logPath: path.join(diagnostics, "web-prebuild.log"), canaries: commandCanaries, signal: stop,
+      })),
+    );
     const build = async (stop, yieldToWeb) => {
       const finishBuild = cpu.begin('build');
       await buildPackagingOutputs(runtimeRoot, toolEnvironment, stop,
@@ -3859,9 +3898,9 @@ async function runPackagingSmokeWithPrivateUmask({
           canaries: commandCanaries, signal: childSignal,
         })),
         (env, childSignal) => measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
-          "web-build", ["pnpm", "--filter", "web", "build"],
+          "web-build", ["pnpm", "--filter", "web", "exec", "node", "../../scripts/local-migration/build-next.mjs"],
         ), {
-          cwd: context.sourceRoot, env: webBuildEnvironment(env, yieldToWeb), timeoutMs: 600_000,
+          cwd: context.sourceRoot, env: webBuildEnvironment(env, yieldToWeb), timeoutMs: webBudget,
           logPath: path.join(diagnostics, "web-build.log"),
           canaries: commandCanaries, signal: childSignal,
         })),

@@ -87,14 +87,36 @@ const { operation, root, metadata, name, times } = workerData;
 if (initial.operation === "prestart" && operation !== "verify" && operation !== "verify-scan") {
   throw new Error("invalid stage verification operation");
 }
-if (operation === "verify" || operation === "verify-scan") {
-  io.verification = createVerificationReader(fs);
-  recordStartup(times, name, workerData.launched);
+// Collect only fixed totals, locally in the scanner. Instrument the actual
+// synchronous calls, including short reads, EOF probes and streamed chunks.
+function timedFileIo(totals) {
+  function measure(key, call) {
+    return (...args) => {
+      const start = performance.now();
+      const result = call(...args);
+      totals[key] += performance.now() - start;
+      return result;
+    };
+  }
+  io.lstat = measure("lstatMs", fs.lstatSync);
+  return {
+    constants: fs.constants,
+    openSync: measure("openMs", fs.openSync),
+    readSync: measure("readSyncMs", fs.readSync),
+    closeSync: measure("closeMs", fs.closeSync),
+  };
 }
 
 async function scan(stage, entries, stores) {
+  const profile = times && {
+    readMs: 0, hashMs: 0, sizes: new Float64Array(readSizeFields.length),
+    io: { lstatMs: 0, openMs: 0, readSyncMs: 0, closeMs: 0 },
+  };
+  if (operation === "verify" || operation === "verify-scan") {
+    io.verification = createVerificationReader(profile ? timedFileIo(profile.io) : fs);
+    recordStartup(times, name, workerData.launched);
+  }
   const start = performance.now();
-  const profile = times && { readMs: 0, hashMs: 0, sizes: new Float64Array(readSizeFields.length) };
   const rows = await scanStageEntries(stage, entries, operation === "verify", io, stores, profile);
   if (times) recordScan(times, name, performance.now() - start, profile);
   return rows;

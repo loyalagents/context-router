@@ -46,7 +46,7 @@ import {
   assertPackagingDiagnosticsOwnership,
   assertPackagingPrivateRootOwnership,
   buildBackendDeployArgv,
-  buildPackagingOutputs, deployPackagingOutputs,
+  buildPackagingOutputs, deployPackagingOutputs, generatePackagingInputs,
   buildLocalUiDeployArgv,
   copyLocalUiDeployment,
   removeOwnedTree,
@@ -650,7 +650,55 @@ async function close(server) {
   );
 }
 
-for (const [phase, runPair] of [["builds", buildPackagingOutputs], ["deployments", deployPackagingOutputs]]) {
+test("packaging prebuild uses only its share of the active web budget", async () => {
+  await temporaryDirectory("packaging-budget-", async root => {
+    let now = 0;
+    const generate = ms => generatePackagingInputs(root, {}, undefined, async () => {},
+      async (_env, _stop, budget) => {
+        assert.equal(budget, 600_000);
+        now += ms;
+      }, () => now);
+    assert.equal(await generate(2300.25), 597699);
+    await assert.rejects(generate(600_000), /web build deadline/);
+    const { scripts } = JSON.parse(await readFile(path.join(repositoryRoot, "apps/web/package.json"), "utf8"));
+    assert.equal(scripts.prebuild, "node ../../scripts/check-toolchain.mjs && pnpm run codegen");
+    assert.equal(scripts.build, "node ../../scripts/local-migration/build-next.mjs");
+    for (const hook of ["preprebuild", "postprebuild", "postbuild"]) assert.equal(scripts[hook], undefined);
+    assert.throws(() => assertApprovedPackagingChildCommand("web-build",
+      ["pnpm", "--filter", "web", "build"]), /allowlist/);
+  });
+});
+
+for (const failure of ["copy", "deploy", "abort", null]) {
+  test(`standalone copy and both deployments overlap and drain on ${failure ?? 'success'}`, async () => {
+    await temporaryDirectory("packaging-overlap-", async root => {
+      const controller = new AbortController();
+      const ready = Promise.withResolvers();
+      const stopped = [];
+      let count = 0;
+      const task = async (name, signal) => {
+        if (++count === 3) ready.resolve();
+        await waitWithTimeout(ready.promise, 2000, "missing staging peer");
+        if (name === failure) throw new Error("staging failure");
+        if (failure === "abort") controller.abort(new Error("staging failure"));
+        if (failure && !signal.aborted) await waitWithTimeout(new Promise(resolve =>
+          signal.addEventListener("abort", resolve, { once: true })), 2000, "staging peer not stopped");
+        await new Promise(resolve => setImmediate(resolve));
+        stopped.push(name);
+      };
+      const work = deployPackagingOutputs(root, {}, controller.signal,
+        (_, stop) => task("deploy", stop), (_, stop) => task("ui", stop), stop => task("copy", stop));
+      if (failure) await assert.rejects(work, /staging failure/);
+      else await work;
+      assert.deepEqual(stopped.sort(), ["copy", "deploy", "ui"].filter(name => name !== failure));
+    });
+  });
+}
+
+for (const [phase, runPair] of [
+  ["builds", buildPackagingOutputs], ["generators", generatePackagingInputs],
+  ["deployments", (...args) => deployPackagingOutputs(...args, async () => {})],
+]) {
   test(`packaging ${phase} overlap with separate writable homes, caches and temporary files`, async () => {
     await temporaryDirectory("packaging-builds-", async runtimeRoot => {
       const env = { DATABASE_URL: "backend-only", npm_config_package_import_method: "copy", npm_config_store_dir: "/store", TMPDIR: "/caller", COREPACK_HOME: "/prepared",
@@ -672,7 +720,7 @@ for (const [phase, runPair] of [["builds", buildPackagingOutputs], ["deployments
         await writeFile(path.join(child.TMPDIR, "same-name"), "private", { flag: "wx" });
       };
       await runPair(runtimeRoot, env, undefined,
-        (child, signal) => { assert.equal(child.DATABASE_URL, phase === "builds" ? env.DATABASE_URL : undefined); return build(child, signal); },
+        (child, signal) => { assert.equal(child.DATABASE_URL, phase === "deployments" ? undefined : env.DATABASE_URL); return build(child, signal); },
         (child, signal) => { assert.ok(!("DATABASE_URL" in child)); return build(child, signal); });
       for (const key of ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) {
         assert.notEqual(environments[0][key], environments[1][key]);
@@ -1051,7 +1099,9 @@ test("only validated direct hosted Linux packaging lowers backend build priority
       calls++;
       assert.equal(yieldToWeb, expected);
       assert.deepEqual(approvedPackagingChildArgv("backend-build", { yieldToWeb }), expected ? lowered : backend);
-      assert.deepEqual(approvedPackagingChildArgv("web-build", { yieldToWeb }), ["pnpm", "--filter", "web", "build"]);
+      assert.deepEqual(approvedPackagingChildArgv("web-prebuild"), ["pnpm", "--filter", "web", "run", "prebuild"]);
+      assert.deepEqual(approvedPackagingChildArgv("web-build", { yieldToWeb }),
+        ["pnpm", "--filter", "web", "exec", "node", "../../scripts/local-migration/build-next.mjs"]);
       for (const bad of [expected ? backend : lowered, ["/usr/bin/nice", "-n", "-1", ...backend], [...lowered, "--extra"]]) {
         assert.throws(() => assertApprovedPackagingChildCommand("backend-build", bad, { yieldToWeb }), /allowlist/);
       }
@@ -1957,7 +2007,8 @@ test("balanced stage workers recheck every store partition, metadata and new ent
       timings.delete(field);
     }
     assert.deepEqual([...timings.keys()].sort(), [
-      "decodeMs", "encodeMs", "finalDigestMs", "handoffMs", "hashMs", "messageBytes", "readMs", "sortMs",
+      "closeMs", "decodeMs", "encodeMs", "finalDigestMs", "handoffMs", "hashMs", "lstatMs",
+      "messageBytes", "openMs", "readMs", "readSyncMs", "sortMs",
       "stageBackendMs", "stageLocalUiMs", "stageRootMs", "stageWebMs", "startupMs", "transferMs",
     ]);
     assert.ok([...timings.values()].every(ms => Number.isFinite(ms) && ms > 0));
@@ -2227,6 +2278,31 @@ test("failure in the last payload leaves every payload unsealed and no manifest"
       assert.equal((await lstat(path.join(stage, name, "file"))).mode & 0o777, 0o600);
     }
     await assert.rejects(lstat(path.join(stage, "manifest.json")), { code: "ENOENT" });
+  });
+});
+
+test("owned manifest bytes are checked fresh alongside every independent scan", async () => {
+  await temporaryDirectory("packaging-manifest-", async root => {
+    const stage = path.join(root, "stage");
+    await mkdir(path.join(stage, "backend"), { recursive: true });
+    await mkdir(path.join(stage, "web"));
+    const seal = await sealAndDescribeStage(stage, { label: "sample \u2603" });
+    const bytes = await readFile(path.join(stage, "manifest.json"));
+    const timings = new Map();
+    let reads = 0, scans = 0;
+    const check = (value, record) => verifyStageContents(seal,
+      () => { reads++; return value; },
+      () => { scans++; return seal.stageTreeSha256; }, record);
+    assert.equal(await check(bytes, (key, ms) => timings.set(key, ms)), seal);
+    assert.deepEqual([...timings.keys()].sort(), ["manifestCompareMs", "manifestHashMs", "manifestParseMs", "manifestReadMs"]);
+    assert.ok([...timings.values()].every(ms => Number.isFinite(ms) && ms >= 0));
+    assert.equal(await check(Buffer.from(bytes), () => { throw new Error("sink"); }), seal);
+    await assert.rejects(check(Buffer.from("{")), SyntaxError);
+    await assert.rejects(check(Buffer.from(JSON.stringify(seal.manifest))), /stage integrity/);
+    await assert.rejects(check(Buffer.from(bytes.toString().replace("sample", "edited"))), /stage integrity/);
+    assert.equal(reads, 5);
+    assert.equal(scans, 5);
+    await chmod(stage, 0o700);
   });
 });
 
@@ -2737,6 +2813,29 @@ test("size records count repeated physical reads and reject malformed or incompl
   });
   for (const bad of [row + row, row.trimEnd(), row.replace("3800", "-2"), row.replace("76", "private"),
     row.replace("57", "9007199254740992")]) assert.equal(parse(bad), undefined);
+});
+
+test("I/O and manifest diagnostics are additive, independently optional and bounded", () => {
+  const lines = [];
+  const timer = packagingProgress.createPackagingOperationTimer({ write: line => lines.push(line) });
+  const groups = [
+    ["file-io", "fileIoTimings", ["lstatMs", "openMs", "readSyncMs", "closeMs"]],
+    ["manifest", "manifestTimings", ["manifestReadMs", "manifestParseMs", "manifestHashMs", "manifestCompareMs"]],
+  ];
+  for (let i = 0; i < 38; i++) for (const [, , fields] of groups) {
+    for (const field of fields) timer.recordWorker(field, 1.5);
+  }
+  timer.finish();
+  for (const [name, field, keys] of groups) {
+    const row = lines.find(s => s.startsWith("packaging-smoke: " + name + " "));
+    assert.ok(row);
+    const parse = input => packagingProgress.parsePackagingTimings(Buffer.from(input))[field];
+    assert.deepEqual(parse(lines.join("")), Object.fromEntries(keys.map(key => [key, 57])));
+    for (const bad of ["", row + row, row.trimEnd(), row.replace("57", "-1"),
+      row.replace("57", "private"), row.replace("57", "9007199254740992")]) {
+      assert.equal(parse(bad), undefined);
+    }
+  }
 });
 
 test("verification totals project all repeated checks without changing the digest verdict", () => {

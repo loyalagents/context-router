@@ -16,6 +16,8 @@ test('focused direct web commands partition every umbrella test and include irre
   const { helpers, browser } = validateWebTestGroups(manifest.scripts, files);
   assert.deepEqual([...helpers, ...browser].sort(), [...files].sort());
   assert.ok(browser.includes('client-names.test.mjs'));
+  assert.ok(browser.includes('client-names-history.test.mjs'));
+  assert.ok(browser.includes('app-contributor-browser.test.mjs'));
   assert.ok(browser.includes('saved-snapshot-browser.test.mjs'));
   assert.ok(browser.includes('saved-snapshot-writes-browser.test.mjs'));
   assert.ok(browser.includes('uncertain-refresh-browser.test.mjs'));

@@ -465,10 +465,12 @@ function digestRows(rows, times) {
 }
 
 export const verifyFields = ["readMs", "hashMs", "sortMs", "transferMs", "finalDigestMs"];
+export const fileIoFields = ["lstatMs", "openMs", "readSyncMs", "closeMs"];
 export const transportFields = ["startupMs", "encodeMs", "handoffMs", "decodeMs", "messageBytes"];
 const scanners = { backend: "stageBackendMs", "local-ui": "stageLocalUiMs", web: "stageWebMs", root: "stageRootMs" };
 const [scan, read, hashFile, transfer, startup, encode, bytes] = [0, 1, 2, 3, 4, 5, 6];
 const sizeOffset = bytes + 1;
+const ioOffset = sizeOffset + readSizeFields.length;
 
 export function recordStartup(times, name, launched) {
   if (times) times[name ?? "root"][startup] = performance.now() - launched;
@@ -480,6 +482,7 @@ export function recordScan(times, name, elapsed, profile) {
   slots[read] = profile.readMs;
   slots[hashFile] = profile.hashMs;
   slots.set(profile.sizes, sizeOffset);
+  fileIoFields.forEach((field, i) => { slots[ioOffset + i] = profile.io[field]; });
 }
 
 // Transfer ownership of one contiguous buffer per scanner. Only the digest
@@ -543,7 +546,7 @@ export async function verifyTreeInWorker(root, recordWorker, parallelism = avail
   // One shared block per scanner. Timings are separate from the validated
   // result and read only after all workers exit.
   const buffer = n => new Float64Array(new SharedArrayBuffer(n * Float64Array.BYTES_PER_ELEMENT));
-  const scanner = () => buffer(sizeOffset + readSizeFields.length);
+  const scanner = () => buffer(ioOffset + fileIoFields.length);
   const times = recordWorker && { backend: scanner(), "local-ui": scanner(), web: scanner(), root: scanner(), final: buffer(4) };
   const digest = await verifyPlan(await stagePlan(root, true, parallelism), times, createWorker);
   if (times) {
@@ -552,6 +555,7 @@ export async function verifyTreeInWorker(root, recordWorker, parallelism = avail
     const values = [sum(read), sum(hashFile), times.final[0], sum(transfer), times.final[1]];
     verifyFields.forEach((key, index) => recordWorkerTime(recordWorker, key, values[index]));
     readSizeFields.forEach((key, index) => recordWorkerTime(recordWorker, key, sum(sizeOffset + index)));
+    fileIoFields.forEach((key, index) => recordWorkerTime(recordWorker, key, sum(ioOffset + index)));
     const transport = [sum(startup), sum(encode), times.final[2], times.final[3], sum(bytes)];
     transportFields.forEach((key, index) => recordWorkerTime(recordWorker, key, transport[index]));
   }

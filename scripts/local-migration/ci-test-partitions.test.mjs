@@ -88,7 +88,10 @@ test('all seven commands in the four CI web jobs retain strict settings and cove
   assert.deepEqual(main.slice(0, 3), flags);
   assert.deepEqual(webArguments('snapshots'), [...flags, ...browser.slice(3)]);
   assert.deepEqual(main.slice(-2), browser.slice(3));
-  for (const file of ['ai-browser', 'client-names']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
+  // The pinned Node test runner sorts filenames even with explicit arguments.
+  const sorted = main.slice(flags.length).sort().map(file => path.basename(file));
+  assert.deepEqual(sorted.slice(0, 2), ['ai-browser.test.mjs', 'app-contributor-browser.test.mjs']);
+  for (const file of ['ai-browser', 'client-names', 'client-names-history']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
   const discovered = main.slice(flags.length);
   for (const [lane, files] of Object.entries(pinned)) {
     const args = webArguments(lane);

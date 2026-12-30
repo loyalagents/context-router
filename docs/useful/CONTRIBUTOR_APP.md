@@ -109,7 +109,7 @@ Stop the command after its first successful build. With the
 installed, run from the root
 
 ```sh
-CR_KEEP_TEST_ARTIFACTS=1 node --test apps/web/test/contributor-browser.test.mjs
+CR_KEEP_TEST_ARTIFACTS=1 node --test apps/web/test/app-contributor-browser.test.mjs
 ```
 
 The test edits a private source copy, checks Context and Session hot reload,

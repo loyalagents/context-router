@@ -6651,7 +6651,7 @@
         "net-connect": 2,
         "node-http-import": 1,
         "spawn": 2,
-        "subprocess-wrapper": 10
+        "subprocess-wrapper": 11
       }
     },
     {
