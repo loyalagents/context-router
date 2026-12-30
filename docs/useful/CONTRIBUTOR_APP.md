@@ -129,5 +129,18 @@ from relaunch through authenticated access. These times overlap. A phase
 that never ran or finished has a null duration, including on the deliberately
 interrupted launch.
 
+With `LOCAL_UI_TEST_PRESTART=1` and the private cache enabled, the seven
+session-loss cases can prepare one locked dashboard tab ahead. Each uses
+a fresh browser context with the same origin guard. The next case requests
+its own one-use code only after the previous tab closes.
+
+The optional `contributor-phases` record measures the launch's unlock,
+Context and Session Fast Refresh, competing edit refresh, focus retries,
+session loss and process shutdown. Refresh times include edits and restores.
+`sessionLossMs` includes all seven cases. Within that interval, `tabPrepareMs`
+sums page creation and navigation, and `tabWaitMs` measures how long the
+test waited for those pages. These intervals overlap. Unmeasured phases are
+null. The records omit paths, URLs, profile data and credentials.
+
 See [P1 scope and limits](../plans/active/hcp-app-migration/README.md#p1-give-contributors-a-working-app)
 for remaining work.

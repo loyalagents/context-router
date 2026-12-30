@@ -263,13 +263,13 @@ to close before deleting it. Chromium gets no cache path. Coverage runs and
 In Product CI, `LOCAL_UI_TEST_PRESTART=1` lets a plain manual fixture start
 [one spare UI process](../../apps/web/test/fixture-server.mjs) in a fresh
 directory while its test body runs. The next eligible fixture takes it once.
-Grant, Activity, permissions and both client name suites also initialize,
+Grant, Activity, permissions, session and both client name suites also initialize,
 upgrade and provision that spare store in a fresh child. Its UI stays gated until the next eligible
 test claims it and the child exits successfully with validated receipts.
 The claiming test still sets up its own demo roles. Other manual fixtures prepare
 their own stores after claiming the UI.
 
-Before selected AI and saved snapshot cases, the fixture can prepare one
+Before selected AI, saved snapshot and uncertain refresh cases, the fixture can prepare one
 fresh synthetic TLS peer, gated UI and private store for the next model
 case. Only a model case without demo or sharing can claim them. Demo and
 temporary sharing fixtures start their own processes. File teardown drains
@@ -299,7 +299,10 @@ caching with the same tracing, compilation and standalone output checks.
   cases. Only one fresh full import can be prepared ahead of time.
 - `frontend-dashboard-tests` runs historical recovery alone, then historical
   home alongside the demo dashboard, launch, session and five uncertain
-  refresh cases. Recovery and home share five minutes. The manifest case checks
+  refresh cases. Independent compact cases run while a full demo store is
+  prepared. Only one such store can be queued in the dashboard file. Full
+  health and model cases still run their own imports.
+  Recovery and home share five minutes. The manifest case checks
   the first completed record and every 32nd record through 192. Each record
   requires two validated MCP mutations. Each half of the import, manifest
   publication and signal acknowledgement still has a 20-second limit.

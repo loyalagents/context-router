@@ -4,9 +4,80 @@ import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { declineCheck } from './hcp-decline.mjs';
-import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
+import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareUi, runContributorTabs, startBrowser, waitForStore } from './browser-processes.mjs';
 import { dashboardSeedSlot, modelUiSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
+
+const origin = 'http://127.0.0.1:1234';
+const timing = { phase: () => () => {} };
+function probeBrowser(navigate) {
+  const tabs = [];
+  return {
+    tabs,
+    async newPage() {
+      const tab = {
+        index: tabs.length, closed: 0,
+        async route(pattern, guard) {
+          assert.equal(pattern, '**/*');
+          for (const [url, expected] of [[origin + '/dashboard', 'continue'], [origin + '0', 'abort']]) {
+            const result = guard({ request: () => ({ url: () => url }), continue: () => 'continue', abort: () => 'abort' });
+            assert.equal(result, expected);
+          }
+          tab.guarded = true;
+        },
+        async goto(url) {
+          assert.ok(tab.guarded);
+          assert.equal(url, origin + '/dashboard');
+          await navigate?.(tab);
+        },
+        async close() { tab.closed++; },
+      };
+      tabs.push(tab);
+      return tab;
+    },
+  };
+}
+
+test('contributor session probes prepare at most one fresh locked tab and claim strictly in order', async () => {
+  for (const prestart of [false, true]) {
+    const browser = probeBrowser();
+    const visits = [];
+    await runContributorTabs(browser, origin, [0, 1, 2], { prestart, timing }, async (index, tab) => {
+      assert.equal(tab.index, index);
+      assert.equal(tab.closed, 0);
+      assert.equal(browser.tabs.length, Math.min(3, index + (prestart ? 2 : 1)));
+      if (index) assert.equal(browser.tabs[index - 1].closed, 1);
+      visits.push(index);
+    });
+    assert.deepEqual(visits, [0, 1, 2]);
+    assert.deepEqual(browser.tabs.map(tab => tab.closed), [1, 1, 1]);
+  }
+});
+
+test('failed contributor probes drain late tabs and preserve early navigation errors', async () => {
+  for (const fault of ['navigation', 'probe', 'both']) {
+    const wait = Promise.withResolvers();
+    const browser = probeBrowser(async tab => {
+      if (!tab.index) return;
+      if (fault === 'probe') await wait.promise;
+      else throw Error('navigation');
+    });
+    const run = runContributorTabs(browser, origin, [0, 1, 2], { prestart: true, timing }, async index => {
+      assert.equal(index, 0);
+      await new Promise(resolve => setImmediate(resolve));
+      if (fault !== 'navigation') throw Error('probe');
+    });
+    const failed = assert.rejects(run, error => {
+      if (fault === 'both') assert.deepEqual(error.errors.map(e => e.message), ['probe', 'navigation']);
+      else assert.equal(error.message, fault);
+      return true;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    wait.resolve();
+    await failed;
+    assert.deepEqual(browser.tabs.map(tab => tab.closed), [1, 1]);
+  }
+});
 
 test('prepared model peers are single-use and only plain model cases can claim them', async () => {
   let launches = 0;
