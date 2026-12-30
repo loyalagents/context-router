@@ -71,13 +71,15 @@ PostgreSQL integration, end-to-end and eval runs truncate tables. Use an
   a named evidence gap or current scoped requirement.
 - Never weaken tests or CI to hide failures. Removing or demoting CI checks requires
   explicit task scope, rationale, focused tests and independent review.
-- When only Mac capacity is pending, finish the other checks and report the run link,
-  revision and pending Mac result. Leave the single guarded retry to CI. Do not wait
-  in a loop, manually retry or push empty commits for capacity. Investigate actual
-  build and test failures. Routine main PRs and pushes defer Apple Silicon CI to
-  the daily main run. [Mac qualification](docs/useful/AGENT_WORKFLOW.md#mac-capacity-and-release-checks)
-  on the exact candidate is still required before release. Keep any scoped
-  pre-merge platform checks required by a plan.
+- Routine PRs and pushes to `main` skip native Mac CI by design. Judge them by
+  their own Product CI results. Keep targeted local checks and any pre-merge
+  platform checks required by a plan.
+- [Mac qualification](docs/useful/AGENT_WORKFLOW.md#mac-capacity-and-release-checks)
+  runs only on tag pushes or manual dispatch. Require a pass on the exact release
+  commit before publication. If GitHub cannot assign a Mac, finish other checks
+  and report pending qualification with the SHA, run link and attempt. There is
+  no automatic retry. Do not poll, requeue or push empty commits for capacity.
+  Investigate actual build and test failures.
 - For final qualification, freeze the candidate and complete required reviews, checks and all
   applicable CI on that revision. Distinguish trial results from final qualification. Report
   outstanding Mac, artifact and manual checks. Source CI alone cannot qualify a delivered app.

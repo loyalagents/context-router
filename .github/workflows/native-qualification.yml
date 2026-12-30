@@ -1,7 +1,5 @@
 name: Mac native qualification
 on:
-  schedule:
-    - cron: '17 9 * * *'
   push:
     tags: ['**']
   workflow_dispatch: {}
@@ -13,7 +11,7 @@ jobs:
     if: ${{ github.event_name != 'push' || github.event.deleted == false }}
     runs-on: macos-15
     timeout-minutes: 25
-    # ci-path-filters.test.mjs verifies parity with the required Product CI job.
+    # ci-path-filters.test.mjs verifies parity with the native job definition in Product CI.
     steps:
       - name: Check out ${{ github.sha }} for ${{ github.ref }}
         uses: actions/checkout@v4

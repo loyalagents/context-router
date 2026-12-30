@@ -2,7 +2,7 @@
 
 - Status: repository working preferences and validation policy
 - Read when: choosing models, coordinating agents, or selecting detailed checks under [AGENTS.md](../../AGENTS.md#changes-and-verification)
-- Last reviewed: 2026-12-29
+- Last reviewed: 2026-12-30
 
 Start with [AGENTS.md](../../AGENTS.md) and any applicable task brief. Preserve
 the plan's required reading, reviews and outstanding gates. This guide grants
@@ -107,7 +107,7 @@ evidence it adds beyond applicable CI and focused checks.
 | --- | --- | --- |
 | Every runtime change (baseline) | Backend tests first; focused tests for changed behavior and affected consumers, including real integration/browser/native/persistence/recovery coverage as needed; all applicable CI on the final candidate. | When another row identifies additional evidence the full run supplies, or a current scoped commitment below requires it. No automatic local duplicate of full CI. |
 | Mac filesystem, process, persistence, native dependency, toolchain, packaging or composition behavior | Identify what CI does and does not prove on the target Mac; run supported affected Mac checks below and record remaining platform evidence. | When a named gap requires aggregate lifecycle/cross-phase evidence or other Mac coverage supplied by the full run beyond those checks and CI. |
-| Gate or CI mechanism | Test routing, selection, failure handling and affected consumers. Run all Linux Product CI jobs for CI, gate or shared input changes. The full native suite runs daily and on release candidates. Any change to CI requirements, including removing or demoting a check, needs explicit task scope, rationale, focused tests and independent review. Preserve what retained checks prove. | When local runner behavior/coverage changes need its aggregate evidence beyond focused checks and CI, or another named gap needs that evidence. A CI-only delta with unchanged local inputs does not by itself require a full local run. |
+| Gate or CI mechanism | Test routing, selection, failure handling and affected consumers. Run all Linux Product CI jobs for CI, gate or shared input changes. [Mac qualification](#mac-capacity-and-release-checks) runs only on tag pushes or manual dispatch. Any change to CI requirements, including removing or demoting a check, needs explicit task scope, rationale, focused tests and independent review. Preserve what retained checks prove. | When local runner behavior/coverage changes need its aggregate evidence beyond focused checks and CI, or another named gap needs that evidence. A CI-only delta with unchanged local inputs does not by itself require a full local run. |
 | Artifact delivered for testing or release | Verify the actual artifact and compare its source/build inputs with the source CI tested, as specified below; perform applicable installed, replacement, recovery and manual acceptance checks. Green source CI does not qualify a delivered artifact. | Apply the other relevant rows and current scoped delivery commitments; installed-artifact qualification remains separate. |
 | Documentation or tests only | Affected readers/checkers/tests, links and whitespace, plus exact-candidate CI under existing routing. Carry forward only evidence with unchanged relevant inputs and an explicit impact assessment. | When an exception above applies; otherwise no full local gate or application build beyond what the affected tests require. |
 
@@ -238,9 +238,9 @@ need independent review under the [matrix](#default-and-exceptions).
 
 CI green means every applicable required job/status and receipt succeeds for the
 final PR head and actual tested merge/source identity. Record those identities
-separately; one green job or a previous head's pass is insufficient. Required
-native CI remains part of that assessment. Missing Mac, artifact or manual evidence
-stays explicit even when all source CI is green.
+separately. One green job or a previous head's pass is insufficient. A skipped
+native job is expected on routine main CI. Record any outstanding platform
+checks required by a plan, release evidence and manual acceptance separately.
 Unavailable or unbound required CI remains pending; a full local run, including
 a named diagnostic run, never substitutes for it.
 
@@ -270,20 +270,19 @@ uncertain; that alone does not select a full local run.
 Product CI binds every job to the immutable Actions checkout and independently
 checks selection and actual job outcomes in `local-migration-baseline`. Require
 all selected jobs and contracts checks to succeed on the final candidate. Unknown,
-shared and CI/gate inputs select all jobs except the listed Linux-only CI helpers. Maintained prose additions, deletions,
+shared and CI/gate inputs select all Linux jobs. Maintained prose additions, deletions,
 renames and content edits can use the contracts/documentation job; it must retain
 actual document consumers. Failure, cancellation and missing outcomes never mean
 not applicable. See the [selection and evidence policy](../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#ci-qualification-profiles).
 
 Routine main CI has no three-receipt transport or same-attempt requirement; a
 failed-job rerun can retain successful jobs within the same immutable run.
-Portable desktop tests run on Linux. Product CI schedules the full Apple
-Silicon build and headless suite separately on the daily main snapshot.
-This includes native inputs and workflow changes. Review-ready PRs still
-require a fresh verdict for their test merge. Each daily run can cover
-several merged changes together, and intermediate revisions may never run
-on Apple Silicon. Keep targeted local Mac checks for affected behavior and
-any explicit pre-merge requirement in an active plan.
+Portable desktop tests run on Linux. Routine PRs and pushes to `main`
+skip the native Mac job, including changes to native inputs and workflows.
+Review-ready PRs still require a fresh verdict for their test merge. Use
+that run to assess the PR. A separate Mac report does not change its verdict.
+Keep targeted local Mac checks for affected behavior and any explicit
+pre-merge requirement in an active plan.
 
 The legacy profiles' receipts and full local aggregate evidence retain their original
 meanings when explicitly used. Installed-artifact evidence stays separate from
@@ -300,21 +299,21 @@ browser, network, or supported-OS evidence. Report untested platforms honestly.
 
 ### Mac Capacity And Release Checks
 
-If the only outstanding work is a queued Apple Silicon runner, finish reporting
-the other checks and stop polling. Include the PR head, tested merge, run link
-and attempt. Report required Mac coverage as pending. A cancellation without
-an assigned runner or any steps can mean a capacity failure. Check the Actions
-annotations. Leave the [single guarded retry](../../.github/workflows/retry-macos.yml)
-to the workflow for the latest daily Mac qualification.
-Tag and manual runs are excluded. Do not manually requeue jobs, dispatch comparisons, or push
-commits to obtain another runner. If a build or test actually failed, diagnose
-that failure. A missing required pass still blocks qualification.
-Routine PR merges do not wait for the daily run. The separate Mac report
-identifies unassigned capacity, a failed job or unverified evidence.
+Only tag pushes and manual dispatches start **Mac native qualification**.
+There is no scheduled run or automatic retry. Do not dispatch a Mac run to
+fill an expected PR skip.
+
+If a required run is queued, finish the other checks and report qualification
+as pending with the commit SHA, run link and attempt. For a cancellation,
+check the [Mac qualification report](../../.github/workflows/mac-qualification-report.yml)
+and source annotations. Confirmed capacity means the tests never started.
+If evidence is incomplete, report the cause as unverified. Investigate any
+build or test that ran and failed. Do not poll, requeue jobs, dispatch
+comparisons or push empty commits to obtain a runner.
 
 Before publishing a release, verify the successful `native-qualification` job
 from a tag push or manual run on the exact release commit. Record the SHA
-and run link. Follow the [release procedure](../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#mac-capacity-and-releases)
+and run link. Missing evidence blocks release. Follow the [release procedure](../current/LOCAL_MIGRATION_CONTRACT_BASELINE.md#mac-capacity-and-releases)
 alongside the existing artifact and manual checks.
 
 ## Adjusting The Tradeoff

@@ -1,0 +1,36 @@
+name: Mac qualification report
+on:
+  workflow_run:
+    workflows: [Mac native qualification]
+    types: [completed]
+
+permissions: {}
+jobs:
+  report:
+    name: Mac qualification diagnostics
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      # workflow_run's github.sha is the trusted default branch. Never check
+      # out the triggering head or consume its artifacts, logs or caches.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/local-migration/ci-mac-report.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.21.0
+      - name: Separate capacity notices from qualification errors
+        run: node scripts/local-migration/ci-mac-report.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
