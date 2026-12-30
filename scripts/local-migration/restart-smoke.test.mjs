@@ -244,14 +244,15 @@ test("restart contention windows and Next spans forward only complete bounded re
   assert.equal(records.at(-1), "restart-timing: phase=tls elapsedMs=0");
 });
 
-test("restart web build overlaps migration and both seeds before snapshot and backend build", { timeout: 5000 }, async t => {
+for (const disposableWeb of [false, true]) test("restart web build overlaps migration and both seeds before snapshot and backend build, disposable=" + disposableWeb, { timeout: 5000 }, async t => {
   const diagnostics = await mkdtemp(path.join(os.tmpdir(), "restart-seeds-"));
   t.after(() => rm(diagnostics, { recursive: true, force: true }));
   const web = Promise.withResolvers(), backend = Promise.withResolvers();
   const toolEnvironment = { DATABASE_URL: "fixture", NODE_ENV: "test" };
   const commands = [];
-  const result = await buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment },
+  const result = await buildRestartOutputs({ diagnostics, repositoryRoot: "/repo", toolEnvironment, disposableWeb },
     async (argv, { env, signal, logPath, timeoutMs }) => {
+      assert.equal(env.CR_CI_WEBPACK_CACHE, disposableWeb && argv[2] === "web" ? "memory" : undefined);
       if (argv[2] === "web") {
         assert.equal(env.DATABASE_URL, undefined);
         web.resolve();

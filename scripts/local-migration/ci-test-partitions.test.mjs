@@ -11,7 +11,7 @@ const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experim
 const boundaries = ['mcp', 'oauth', 'read', 'write-http', 'writes'].map(wrapper);
 const governance = ['governance-http', 'source'].map(wrapper);
 const sqlite = [...boundaries, ...governance];
-const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser', 'saved-snapshot-browser']
+const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser', 'saved-snapshot-browser', 'saved-snapshot-writes-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
 const dashboard = ['demo-browser', 'demo-launch-browser', 'session-browser', 'uncertain-refresh-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
@@ -86,8 +86,8 @@ test('all seven commands in the four CI web jobs retain strict settings and cove
     demo: [demo[0]], source: [demo[1]], dashboard,
   };
   assert.deepEqual(main.slice(0, 3), flags);
-  assert.deepEqual(webArguments('snapshots'), [...flags, browser[3]]);
-  assert.ok(main.includes(browser[3]));
+  assert.deepEqual(webArguments('snapshots'), [...flags, ...browser.slice(3)]);
+  assert.deepEqual(main.slice(-2), browser.slice(3));
   for (const file of ['ai-browser', 'client-names']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
   const discovered = main.slice(flags.length);
   for (const [lane, files] of Object.entries(pinned)) {

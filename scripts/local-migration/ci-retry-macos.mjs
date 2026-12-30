@@ -1,5 +1,5 @@
 import { qualificationRun } from './ci-qualification-run.mjs';
-import { readFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 
 const workflow = 'local-migration-baseline.yml';
 const path = '.github/workflows/' + workflow;
@@ -188,10 +188,46 @@ export async function retryMac({ repository, trustedSha, run, github, onReject }
   return true;
 }
 
+// The reporting job has read-only permissions. Never copy a job/step name,
+// annotation text or exception into a workflow command or Markdown.
+export async function macNotice({ repository, run, github }) {
+  const unknown = '::warning title=Mac qualification unverified::Inspect the source run. Missing evidence cannot qualify a release.';
+  try {
+    if (!id(run.id) || !id(run.run_attempt) || !id(run.check_suite_id) || !sha(run.head_sha) ||
+        run.name !== 'Mac native qualification' || run.path !== nightlyPath || run.status !== 'completed' ||
+        run.repository?.full_name !== repository || run.head_repository?.full_name !== repository ||
+        !['schedule', 'push', 'workflow_dispatch'].includes(run.event)) return unknown;
+    const { jobs, total_count } = await github(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`);
+    if (!Array.isArray(jobs) || total_count !== 1 || jobs.length !== 1) return unknown;
+    const [job] = jobs;
+    if (!id(job.id) || job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha ||
+        job.status !== 'completed' || job.name !== 'native-qualification') return unknown;
+    if (['failure', 'timed_out'].includes(job.conclusion) && id(job.runner_id) && Array.isArray(job.steps) && job.steps.length) {
+      return '::error title=Mac qualification failed::A runner started. Inspect the failed build or fixture step before release.';
+    }
+    if (job.conclusion !== 'cancelled' || !unassigned(job).mac ||
+        await capacityRejection(github, repository, run, job)) return unknown;
+    const next = run.event !== 'schedule' ? 'No automatic retry for release or manual runs.'
+      : run.run_attempt > 1 ? 'Automatic retry exhausted.' : 'Only the guarded nightly retry is eligible.';
+    return '::notice title=Mac runner capacity::No runner was assigned. Native tests did not run. ' + next;
+  } catch { return unknown; }
+}
+
 if (import.meta.main) {
   const { GITHUB_EVENT_PATH, GITHUB_REPOSITORY: repository, GITHUB_SHA: trustedSha, GH_TOKEN } = process.env;
   const { workflow_run: run } = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
-  const sent = await retryMac({ repository, trustedSha, run, github: githubClient(repository, GH_TOKEN),
-    onReject: reason => console.log(`Mac retry declined (${reason}).`) });
-  if (sent) console.log(run.event === 'schedule' ? 'Requested one nightly native-qualification retry.' : 'Requested one desktop-native retry and its aggregate.');
+  const github = githubClient(repository, GH_TOKEN);
+  if (process.argv[2] === '--report') {
+    const notice = await macNotice({ repository, run, github });
+    console.log(notice);
+    if (process.env.GITHUB_STEP_SUMMARY && id(run.id) && id(run.run_attempt)) {
+      const link = `https://github.com/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}`;
+      await appendFile(process.env.GITHUB_STEP_SUMMARY,
+        `### ${notice.split('title=')[1].replace('::', '\n\n')}\n\n[Source run](${link})\n`);
+    }
+  } else if (process.argv.length === 2 && run.event === 'schedule') {
+    const sent = await retryMac({ repository, trustedSha, run, github,
+      onReject: reason => console.log(`Mac retry declined (${reason}).`) });
+    if (sent) console.log('Requested one nightly native-qualification retry.');
+  } else throw new Error('Invalid Mac reporting or retry invocation');
 }

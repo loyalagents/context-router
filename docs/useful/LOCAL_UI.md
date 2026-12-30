@@ -292,6 +292,8 @@ caching with the same tracing, compilation and standalone output checks.
 - `frontend-browser-tests` starts OAuth and Activity as their prerequisites
   finish. After the web build, the next available slot runs permissions,
   including both demo session permission changes and their Activity checks.
+  Independent manual Activity cases run between the full demo exchange
+  cases. Only one fresh full import can be prepared ahead of time.
 - `frontend-dashboard-tests` runs the demo dashboard, launch, session and
   five uncertain refresh cases.
 - `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
@@ -306,8 +308,10 @@ caching with the same tracing, compilation and standalone output checks.
   Intermediate counts never restart those timers. Only this case can take
   up to 45 seconds, and only if record 128 arrives within 30 seconds of test
   start, including prior home setup. The job then runs historical home
-  alongside AI, client names, all four delayed saved snapshot cases and the
-  remaining web files before checking generated clients.
+  alongside AI, client names and the remaining web files before checking
+  generated clients. Two files split the delayed saved snapshot cases
+  between the existing two workers. One covers newer reads and manual
+  saves. The other covers manual deletion and creation.
 
 For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between
 checkpoints. Write and publication `elapsedMs` start at child launch. The

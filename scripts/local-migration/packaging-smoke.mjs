@@ -6,6 +6,7 @@ import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
 import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
 import { createCpuMonitor, measureWrites, reportCpuModel, reportNextBuild } from './build-diagnostics.mjs';
+import { webBuildEnvironment } from './build-next.mjs';
 import { createPackagingOperationTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
 
 import assert from "node:assert/strict";
@@ -3860,7 +3861,7 @@ async function runPackagingSmokeWithPrivateUmask({
         (env, childSignal) => measure('web-build', () => runCommand(assertApprovedPackagingChildCommand(
           "web-build", ["pnpm", "--filter", "web", "build"],
         ), {
-          cwd: context.sourceRoot, env, timeoutMs: 600_000,
+          cwd: context.sourceRoot, env: webBuildEnvironment(env, yieldToWeb), timeoutMs: 600_000,
           logPath: path.join(diagnostics, "web-build.log"),
           canaries: commandCanaries, signal: childSignal,
         })),

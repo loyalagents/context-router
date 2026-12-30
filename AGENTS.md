@@ -74,8 +74,10 @@ PostgreSQL integration, end-to-end and eval runs truncate tables. Use an
 - When only Mac capacity is pending, finish the other checks and report the run link,
   revision and pending Mac result. Leave the single guarded retry to CI. Do not wait
   in a loop, manually retry or push empty commits for capacity. Investigate actual
-  build and test failures. [Mac qualification](docs/useful/AGENT_WORKFLOW.md#mac-capacity-and-release-checks)
-  still applies before merge and release.
+  build and test failures. Routine main PRs and pushes defer Apple Silicon CI to
+  the daily main run. [Mac qualification](docs/useful/AGENT_WORKFLOW.md#mac-capacity-and-release-checks)
+  on the exact candidate is still required before release. Keep any scoped
+  pre-merge platform checks required by a plan.
 - For final qualification, freeze the candidate and complete required reviews, checks and all
   applicable CI on that revision. Distinguish trial results from final qualification. Report
   outstanding Mac, artifact and manual checks. Source CI alone cannot qualify a delivered app.

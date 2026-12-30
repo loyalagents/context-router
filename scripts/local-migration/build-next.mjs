@@ -1,11 +1,18 @@
 import { hash } from 'node:crypto';
 import { createRequire, registerHooks } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export function webBuildEnvironment(env, disposable) {
+  const result = { ...env };
+  delete result.CR_CI_WEBPACK_CACHE;
+  if (disposable) result.CR_CI_WEBPACK_CACHE = 'memory';
+  return result;
+}
 
 // Next 15.5.7 leaves a parallel tracing worker until process exit. Await the
 // same shutdown used for its other workers, including on trace failure.
 // A workspace patch would leak the source path into pnpm deploy metadata.
-export function withTraceShutdown(source) {
+export function withTraceShutdown(source, reuse = false) {
   const call = 'buildTracesPromise = buildTraceWorker.collectBuildTraces(';
   const start = source.indexOf(call);
   const end = source.indexOf('}).catch((err)=>{', start);
@@ -16,9 +23,12 @@ export function withTraceShutdown(source) {
   // The worker runs alongside other build phases. Measure both its full
   // lifetime through shutdown and the wait on the build's critical path.
   const shutdown = ".finally(()=>nextBuildSpan.traceChild('ci-trace-shutdown').traceAsyncFn(()=>buildTraceWorker.end())))";
-  return (source.slice(0, end + 2) + shutdown + source.slice(end + 2))
+  const fixed = (source.slice(0, end + 2) + shutdown + source.slice(end + 2))
     .replace(call, "buildTracesPromise = nextBuildSpan.traceChild('ci-trace-collection').traceAsyncFn(()=>buildTraceWorker.collectBuildTraces(")
     .replace('await buildTracesPromise;', "await nextBuildSpan.traceChild('ci-trace-wait').traceAsyncFn(()=>buildTracesPromise);");
+  if (!reuse) return fixed;
+  const worker = fileURLToPath(new URL('./trace-worker.cjs', import.meta.url));
+  return fixed.replace("require.resolve('./collect-build-traces')", () => JSON.stringify(worker));
 }
 
 if (import.meta.main) {
@@ -38,7 +48,9 @@ if (import.meta.main) {
     load(url, context, nextLoad) {
       const result = nextLoad(url, context);
       if (url !== build) return result;
-      const source = withTraceShutdown(Buffer.from(result.source).toString('utf8'));
+      const reuse = ['1', 'true'].includes(process.env.CI) && process.env.NODE_ENV === 'production' &&
+        process.env.CR_CI_WEBPACK_CACHE === 'memory';
+      const source = withTraceShutdown(Buffer.from(result.source).toString('utf8'), reuse);
       hook.deregister();
       process.off('exit', missing);
       return { ...result, source };

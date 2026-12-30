@@ -2,6 +2,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { localUiBrowserPrerequisite } from "./local-ui-browser.mjs";
 import { reportNextBuild } from "./build-diagnostics.mjs";
+import { webBuildEnvironment } from "./build-next.mjs";
 import { restartTimer } from "./restart-timings.mjs";
 import { runPairedTasks, runSmokePair } from "./smoke-pair.mjs";
 import { assertLocalUiParentCleanupSafe } from './local-ui-lifecycle.mjs';
@@ -555,7 +556,7 @@ export function buildSmokeBuildEnvironment(sourceEnvironment) {
 // Next reads the tracked SDL, so it can start while the backend prepares
 // its database. Carry the paired signal through every ordered operation.
 export async function buildRestartOutputs(
-  { diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, afterBackend, start = restartTimer() },
+  { diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, afterBackend, start = restartTimer(), disposableWeb = false },
   commandRunner = runCommand,
   snapshot = directCatalogSnapshot,
 ) {
@@ -589,7 +590,7 @@ export async function buildRestartOutputs(
       await afterBackend?.(catalog, childSignal);
     },
     async (env, childSignal) => {
-      await run("web-build", ["web", "build"], env, childSignal, 600_000);
+      await run("web-build", ["web", "build"], webBuildEnvironment(env, disposableWeb), childSignal, 600_000);
       if (repositoryRoot && !childSignal.aborted) {
         await reportNextBuild(path.join(repositoryRoot, "apps/web/.next"), undefined, "restart-next:");
       }
@@ -1629,6 +1630,7 @@ export async function runRestartSmoke({
       let uiEnvironment = environment;
       await buildRestartOutputs({
         diagnostics, repositoryRoot, toolEnvironment, smokeCanaries, signal, start,
+        disposableWeb: process.platform === "linux" && Boolean(environment.MIGRATION_RESTART_BROWSER_READY),
         async afterBackend(catalog, stop) {
           assert.deepEqual(catalog.map(item => item.slug), Object.keys(rawCatalog).sort());
           if (environment.MIGRATION_RESTART_BROWSER_READY) {
