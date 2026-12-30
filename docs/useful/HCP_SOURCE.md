@@ -1,8 +1,8 @@
 # Synthetic HCP Source Dashboard
 
-Use `hcp-source` to run the provider and its HTML management pages today.
-The [application plan](../plans/active/hcp-app-migration/README.md) covers
-the future React workflow. The [alignment brief](../plans/active/hcp-alignment/README.md)
+Use `hcp-source` for protocol fixtures and the provider's HTML management pages.
+For React development, use the [contributor app](CONTRIBUTOR_APP.md) in its
+own synthetic store. The [alignment brief](../plans/active/hcp-alignment/README.md)
 tracks protocol decisions and qualification.
 
 **Use this dashboard only for offline work with synthetic data.** Stop before

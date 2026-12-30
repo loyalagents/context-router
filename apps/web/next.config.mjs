@@ -9,6 +9,7 @@ const memoryCache = ['1', 'true'].includes(process.env.CI) && process.env.NODE_E
   process.env.CR_CI_WEBPACK_CACHE === 'memory';
 
 const nextConfig = {
+  eslint: { dirs: ['app', 'pages', 'components', 'lib', 'src', 'contributor'] },
   output: 'standalone',
   outputFileTracingRoot: repositoryRoot,
   experimental: {

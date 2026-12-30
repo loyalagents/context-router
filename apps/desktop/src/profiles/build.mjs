@@ -71,6 +71,7 @@ export function stage({ dashboard = false } = {}) {
     assert.equal(files[to], hash(from));
   }
   copy(process.execPath, "node", true);
+  copy(path.join(repo, "scripts/hcp/profile-samples.mjs"), "samples.mjs");
   for (const name of [
     "main.mjs",
     ...(dashboard
@@ -80,7 +81,6 @@ export function stage({ dashboard = false } = {}) {
     "access.mjs",
     "history.mjs",
     "memory.mjs",
-    "samples.mjs",
     "protocol.mjs",
     "supervision.mjs",
   ])
