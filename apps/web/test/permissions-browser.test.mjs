@@ -373,7 +373,7 @@ test(
   "malformed acknowledged policy is uncertain and cannot crash or confirm the editor",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await browserFixture(t, { nextReadable: true }),
       client = f.initialClient,
       panel = await open(f);
     await f.page.route("**/api/local/mcp/save", (route) =>

@@ -298,9 +298,10 @@ caching with the same tracing, compilation and standalone output checks.
 - `frontend-browser-tests` starts OAuth and Activity as their prerequisites
   finish. After the web build, the next available slot runs permissions,
   including both demo session permission changes and their Activity checks.
-  The next available slots take client-name changes and then the shorter
-  contributor launcher and HTTP boundary checks. Either slot can take the
-  next file as soon as it finishes its current work.
+  Either slot can take client-name changes next. Activity and permissions
+  each prepare a fresh compact `readable-work` store during a preceding
+  manual test. Only a matching demo can claim it. The importer must exit
+  successfully before provisioning the peer.
   Independent manual Activity cases run between the full demo exchange
   cases. Only one fresh full import can be prepared ahead of time.
 - `frontend-dashboard-tests` runs historical recovery alone, then historical
@@ -324,14 +325,17 @@ caching with the same tracing, compilation and standalone output checks.
   yield CPU to the build. The contributor temporary-access journey runs
   when the first of the two web slots opens, independently of historical
   imports. Later commands inherit the scheduling priority of HCP source.
+  See [source preparation and timings](HCP_SOURCE.md#source-browser-test-timings).
 - `frontend-build` starts the three remaining contributor journeys after
   the backend and Chromium are ready. The other worker starts after all
   three prerequisites and runs AI, client history, saved snapshots and the
   remaining tests. One file runs all four saved snapshot cases in order.
   The first three each request a fresh prepared model fixture for the next
-  case. Both workers share ten minutes from backend readiness and must pass
-  before the generated client checks. Compare `suite=contributor` and
-  `suite=web-rest` within `suite=web`. See the
+  case. Once the web build finishes, the first available worker runs the
+  contributor launcher and HTTP boundary checks. Both workers share ten
+  minutes from backend readiness and must pass before the generated client
+  checks. Compare `suite=contributor`, `suite=web-rest` and `suite=boundary`
+  within `suite=web`. See the
   [contributor timings](CONTRIBUTOR_APP.md#focused-browser-check) for individual phases.
 
 For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between

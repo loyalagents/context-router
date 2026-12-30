@@ -5,7 +5,7 @@ import path from 'node:path';
 
 // Node's test runner gives each file its own process. Only the synthetic
 // CLI and UI children share compiled code, never a parent-supplied cache.
-function cacheDisabled(env, argv) {
+export function cacheDisabled(env, argv) {
   return env.NODE_V8_COVERAGE || env.NODE_DISABLE_COMPILE_CACHE ||
     argv.includes('--experimental-test-coverage') || env.NODE_OPTIONS?.includes('--experimental-test-coverage');
 }

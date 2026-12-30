@@ -14,16 +14,26 @@ import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright";
 import { localUiBrowserPrerequisite } from "../../../scripts/local-migration/local-ui-browser.mjs";
 import { closeAuthorization, declineCheck } from "./hcp-decline.mjs";
-import { openSourceBrowser } from "../hcp-source-browser.mjs";
-import { cachedFixtureCli } from "./browser-processes.mjs";
+import { openSourceBrowser as openBrowser } from "../hcp-source-browser.mjs";
+import { initializeAhead, prepareSource, sourcePhase } from "./hcp-source-fixture.mjs";
+import { prestartSlot } from "./fixture-server.mjs";
+import { cacheDisabled, cachedFixtureCli } from "./browser-processes.mjs";
 const spawnCli = cachedFixtureCli(after);
 const require = createRequire(import.meta.url);
 const {
   readSource,
   initializeInstalled,
-  initializeSource,
-  serveSource,
+  initializeSource: initialize,
+  serveSource: serveProvider,
 } = require("../../backend/dist/infrastructure/hcp-experiment/source.js");
+const timed = (phase, run) => async (...args) => {
+  const done = sourcePhase(phase);
+  try { return await run(...args); }
+  finally { done(); }
+};
+const initializeSource = timed("initialize", initialize);
+const serveSource = timed("serve", serveProvider);
+const openSourceBrowser = timed("browser-open", openBrowser);
 const {
   request,
   certificates,
@@ -59,6 +69,7 @@ test(
     await new Promise((r) => temporary.listen(0, "127.0.0.1", r));
     const port = temporary.address().port;
     await new Promise((r) => temporary.close(r));
+    const initialized = sourcePhase("initialize");
     const init = spawnCli(
       [cli, "initialize", "--sandbox", sandbox, "--port", String(port)],
       { env: { PATH: process.env.PATH }, stdio: ["pipe", "pipe", "pipe"] },
@@ -75,11 +86,13 @@ test(
       }
     });
     assert.deepEqual(await once(init, "exit"), [0, null]);
+    initialized();
     const source = readSource(sandbox),
       issuer = source.descriptor.configuration.issuer;
     assert.ok(!output.includes(source.humanCredential));
     let observed = [];
     async function serve() {
+      const served = sourcePhase("serve");
       observed = [];
       server = spawnCli(
         ["--require", observer, cli, "serve", "--sandbox", sandbox],
@@ -99,6 +112,7 @@ test(
         });
         server.once("exit", () => reject(new Error("source serve failed")));
       });
+      served();
     }
     const managed = (route) =>
       request(issuer + route, source.tls, {
@@ -690,13 +704,31 @@ for (const profile of ["local-review", "desktop-rehearsal"])
     },
   );
 
-async function lifecycleFixture(t, { trusted = true, profile = {} } = {}) {
+function lifecycleRoot() {
   const sandbox = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "hcp-c6-browser-lifecycle-")),
   );
   fs.chmodSync(sandbox, 0o700);
+  return sandbox;
+}
+
+const removeRoot = sandbox => fs.rmSync(sandbox, { recursive: true, force: true });
+const prestart = process.env.LOCAL_UI_TEST_PRESTART === "1" && !cacheDisabled(process.env, process.execArgv);
+const sources = prestartSlot(() => prepareSource(lifecycleRoot(), initializeAhead, removeRoot, true));
+after(() => sources.close());
+
+async function lifecycleFixture(t, { trusted = true, profile, nextSource = false } = {}) {
+  // Custom profiles carry their own callback reservations and cannot claim a C6 spare.
+  const spare = profile === undefined ? sources.take() : undefined;
+  const prepared = spare ?? prepareSource(lifecycleRoot(),
+    (root, port) => initialize(root, port, async r => `approve ${r.digest}`, profile), removeRoot);
+  const { sandbox } = prepared;
+  const claimed = prepared.claim();
   let provider;
   t.after(async () => {
+    const done = sourcePhase("teardown");
+    // A test timeout must not remove a sandbox while its worker is writing.
+    await claimed.catch(() => {});
     await provider?.close();
     // A failing startup-signal regression can terminate its controller before
     // Playwright returns a handle. Do not remove a profile while Chromium exits.
@@ -721,22 +753,17 @@ async function lifecycleFixture(t, { trusted = true, profile = {} } = {}) {
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
-    fs.rmSync(sandbox, { recursive: true, force: true });
+    removeRoot(sandbox);
+    done();
   });
-  const probe = net.createServer();
-  await new Promise((r) => probe.listen(0, "127.0.0.1", r));
-  const port = probe.address().port;
-  await new Promise((r) => probe.close(r));
-  await initializeSource(
-    sandbox,
-    port,
-    async (r) => `approve ${r.digest}`,
-    profile,
-  );
+  await claimed;
   provider = await serveSource(sandbox);
+  if (prestart && nextSource) sources.fill();
   if (trusted) {
     const browser = await openSourceBrowser(sandbox, { headless: true });
+    const closed = sourcePhase("trusted-close");
     await browser.close();
+    closed();
   }
   const source = readSource(sandbox);
   const owner = () => {
@@ -765,6 +792,8 @@ async function lifecycleFixture(t, { trusted = true, profile = {} } = {}) {
 }
 
 function observedOpen(t, sandbox, mode) {
+  const opened = sourcePhase("cli-ready");
+  const stopped = sourcePhase("cli-exit");
   const executable = localUiBrowserPrerequisite(
     path.resolve(import.meta.dirname, "../../.."),
   ).executable;
@@ -805,7 +834,8 @@ function observedOpen(t, sandbox, mode) {
     });
     child.once("exit", () => reject(new Error("Source browser did not open")));
   });
-  ready.catch(() => {}); // Rejected-launch tests intentionally never await ready.
+  exited.then(stopped, stopped);
+  ready.then(opened, () => {}); // Rejected-launch tests intentionally never await ready.
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
@@ -829,7 +859,7 @@ for (const trusted of [false, true])
       { timeout: 60_000 },
       async (t) => {
         const { sandbox, owner, exported } = await lifecycleFixture(t, {
-          trusted,
+          trusted, nextSource: true,
         });
         const before = (await exported()).json;
         const opened = observedOpen(t, sandbox, `signal-start:${signal}`);
@@ -857,7 +887,7 @@ test(
   "C6 browser-initiated CLI shutdown reaps before closed, keeps provider alive and permits exact reopen",
   { timeout: 60_000 },
   async (t) => {
-    const { sandbox, owner, exported } = await lifecycleFixture(t);
+    const { sandbox, owner, exported } = await lifecycleFixture(t, { nextSource: true });
     const before = (await exported()).json;
     const opened = observedOpen(t, sandbox, "natural-close");
     await opened.ready;
@@ -880,7 +910,7 @@ test(
   "C6 browser close bounds a live or reused PID refusal and reports it without an unhandled rejection",
   { timeout: 60_000 },
   async (t) => {
-    const { sandbox, owner, exported } = await lifecycleFixture(t);
+    const { sandbox, owner, exported } = await lifecycleFixture(t, { nextSource: true });
     const opened = observedOpen(t, sandbox, "hold-exit-probe");
     await opened.ready;
     const closingBrowser = new Promise((resolve, reject) => {

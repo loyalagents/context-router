@@ -113,8 +113,8 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       // Each slot takes the next whole file after its previous command has
       // settled. A failed check frees its slot but stays in the error list.
       const queue = {
-        web: [],
-        browser: [['permissions', 'p'], ['client-names', 'c'], ['boundary', 'b']],
+        web: [['boundary', 'b']],
+        browser: [['permissions', 'p'], ['client-names', 'c']],
         demo: [['access', 't']],
       }[lane];
       async function drain(slot, first) {

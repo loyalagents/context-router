@@ -211,10 +211,10 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
     const { result, done } = await start(t, { INSTALL: install, BUILD: build, BACKEND: backend });
     if (install === '0' && build === '0' && backend === '0') {
       const { stdout } = await result;
-      for (const name of ['contributor', 'web-rest', 'web'])
+      for (const name of ['contributor', 'web-rest', 'boundary', 'web'])
         assert.equal(stdout.split('frontend-timing: suite=' + name + ' elapsedMs=').length, 2);
       assert.equal(await done('diagnostic'), 'attempted');
-      await assert.rejects(done('boundary'), { code: 'ENOENT' });
+      assert.equal(await done('boundary'), 'ran');
       await assert.rejects(done('client-names'), { code: 'ENOENT' });
       assert.equal(await done('contributor'), 'ran');
       assert.equal(await done('web-rest'), 'ran');
@@ -229,10 +229,11 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
   }
 });
 
-test('browser job joins client names and the HTTP boundary exactly once after the builds and installer', async t => {
+test('browser job joins client names exactly once and leaves the HTTP boundary to web after the builds and installer', async t => {
   const { result, done } = await start(t, { LANE: 'browser', INSTALL: '0', BUILD: '0' });
   const { stdout } = await result;
-  for (const name of ['oauth', 'browser', 'permissions', 'client-names', 'boundary']) {
+  await assert.rejects(done('boundary'), { code: 'ENOENT' });
+  for (const name of ['oauth', 'browser', 'permissions', 'client-names']) {
     assert.equal(await done(name), 'ran');
     assert.equal(stdout.split('frontend-timing: suite=' + name + ' elapsedMs=').length, 2);
   }

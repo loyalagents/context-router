@@ -22,11 +22,12 @@ export async function seedBrowserStore(root, sample) {
 // The speculative importer owns its own process and native SQLite handles.
 if (import.meta.main) {
   const root = process.cwd();
-  assert.equal(process.argv[2], 'prepare-full');
+  const mode = process.argv[2];
+  assert.ok(mode === 'prepare-full' || mode === 'prepare-readable-work');
   assert.equal(process.env.HOME, root);
   assert.equal(process.env.LOCAL_DATABASE_ROOT, path.join(root, 'data'));
   assert.equal(process.env.LOCAL_IDENTITY_STATE_ROOT, path.join(root, 'identity'));
-  await seedBrowserStore(root, 'full');
+  await seedBrowserStore(root, mode === 'prepare-full' ? 'full' : 'readable-work');
 }
 
 export async function loadBrowserDemoSeed({ sample = 'full' } = {}) {

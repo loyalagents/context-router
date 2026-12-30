@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
+import { initializeAhead, prepareSource, sourcePhase } from './hcp-source-fixture.mjs';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { startContributorPair, waitForContributorOutput } from './contributor-fixture.mjs';
 import { declineCheck } from './hcp-decline.mjs';
 import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareDraftPair, prepareUi, runContributorTabs, startBrowser, waitForStore } from './browser-processes.mjs';
-import { dashboardSeedSlot, modelUiSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
+import { demoSeedSlot, modelUiSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
 
 const origin = 'http://127.0.0.1:1234';
@@ -233,27 +235,29 @@ test('one full seed is reserved per claim and disposal waits for even a failed i
   assert.deepEqual(removed, [2]);
 });
 
-test('only full dashboard demos claim a preloaded store, once per fresh root', async () => {
-  const full = { demo: true, demoSample: 'full' };
-  const disabled = dashboardSeedSlot(false, () => assert.fail('unexpected preparation'));
+for (const sample of ['full', 'readable-work']) test(sample === 'full'
+  ? 'only full dashboard demos claim a preloaded store, once per fresh root'
+  : 'only readable-work demos claim a compact store, once per fresh root', async () => {
+  const matching = { demo: true, demoSample: sample };
+  const disabled = demoSeedSlot(false, sample, () => assert.fail('unexpected preparation'));
   disabled.fill();
-  assert.equal(disabled.take(full), undefined);
+  assert.equal(disabled.take(matching), undefined);
   await disabled.close();
 
   let created = 0;
   const removed = [];
-  const slot = dashboardSeedSlot(true, () => prepareSpareStore(
+  const slot = demoSeedSlot(true, sample, () => prepareSpareStore(
     { root: ++created }, async ({ root }) => root, root => removed.push(root)));
-  assert.equal(slot.take(full), undefined); // Filtered run without the preceding test.
+  assert.equal(slot.take(matching), undefined); // Filtered run without the preceding test.
   slot.fill();
   for (const options of [{ demo: false }, { model: true }, { healthDemo: true },
-    { demoSample: 'categories' }, { demoSample: 'refresh' }, { demoSample: 'readable-work' }]) {
-    assert.equal(slot.take({ ...full, ...options }), undefined);
+    { demoSample: 'categories' }, { demoSample: 'refresh' }, { demoSample: sample === 'full' ? 'readable-work' : 'full' }]) {
+    assert.equal(slot.take({ ...matching, ...options }), undefined);
   }
   slot.fill();
-  const first = slot.take(full);
+  const first = slot.take(matching);
   assert.equal(await first.ready, 1);
-  assert.equal(slot.take(full), undefined);
+  assert.equal(slot.take(matching), undefined);
   slot.fill();
   await slot.close(); // The next test was filtered out.
   assert.deepEqual(removed, [2]);
@@ -729,4 +733,83 @@ test('contributor startup joins both launches and owns even a late browser on pr
     assert.deepEqual(error.errors.map(e => e.message), ['provider', 'browser']);
     return true;
   });
+});
+
+async function tryPort(port) {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve));
+  await new Promise(resolve => server.close(resolve));
+}
+
+test('source reservation survives initialization and releases only on claim or joined disposal', async () => {
+  for (const claim of [true, false]) {
+    const initialized = Promise.withResolvers(), work = Promise.withResolvers();
+    const removed = [];
+    const slot = prestartSlot(() => prepareSource('private', async (root, port) => {
+      assert.equal(root, 'private');
+      initialized.resolve(port);
+      await work.promise;
+    }, root => removed.push(root), true));
+    slot.fill();
+    const port = await initialized.promise;
+    const spare = claim ? slot.take() : undefined;
+    const draining = claim ? undefined : slot.close();
+    await assert.rejects(tryPort(port), { code: 'EADDRINUSE' });
+    assert.deepEqual(removed, []);
+    work.resolve();
+    if (claim) {
+      await new Promise(resolve => setImmediate(resolve));
+      await assert.rejects(tryPort(port), { code: 'EADDRINUSE' });
+      await spare.claim();
+      assert.equal(slot.take(), undefined);
+    }
+    await draining;
+    await tryPort(port);
+    assert.deepEqual(removed, claim ? [] : ['private']);
+  }
+});
+
+test('failed source preparation releases the port and fails the claimant or unused spare cleanup', async () => {
+  for (const method of ['claim', 'dispose']) {
+    let port, removed;
+    const spare = prepareSource('private', async (_, assigned) => {
+      port = assigned;
+      throw new Error('failed initialization');
+    }, root => { removed = root; }, true);
+    await new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(spare[method](), /failed initialization/);
+    await tryPort(port);
+    assert.equal(removed, method === 'dispose' ? 'private' : undefined);
+  }
+});
+
+test('source initialization requires a positive acknowledgement and successful worker exit', async () => {
+  for (const mode of ['ok', 'error', 'early', 'failed', 'timeout']) {
+    const worker = new EventEmitter();
+    worker.terminate = () => setImmediate(() => worker.emit('exit', 1));
+    let exited = false;
+    worker.once('exit', () => { exited = true; });
+    const result = initializeAhead('private', 12345, options => {
+      assert.deepEqual(options.workerData, { sandbox: 'private', port: 12345 });
+      return worker;
+    }, mode === 'timeout' ? 1 : 1000);
+    if (mode === 'error') worker.emit('error', new Error('worker failed'));
+    if (mode !== 'early') worker.emit('message', 'ready');
+    if (mode !== 'timeout') worker.emit('exit', mode === 'failed' ? 1 : 0);
+    if (mode === 'ok') await result;
+    else await assert.rejects(result, /worker failed|before successful|timed out/);
+    assert.equal(exited, true);
+  }
+});
+
+test('source phases report only fixed labels and durations and tolerate disabled or failed output', () => {
+  const lines = [];
+  for (const [phase, enabled] of [['private', true], ['serve', false], ['serve', true]]) {
+    sourcePhase(phase, enabled, line => lines.push(JSON.parse(line)))();
+  }
+  sourcePhase('serve', true, () => { throw new Error('write failed'); })();
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0], { type: 'context-router.hcp-source-timing', version: 1,
+    phase: 'serve', elapsedMs: lines[0].elapsedMs });
+  assert.ok(Number.isSafeInteger(lines[0].elapsedMs) && lines[0].elapsedMs >= 0);
 });

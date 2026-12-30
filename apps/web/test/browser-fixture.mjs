@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { after } from 'node:test';
 import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
-import { dashboardSeedSlot, launchUiServer, modelUiSlot, prepareSpareStore, prestartSlot, spareUi } from './fixture-server.mjs';
+import { demoSeedSlot, launchUiServer, modelUiSlot, prepareSpareStore, prestartSlot, spareUi } from './fixture-server.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin.mjs';
@@ -72,40 +72,38 @@ async function prepareManualStore(workspace) {
   return { client, adminMs: Math.round(performance.now() - start) };
 }
 
-async function prepareFullDemoStore(workspace) {
+async function prepareDemoStore(workspace, mode = 'prepare-full') {
   const start = performance.now();
   const receipts = await execute(workspace, 'fixture-admin.mjs', 'before-seed', 15000);
   readFixtureReceipts(receipts, fixtureCommands('before-seed', workspace.root));
   const imported = performance.now();
-  await execute(workspace, 'demo-seed.mjs', 'prepare-full', 90000);
+  await execute(workspace, 'demo-seed.mjs', mode, 90000);
   return { adminMs: Math.round(imported - start), seedMs: Math.round(performance.now() - imported) };
 }
 
-const freshDemo = () => prepareSpareStore(createWorkspace(), prepareFullDemoStore, remove);
+const freshDemo = () => prepareSpareStore(createWorkspace(), prepareDemoStore, remove);
 const exchange = prestartSlot(freshDemo);
-const dashboard = dashboardSeedSlot(prestart, freshDemo);
+const dashboard = demoSeedSlot(prestart, 'full', freshDemo);
+const readable = demoSeedSlot(prestart, 'readable-work', () => prepareSpareStore(
+  createWorkspace(), workspace => prepareDemoStore(workspace, 'prepare-readable-work'), remove));
 
 export function prepareNextExchange() {
   if (prestart) exchange.fill();
 }
 
 after(async () => {
-  try { await exchange.close(); }
-  finally {
-    try { await dashboard.close(); }
-    finally {
-      try { await slot.close(); }
-      finally {
-        try { await models.close(); }
-        finally { removeCache?.(); }
-      }
-    }
+  const failures = [];
+  for (const pending of [readable, exchange, dashboard, slot, models]) {
+    try { await pending.close(); }
+    catch (error) { failures.push(error); }
   }
+  removeCache?.();
+  if (failures.length) throw new AggregateError(failures, 'Unused browser fixture failed');
 });
 
 export async function browserFixture(t, {
   model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false,
-  anotherExchange = false, nextDashboard = false, nextManual = 'server', nextModel = false,
+  anotherExchange = false, nextDashboard = false, nextReadable = false, nextManual = 'server', nextModel = false,
 } = {}) {
   if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
@@ -117,8 +115,9 @@ export async function browserFixture(t, {
   });
   const eligible = prestart && !demo && !model && !sharing;
   const spare = eligible ? slot.take() : await models.take({ model, demo, sharing });
+  const demoOptions = { demo, demoSample, model, healthDemo };
   const prepared = demo
-    ? (healthDemo && !model ? exchange.take() : dashboard.take({ demo, demoSample, model, healthDemo }))
+    ? (healthDemo && !model ? exchange.take() : readable.take(demoOptions) ?? dashboard.take(demoOptions))
     : spare?.admin;
   const workspace = prepared?.workspace ?? spare?.workspace ?? createWorkspace();
   const { root, env } = workspace;
@@ -173,6 +172,7 @@ export async function browserFixture(t, {
       }
     }
   });
+  if (nextReadable) readable.fill();
   let initialClient;
   async function prepareStore() {
     if (spare?.admin) {
