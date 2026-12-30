@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
+import { startContributorPair, waitForContributorOutput } from './contributor-fixture.mjs';
 import { declineCheck } from './hcp-decline.mjs';
 import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareUi, runContributorTabs, startBrowser, waitForStore } from './browser-processes.mjs';
 import { dashboardSeedSlot, modelUiSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
@@ -628,4 +629,64 @@ test('HCP shutdown starts both closes and drains the survivor after a synchronou
     assert.equal(trace[0].browserClosed, failing !== 'browser');
     assert.equal(trace[0].helperClosed, failing !== 'helper');
   }
+});
+
+test('contributor waits arm before writing, ignore old text and accept only complete new replies', async () => {
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), exitCode: null, signalCode: null });
+  let text = 'Unlock file: earlier\n';
+  child.stdout.on('data', chunk => { text += chunk; });
+  const offset = text.length;
+  const reply = await waitForContributorOutput(child, () => /Unlock file: (.+)\n/.exec(text.slice(offset)),
+    1000, 'unlock', () => {
+      child.stdout.write('Unlock fi');
+      child.stdout.write('le: fresh');
+      child.stdout.write('-only\n');
+    });
+  assert.equal(reply[1], 'fresh-only');
+  assert.equal(await waitForContributorOutput(child, () => text.includes('earlier'), 1000, 'ready'), true);
+  const prompt = waitForContributorOutput(child, () => text.includes('Type approve'), 1000, 'confirm');
+  child.stdout.write('Type app');
+  child.stdout.write('rove');
+  assert.equal(await prompt, true);
+  assert.equal(child.stdout.listenerCount('data'), 1);
+  assert.equal(child.listenerCount('close'), 0);
+});
+
+test('contributor waits remove listeners on failure, timeout, partial prompts and exit', async () => {
+  for (const event of ['close', 'error', 'timeout', 'write', 'already closed']) {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(), exitCode: event === 'already closed' ? 1 : null, signalCode: null,
+    });
+    const denied = waitForContributorOutput(child, () => false, 20, 'ready', () => {
+      if (event === 'write') throw Error('write');
+      if (event === 'close') child.emit('close');
+      if (event === 'error') child.emit('error', Error('private'));
+    });
+    await assert.rejects(denied, /ready|write/);
+    assert.equal(child.stdout.listenerCount('data'), 0);
+    assert.equal(child.listenerCount('close'), 0);
+    assert.equal(child.listenerCount('error'), 0);
+  }
+});
+
+test('contributor startup joins both launches and owns even a late browser on provider failure', { timeout: 5000 }, async () => {
+  const hooks = [];
+  const launched = Promise.withResolvers();
+  let closed = 0;
+  const result = startContributorPair({ after: f => hooks.push(f) }, async () => {
+    await launched.promise;
+    throw Error('provider');
+  }, async () => {
+    launched.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    return { close: () => { closed++; } };
+  });
+  await assert.rejects(result, /provider/);
+  for (const hook of hooks) await hook();
+  assert.equal(closed, 1);
+  const failures = ['provider', 'browser'].map(name => () => { throw Error(name); });
+  await assert.rejects(startContributorPair({ after: f => hooks.push(f) }, ...failures), error => {
+    assert.deepEqual(error.errors.map(e => e.message), ['provider', 'browser']);
+    return true;
+  });
 });

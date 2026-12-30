@@ -8,8 +8,7 @@ import { createSignalAbortController, runCommand } from './gate-runner.mjs';
 const cwd = path.resolve(import.meta.dirname, '../..');
 
 export async function runFrontendOverlap(lane, signal, run = runCommand, now = () => performance.now()) {
-  const setupOnly = lane === 'web' || lane === 'dashboard';
-  if (!setupOnly && lane !== 'browser' && lane !== 'demo') throw new Error('Unknown frontend overlap');
+  if (!['web', 'dashboard', 'browser', 'demo'].includes(lane)) throw new Error('Unknown frontend overlap');
   reportCpuModel(undefined, undefined, 'frontend');
   // nice execs the same command in its existing process group. When source
   // yields to Next, give the later demo peers equal priority without sudo.
@@ -85,9 +84,10 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     const backend = prepare('backend', ['/usr/bin/nice', '-n', '5', 'pnpm', '--filter', 'backend', 'build'],
       production, 300_000);
 
-    // Only the early OAuth and source suites can run before Next finishes.
+    // The contributor journeys stage their own dev sources and depend on
+    // backend/dist and Chromium, never the production Next output.
     await Promise.all([backend, chrome]);
-    if (setupOnly) {
+    if (lane === 'dashboard') {
       await next;
       signal.throwIfAborted();
       if (errors.length) throw new AggregateError(errors, 'Frontend preparation failed');
@@ -98,10 +98,15 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     yieldToBuild = lane === 'demo' && !nextFinished;
     const deadline = now() + 600_000;
     const suite = (name, dir) => required(() => execute(name, dir, Math.floor(deadline - now())));
-    const early = errors.length ? undefined : suite(lane === 'browser' ? 'oauth' : 'source', 'e');
+    const earlyName = { browser: 'oauth', demo: 'source', web: 'contributor' }[lane];
+    const finishTests = lane === 'web' && !errors.length ? startFrontendTiming('suite=web', now) : undefined;
+    const early = errors.length ? undefined : suite(earlyName, 'e');
     if (await next && early && !signal.aborted) {
       const diagnostics = reportBuildDiagnostics(run, options);
-      if (lane === 'browser') {
+      if (lane === 'web') {
+        await Promise.all([early, suite('web-rest', 'w')]);
+        finishTests();
+      } else if (lane === 'browser') {
         // Start permissions in whichever slot frees up first, even on failure.
         const activity = suite('browser', 'a');
         await Promise.race([early, activity]);
@@ -112,6 +117,7 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       await diagnostics;
     } else {
       await early;
+      finishTests?.();
     }
     signal.throwIfAborted();
     if (errors.length) throw new AggregateError(errors, 'Frontend preparation or checks failed');

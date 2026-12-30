@@ -1,371 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { connect } from 'node:net';
-import { once } from 'node:events';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { contributorCacheEnv, runContributorTabs } from './browser-processes.mjs';
-import { contributorTiming } from './fixture-timing.mjs';
+import { runContributorTabs } from './browser-processes.mjs';
+import { launchTiming, post, repo, run, stage, startContributorPair } from './contributor-fixture.mjs';
 import { localUiBrowserPrerequisite } from '../../../scripts/local-migration/local-ui-browser.mjs';
 
-const repo = path.resolve(import.meta.dirname, '../../..');
-const web = path.join(repo, 'apps/web');
-const localRoutes = fs
-  .readFileSync(path.join(repo, 'apps/backend/src/local-ui/local-ui-http.ts'), 'utf8')
-  .split('const apiRoutes = new Set([')[1]
-  .split(']);')[0];
-const legacy = [...localRoutes.matchAll(/['"](\/[^'"]+)['"]/g)].map((m) => m[1]);
-
-// Keep this private source copy, including the edit and state, for review.
-// Neither hot reload nor fixture creation may touch the contributor checkout.
-function stage({ built = true } = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cr-contributor-')));
-  fs.chmodSync(root, 0o700);
-  const app = path.join(root, 'apps/web');
-  for (const source of [
-    'apps/web/contributor',
-    'apps/web/dev-demo.mjs',
-    'apps/web/components/local',
-    'apps/web/package.json',
-    'scripts/hcp/profile-samples.mjs',
-  ]) {
-    const dest = path.join(root, source);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.cpSync(path.join(repo, source), dest, {
-      recursive: true,
-      filter: (f) => !path.basename(f).startsWith('.'),
+function startJourney(t, fixture, args = [], approve = true) {
+  const timing = launchTiming(t, fixture);
+  return startContributorPair(t, () => run(t, fixture, args, approve, timing), async () => {
+    const launched = timing.phase('browserLaunchMs');
+    const browser = await chromium.launch({
+      executablePath: localUiBrowserPrerequisite(repo).executable,
+      headless: true,
     });
-  }
-  fs.mkdirSync(path.join(root, 'apps/backend'));
-  for (const dir of ['apps/web/node_modules', ...(built ? ['apps/backend/dist'] : [])])
-    fs.symlinkSync(path.join(repo, dir), path.join(root, dir), 'dir');
-  return { root, app };
-}
-async function run(t, fixture, args = [], approve = true) {
-  fixture.cacheEnv ??= contributorCacheEnv(fixture.root);
-  const timing = contributorTiming({
-    enabled: process.env.LOCAL_UI_TEST_TIMING === '1', restart: fixture.started,
-    report: row => t.diagnostic(JSON.stringify(row)),
-  });
-  const child = spawn(
-    process.execPath,
-    [
-      '--no-global-search-paths',
-      '--require',
-      path.join(web, 'test/contributor-offline.cjs'),
-      'apps/web/dev-demo.mjs',
-      ...args,
-    ],
-    {
-      cwd: fixture.root,
-      env: {
-        ...fixture.cacheEnv,
-        PATH: process.env.PATH,
-        HOME: fixture.root,
-        TMPDIR: fixture.root,
-        LANG: 'C',
-        NEXT_TELEMETRY_DISABLED: '1',
-      },
-      stdio: 'pipe',
-    },
-  );
-  const closed = once(child, 'close');
-  let confirmingReset = args.includes('--reset-sample');
-  let text = '',
-    error = '';
-  child.stderr.on('data', (data) => {
-    error += data;
-  });
-  child.stdout.on('data', (data) => {
-    text += data;
-    if (confirmingReset && text.includes('Type reset marina')) {
-      confirmingReset = false;
-      child.stdin.write('reset marina\n');
-    }
-    if (approve === true && text.includes('Type approve')) {
-      approve = false;
-      child.stdin.write('approve\n');
-    }
-  });
-  const stop = async () => {
-    const stopped = timing.phase('shutdownMs');
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    const deadline = setTimeout(() => child.kill('SIGKILL'), 15000);
-    try {
-      assert.deepEqual(await closed, [0, null], error.slice(-1000));
-    } finally {
-      clearTimeout(deadline);
-    }
-    assert.doesNotMatch(error, /FORBIDDEN_EGRESS/);
-    stopped();
-  };
-  t.after(async () => {
-    try {
-      if (child.exitCode === null && child.signalCode === null) await stop();
-    } finally { timing.finish(text); }
-  });
-  for (let i = 0; i < 600; i++) {
-    if (approve === 'interrupt' && text.includes('Type approve')) {
-      return {
-        interrupt: async () => {
-          const stopped = timing.phase('shutdownMs');
-          child.kill('SIGKILL');
-          assert.deepEqual(await closed, [null, 'SIGKILL']);
-          stopped();
-        },
-      };
-    }
-    const ready = /Open (http:\/\/127\.0\.0\.1:\d+)\/dashboard\nUnlock file: (.+)\n/.exec(text);
-    if (ready) {
-      timing.ready();
-      fixture.started = true;
-      const code = fs.readFileSync(ready[2], 'utf8').trim();
-      assert.equal(path.dirname(ready[2]), path.join(fixture.root, '.cr-dev-demo-v2'));
-      assert.equal(fs.statSync(ready[2]).mode & 0o777, 0o600);
-      assert.ok(!text.includes(code));
-      return {
-        origin: ready[1],
-        timing,
-        code,
-        stop,
-        nextCode: async () => {
-          const offset = text.length;
-          child.stdin.write('unlock\n');
-          for (let n = 0; n < 200; n++) {
-            const file = /Unlock file: (.+)\n/.exec(text.slice(offset));
-            if (file) return fs.readFileSync(file[1], 'utf8').trim();
-            await delay(25);
-          }
-          assert.fail('No fresh unlock');
-        },
-      };
-    }
-    if (child.exitCode !== null || child.signalCode !== null) break;
-    await delay(100);
-  }
-  assert.fail('Launcher did not become ready. ' + error.slice(-1200));
-}
-function launchCheck({ root }, args, input, status, message) {
-  const result = spawnSync(
-    process.execPath,
-    [
-      '--no-global-search-paths',
-      '--require',
-      path.join(web, 'test/contributor-offline.cjs'),
-      'apps/web/dev-demo.mjs',
-      ...args,
-    ],
-    {
-      cwd: root,
-      env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, LANG: 'C' },
-      timeout: 10000,
-      encoding: 'utf8',
-      input,
-    },
-  );
-  assert.equal(result.status, status);
-  assert.match(result.stderr, message);
-  assert.ok(!result.stderr.includes(root));
-  assert.doesNotMatch(result.stderr, /FORBIDDEN_EGRESS|do-not-print|Error:|\n\s+at /);
-  assert.doesNotMatch(result.stdout, /Unlock file/);
-}
-test('launcher distinguishes usage, build, cancellation and unsafe or incomplete state privately', () => {
-  const missing = stage({ built: false });
-  launchCheck(missing, ['--profile', 'do-not-print'], '', 1, /Usage: pnpm dev:demo/);
-  launchCheck(missing, [], '', 1, /provider build/);
-  // A stale pre-P2 build must be rejected before its openProfile can touch P1.
-  const stale = path.join(missing.root, 'apps/backend/dist/infrastructure/hcp-experiment');
-  fs.mkdirSync(stale, { recursive: true });
-  fs.writeFileSync(path.join(stale, 'app-management.js'), '');
-  fs.writeFileSync(
-    path.join(stale, 'app-profiles.js'),
-    "exports.openProfile = () => require('node:fs').mkdirSync('.cr-dev-demo');",
-  );
-  launchCheck(missing, [], '', 1, /provider build/);
-  assert.equal(fs.existsSync(path.join(missing.root, '.cr-dev-demo')), false);
-  const fixture = stage();
-  const state = path.join(fixture.root, '.cr-dev-demo-v2');
-  fs.chmodSync(fixture.root, 0o770);
-  launchCheck(fixture, [], '', 1, /checkout.*group/i);
-  assert.equal(fs.existsSync(state), false);
-  fs.chmodSync(fixture.root, 0o700);
-  const reset = ['--profile', 'marina', '--reset-sample'];
-  launchCheck(fixture, reset, '', 1, /no sample.*reset/i);
-  launchCheck(fixture, [], 'do-not-print\n', 0, /Cancelled/);
-  launchCheck(fixture, [], '', 0, /Cancelled/);
-  const incomplete = stage();
-  fs.mkdirSync(path.join(incomplete.root, '.cr-dev-demo-v2'), { mode: 0o700 });
-  launchCheck(incomplete, [], '', 1, /incomplete.*preserve/i);
-});
-function post(origin, action, data = {}, headers = {}) {
-  return fetch(origin + '/manage/app/' + action, {
-    method: 'POST',
-    headers: { origin, 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(data),
+    launched();
+    return browser;
   });
 }
-test(
-  'real contributor boundary refuses legacy routes, debug handlers and crossed credentials',
-  { timeout: 100000 },
-  async (t) => {
-    assert.equal(new Set(legacy).size, 28, 'Review the live route inventory when registrations change');
-    const fixture = stage();
-    const { origin, code, stop, timing } = await run(t, fixture);
-    function refuseCompetingOwner() {
-      launchCheck(fixture, ['--profile', 'empty'], '', 1, /busy.*terminal/i);
-    }
-    refuseCompetingOwner();
-    // Exercise upgrades after Next has attached its own request listener.
-    const served = timing.firstRoute();
-    assert.equal((await fetch(origin + '/dashboard')).status, 200);
-    served();
-    const { port, host } = new URL(origin);
-    for (const [method, url, headers] of [
-      ['GET', '/dashboard', 'Host: localhost:' + port],
-      ['GET', '/dashboard', 'Host: ' + host + '\r\nHost: ' + host],
-      [
-        'GET',
-        '/unlisted',
-        'Host: ' + host + '\r\nOrigin: ' + origin + '\r\nConnection: Upgrade\r\nUpgrade: websocket',
-      ],
-      [
-        'GET',
-        '/_next/webpack-hmr',
-        'Host: ' + host + '\r\nOrigin: http://example.test\r\nConnection: Upgrade\r\nUpgrade: websocket',
-      ],
-      ['CONNECT', host, 'Host: ' + host],
-    ]) {
-      const socket = connect({ host: '127.0.0.1', port });
-      socket.setTimeout(3000, () => socket.destroy(new Error('Unexpected open connection')));
-      let reply = '';
-      socket.on('data', (data) => {
-        reply += data;
-      });
-      socket.write(
-        method +
-          ' ' +
-          url +
-          ' HTTP/1.1\r\n' +
-          headers +
-          '\r\n' +
-          (headers.includes('Upgrade') ? '' : 'Connection: close\r\n') +
-          '\r\n',
-      );
-      await once(socket, 'close');
-      assert.match(reply, /^$|^HTTP\/1\.1 403 /);
-    }
-    for (const headers of [
-      { origin: 'http://example.test' },
-      { 'x-forwarded-host': new URL(origin).host },
-      { authorization: 'Bearer legacy' },
-      { cookie: 'legacy=1' },
-    ]) {
-      assert.equal((await post(origin, 'unlock', { code }, headers)).status, 403);
-    }
-    const loggedIn = timing.phase('authenticationMs');
-    const login = await post(origin, 'unlock', { code });
-    assert.equal(login.status, 200);
-    const { session, csrf } = await login.json();
-    loggedIn();
-    const auth = { 'x-cr-session': session, 'x-cr-csrf': csrf };
-    assert.equal((await post(origin, 'unlock', { code })).status, 401);
-    assert.equal((await post(origin, 'entries', {}, { 'x-cr-session': session })).status, 401);
-    const entries = await (await post(origin, 'entries', {}, auth)).json();
-    assert.equal(entries.entries.length, 2);
-    const activity = await (await post(origin, 'activity', {}, auth)).json();
-    assert.equal(activity.events.length, 2);
-    // This page now serves the locked contributor shell. The page URL
-    // itself never accepts mutations or a management session.
-    for (const path of ['/dashboard/permissions', '/dashboard/profiles']) {
-      assert.equal((await fetch(origin + path)).status, 200);
-      for (const method of ['GET', 'POST']) {
-        const result = await fetch(origin + path, {
-          method,
-          headers: { origin, ...auth },
-        });
-        assert.equal(result.status, 404);
-      }
-    }
-    for (const action of [
-      'connections',
-      'connection',
-      'simulateRequest',
-      'reviewAccess',
-      'approveAccess',
-      'cancelAccess',
-      'simulateRead',
-      'reviewCreate',
-      'reviewWithdraw',
-      'profiles',
-      'reviewProfile',
-      'approveProfile',
-      'cancelProfile',
-    ]) {
-      assert.equal((await post(origin, action)).status, 401);
-      assert.equal((await post(origin, action, {}, { 'x-cr-session': session })).status, 401);
-      assert.equal(
-        (await post(origin, action, {}, { ...auth, origin: 'http://example.test' })).status,
-        403,
-      );
-    }
-    for (const route of [
-      ...legacy,
-      '/mcp',
-      '/v2/mcp',
-      '/manage/entries',
-      '/local-admin',
-      '/context-schema',
-      '/_next/image',
-      '/__nextjs_launch-editor',
-    ]) {
-      for (const headers of [
-        {},
-        auth,
-        { authorization: 'Bearer cr_ui_session_legacy', 'x-context-router-ui': '1' },
-      ]) {
-        for (const method of ['GET', 'POST']) {
-          const response = await fetch(origin + route, {
-            method,
-            headers: { origin, ...headers },
-            redirect: 'manual',
-          });
-          assert.ok([403, 404].includes(response.status), route + ' ' + response.status);
-          assert.equal(await response.text(), '');
-        }
-      }
-    }
-    assert.deepEqual(await (await post(origin, 'activity', {}, auth)).json(), activity);
-    assert.deepEqual(await (await post(origin, 'entries', {}, auth)).json(), entries);
-    await stop();
-    const reset = ['--profile', 'marina', '--reset-sample'];
-    launchCheck(fixture, reset, 'reset rowan\n', 0, /Cancelled/);
-    const paused = await run(t, fixture, reset, 'interrupt');
-    refuseCompetingOwner();
-    await paused.interrupt();
-    async function reopened(args, approve) {
-      const next = await run(t, fixture, args, approve);
-      const loggedIn = next.timing.phase('authenticationMs');
-      const { session, csrf } = await (await post(next.origin, 'unlock', { code: next.code })).json();
-      loggedIn();
-      const current = await (
-        await post(next.origin, 'entries', {}, { 'x-cr-session': session, 'x-cr-csrf': csrf })
-      ).json();
-      next.timing.authenticated();
-      assert.equal((await post(next.origin, 'entries', {}, auth)).status, 401);
-      await next.stop();
-      return current;
-    }
-    assert.deepEqual(await reopened([], false), entries);
-    const replaced = await reopened(reset, true);
-    assert.equal(replaced.entries.length, 2);
-    assert.notEqual(replaced.entries[0].id, entries.entries[0].id);
-    assert.deepEqual(await reopened([], false), replaced);
-  },
-);
+
+async function navigate(server, tab, route = '/dashboard') {
+  const first = server.timing.firstRoute();
+  const navigated = server.timing.phase('navigationMs');
+  await tab.goto(server.origin + route, { timeout: 65000 });
+  navigated();
+  first();
+}
+
 const focusTab = (page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
 
 test(
@@ -373,14 +36,9 @@ test(
   { timeout: 120000 },
   async (t) => {
     const fixture = stage();
-    const server = await run(t, fixture);
+    const { browser, server } = await startJourney(t, fixture);
     if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
       t.diagnostic('Retained synthetic keyboard journey in ' + fixture.root);
-    const browser = await chromium.launch({
-      executablePath: localUiBrowserPrerequisite(repo).executable,
-      headless: true,
-    });
-    t.after(() => browser.close());
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -401,9 +59,12 @@ test(
       );
       if (other) focusFailures.push(step + ' focused ' + other);
     };
-    await page.goto(server.origin + '/dashboard/permissions', { timeout: 65000 });
+    await navigate(server, page, '/dashboard/permissions');
+    const loggedIn = server.timing.phase('authenticationMs');
     await page.getByLabel('Unlock code').fill(server.code);
     await button(page, 'Unlock dashboard').press('Enter');
+    await client('A').waitFor();
+    loggedIn();
     const a = client('A');
     const b = client('B');
     for (const id of ['A', 'B']) {
@@ -537,14 +198,9 @@ test(
   { timeout: 150000 },
   async (t) => {
     const fixture = stage();
-    const server = await run(t, fixture, ['--profile', 'empty'], false);
+    const { browser, server } = await startJourney(t, fixture, ['--profile', 'empty'], false);
     if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
       t.diagnostic('Retained synthetic access journey in ' + fixture.root);
-    const browser = await chromium.launch({
-      executablePath: localUiBrowserPrerequisite(repo).executable,
-      headless: true,
-    });
-    t.after(() => browser.close());
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -557,11 +213,13 @@ test(
     const visit = (name) => page.getByRole('link', { name, exact: true }).click();
     const detail = page.getByRole('complementary', { name: 'Memory details' });
     const marker = 'Offer a printed checklist.';
-    await page.goto(server.origin + '/dashboard/permissions', { timeout: 65000 });
+    await navigate(server, page, '/dashboard/permissions');
+    const loggedIn = server.timing.phase('authenticationMs');
     await page.getByLabel('Unlock code').fill(server.code);
     assert.doesNotMatch(await page.locator('body').innerText(), /Controlled client/);
     await button('Unlock dashboard').click();
     await page.getByRole('region', { name: 'Controlled client A' }).waitFor();
+    loggedIn();
     await visit('Context');
     await page.getByText('No memories yet').waitFor();
     await button('Add memory').click();
@@ -643,7 +301,9 @@ test(
     await prepare(a);
     // A second person session declines the request before the first
     // session can approve. The stale review must disappear on refusal.
+    const peerReady = server.timing.phase('peerPrepareMs');
     const peer = await (await post(server.origin, 'unlock', { code: await server.nextCode() })).json();
+    peerReady();
     const auth = { 'x-cr-session': peer.session, 'x-cr-csrf': peer.csrf };
     const { clients } = await (await post(server.origin, 'connections', {}, auth)).json();
     const { clientId, stateKey } = clients.find((c) => c.clientId === 'a');
@@ -846,12 +506,7 @@ test(
     const fixture = stage();
     if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
       t.diagnostic('Retained synthetic peer switches in ' + fixture.root);
-    const server = await run(t, fixture);
-    const browser = await chromium.launch({
-      executablePath: localUiBrowserPrerequisite(repo).executable,
-      headless: true,
-    });
-    t.after(() => browser.close());
+    const { browser, server } = await startJourney(t, fixture);
     const button = (tab, name) => tab.getByRole('button', { name, exact: true });
     for (const [name, outcome] of [
       ['Rowan', 'success'],
@@ -868,13 +523,17 @@ test(
           new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort(),
         );
         async function enter(held = false) {
+          const prepared = server.timing.phase('peerPrepareMs');
           const tab = await context.newPage();
-          await tab.goto(server.origin + '/dashboard', { timeout: 65000 });
+          await navigate(server, tab);
+          prepared();
+          const loggedIn = server.timing.phase('authenticationMs');
           const reply = held && (await holdReply(tab, 'unlock'));
           await tab.getByLabel('Unlock code').fill(await server.nextCode());
           await button(tab, 'Unlock dashboard').click();
           if (reply) assert.equal(await reply.captured, 200);
           else await button(tab, 'Edit memory').waitFor();
+          loggedIn();
           return { tab, reply };
         }
         async function draft() {
@@ -892,6 +551,7 @@ test(
           const recheck = await holdReply(opening.tab, 'session');
           await tab.route('**/manage/app/approveProfile', (route) => route.abort());
           const checked = old.waitForResponse('**/manage/app/session');
+          const switched = server.timing.phase('profileSwitchMs');
           await button(tab, 'Confirm switch').click();
           await tab.getByText(/Switch outcome unknown/).waitFor();
           assert.equal((await checked).status(), 200);
@@ -903,12 +563,14 @@ test(
           await opening.tab.evaluate(() => window.dispatchEvent(new Event('pagehide')));
           await recheck.resume();
           await button(opening.tab, 'Unlock dashboard').waitFor();
+          switched();
           return;
         }
         // A real refusal sent just before another tab switches must not
         // return an overtaken session to the previous profile.
         if (outcome === 'refused') {
           const refusal = await holdReply(tab, 'approveProfile', { stale: true });
+          const switched = server.timing.phase('profileSwitchMs');
           await button(tab, 'Confirm switch').click();
           assert.equal(await refusal.captured, 409);
           const { tab: other } = await enter();
@@ -918,9 +580,11 @@ test(
           await old.getByLabel('Unlock code').waitFor();
           await refusal.resume();
           await tab.getByLabel('Unlock code').waitFor();
+          switched();
           return;
         }
         const switchReply = await holdReply(tab, 'approveProfile');
+        const switched = server.timing.phase('profileSwitchMs');
         await button(tab, 'Confirm switch').click();
         assert.equal(await switchReply.captured, 200);
         // These two sessions belong to the new profile before the approving
@@ -938,6 +602,7 @@ test(
         await opening.tab.getByLabel('Active profile').getByText(name).waitFor();
         await fresh.getByLabel('Active profile').getByText(name).waitFor();
         assert.equal(await fresh.getByLabel('New wording').inputValue(), 'Keep this live draft');
+        switched();
       });
     }
   },
@@ -950,12 +615,8 @@ test(
     const fixture = stage();
     if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
       t.diagnostic('Retained synthetic profile journey in ' + fixture.root);
-    let server = await run(t, fixture);
-    const browser = await chromium.launch({
-      executablePath: localUiBrowserPrerequisite(repo).executable,
-      headless: true,
-    });
-    t.after(() => browser.close());
+    const { browser, server: initial } = await startJourney(t, fixture);
+    let server = initial;
     const context = await browser.newContext();
     const errors = [];
     context.on('weberror', (e) => errors.push(e.error().message));
@@ -969,10 +630,13 @@ test(
     const button = (name, within = page) => within.getByRole('button', { name, exact: true });
     const visit = (name) => page.getByRole('link', { name, exact: true }).click();
     const unlock = async (tab, code) => {
-      await tab.goto(server.origin + '/dashboard', { timeout: 65000 });
+      await navigate(server, tab);
+      const loggedIn = server.timing.phase('authenticationMs');
       await tab.getByLabel('Unlock code').fill(code);
       await button('Unlock dashboard', tab).click();
       await tab.getByRole('heading', { name: 'Your context' }).waitFor();
+      loggedIn();
+      server.timing.authenticated();
     };
     const active = (name) =>
       page.getByLabel('Active profile').getByText(name, { exact: true }).waitFor();
@@ -981,9 +645,11 @@ test(
       await page.getByRole('heading', { name: 'Switch to ' + name + '?' }).waitFor();
     };
     const confirm = async (name) => {
+      const switched = server.timing.phase('profileSwitchMs');
       await button('Confirm switch').click();
       await active(name);
       await page.getByText('Current', { exact: true }).waitFor();
+      switched();
     };
     await unlock(page, server.code);
     await page.getByRole('link', { name: 'Profiles' }).waitFor({ timeout: 5000 });
@@ -1027,8 +693,10 @@ test(
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.setViewportSize({ width: 1280, height: 800 });
+    const peerReady = server.timing.phase('peerPrepareMs');
     const peer = await context.newPage();
     await unlock(peer, await server.nextCode());
+    peerReady();
     await button('Edit memory', peer).click();
     await peer.getByLabel('New wording').fill('Another tab private draft');
     // A valid session reply already in flight must never restore the previous
@@ -1037,6 +705,7 @@ test(
     await focusTab(peer);
     assert.equal(await held.captured, 200);
     const changing = await holdReply(page, 'approveProfile');
+    const switched = server.timing.phase('profileSwitchMs');
     await button('Confirm switch').click();
     try {
       assert.equal(await changing.captured, 200);
@@ -1045,6 +714,7 @@ test(
       await changing.resume();
     }
     await active('Rowan');
+    switched();
     try {
       await peer.getByLabel('Unlock code').waitFor({ timeout: 5000 });
     } finally {
@@ -1108,6 +778,7 @@ test(
       assert.equal((await route.fetch()).status(), 200);
       await route.abort();
     });
+    const dropped = server.timing.phase('profileSwitchMs');
     await button('Confirm switch').click();
     await page
       .getByRole('alert')
@@ -1116,6 +787,7 @@ test(
     assert.equal(await page.getByLabel('Active profile').count(), 0);
     await unlock(page, await server.nextCode());
     await active('Practice');
+    dropped();
     assert.equal(approvals, 1);
     await page.unroute('**/manage/app/approveProfile');
     await page.goto('about:blank');

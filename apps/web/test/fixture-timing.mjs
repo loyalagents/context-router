@@ -13,6 +13,7 @@ export function contributorTiming({ enabled, restart, report, now = () => perfor
   };
   let startupMs = null, firstRouteMs = null, restartMs = null;
   const phases = {
+    navigationMs: null, peerPrepareMs: null, profileSwitchMs: null, browserLaunchMs: null,
     authenticationMs: null, contextRefreshMs: null, sessionRefreshMs: null, competingRefreshMs: null,
     focusRetryMs: null, sessionLossMs: null, tabPrepareMs: null, tabWaitMs: null, shutdownMs: null,
   };
@@ -28,7 +29,7 @@ export function contributorTiming({ enabled, restart, report, now = () => perfor
     ready() { startupMs = elapsed(start); },
     firstRoute() {
       const from = time();
-      return () => { firstRouteMs = elapsed(from); };
+      return () => { firstRouteMs ??= elapsed(from); };
     },
     authenticated() { if (restart) restartMs = elapsed(start); },
     finish(output) {
@@ -36,7 +37,7 @@ export function contributorTiming({ enabled, restart, report, now = () => perfor
       try {
         let compileMs = 0, compileCount = 0;
         for (const line of stripVTControlCharacters(output).split(/\r?\n/)) {
-          const match = /^\s*(?:✓\s+)?Compiled(?: \/dashboard(?:\/history)?)? in (\d{1,6}(?:\.\d)?)(ms|s)(?: \(\d+ modules\))?\s*$/.exec(line);
+          const match = /^\s*(?:✓\s+)?Compiled(?: \/dashboard(?:\/(?:history|permissions|profiles|activity))?)? in (\d{1,6}(?:\.\d)?)(ms|s)(?: \(\d+ modules\))?\s*$/.exec(line);
           if (!match) continue;
           compileMs += Math.round(Number(match[1]) * (match[2] === 's' ? 1000 : 1));
           compileCount++;
