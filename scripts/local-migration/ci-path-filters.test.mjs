@@ -985,8 +985,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   const browsers = '${{ runner.temp }}/playwright';
   const overlap = lane => ['browser', 'demo'].includes(lane);
   const web = lane => overlap(lane) ? 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane :
-    lane === 'web' ? 'node scripts/local-migration/ci-frontend-pair.mjs ' + lane :
-    `pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs ${lane}`;
+    'node scripts/local-migration/ci-frontend-pair.mjs ' + lane;
   const prepareWeb = 'bash scripts/local-migration/ci-prepare-web.sh';
   const installBrowserDeps = prepareWeb + ' dependencies';
   for (const lane of ['web', 'browser', 'dashboard', 'demo']) {
@@ -1016,19 +1015,20 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     ? { ...step, run: setupWeb('dashboard'), env: webSetupEnv('dashboard') } : step);
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), uncached);
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
+  assert.equal(jobs.dashboard.steps.at(-1)['timeout-minutes'], 16);
   for (const lane of ['browser', 'demo']) {
     assert.deepEqual(jobs[lane].steps.slice(0, -2), (lane === 'browser' ? uncached : common).slice(0, -2));
     assert.equal(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
   assert.equal(jobs.web.steps.at(-2).run, web('web'));
-  assert.equal(jobs.web.steps.at(-2)['timeout-minutes'], 16);
+  assert.equal(jobs.web.steps.at(-2)['timeout-minutes'], 11);
   for (const lane of ['web', 'demo', 'browser']) assert.equal(jobs[lane].steps.at(-2)['working-directory'], undefined);
   const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
   const historicalCommands = Object.keys(jobs).flatMap(commands).filter(cmd =>
     cmd.startsWith('node scripts/local-migration/ci-test-partitions.mjs ') ||
     cmd.startsWith('node scripts/local-migration/ci-frontend-overlap.mjs demo') ||
     cmd.startsWith('node scripts/local-migration/ci-frontend-pair.mjs ') || cmd.includes('examples/demo-10-2026/'));
-  assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web')].sort());
+  assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web'), web('dashboard')].sort());
   const maintenance = parse(await readFile(ciPath, 'utf8'));
   const demo = maintenance.jobs['frontend-build'].steps.filter(step => step.run?.includes('examples/demo-10-2026/'));
   assert.deepEqual(demo.map(step => step.run), [demoCommand]);

@@ -267,10 +267,14 @@ Grant, Activity, permissions and both client name suites also initialize,
 upgrade and provision that spare store in a fresh child. Its UI stays gated until the next eligible
 test claims it and the child exits successfully with validated receipts.
 The claiming test still sets up its own demo roles. Other manual fixtures prepare
-their own stores after claiming the UI. Demo, model and temporary sharing fixtures
-start their own processes. File teardown stops any unused process and removes
-its directory before removing the compile cache. Disabling the compile cache
-also disables prestart.
+their own stores after claiming the UI.
+
+Before selected AI and saved snapshot cases, the fixture can prepare one
+fresh synthetic TLS peer, gated UI and private store for the next model
+case. Only a model case without demo or sharing can claim them. Demo and
+temporary sharing fixtures start their own processes. File teardown drains
+unused work, stops leftover peers and UIs and removes spare workspaces
+before removing the compile cache. Disabling the cache disables prestart.
 
 The temporary sharing browser test advances the browser clock through the
 two-second polling interval and waits for the actual status response. The
@@ -293,23 +297,23 @@ caching with the same tracing, compilation and standalone output checks.
   including both demo session permission changes and their Activity checks.
   Independent manual Activity cases run between the full demo exchange
   cases. Only one fresh full import can be prepared ahead of time.
-- `frontend-dashboard-tests` runs the demo dashboard, launch, session and
-  five uncertain refresh cases.
-- `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
-  historical demo files other than home and recovery, including new files.
-  When HCP source starts before Next finishes, it runs at nice level 10 to
-  yield CPU to the build. The later grants and historical commands inherit
-  the same scheduling priority so they compete equally with HCP source.
-- `frontend-build` runs historical recovery on its own. The manifest case checks
+- `frontend-dashboard-tests` runs historical recovery alone, then historical
+  home alongside the demo dashboard, launch, session and five uncertain
+  refresh cases. Recovery and home share five minutes. The manifest case checks
   the first completed record and every 32nd record through 192. Each record
   requires two validated MCP mutations. Each half of the import, manifest
   publication and signal acknowledgement still has a 20-second limit.
   Intermediate counts never restart those timers. Only this case can take
   up to 45 seconds, and only if record 128 arrives within 30 seconds of test
-  start, including prior home setup. The job then runs historical home
-  alongside AI, client names and the remaining web files before checking
-  generated clients. Two files split the delayed saved snapshot cases
-  between the existing two workers. One covers newer reads and manual
+  start, including prior home setup.
+- `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
+  historical demo files other than home and recovery, including new files.
+  When HCP source starts before Next finishes, it runs at nice level 10 to
+  yield CPU to the build. The later grants and historical commands inherit
+  the same scheduling priority so they compete equally with HCP source.
+- `frontend-build` runs AI, contributor, client names and the remaining web
+  files before checking generated clients. Two files split the delayed saved
+  snapshot cases between the existing two workers. One covers newer reads and manual
   saves. The other covers manual deletion and creation.
 
 For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between

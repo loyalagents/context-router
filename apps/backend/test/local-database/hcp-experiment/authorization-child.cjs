@@ -11,25 +11,27 @@ async function childServer(paths, options) {
     waiting = [];
   function rpc(command, value) {
     const id = ++counter;
+    const phase = command === "start" && issuer ? "restart" : command;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         replies.delete(id);
-        reject(new Error("C2 child command timed out: " + command));
+        reject(new Error("C2 child command timed out: " + phase));
       }, 15000);
       replies.set(id, {
         resolve: (result) => {
           clearTimeout(timer);
           resolve(result);
         },
-        reject: () => {
+        reject: (code) => {
           clearTimeout(timer);
-          reject(new Error("C2 child command refused: " + command));
+          const reason = command === "start" && code === "EADDRINUSE" ? " (EADDRINUSE)" : "";
+          reject(new Error("C2 child command refused: " + phase + reason));
         },
       });
       child.send({ id, command, value });
     });
   }
-  async function start(extra = {}) {
+  async function launch(extra = {}) {
     child = spawn(
       process.execPath,
       [
@@ -53,7 +55,7 @@ async function childServer(paths, options) {
       const r = replies.get(m.id);
       if (r) {
         replies.delete(m.id);
-        m.ok ? r.resolve(m.result) : r.reject();
+        m.ok ? r.resolve(m.result) : r.reject(m.code);
       }
     });
     // Stdout has boundary labels only; stderr is deliberately never copied into diagnostics.
@@ -98,12 +100,17 @@ async function childServer(paths, options) {
       });
     });
   }
-  try {
-    await start();
-  } catch (error) {
-    await kill();
-    throw error;
+  async function start(extra) {
+    try {
+      await launch(extra);
+    } catch (error) {
+      // A child whose start command failed still has a live IPC channel,
+      // but no server to close. Reap it on both initial and repeat launches.
+      if (child) await kill();
+      throw error;
+    }
   }
+  await start();
   return {
     issuer,
     arm: (v) => rpc("arm", v),

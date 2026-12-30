@@ -2,14 +2,16 @@
 // only stable lookups in the disposable build's frozen pnpm virtual store.
 // All app files, generated chunks, links and unresolved paths go to Next.
 const { hash } = require('node:crypto');
-const { lstat } = require('node:fs/promises');
+const { lstat, realpath } = require('node:fs/promises');
 const { createRequire, registerHooks } = require('node:module');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 function cacheLookups(options, hits) {
   const base = path.resolve(options.base);
-  const store = path.join(base, 'node_modules', '.pnpm') + path.sep;
+  const modules = path.join(base, 'node_modules');
+  const virtualStore = path.join(modules, '.pnpm');
+  const store = virtualStore + path.sep;
   const metadata = new Map();
   // Validate ancestors before inspecting a child. In particular, pnpm
   // workspace links can point back to generated files outside the store.
@@ -17,7 +19,9 @@ function cacheLookups(options, hits) {
     if (!metadata.has(file)) {
       const parent = path.dirname(file);
       const result = (async () => {
-        if (parent !== base && !(await lookup(parent))?.isDirectory()) return;
+        if (file === base) {
+          if (await realpath(base) !== base) return;
+        } else if (!(await lookup(parent))?.isDirectory()) return;
         const info = await lstat(file);
         if (info.isDirectory() || info.isFile()) return info;
       })().catch(() => undefined);
@@ -29,6 +33,13 @@ function cacheLookups(options, hits) {
   function cached(key) {
     const results = new Map();
     return async file => {
+      // NFT walks up to these same three directories for every dependency.
+      // Only reuse the nonlink answer. Root stats and contents can change.
+      if (hits && key === 'readlink' && (file === base || file === modules || file === virtualStore)) {
+        if (!(await lookup(file))?.isDirectory()) return options.readlink(file);
+        hits.readlinkHits++;
+        return null;
+      }
       if (typeof file !== 'string' || !file.startsWith(store) || path.resolve(file) !== file ||
           /[\\/]\.(?:next|cache|prisma)(?:[\\/]|$)/.test(file) ||
           (key === 'readFile' && path.basename(file) !== 'package.json')) return options[key](file);

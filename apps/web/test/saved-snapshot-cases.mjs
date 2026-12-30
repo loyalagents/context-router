@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { browserFixture } from './browser-fixture.mjs';
 import { unlock, savedPreferences, analyzeSynthetic, applyCounter, holdSavedRead } from './saved-snapshot-fixture.mjs';
 
-export function savedSnapshotCase(action) {
+export function savedSnapshotCase(action, { nextModel = false } = {}) {
   test(`delayed saved snapshot cannot overwrite ${action}`, { timeout: 60000 }, async t => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel });
     await unlock(f);
     await f.graphql('mutation { setPreference(input:{slug:"profile.first_name",value:"Initial manual value"}) { id } }');
     await f.page.reload();

@@ -406,9 +406,9 @@ jobs:
         uses: actions/cache/save@v5
         with: *web-downloads-key
         timeout-minutes: 2
-      - name: AI, client names, browser helpers, saved snapshots and historical home and recovery
+      - name: AI, contributor, client names, browser helpers and saved snapshots
         run: node scripts/local-migration/ci-frontend-pair.mjs web
-        timeout-minutes: 16
+        timeout-minutes: 11
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
@@ -485,9 +485,9 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
         timeout-minutes: 22
       - *font-save
-      - name: Demo dashboard, launch, session and uncertain refresh browsers
-        run: pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs dashboard
-        timeout-minutes: 10
+      - name: Historical recovery, then home alongside dashboard, launch, session and uncertain refresh
+        run: node scripts/local-migration/ci-frontend-pair.mjs dashboard
+        timeout-minutes: 16
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"

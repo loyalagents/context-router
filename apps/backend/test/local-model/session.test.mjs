@@ -1,11 +1,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import https from 'node:https';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 const require = createRequire(import.meta.url);
 require('reflect-metadata');
 const { z } = require('zod');
 const { LocalModelService } = require('../../dist/infrastructure/local-model/local-model.service.js');
 import { fixture } from './fixtures/session-fixture.mjs';
+
+test('a failed synthetic peer handoff closes the listener and removes only its own temporary files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'failed-model-handoff-'));
+  const previous = process.env.TMPDIR;
+  const create = https.createServer;
+  let listener, cleanup;
+  t.mock.method(https, 'createServer', (...args) => (listener = create(...args)));
+  try {
+    process.env.TMPDIR = root;
+    await assert.rejects(fixture({ after(fn) { cleanup = fn; } }, { root: join(root, 'missing', 'session') }),
+      { code: 'ENOENT' });
+    assert.ok(listener.listening);
+    assert.equal(typeof cleanup, 'function');
+    await cleanup();
+    assert.equal(listener.listening, false);
+    assert.deepEqual(await readdir(root), []);
+    await rm(root, { recursive: true });
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    if (listener?.listening) listener.close();
+  }
+});
+
+test('a successful peer handoff leaves the managed directory and any replacement at the old path alone', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'model-handoff-'));
+  const previous = process.env.TMPDIR;
+  const managed = join(root, 'session');
+  let cleanup, original;
+  try {
+    process.env.TMPDIR = root;
+    const peer = await fixture({ after(fn) { cleanup = fn; } }, { root: managed });
+    original = peer.credentials.root;
+    await mkdir(original);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    await cleanup?.();
+  }
+  assert.ok((await readdir(managed)).includes('server-cert.pem'));
+  assert.deepEqual(await readdir(original), []);
+  await rm(root, { recursive: true });
+});
+
 const send = (response, value) => response.write(`data: ${JSON.stringify(value)}\n\n`);
 
 for (const callerDeadline of [false, true]) test(`status reports its own readiness timeout as unavailable (later caller deadline: ${callerDeadline})`, { timeout: 15000 }, async (t) => {

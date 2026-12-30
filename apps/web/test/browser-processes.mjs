@@ -5,11 +5,20 @@ import path from 'node:path';
 
 // Node's test runner gives each file its own process. Only the synthetic
 // CLI and UI children share compiled code, never a parent-supplied cache.
+function cacheDisabled(env, argv) {
+  return env.NODE_V8_COVERAGE || env.NODE_DISABLE_COMPILE_CACHE ||
+    argv.includes('--experimental-test-coverage') || env.NODE_OPTIONS?.includes('--experimental-test-coverage');
+}
+
+// Keep this cache in the retained private fixture, outside the watched app
+// and profile. Only launches of this copy can reuse it across restarts.
+export function contributorCacheEnv(root, env = process.env, argv = process.execArgv) {
+  if (cacheDisabled(env, argv)) return {};
+  return { NODE_COMPILE_CACHE: fs.mkdtempSync(path.join(root, '.node-compile-')) };
+}
+
 export function fixtureCacheEnv(after, env = process.env, argv = process.execArgv) {
-  if (env.NODE_V8_COVERAGE || env.NODE_DISABLE_COMPILE_CACHE ||
-      argv.includes('--experimental-test-coverage') || env.NODE_OPTIONS?.includes('--experimental-test-coverage')) {
-    return {};
-  }
+  if (cacheDisabled(env, argv)) return {};
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ui-compile-'));
   after(() => fs.rmSync(directory, { recursive: true, force: true }));
   return { NODE_COMPILE_CACHE: directory };

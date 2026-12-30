@@ -31,6 +31,42 @@ export function dashboardSeedSlot(enabled, create) {
   };
 }
 
+// A model launch needs its own synthetic TLS peer before the UI can start.
+// Transfer both to the claiming test, or drain both at file teardown.
+export function modelUiSlot(enabled, createPeer, createSpare) {
+  async function prepare() {
+    let peerCleanup;
+    try {
+      const start = performance.now();
+      const peer = await createPeer({ after(cleanup) { peerCleanup = cleanup; } });
+      const modelMs = Math.round(performance.now() - start);
+      const spare = createSpare(peer);
+      return {
+        ...spare, peer, peerCleanup, modelMs,
+        async dispose() {
+          try { await spare.dispose(); }
+          finally { await peerCleanup(); }
+        },
+      };
+    } catch (error) {
+      await peerCleanup?.();
+      throw error;
+    }
+  }
+  const slot = prestartSlot(() => {
+    const ready = prepare();
+    ready.catch(() => {});
+    return { ready, async dispose() { await (await ready).dispose(); } };
+  });
+  return {
+    fill() { if (enabled) slot.fill(); },
+    take({ model, demo, sharing }) {
+      if (model && !demo && !sharing) return slot.take()?.ready;
+    },
+    close: slot.close,
+  };
+}
+
 // A slot owns the workspace until take(). Observe early errors immediately,
 // but always propagate them to the claimant or to suite teardown.
 export function prepareSpareStore(workspace, prepare, remove) {

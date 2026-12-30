@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { after } from 'node:test';
 import { fixtureCacheEnv, startBrowser } from './browser-processes.mjs';
-import { dashboardSeedSlot, launchUiServer, prepareSpareStore, prestartSlot, spareUi } from './fixture-server.mjs';
+import { dashboardSeedSlot, launchUiServer, modelUiSlot, prepareSpareStore, prestartSlot, spareUi } from './fixture-server.mjs';
 import { chromium } from 'playwright';
 import { createFixtureTiming } from './fixture-timing.mjs';
 import { fixtureCommands, peerLabel, readFixtureReceipts } from './fixture-admin.mjs';
@@ -42,6 +42,19 @@ const remove = root => fs.rmSync(root, { recursive: true, force: true });
 const slot = prestartSlot(next => spareUi(createWorkspace(),
   workspace => launchUiServer(workspace, workspace.env, { timed }),
   remove, next === 'prepared' ? prepareManualStore : undefined));
+
+async function createPeer(owner) {
+  const { fixture } = await import('../../backend/test/local-model/fixtures/session-fixture.mjs');
+  return fixture(owner);
+}
+
+const modelEnv = peer => ({
+  LOCAL_MODEL_SESSION_ROOT: peer.config.root,
+  LOCAL_MODEL_PORT: String(peer.config.port),
+});
+const models = modelUiSlot(prestart, createPeer, peer => spareUi(createWorkspace(),
+  workspace => launchUiServer(workspace, { ...workspace.env, ...modelEnv(peer) }, { model: true, timed }),
+  remove, prepareManualStore));
 
 const run = promisify(execFile);
 async function execute({ root, env }, file, mode, timeout) {
@@ -82,14 +95,17 @@ after(async () => {
     try { await dashboard.close(); }
     finally {
       try { await slot.close(); }
-      finally { removeCache?.(); }
+      finally {
+        try { await models.close(); }
+        finally { removeCache?.(); }
+      }
     }
   }
 });
 
 export async function browserFixture(t, {
   model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false,
-  anotherExchange = false, nextDashboard = false, nextManual = 'server',
+  anotherExchange = false, nextDashboard = false, nextManual = 'server', nextModel = false,
 } = {}) {
   if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
@@ -100,7 +116,7 @@ export async function browserFixture(t, {
     report: row => t.diagnostic(JSON.stringify(row)),
   });
   const eligible = prestart && !demo && !model && !sharing;
-  const spare = eligible ? slot.take() : undefined;
+  const spare = eligible ? slot.take() : await models.take({ model, demo, sharing });
   const prepared = demo
     ? (healthDemo && !model ? exchange.take() : dashboard.take({ demo, demoSample, model, healthDemo }))
     : spare?.admin;
@@ -129,7 +145,7 @@ export async function browserFixture(t, {
     const command = ['provision', '--label', label, '--out', output];
     return readFixtureReceipts(cli('local-mcp.js', ...command).stdout, [command]);
   }
-  let server = spare?.server, session, peer, peerCleanup;
+  let server = spare?.server, session, peer = spare?.peer, peerCleanup = spare?.peerCleanup;
   const outbound = [],
     errors = [],
     policyViolations = [];
@@ -202,18 +218,16 @@ export async function browserFixture(t, {
     return { a, b, readerToken: path.join(root, 'second.token') };
   }
   const uiEnv = { ...env };
-  if (model) {
+  if (peer) {
+    timing.recordSeed({ modelMs: spare.modelMs });
+  } else if (model) {
     const modelDone = timing.start('modelMs');
-    const { fixture } = await import(
-      '../../backend/test/local-model/fixtures/session-fixture.mjs'
-    );
-    peer = await fixture({
+    peer = await createPeer({
       after: (cleanup) => {
         peerCleanup = cleanup;
       },
     });
-    uiEnv.LOCAL_MODEL_SESSION_ROOT = peer.config.root;
-    uiEnv.LOCAL_MODEL_PORT = String(peer.config.port);
+    Object.assign(uiEnv, modelEnv(peer));
     modelDone();
   }
   if (healthDemo) uiEnv.NODE_OPTIONS += ` --require=${path.join(import.meta.dirname, 'demo-health-preload.cjs')}`;
@@ -294,7 +308,8 @@ export async function browserFixture(t, {
   }
   finalizeDone();
   timing.setupComplete();
-  if (eligible && nextManual !== 'none') slot.fill(nextManual);
+  if (nextModel && !demo && !sharing) models.fill();
+  else if (eligible && nextManual !== 'none') slot.fill(nextManual);
   return {
     root,
     peer,

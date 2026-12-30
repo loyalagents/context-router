@@ -5,6 +5,62 @@ const { test } = require("node:test"),
 const { fixture } = require("./authorization-fixture.cjs");
 const { authorize, query, get } = require("./read-helpers.cjs");
 const { transfer } = require("./portability-transfer.cjs");
+const { once } = require("node:events");
+const { existsSync } = require("node:fs");
+
+test("a refused same-port restart reaps the child before rejecting and leaves teardown usable", async (t) => {
+  const blocker = require("node:net").createServer();
+  const callbacks = t.mock.method(require("node:https"), "createServer");
+  let cleanup, f;
+  try {
+    f = await fixture({ after(fn) { cleanup = fn; } }, { childProcess: true });
+    const callback = callbacks.mock.calls[0].result;
+    assert.ok(callback.listening);
+    await f.kill();
+    blocker.listen(Number(new URL(f.issuer).port), "127.0.0.1");
+    await once(blocker, "listening");
+    const launches = t.mock.method(require("node:child_process").ChildProcess.prototype, "spawn");
+    const error = await f.restart().then(() => assert.fail("restart must fail"), e => e);
+    assert.equal(launches.mock.calls.length, 1);
+    const child = launches.mock.calls[0].this;
+    assert.ok(child.exitCode !== null || child.signalCode !== null, "failed child still running");
+    assert.equal(error.message, "C2 child command refused: restart (EADDRINUSE)");
+    await cleanup();
+    assert.equal(callback.listening, false);
+    assert.equal(existsSync(f.sandbox), false);
+    assert.ok(blocker.listening);
+  } finally {
+    // A regression in the fixture must fail this case without hanging the suite.
+    await f?.kill();
+    if (blocker.listening) await new Promise(resolve => blocker.close(resolve));
+    const callback = callbacks.mock.calls[0]?.result;
+    if (callback?.listening) await new Promise(resolve => callback.close(resolve));
+  }
+});
+
+test("callback teardown preserves a close failure and retains the uncertain sandbox", async (t) => {
+  const callbacks = t.mock.method(require("node:https"), "createServer");
+  const failure = new Error("simulated close failure");
+  let cleanup, refuse = true;
+  t.mock.method(require("./authorization-child.cjs"), "childServer", async () => ({
+    async close() { if (refuse) throw failure; },
+  }));
+  const f = await fixture({ after(fn) { cleanup = fn; } }, { childProcess: true });
+  const callback = callbacks.mock.calls[0].result;
+  try {
+    assert.ok(callback.listening);
+    await assert.rejects(cleanup(), error => error === failure);
+    assert.equal(callback.listening, false);
+    assert.ok(existsSync(f.sandbox));
+    // Only the fixture removes its own sandbox, after confirmed shutdown.
+    refuse = false;
+    await cleanup();
+    assert.equal(existsSync(f.sandbox), false);
+  } finally {
+    if (callback.listening) await new Promise(resolve => callback.close(resolve));
+  }
+});
+
 test("logical removal reports import blockers without offering approval in JSON or HTML", async (t) => {
   const { OAuthDriver, inputs } = require("./authorization-fixture.cjs");
   const {
@@ -176,8 +232,26 @@ test("C5 rejected current imports never enter authorized query/get while deleted
   assert.equal(JSON.stringify(bundle), raw);
 });
 test("C5 exact raw history retries and re-exported history remain duplicates after restart", async (t) => {
+  const started = performance.now();
+  let phase = "start", status;
+  t.after(() => {
+    if (t.passed) return;
+    // Fixed stage labels and numeric observations only. Never log an export,
+    // request, response body, credential or child stderr.
+    t.diagnostic(
+      `hcp-failure: case=history-retry phase=${phase} status=${status ?? "-"} elapsedMs=${Math.round(performance.now() - started)}`,
+    );
+  });
   const f = await fixture(t, { approveFixtures: true, childProcess: true });
-  const bundle = (await f.management("/v2/export")).json,
+  async function request(stage, route, options) {
+    phase = stage;
+    status = undefined;
+    const response = await f.management(route, options);
+    if (Number.isInteger(response.status)) status = response.status;
+    assert.equal(status, 200);
+    return response;
+  }
+  const bundle = (await request("export", "/v2/export")).json,
     entry = structuredClone(
       bundle.entries.find((e) => e.record.status === "active"),
     );
@@ -195,14 +269,15 @@ test("C5 exact raw history retries and re-exported history remain duplicates aft
   bundle.entries = [entry];
   bundle.versions = [previous];
   const raw = JSON.stringify(bundle);
-  const apply = async (source) => {
+  const apply = async (stage, source) => {
     const review = (
-      await f.management("/experiment/import/review", {
+      await request(stage + "-review", "/experiment/import/review", {
         method: "POST",
         json: { export: source },
       })
     ).json;
-    const result = await f.management("/v2/import", {
+    assert.ok(typeof review?.reviewId === "string" && review.reviewId.length > 0);
+    const result = await request(stage + "-apply", "/v2/import", {
       method: "POST",
       json: {
         reviewId: review.reviewId,
@@ -210,20 +285,21 @@ test("C5 exact raw history retries and re-exported history remain duplicates aft
         subjects: review.subjects,
       },
     });
-    assert.equal(result.status, 200);
     return result.json;
   };
-  assert.equal((await apply(raw)).outcomes[0].outcome, "imported");
+  assert.equal((await apply("initial", raw)).outcomes[0].outcome, "imported");
+  phase = "restart";
+  status = undefined;
   await f.restart();
-  assert.equal((await apply(raw)).outcomes[0].outcome, "skipped");
-  const exported = (await f.management("/v2/export?include=versions")).json;
+  assert.equal((await apply("retry", raw)).outcomes[0].outcome, "skipped");
+  const exported = (await request("re-export", "/v2/export?include=versions")).json;
   exported.entries = exported.entries.filter((e) => e.id === entry.id);
   exported.versions = exported.versions.filter((e) => e.id === entry.id);
   assert.equal(exported.entries.length, 1);
   assert.equal(exported.versions.length, 1);
   assert.deepEqual(exported.versions[0].classification, entry.classification);
   assert.equal(
-    (await apply(JSON.stringify(exported))).outcomes[0].outcome,
+    (await apply("re-exported", JSON.stringify(exported))).outcomes[0].outcome,
     "skipped",
   );
 });

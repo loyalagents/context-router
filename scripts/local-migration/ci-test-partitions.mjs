@@ -69,19 +69,14 @@ export function historicalArguments(lane) {
   return ['--test', '--test-concurrency=2', ...partition(files, lane)];
 }
 
-// Jest filters require the partition helpers synchronously. Keep the
-// diagnostic module (which has top-level await) out of that import graph.
-async function main() {
+// withFrontendSuites owns timing, deadlines and temporary directories.
+function main() {
   const lane = process.argv[2];
   const args = lane === 'historical' || Object.hasOwn(historicalGroups, lane)
     ? historicalArguments(lane) : webArguments(lane);
-  // Dashboard is the only web suite launched outside withFrontendSuites.
-  const finish = lane === 'dashboard'
-    ? (await import('./ci-frontend-timing.mjs')).startFrontendTiming('suite=dashboard') : undefined;
   const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
-  finish?.();
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 }
 
-if (import.meta.main) main().catch(error => { console.error(error); process.exitCode = 1; });
+if (import.meta.main) main();

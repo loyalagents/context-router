@@ -1,3 +1,41 @@
+import { stripVTControlCharacters } from 'node:util';
+
+// Next's dev compiler reports rounded durations. First navigation also
+// includes serving the route and loading it in Chromium, so keep it separate.
+export function contributorTiming({ enabled, restart, report, now = () => performance.now() }) {
+  function time() {
+    try { return enabled ? now() : undefined; } catch { return undefined; }
+  }
+  const start = time();
+  const elapsed = from => {
+    const ms = Math.round(time() - from);
+    return Number.isSafeInteger(ms) && ms >= 0 ? ms : null;
+  };
+  let startupMs = null, firstRouteMs = null, restartMs = null;
+  return {
+    ready() { startupMs = elapsed(start); },
+    firstRoute() {
+      const from = time();
+      return () => { firstRouteMs = elapsed(from); };
+    },
+    authenticated() { if (restart) restartMs = elapsed(start); },
+    finish(output) {
+      if (start === undefined) return;
+      try {
+        let compileMs = 0, compileCount = 0;
+        for (const line of stripVTControlCharacters(output).split(/\r?\n/)) {
+          const match = /^\s*(?:✓\s+)?Compiled(?: \/dashboard(?:\/history)?)? in (\d{1,6}(?:\.\d)?)(ms|s)(?: \(\d+ modules\))?\s*$/.exec(line);
+          if (!match) continue;
+          compileMs += Math.round(Number(match[1]) * (match[2] === 's' ? 1000 : 1));
+          compileCount++;
+        }
+        report({ type: 'context-router.contributor-timing', version: 1, restart: !!restart,
+          startupMs, firstRouteMs, compileCount, compileMs: compileCount ? compileMs : null, restartMs });
+      } catch { /* Optional diagnostics cannot change the outcome. */ }
+    },
+  };
+}
+
 // Diagnostics only: no test names, paths, URLs, state or failure text.
 export function createFixtureTiming({ enabled, model = false, demo = false, now = () => performance.now(), report }) {
   const noop = () => {};
@@ -20,7 +58,7 @@ export function createFixtureTiming({ enabled, model = false, demo = false, now 
     ? null : Math.max(0, Math.round(to - from));
   return {
     recordSeed(row) {
-      for (const key of ['adminMs', 'seedMs']) {
+      for (const key of ['adminMs', 'seedMs', 'modelMs']) {
         if (Number.isSafeInteger(row?.[key]) && row[key] >= 0) phases[key] = row[key];
       }
     },

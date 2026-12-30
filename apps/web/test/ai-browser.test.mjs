@@ -262,7 +262,7 @@ test(
   'no-model dashboard keeps literal search and manual memory usable while upload, smart search and form fill are disabled',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextModel: true });
     await unlock(f);
     await f.graphql(
       'mutation { setPreference(input:{slug:"profile.first_name",value:"Synthetic literal"}) { id } }',
@@ -304,7 +304,7 @@ test(
   'qualified document analysis requires consent and reports independent applied and stale proposal outcomes',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f);
     assert.equal(
       await f.page.getByLabel('Choose documents', { exact: true }).isDisabled(),
@@ -383,7 +383,7 @@ test(
   'confirmed document CREATE and UPDATE refresh the visible saved list without resetting review',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f);
     await f.graphql('mutation { setPreference(input:{slug:"profile.first_name",value:"Before review"}) { id } }');
     await f.page.reload();
@@ -431,7 +431,7 @@ test(
   'local PDF controls send v2, preserve occupied fields and authorize only named overwrites',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f, '/dashboard/form-fill');
     await f.graphql(
       'mutation { setPreference(input:{slug:"profile.first_name",value:"New synthetic"}) { id } }',
@@ -518,7 +518,7 @@ test(
   'cancelled file reads cannot clear a replacement batch, and an expired batch never publishes earlier proposals',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f);
     const automaticStatusRequests = [];
     f.page.on('request', request => {
@@ -637,7 +637,7 @@ function proposal(page, slug) {
   return page.getByLabel(`Select ${slug}`, { exact: true }).locator('../..');
 }
 test('document refresh retains mixed outcomes and remaining edited selections', { timeout: 60000 }, async t => {
-  const f = await browserFixture(t, { model: true });
+  const f = await browserFixture(t, { model: true, nextModel: true });
   await unlock(f);
   await analyzeSynthetic(f, [['profile.first_name', 'Conflict proposal'], ['profile.last_name', 'Confirmed last'], ['system.response_tone', 'casual'], ['profile.badge_name', 'Original badge'], ['profile.company', 'Unattempted company']]);
   await f.graphql('mutation { setPreference(input:{slug:"profile.first_name",value:"Authoritative conflict value"}) { id } }');
@@ -670,7 +670,7 @@ test('document refresh retains mixed outcomes and remaining edited selections', 
 });
 
 test('earlier confirmed batch refreshes even when a later committed batch response is lost', { timeout: 60000 }, async t => {
-  const f = await browserFixture(t, { model: true });
+  const f = await browserFixture(t, { model: true, nextModel: true });
   await unlock(f);
   f.peer.state.hook = request => {
     if (request.url === '/completion' && f.peer.state.completionBodies.length > 0) {
@@ -723,7 +723,7 @@ test('earlier confirmed batch refreshes even when a later committed batch respon
 });
 
 test('refresh failure preserves applied outcomes and retry only reads authoritative preferences', { timeout: 60000 }, async t => {
-  const f = await browserFixture(t, { model: true });
+  const f = await browserFixture(t, { model: true, nextModel: true });
   await unlock(f);
   await analyzeSynthetic(f, [['profile.first_name', 'Confirmed before failed read']]);
   let reads = 0;
