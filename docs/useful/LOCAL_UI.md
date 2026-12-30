@@ -263,8 +263,8 @@ to close before deleting it. Chromium gets no cache path. Coverage runs and
 In Product CI, `LOCAL_UI_TEST_PRESTART=1` lets a plain manual fixture start
 [one spare UI process](../../apps/web/test/fixture-server.mjs) in a fresh
 directory while its test body runs. The next eligible fixture takes it once.
-Grant, Activity and permissions tests also initialize, upgrade and provision
-that spare store in a fresh child. Its UI stays gated until the next eligible
+Grant, Activity, permissions and both client name suites also initialize,
+upgrade and provision that spare store in a fresh child. Its UI stays gated until the next eligible
 test claims it and the child exits successfully with validated receipts.
 The claiming test still sets up its own demo roles. Other manual fixtures prepare
 their own stores after claiming the UI. Demo, model and temporary sharing fixtures

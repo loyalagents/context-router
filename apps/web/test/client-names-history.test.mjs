@@ -1,13 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { browserFixture } from "./browser-fixture.mjs";
-import { clients, seed, unlock } from "./client-names-fixture.mjs";
+import { clientNamesFixture, clients, seed, unlock } from "./client-names-fixture.mjs";
 
 test(
   "client name unlock waits for authentication before session authority is copied",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await clientNamesFixture(t);
     async function holdResponse(endpoint) {
       let release;
       const held = new Promise((resolve) => { release = resolve; });
@@ -55,7 +54,7 @@ for (const tab of ["Audit", "MCP Access"])
       `client history ${tab} unchanged filters do not grow navigation history (selected=${selected})`,
       { timeout: 60000 },
       async (t) => {
-        const f = await browserFixture(t),
+        const f = await clientNamesFixture(t),
           client = f.initialClient;
         seed(f, client);
         await unlock(f);
@@ -119,7 +118,7 @@ test(
   "client history clears malformed fragments once, preserves allowed search and retains manual non-local keys",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await clientNamesFixture(t);
     await unlock(f, "/dashboard/history");
     await f.page.getByRole("tab", { name: "MCP Access", exact: true }).click();
     const panel = f.page.getByRole("tabpanel", { name: "MCP Access" });
@@ -147,7 +146,7 @@ test(
   "client names isolate RTL and bidi override labels from stable IDs without changing accessible identity",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       client = f.initialClient;
     seed(f, client);
     await unlock(f, `/dashboard/history#mcp-client=${client.id}`);
@@ -235,7 +234,7 @@ test(
   "client names update another window through rename broadcast without changing its history filter",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t, { last: true }),
       client = f.initialClient;
     seed(f, client);
     await unlock(f);

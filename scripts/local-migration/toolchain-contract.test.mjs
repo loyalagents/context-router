@@ -105,6 +105,47 @@ test("trace cache stays inside real immutable dependencies and a single trace in
   assert.notEqual(await linked.stat(escaped), await linked.stat(escaped));
 });
 
+test("pinned trace uses real store metadata only for canonical nonlinks and counts avoided callbacks", async t => {
+  const { default: { traceFiles } } = await import("./trace-worker.cjs");
+  const base = await mkdtemp(path.join(os.tmpdir(), "next-metadata-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = path.join(base, "node_modules/.pnpm/dep/node_modules/dep");
+  const file = path.join(root, "package.json");
+  await mkdir(root, { recursive: true });
+  await writeFile(file, "{}");
+  await symlink(file, path.join(root, "link"));
+  await symlink(root, path.join(root, "workspace"));
+  const fallback = async () => { throw new Error("original callback"); };
+  let reads = 0;
+  const options = { base, stat: fallback, readlink: fallback,
+    readFile: async p => { reads++; return readFile(p, "utf8"); } };
+  const hits = { statHits: 0, readlinkHits: 0, packageHits: 0 };
+  const run = () => traceFiles(hits, (_, callbacks) => callbacks, [], options);
+  const cache = run();
+  const [first, second] = await Promise.all([cache.stat(file), cache.stat(file)]);
+  assert.equal(first, second);
+  assert.equal(first.isFile(), true);
+  assert.equal(first.size, 2);
+  assert.equal((await cache.stat(root)).isDirectory(), true);
+  assert.equal(await cache.readlink(file), null);
+  assert.equal(await cache.readlink(root), null);
+  assert.deepEqual(await Promise.all([cache.readFile(file), cache.readFile(file)]), ["{}", "{}"]);
+  assert.equal(reads, 1);
+  for (const dir of [".next", ".prisma", ".cache"]) {
+    await mkdir(path.join(root, dir));
+    await writeFile(path.join(root, dir, "file"), "");
+  }
+  for (const name of ["link", "workspace/", "workspace/package.json", "missing", "../dep/package.json",
+    ".next", ".next/file", ".prisma", ".prisma/file", ".cache", ".cache/file"]) {
+    await assert.rejects(cache.stat(root + "/" + name), /original callback/);
+    await assert.rejects(cache.readlink(root + "/" + name), /original callback/);
+  }
+  assert.deepEqual(hits, { statHits: 3, readlinkHits: 2, packageHits: 1 });
+  await writeFile(file, "changed");
+  assert.equal((await run().stat(file)).size, 7);
+  assert.equal(await run().readFile(file), "changed");
+});
+
 test("only disposable web commands opt into memory caching and pinned worker interception", async () => {
   const { webBuildEnvironment, withTraceShutdown } = await import("./build-next.mjs");
   const { default: { instrumentCollector } } = await import("./trace-worker.cjs");

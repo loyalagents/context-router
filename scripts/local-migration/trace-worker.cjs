@@ -7,37 +7,41 @@ const { createRequire, registerHooks } = require('node:module');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-function cacheLookups(options) {
+function cacheLookups(options, hits) {
   const base = path.resolve(options.base);
   const store = path.join(base, 'node_modules', '.pnpm') + path.sep;
-  const kinds = new Map();
+  const metadata = new Map();
   // Validate ancestors before inspecting a child. In particular, pnpm
   // workspace links can point back to generated files outside the store.
-  function kind(file) {
-    if (file === base) return 'directory';
-    if (!kinds.has(file)) {
+  function lookup(file) {
+    if (!metadata.has(file)) {
       const parent = path.dirname(file);
-      const result = Promise.resolve(kind(parent)).then(async type => {
-        if (type !== 'directory') return;
+      const result = (async () => {
+        if (parent !== base && !(await lookup(parent))?.isDirectory()) return;
         const info = await lstat(file);
-        if (info.isDirectory()) return 'directory';
-        if (info.isFile()) return 'file';
-      }).catch(() => undefined);
-      kinds.set(file, result);
+        if (info.isDirectory() || info.isFile()) return info;
+      })().catch(() => undefined);
+      metadata.set(file, result);
     }
-    return kinds.get(file);
+    return metadata.get(file);
   }
 
   function cached(key) {
     const results = new Map();
     return async file => {
-      if (typeof file !== 'string' || !file.startsWith(store) || path.normalize(file) !== file ||
-          file.includes('/.next/') || file.includes('/.cache/') || file.includes('/.prisma/') ||
+      if (typeof file !== 'string' || !file.startsWith(store) || path.resolve(file) !== file ||
+          /[\\/]\.(?:next|cache|prisma)(?:[\\/]|$)/.test(file) ||
           (key === 'readFile' && path.basename(file) !== 'package.json')) return options[key](file);
-      if (results.has(file)) return results.get(file);
-      const type = await kind(file);
-      if (!type || (key === 'readFile' && type !== 'file')) return options[key](file);
-      if (results.has(file)) return results.get(file);
+      const info = await lookup(file);
+      if (!info || (key === 'readFile' && !info.isFile())) return options[key](file);
+      // Only the pinned collector has known stat/readlink semantics. Its
+      // callbacks return Stats and null respectively for a proven nonlink.
+      if (hits && key === 'stat') { hits.statHits++; return info; }
+      if (hits && key === 'readlink') { hits.readlinkHits++; return null; }
+      if (results.has(file)) {
+        if (hits) hits.packageHits++;
+        return results.get(file);
+      }
       const pending = options[key](file);
       results.set(file, pending);
       try {
@@ -55,21 +59,23 @@ function cacheLookups(options) {
   return { ...options, stat: cached('stat'), readlink: cached('readlink'), readFile: cached('readFile') };
 }
 
-function traceFiles(trace, chunks, options) {
-  return trace(chunks, cacheLookups(options));
+function traceFiles(hits, trace, chunks, options) {
+  return trace(chunks, cacheLookups(options, hits));
 }
 
 function instrumentCollector(source) {
   if (hash('sha256', source) !== '6c864678ae2bbe463cd5e6a342cd4a5873acd081b6da41a035f381ef2ff376f3') {
     throw new Error('Review Next collector callbacks before changing the pinned build');
   }
-  return source.replace('(0, _nft.nodeFileTrace)(chunksToTrace, {',
-    () => 'require(' + JSON.stringify(__filename) + ').traceFiles(_nft.nodeFileTrace, chunksToTrace, {');
+  return source
+    .replace('async function collectBuildTraces({', 'async function collectBuildTraces({ ciTraceHits,')
+    .replace('(0, _nft.nodeFileTrace)(chunksToTrace, {',
+      () => 'require(' + JSON.stringify(__filename) + ').traceFiles(ciTraceHits, _nft.nodeFileTrace, chunksToTrace, {');
 }
 
 // This module is the dedicated worker entry point. Do not preload hooks in
 // the environment, the compiler, the dev server or any application process.
-function collectBuildTraces(options) {
+async function collectBuildTraces(options) {
   const web = createRequire(path.resolve(__dirname, '../../apps/web/package.json'));
   const file = web.resolve('next/dist/build/collect-build-traces');
   const target = pathToFileURL(file).href;
@@ -87,7 +93,9 @@ function collectBuildTraces(options) {
   try { collector = web(file); }
   finally { hook.deregister(); }
   if (!loaded) throw new Error('Expected pinned Next trace collector');
-  return collector.collectBuildTraces(options);
+  const ciTraceHits = { statHits: 0, readlinkHits: 0, packageHits: 0 };
+  await collector.collectBuildTraces({ ...options, ciTraceHits });
+  return ciTraceHits;
 }
 
 module.exports = { collectBuildTraces, cacheLookups, traceFiles, instrumentCollector };

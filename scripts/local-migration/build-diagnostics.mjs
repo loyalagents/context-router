@@ -14,6 +14,7 @@ export const webpackFields = ['serverCompileMs', 'serverCloseMs', 'edgeCompileMs
   'clientCompileMs', 'clientCloseMs'];
 export const fileTraceFields = ['pluginMs', 'collectMs', 'assetsMs', 'entries'];
 export const traceWorkerFields = ['traceWorkMs', 'shutdownMs'];
+export const traceCacheFields = ['statHits', 'readlinkHits', 'packageHits'];
 
 const output = line => writeSync(process.stdout.fd, line);
 
@@ -237,6 +238,10 @@ function reportPhases(text, write, label) {
   if (traces.every(valid) && inside(shutdown, traces[0])) {
     report(write, label.replace('next', 'trace-worker'), traceWorkerFields,
       [ms(shutdown.timestamp - traces[0].timestamp), ms(shutdown.duration)]);
+    const hits = traceCacheFields.map(key => traces[0].tags?.[key]);
+    if (hits.every(value => typeof value === 'string' && /^[0-9]{1,9}$/.test(value))) {
+      report(write, label.replace('next', 'trace-cache'), traceCacheFields, hits.map(Number));
+    }
   }
 }
 

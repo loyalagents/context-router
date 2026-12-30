@@ -1,6 +1,7 @@
 import { hash } from 'node:crypto';
 import { createRequire, registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { traceCacheFields } from './build-diagnostics.mjs';
 
 export function webBuildEnvironment(env, disposable) {
   const result = { ...env };
@@ -23,8 +24,15 @@ export function withTraceShutdown(source, reuse = false) {
   // The worker runs alongside other build phases. Measure both its full
   // lifetime through shutdown and the wait on the build's critical path.
   const shutdown = ".finally(()=>nextBuildSpan.traceChild('ci-trace-shutdown').traceAsyncFn(()=>buildTraceWorker.end())))";
-  const fixed = (source.slice(0, end + 2) + shutdown + source.slice(end + 2))
-    .replace(call, "buildTracesPromise = nextBuildSpan.traceChild('ci-trace-collection').traceAsyncFn(()=>buildTraceWorker.collectBuildTraces(")
+  // Next ignores the worker return value. Attach only the fixed counters to
+  // this collection span and always preserve the worker shutdown and rejection.
+  const counts = reuse ? `.then(hits=>{
+    try {
+      for (const key of ${JSON.stringify(traceCacheFields)}) span.setAttribute(key, String(hits[key]));
+    } catch { /* Optional diagnostics. */ }
+  })` : '';
+  const fixed = (source.slice(0, end + 2) + counts + shutdown + source.slice(end + 2))
+    .replace(call, `buildTracesPromise = nextBuildSpan.traceChild('ci-trace-collection').traceAsyncFn((${reuse ? 'span' : ''})=>buildTraceWorker.collectBuildTraces(`)
     .replace('await buildTracesPromise;', "await nextBuildSpan.traceChild('ci-trace-wait').traceAsyncFn(()=>buildTracesPromise);");
   if (!reuse) return fixed;
   const worker = fileURLToPath(new URL('./trace-worker.cjs', import.meta.url));

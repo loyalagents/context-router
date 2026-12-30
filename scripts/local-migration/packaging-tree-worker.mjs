@@ -90,20 +90,32 @@ if (initial.operation === "prestart" && operation !== "verify" && operation !== 
 // Collect only fixed totals, locally in the scanner. Instrument the actual
 // synchronous calls, including short reads, EOF probes and streamed chunks.
 function timedFileIo(totals) {
-  function measure(key, call) {
-    return (...args) => {
-      const start = performance.now();
-      const result = call(...args);
-      totals[key] += performance.now() - start;
-      return result;
-    };
-  }
-  io.lstat = measure("lstatMs", fs.lstatSync);
+  // Keep each hot call site monomorphic, without rest arrays or dynamic keys.
+  io.lstat = file => {
+    const start = performance.now();
+    const info = fs.lstatSync(file);
+    totals.lstatMs += performance.now() - start;
+    return info;
+  };
   return {
     constants: fs.constants,
-    openSync: measure("openMs", fs.openSync),
-    readSync: measure("readSyncMs", fs.readSync),
-    closeSync: measure("closeMs", fs.closeSync),
+    openSync(file, flags) {
+      const start = performance.now();
+      const fd = fs.openSync(file, flags);
+      totals.openMs += performance.now() - start;
+      return fd;
+    },
+    readSync(fd, buffer, offset, length) {
+      const start = performance.now();
+      const count = fs.readSync(fd, buffer, offset, length);
+      totals.readSyncMs += performance.now() - start;
+      return count;
+    },
+    closeSync(fd) {
+      const start = performance.now();
+      fs.closeSync(fd);
+      totals.closeMs += performance.now() - start;
+    },
   };
 }
 

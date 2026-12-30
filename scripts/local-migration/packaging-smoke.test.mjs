@@ -264,12 +264,26 @@ test("Next trace build diagnostics select only bounded phase numbers from the cu
     const webpack = "webpack serverCompileMs=2 serverCloseMs=0 edgeCompileMs=1 edgeCloseMs=0 clientCompileMs=2 clientCloseMs=0";
     const tracing = "file-trace pluginMs=1 collectMs=0 assetsMs=0 entries=28";
     const worker = "trace-worker traceWorkMs=11 shutdownMs=1";
+    const hits = { statHits: "23", readlinkHits: "47", packageHits: "0" };
+    const cache = "trace-cache statHits=23 readlinkHits=47 packageHits=0";
     const files = [span("collect-traced-files", 0.2, 3), span("create-trace-assets", 0.2, 3.5)];
     for (const tag of ["frontend-build: next", "packaging-smoke: next", "restart-next:"]) {
       assert.deepEqual(await details([...compilers, { ...compilers[0], traceId: "old" },
         { ...compilers[1], timestamp: 9000 }, plugin, ...files, shutdown], tag),
       [webpack, tracing, worker].map(line => tag.replace("next", line.split(" ")[0]) + line.slice(line.indexOf(" "))));
+      Object.assign(collection.tags, hits);
+      assert.deepEqual(await details([shutdown], tag),
+        [worker, cache].map(line => tag.replace("next", line.split(" ")[0]) + line.slice(line.indexOf(" "))));
+      for (const value of ["private", "1234567890", "-1", 23, undefined]) {
+        collection.tags.statHits = value;
+        assert.deepEqual(await details([shutdown], tag), [tag.replace("next", "trace-worker") + " traceWorkMs=11 shutdownMs=1"]);
+      }
+      collection.tags = { canary: "secret" };
     }
+    const line = "packaging-smoke: " + cache + "\n";
+    assert.deepEqual(parse(line).traceCache, { statHits: 23, readlinkHits: 47, packageHits: 0 });
+    for (const bad of [line + line, line.trimEnd(), line.replace("=23", "=-1"), line.replace("=0", "=private")])
+      assert.equal(parse(bad).traceCache, undefined);
     for (const invalid of [[...compilers, compilers[0]], compilers.slice(1),
       [...compilers.slice(1), { ...compilers[0], tags: { name: "bogus" } }],
       [plugin, ...files, plugin], [{ ...plugin, tags: { traceEntryCount: "28 private" } }, ...files],
@@ -2294,7 +2308,8 @@ test("owned manifest bytes are checked fresh alongside every independent scan", 
       () => { reads++; return value; },
       () => { scans++; return seal.stageTreeSha256; }, record);
     assert.equal(await check(bytes, (key, ms) => timings.set(key, ms)), seal);
-    assert.deepEqual([...timings.keys()].sort(), ["manifestCompareMs", "manifestHashMs", "manifestParseMs", "manifestReadMs"]);
+    assert.deepEqual([...timings.keys()].sort(), ["manifestCompareMs", "manifestHashMs", "manifestParseMs",
+      "manifestReadMs", "manifestWaitMs", "treeWaitMs"]);
     assert.ok([...timings.values()].every(ms => Number.isFinite(ms) && ms >= 0));
     assert.equal(await check(Buffer.from(bytes), () => { throw new Error("sink"); }), seal);
     await assert.rejects(check(Buffer.from("{")), SyntaxError);
@@ -2304,6 +2319,29 @@ test("owned manifest bytes are checked fresh alongside every independent scan", 
     assert.equal(scans, 5);
     await chmod(stage, 0o700);
   });
+});
+
+test("verification charges only the unfinished branch after the first settles, including failures", async () => {
+  const bytes = Buffer.from("{}");
+  const expected = { manifest: {}, manifestSha256: createHash("sha256").update(bytes).digest("hex"),
+    stageTreeSha256: "digest" };
+  for (const treeLast of [true, false]) for (const fail of [false, true]) {
+    const manifest = Promise.withResolvers(), tree = Promise.withResolvers();
+    const times = new Map();
+    const result = verifyStageContents(expected, () => manifest.promise, () => tree.promise,
+      (key, ms) => times.set(key, ms));
+    const done = fail ? assert.rejects(result, SyntaxError) : result;
+    const finishManifest = () => manifest.resolve(fail ? Buffer.from("{") : bytes);
+    const finishTree = () => fail ? tree.reject(new Error("scan failed")) : tree.resolve("digest");
+    (treeLast ? finishManifest : finishTree)();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(times.has("treeWaitMs"), false);
+    (treeLast ? finishTree : finishManifest)();
+    if (fail) await done;
+    else assert.equal(await done, expected);
+    assert.equal(times.get(treeLast ? "manifestWaitMs" : "treeWaitMs"), 0);
+    assert.ok(times.get(treeLast ? "treeWaitMs" : "manifestWaitMs") > 0);
+  }
 });
 
 test("a malformed manifest cannot leave an overlapping stage scan running during cleanup", async () => {
@@ -2821,6 +2859,7 @@ test("I/O and manifest diagnostics are additive, independently optional and boun
   const groups = [
     ["file-io", "fileIoTimings", ["lstatMs", "openMs", "readSyncMs", "closeMs"]],
     ["manifest", "manifestTimings", ["manifestReadMs", "manifestParseMs", "manifestHashMs", "manifestCompareMs"]],
+    ["verify-wait", "verificationWait", ["treeWaitMs", "manifestWaitMs"]],
   ];
   for (let i = 0; i < 38; i++) for (const [, , fields] of groups) {
     for (const field of fields) timer.recordWorker(field, 1.5);

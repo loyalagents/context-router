@@ -830,7 +830,7 @@ const governanceRunner = 'node scripts/local-migration/ci-governance.mjs';
 const setupWeb = lane => 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane;
 const webSetupEnv = lane => ({
   CI_APT_RUNNER: '${{ runner.environment }}',
-  WEB_PNPM_CACHE: lane === 'dashboard' ? 'miss' : "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}",
+  WEB_PNPM_CACHE: ['browser', 'dashboard'].includes(lane) ? 'miss' : "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}",
   PLAYWRIGHT_BROWSERS_PATH: '${{ runner.temp }}/playwright',
   ...(['browser', 'demo'].includes(lane) && { LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1' }),
 });
@@ -1017,7 +1017,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), uncached);
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   for (const lane of ['browser', 'demo']) {
-    assert.deepEqual(jobs[lane].steps.slice(0, -2), common.slice(0, -2));
+    assert.deepEqual(jobs[lane].steps.slice(0, -2), (lane === 'browser' ? uncached : common).slice(0, -2));
     assert.equal(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
   assert.equal(jobs.web.steps.at(-2).run, web('web'));
@@ -1085,18 +1085,20 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.web.steps.at(-1).run, integrity);
 });
 
-test('dashboard uses a cold private store while the other web jobs retain verified downloads and main-only publication', async () => {
+test('browser and dashboard use cold private stores while web and demo retain verified downloads and main-only publication', async () => {
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const cached = Object.entries(jobs).flatMap(([id, job]) => job.steps
     .filter(step => step.uses?.startsWith('actions/cache/')).map(step => [id, step]));
   assert.deepEqual(cached.map(([id, step]) => [id, step.uses]), [
     ['web', 'actions/cache/restore@v5'], ['web', 'actions/cache/save@v5'],
-    ...['browser', 'demo'].map(id => [id, 'actions/cache/restore@v5']),
+    ['demo', 'actions/cache/restore@v5'],
   ]);
-  const dashboard = jobs.dashboard.steps.find(step => step.run === setupWeb('dashboard'));
-  assert.equal(dashboard.env.WEB_PNPM_CACHE, 'miss');
-  assert.equal(dashboard.if, undefined);
-  assert.equal(dashboard['continue-on-error'], undefined);
+  for (const lane of ['browser', 'dashboard']) {
+    const step = jobs[lane].steps.find(step => step.run === setupWeb(lane));
+    assert.equal(step.env.WEB_PNPM_CACHE, 'miss');
+    assert.equal(step.if, undefined);
+    assert.equal(step['continue-on-error'], undefined);
+  }
   const downloads = cached[0][1];
   assert.equal(downloads.id, 'downloads');
   assert.match(downloads.with.key, /^web-pnpm-v2-/);

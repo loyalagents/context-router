@@ -1,3 +1,9 @@
+import { browserFixture } from "./browser-fixture.mjs";
+
+export function clientNamesFixture(t, { last = false } = {}) {
+  return browserFixture(t, { nextManual: last ? "none" : "prepared" });
+}
+
 export async function unlock(f, route = "/dashboard/permissions") {
   f.page.setDefaultTimeout(10000);
   await f.page.goto(f.ready.origin + route);
