@@ -94,6 +94,11 @@ it("only explicit synthetic compositions import HCP infrastructure; no legacy mo
     "hcp-source.ts",
     "infrastructure/hcp-experiment/source.ts",
     "infrastructure/hcp-experiment/app-profiles.ts",
+    "infrastructure/hcp-experiment/app-enrollment.ts",
+    "infrastructure/hcp-experiment/app-access.ts",
+    "infrastructure/hcp-experiment/app-activity.ts",
+    "infrastructure/hcp-experiment/app-connections.ts",
+    "infrastructure/hcp-experiment/protocol-material.ts",
     "infrastructure/hcp-experiment/app-management.ts",
     "infrastructure/hcp-experiment/controlled-configuration.ts",
   ]) {

@@ -5,11 +5,12 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { DemoDraftContext, type DraftState } from './DemoDrafts';
 
-export function DemoIcon({ name }: { name: 'context' | 'connections' | 'activity' | 'search' | 'plus' | 'arrow' | 'lock' }) {
+export function DemoIcon({ name }: { name: 'context' | 'connections' | 'activity' | 'profiles' | 'search' | 'plus' | 'arrow' | 'lock' }) {
   const paths = {
     context: <><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></>,
     connections: <><path d="M8 3v5m8-5v5M6 8h12v4a6 6 0 0 1-12 0V8Zm6 10v3"/></>,
     activity: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
+    profiles: <><circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8m2 2a7 7 0 0 1 4 6"/></>,
     search: <><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></>,
     plus: <path d="M12 5v14M5 12h14"/>,
     arrow: <path d="M5 12h14m-5-5 5 5-5 5"/>,
@@ -37,6 +38,7 @@ export default function DemoShell({ children, onLock, busy, aiState, profile }: 
     { href: '/dashboard', label: 'Context', icon: 'context' as const, active: pathname === '/dashboard' || pathname === '/dashboard/preferences' },
     { href: '/dashboard/permissions', label: 'Connections', icon: 'connections' as const, active: pathname === '/dashboard/permissions' },
     { href: '/dashboard/history', label: 'Activity', icon: 'activity' as const, active: pathname === '/dashboard/history' },
+    ...(profile ? [{ href: '/dashboard/profiles', label: 'Profiles', icon: 'profiles' as const, active: pathname === '/dashboard/profiles' }] : []),
   ];
   return <DemoDraftContext.Provider value={register}><div className="demo-app" onClickCapture={event => {
     const link = (event.target as HTMLElement).closest('a[href]');
@@ -49,7 +51,7 @@ export default function DemoShell({ children, onLock, busy, aiState, profile }: 
   }}>
     <aside className="demo-sidebar" aria-label="Application sidebar">
       <Link prefetch={false} className="demo-brand" href="/dashboard"><span className="demo-logo" aria-hidden="true">cr</span>Context Router</Link>
-      <nav aria-label="Main navigation">{links.filter(link => !profile || link.icon !== 'connections').map(link => <Link prefetch={false} key={link.href} href={link.href} onNavigate={() => { if (link.href === '/dashboard/history') window.dispatchEvent(new Event('context-router.activity-all')); }} aria-current={link.active ? 'page' : undefined}><DemoIcon name={link.icon}/>{link.label}</Link>)}</nav>
+      <nav aria-label="Main navigation">{links.map(link => <Link prefetch={false} key={link.href} href={link.href} onNavigate={() => { if (link.href === '/dashboard/history') window.dispatchEvent(new Event('context-router.activity-all')); }} aria-current={link.active ? 'page' : undefined}><DemoIcon name={link.icon}/>{link.label}</Link>)}</nav>
       {!profile && <details key={pathname} className="demo-more" open={more.some(link => link.href === pathname)}><summary>More tools</summary>{more.map(link => <Link prefetch={false} key={link.href} href={link.href} aria-current={pathname === link.href ? 'page' : undefined}>{link.label}</Link>)}</details>}
       <div className="demo-sidebar-bottom">
         {profile ? <aside aria-label="Active profile" className="profile-details"><span className="demo-badge">Synthetic profile</span><strong>{profile}</strong><p>Changes stay in this checkout.</p></aside> : <aside aria-label="Demo mode"><details><summary><span className="demo-badge">Synthetic demo</span></summary><div className="demo-mode-details"><strong>On this Mac · Historical 2024–2025 sample</strong><p>Edits persist. Installed local AI is used when available.</p><p>AI: {aiState} (last checked)</p><p>Use Connections to open Codex or Claude Code, CR → Reset sample data for a fresh sample, or CR → Return to personal mode.</p><p>Clear memory and Clear history do not reset demo identity or connection credentials.</p></div></details></aside>}

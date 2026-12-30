@@ -1,4 +1,23 @@
 import { fixturePin, type InstalledSession } from "./installed";
+import type {
+  AppBinding,
+  Enrollment,
+  EnrollmentAction,
+} from "./app-enrollment";
+import { createProtocolMaterial } from "./protocol-material";
+import { projectAppActivity } from "./app-activity";
+import type { Category } from "./app-contract";
+import {
+  appVersions,
+  enrolled,
+  expectedAccess,
+  pendingRequest,
+  scope,
+  verifyAppConsent,
+  type AppRequest,
+  type AppConsent,
+  type Versions,
+} from "./app-access";
 import {
   effectivePurposes,
   knownPolicy,
@@ -139,6 +158,7 @@ export interface AuthorizationConfiguration {
 }
 /** Infrastructure-only synchronous capability. It never leaves the experiment store. */
 export interface AuthorityKernel {
+  readonly app?: AppBinding;
   readonly logicalRemoval?: boolean;
   assertUnchangedOwner(): void;
   onGrantEnd(action: () => void): void;
@@ -155,6 +175,8 @@ export interface AuthorityKernel {
 export const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 export const random = () => randomBytes(24).toString("base64url");
+export const BOOTSTRAP_NOTICE =
+  "Approve these synthetic persona statements and the explicitly simulated lifecycle/version test setup. This is not Lucas's personal data.";
 const uuid = () => `urn:uuid:${randomUUID()}`;
 const iso = (n: number) => new Date(n).toISOString();
 const parse = (value: any) => JSON.parse(String(value));
@@ -314,10 +336,58 @@ function event(
     relatedEntryId: null,
     grantId: grant?.grantId ?? null,
     ...(recorded?.length ? { categories: [...new Set(recorded)] } : {}),
-    data:
-      eventType === "grant.issued" ? { ...data, client: grant.client } : data,
+    data: {
+      ...data,
+      ...(eventType === "grant.issued" ? { client: grant.client } : {}),
+      ...(grant?.app
+        ? { enrollmentId: grant.app.enrollment.enrollmentId }
+        : {}),
+    },
   };
 }
+// A pending app request has its own lifetime, independent of any shorter
+// review or subsequent grant. Consume and explain its end atomically.
+export function finishAppRequests(
+  db: DatabaseSync,
+  now: number,
+  append: (event: any) => void,
+  reason: "expiry" | "end",
+  clientId?: string,
+) {
+  const pending = db
+    .prepare(
+      `SELECT id,document,expires_at,interaction_id FROM consent_reviews
+    WHERE consumed=0 AND json_type(document,'$.app')='object' ORDER BY rowid`,
+    )
+    .all();
+  for (const row of pending) {
+    const request: AppRequest = parse(row.document).app;
+    const { enrollment, category, reference, deadline } = request;
+    if (clientId && enrollment.clientId !== clientId) continue;
+    if (deadline !== row.expires_at || reference !== row.interaction_id)
+      denied();
+    const overdue = deadline <= now;
+    if (!overdue && reason === "expiry") continue;
+    db.prepare("UPDATE consent_reviews SET consumed=1 WHERE id=?").run(row.id);
+    append(
+      event(
+        db,
+        overdue ? "app.request-expired" : "app.request-ended",
+        now,
+        null,
+        { role: "hcp-provider", id: metadata(db).provider_id },
+        {
+          clientId: enrollment.clientId,
+          enrollmentId: enrollment.enrollmentId,
+          category,
+          requestId: hash(reference),
+          expiresAt: iso(deadline),
+        },
+      ),
+    );
+  }
+}
+
 export function expireGrants(
   db: DatabaseSync,
   cutoff: number,
@@ -510,7 +580,10 @@ export class AuthorizationRepository {
         db.prepare("INSERT INTO authorization_settings VALUES(1,?,?,?,0)").run(
           JSON.stringify(this.configuration),
           hash(human),
-          JSON.stringify({ cursorKey: random() }),
+          JSON.stringify({
+            cursorKey: random(),
+            ...(kernel.app ? { protocol: createProtocolMaterial() } : {}),
+          }),
         );
         for (const client of this.configuration.clients)
           db.prepare("INSERT INTO client_subjects VALUES(?,?)").run(
@@ -520,6 +593,402 @@ export class AuthorizationRepository {
       });
   }
   private installed?: InstalledSession;
+  // On a verified app reopen, expire overdue grants first (kernel.write).
+  // Retire all remaining grants, including interrupted person writes, before
+  // admitting any new session. Retain the audit and mutation receipts.
+  endPreviousAppRun(credential: string) {
+    if (!this.kernel.app) denied();
+    this.kernel.write((db) => {
+      if (!equal(String(settings(db).human_verifier), hash(credential)))
+        denied();
+      for (const row of db
+        .prepare("SELECT id FROM grants WHERE status='active'")
+        .all())
+        this.revokeIn(db, String(row.id), {
+          role: "hcp-provider",
+          id: metadata(db).provider_id,
+        });
+      finishAppRequests(
+        db,
+        this.kernel.now(),
+        (e) => this.kernel.append(db, e),
+        "end",
+      );
+      db.exec(`DELETE FROM human_sessions;
+        DELETE FROM protocol_objects;
+        UPDATE consent_reviews SET consumed=1 WHERE consumed=0;
+        UPDATE management_reviews SET consumed=1 WHERE consumed=0;
+        UPDATE person_write_capabilities SET consumed=1 WHERE consumed=0`);
+    });
+  }
+
+  appEnrollments(credential: string): Enrollment[] {
+    const app = this.kernel.app;
+    if (!app) denied();
+    return this.kernel.read((db) => {
+      this.management(db, credential);
+      return app.read(db);
+    });
+  }
+
+  changeAppEnrollment(
+    credential: string,
+    expected: Enrollment,
+    action: EnrollmentAction,
+  ): Enrollment {
+    const app = this.kernel.app;
+    if (!app) denied();
+    let until: number;
+    return this.kernel.write(
+      (db) => {
+        until = this.management(db, credential);
+        const next = app.next(db, expected, action);
+        const { clientId, enrollmentId, revision, status } = next;
+        const initiator = {
+          role: "management-client",
+          id: "urn:context-router:synthetic-management",
+        };
+        if (action === "block" || action === "disconnect") {
+          finishAppRequests(
+            db,
+            this.kernel.now(),
+            (e) => this.kernel.append(db, e),
+            "end",
+            clientId,
+          );
+          db.prepare(
+            `UPDATE consent_reviews SET consumed=1
+          WHERE consumed=0 AND json_extract(document,'$.client.id')=?`,
+          ).run(clientId);
+          for (const row of db
+            .prepare(
+              "SELECT id FROM grants WHERE status='active' AND client_id=?",
+            )
+            .all(clientId))
+            this.revokeIn(db, String(row.id), initiator);
+        }
+        this.kernel.append(
+          db,
+          event(db, "app.enrollment", this.kernel.now(), null, initiator, {
+            clientId,
+            enrollmentId,
+            revision,
+            status,
+            action,
+          }),
+        );
+        app.seal(db);
+        return next;
+      },
+      () => {
+        if (this.kernel.now() >= until)
+          throw new AuthorityError("unauthenticated");
+      },
+    );
+  }
+
+  // Only management can pair a simulated connector. Each returned capability
+  // captures a verified enrollment, never a management secret. It cannot
+  // pick another registration or follow a replacement generation.
+  appConnector(credential: string, expected: Enrollment) {
+    const app = this.kernel.app;
+    if (!app) denied();
+    const enrollment = this.kernel.read((db) => {
+      this.management(db, credential);
+      return enrolled(app, db, expected);
+    });
+    const { clientId, enrollmentId } = enrollment;
+    const client = this.configuration.clients.find((c) => c.id === clientId);
+    if (!client) denied();
+    const resolve = (reference: string) =>
+      this.kernel.read((db) => {
+        enrolled(app, db, enrollment);
+        if (typeof reference !== "string" || !reference) invalid();
+        const row = db
+          .prepare("SELECT * FROM consent_reviews WHERE interaction_id=?")
+          .get(reference);
+        const request: AppRequest = row && parse(row.document).app;
+        if (
+          !request ||
+          request.enrollment.enrollmentId !== enrollmentId ||
+          request.enrollment.revision !== enrollment.revision
+        )
+          denied();
+        const grant = db
+          .prepare(
+            "SELECT id,status FROM grants WHERE client_id=? AND json_extract(document,'$.app.reference')=?",
+          )
+          .get(clientId, reference);
+        if (grant?.status === "active")
+          return {
+            status: "approved",
+            grant: this.active(db, String(grant.id), clientId),
+          };
+        if (grant) return { status: "ended", grant: undefined };
+        if (row.consumed) {
+          // A restart or switch ends a request without a person's decline.
+          const closed = db
+            .prepare(
+              `SELECT json_extract(event,'$.eventType') AS outcome FROM audit_events
+            WHERE json_extract(event,'$.data.requestId')=? AND json_extract(event,'$.data.enrollmentId')=?
+            ORDER BY sequence DESC LIMIT 1`,
+            )
+            .get(hash(reference), enrollmentId);
+          return {
+            status:
+              closed?.outcome === "app.declined"
+                ? "declined"
+                : closed?.outcome === "app.request-expired"
+                  ? "expired"
+                  : "ended",
+            grant: undefined,
+          };
+        }
+        return {
+          status:
+            Number(row.expires_at) <= this.kernel.now() ? "expired" : "pending",
+          grant: undefined,
+        };
+      });
+    return Object.freeze({
+      request: (category: Category) => {
+        scope(category);
+        return this.kernel.write((db) => {
+          enrolled(app, db, enrollment);
+          const now = this.kernel.now();
+          if (
+            pendingRequest(db, clientId, now) ||
+            db
+              .prepare(
+                "SELECT 1 FROM grants WHERE client_id=? AND status='active'",
+              )
+              .get(clientId)
+          )
+            denied();
+          // Reconnecting and re-enrolling do not reset the registration limit.
+          const count = db
+            .prepare(
+              `SELECT count(*) AS n FROM audit_events WHERE
+            json_extract(event,'$.eventType')='app.requested' AND json_extract(event,'$.data.clientId')=?
+            AND json_extract(event,'$.timestamp')>?`,
+            )
+            .get(clientId, iso(now - 60000));
+          if (Number(count.n) >= 5) denied();
+          const reference = random();
+          const request: AppRequest = {
+            reference,
+            enrollment,
+            category,
+            deadline: now + 300000,
+          };
+          db.prepare(
+            `INSERT INTO consent_reviews(id,interaction_id,binding_hash,csrf_hash,expires_at,document)
+            VALUES(?,?,'','',?,?)`,
+          ).run(
+            random(),
+            reference,
+            request.deadline,
+            JSON.stringify({ client: clientDocument(client), app: request }),
+          );
+          this.kernel.append(
+            db,
+            event(
+              db,
+              "app.requested",
+              now,
+              null,
+              { role: "hcp-provider", id: metadata(db).provider_id },
+              {
+                clientId,
+                enrollmentId,
+                category,
+                requestId: hash(reference),
+                expiresAt: iso(request.deadline),
+              },
+            ),
+          );
+          return { reference, status: "pending" as const };
+        });
+      },
+      status: (reference: string) => ({
+        reference,
+        status: resolve(reference).status,
+      }),
+      accessToken: (reference: string) => {
+        const { grant } = resolve(reference);
+        if (!grant) denied();
+        const token = random(),
+          exp = Math.floor(Date.parse(grant.expiresAt) / 1000);
+        this.protocolUpsert(
+          "AccessToken",
+          token,
+          {
+            kind: "AccessToken",
+            jti: token,
+            clientId,
+            accountId: this.accountId(),
+            grantId: grant.grantId,
+            rar: this.oauthGrant(grant.grantId, clientId).access,
+            scope: grant.scopes.join(" "),
+            aud: this.configuration.resource,
+            exp,
+          },
+          900,
+        );
+        return token;
+      },
+    });
+  }
+
+  recordAppDenial(
+    credential: string,
+    expected: Enrollment,
+    category: Category,
+  ) {
+    const app = this.kernel.app;
+    if (!app) denied();
+    scope(category);
+    this.recordDenial((db) => {
+      this.management(db, credential);
+      return enrolled(app, db, expected);
+    }, category);
+  }
+  // Share a rolling minute across every connection to each of the two
+  // registered clients. Reconnect and re-enrollment cannot reset the bound.
+  private readonly denialTimes = new Map<string, number[]>();
+  private recordDenial(
+    authorize: (db: DatabaseSync) => Enrollment,
+    category?: Category,
+  ) {
+    const recorded = this.kernel.write((db) => {
+      const { clientId, enrollmentId } = authorize(db);
+      const now = this.kernel.now();
+      const recent = (this.denialTimes.get(clientId) ?? []).filter(
+        (at) => at > now - 60000,
+      );
+      if (recent.length >= 120) return;
+      this.kernel.append(
+        db,
+        event(
+          db,
+          "app.read-denied",
+          now,
+          null,
+          { role: "hcp-provider", id: metadata(db).provider_id },
+          { clientId, enrollmentId, ...(category ? { category } : {}) },
+        ),
+      );
+      return { clientId, times: [...recent, now] };
+    });
+    if (recorded) this.denialTimes.set(recorded.clientId, recorded.times);
+  }
+  private recordReadDenial(
+    error: unknown,
+    credential: string,
+    request: ReadRequest,
+  ) {
+    if (
+      !this.kernel.app ||
+      !(error instanceof AuthorityError) ||
+      error.kind !== "denied"
+    )
+      return;
+    // Only a single explicit, recognized query category is safe to show.
+    // Never resolve a refused reference outside its grant or log the inputs.
+    const category =
+      request.categories?.length === 1 ? request.categories[0] : undefined;
+    this.recordDenial(
+      (db) => {
+        // Revalidate after rollback. A stale bearer cannot identify a later
+        // enrollment, even if the same registration has access again.
+        const { grant } = this.readAuthority(db, credential);
+        if (!grant.app) denied();
+        return grant.app.enrollment;
+      },
+      category === "general_preferences" || category === "work_context"
+        ? category
+        : undefined,
+    );
+  }
+  appPending(credential: string, clientId: string) {
+    const app = this.kernel.app;
+    if (!app) denied();
+    return this.kernel.read((db) => {
+      this.management(db, credential);
+      const request = pendingRequest(db, clientId, this.kernel.now());
+      if (request) enrolled(app, db, request.enrollment);
+      return request;
+    });
+  }
+  declineAppAccess(credential: string, clientId: string, reference: string) {
+    const app = this.kernel.app;
+    if (!app) denied();
+    let until: number;
+    this.kernel.write(
+      (db) => {
+        until = this.management(db, credential);
+        const now = this.kernel.now(),
+          request = pendingRequest(db, clientId, now);
+        if (!request || request.reference !== reference) denied();
+        const { enrollmentId } = enrolled(app, db, request.enrollment);
+        if (
+          db
+            .prepare(
+              "UPDATE consent_reviews SET consumed=1 WHERE interaction_id=? AND consumed=0",
+            )
+            .run(reference).changes !== 1
+        )
+          denied();
+        this.kernel.append(
+          db,
+          event(
+            db,
+            "app.declined",
+            now,
+            null,
+            {
+              role: "management-client",
+              id: "urn:context-router:synthetic-management",
+            },
+            { clientId, enrollmentId, requestId: hash(reference) },
+          ),
+        );
+      },
+      () => {
+        if (this.kernel.now() >= until) denied();
+      },
+    );
+  }
+  reviewAppAccess(
+    credential: string,
+    clientId: string,
+    reference: string,
+    entries: Versions,
+    durationSeconds: number,
+    binding: string,
+  ) {
+    const pending = this.appPending(credential, clientId);
+    if (!pending || pending.reference !== reference) denied();
+    if (
+      !Number.isSafeInteger(durationSeconds) ||
+      durationSeconds < 1 ||
+      durationSeconds > 900
+    )
+      invalid();
+    const versions = appVersions(entries);
+    return this.reviewConsent(
+      credential,
+      {
+        clientId,
+        resource: this.configuration.resource,
+        interactionId: reference,
+        access: expectedAccess(pending.category),
+      },
+      { durationSeconds, entryIds: versions.map((e) => e.id) },
+      binding,
+      { ...pending, versions },
+    );
+  }
   bootstrapPin() {
     return this.kernel.read(fixturePin);
   }
@@ -676,8 +1145,7 @@ export class AuthorizationRepository {
         reviewId,
         digest,
         fixtures: parse(row.bundle),
-        notice:
-          "Approve these synthetic persona statements and the explicitly simulated lifecycle/version test setup. This is not Lucas's personal data.",
+        notice: BOOTSTRAP_NOTICE,
       };
     });
   }
@@ -784,13 +1252,19 @@ export class AuthorizationRepository {
       ).run(grant.grantId);
     });
   }
-  private newSession(db: DatabaseSync, authenticated: boolean): any {
+  private newSession(
+    db: DatabaseSync,
+    authenticated: boolean,
+    deadline = Infinity,
+  ): any {
     const token = random(),
       csrf = random();
+    const now = this.kernel.now();
+    if (deadline <= now) throw new AuthorityError("unauthenticated");
     db.prepare("INSERT INTO human_sessions VALUES(?,?,?,?)").run(
       hash(token),
       csrf,
-      this.kernel.now() + (authenticated ? 12 * 3600_000 : 600_000),
+      Math.min(deadline, now + (authenticated ? 12 * 3600_000 : 600_000)),
       authenticated ? 1 : 0,
     );
     return { token, csrf, authenticated };
@@ -814,7 +1288,19 @@ export class AuthorizationRepository {
       return { csrf: s.csrf, authenticated: !!s.authenticated };
     });
   }
-  loginBrowser(token: string, csrf: string, credential: string): any {
+  loginBrowser(
+    token: string,
+    csrf: string,
+    credential: string,
+    appDeadline?: number,
+  ): any {
+    // Provider transactions use this persisted deadline at admission and
+    // commit. Rotating an app session must not extend management authority.
+    if (
+      appDeadline !== undefined &&
+      (!this.kernel.app || !Number.isSafeInteger(appDeadline))
+    )
+      invalid();
     this.browserSession(token, csrf);
     return this.kernel.write((db) => {
       // Login accepts only the provisioned human credential, never another session/token.
@@ -829,7 +1315,7 @@ export class AuthorizationRepository {
       if (!s || s.expires_at <= this.kernel.now() || !equal(s.csrf, csrf))
         denied();
       db.prepare("DELETE FROM human_sessions WHERE id_hash=?").run(hash(token));
-      return this.newSession(db, true);
+      return this.newSession(db, true, appDeadline);
     });
   }
   /** Keys and library objects are protocol processing state in the same owned store. */
@@ -837,6 +1323,7 @@ export class AuthorizationRepository {
     return this.kernel.write((db) => {
       const value = parse(settings(db).secrets);
       if (!value.protocol) {
+        if (this.kernel.app) denied();
         value.protocol = create();
         db.prepare("UPDATE authorization_settings SET secrets=?").run(
           JSON.stringify(value),
@@ -1076,7 +1563,21 @@ export class AuthorizationRepository {
       (clientId !== undefined && row.client_id !== clientId)
     )
       denied();
-    return assembled(row);
+    const grant = assembled(row);
+    if (
+      this.kernel.app &&
+      this.configuration.clients.some((c) => c.id === row.client_id)
+    ) {
+      if (grant.client.id !== row.client_id || grant.grantId !== id) denied();
+      verifyAppConsent(
+        this.kernel.app,
+        db,
+        grant,
+        policies(db, "rules"),
+        this.kernel.now(),
+      );
+    }
+    return grant;
   }
   private publicGrant(db: DatabaseSync, grant: ClientGrant): ClientGrant {
     // Validate and copy the complete restriction before substituting client
@@ -1213,6 +1714,16 @@ export class AuthorizationRepository {
     selection: any,
     binding: string,
   ): any {
+    if (this.kernel.app) denied();
+    return this.reviewConsent(credential, request, selection, binding);
+  }
+  private reviewConsent(
+    credential: string,
+    request: any,
+    selection: any,
+    binding: string,
+    app?: AppConsent,
+  ): any {
     keys(request, ["interactionId", "clientId", "resource", "access", "scope"]);
     keys(selection, ["durationSeconds", "purposes", "categories", "entryIds"]);
     if (
@@ -1262,6 +1773,17 @@ export class AuthorizationRepository {
       invalid();
     return this.kernel.write((db) => {
       this.management(db, credential);
+      if (this.kernel.app) {
+        const pending = pendingRequest(db, client.id, this.kernel.now());
+        if (
+          !app ||
+          !pending ||
+          app.reference !== pending.reference ||
+          pending.category !== app.category ||
+          pending.enrollment.enrollmentId !== app.enrollment.enrollmentId
+        )
+          denied();
+      }
       const prior = db
         .prepare("SELECT consumed FROM consent_reviews WHERE interaction_id=?")
         .get(request.interactionId);
@@ -1344,7 +1866,15 @@ export class AuthorizationRepository {
         grantType: "temporary",
         policySequence: consentPolicySequence(db),
         request: structuredClone(request),
+        ...(app ? { app } : {}),
       };
+      if (this.kernel.app)
+        verifyAppConsent(this.kernel.app, db, document, rules, now);
+      const reviewUntil = Math.min(
+        now + 600_000,
+        Date.parse(document.expiresAt),
+        app?.deadline ?? Infinity,
+      );
       db.prepare(
         "DELETE FROM consent_reviews WHERE interaction_id=? AND consumed=0",
       ).run(request.interactionId);
@@ -1355,10 +1885,17 @@ export class AuthorizationRepository {
         request.interactionId,
         hash(binding),
         hash(csrf + JSON.stringify(document)),
-        Math.min(now + 600_000, Date.parse(document.expiresAt)),
+        // The app keeps the original request open for a new selection.
+        // The handle and provider approval also enforce document.expiresAt.
+        app?.deadline ?? reviewUntil,
         JSON.stringify(document),
       );
-      return { reviewId, csrf, ...document };
+      return {
+        reviewId,
+        csrf,
+        ...document,
+        ...(app ? { reviewExpiresAt: iso(reviewUntil) } : {}),
+      };
     });
   }
   electPersistence(
@@ -1384,7 +1921,7 @@ export class AuthorizationRepository {
           denied();
         until = Math.min(until, row.expires_at);
         const document = parse(row.document);
-        if (demoClient(document.client)) denied();
+        if (this.kernel.app || demoClient(document.client)) denied();
         if (
           document.policySequence !== consentPolicySequence(db) ||
           document.grantType !== "temporary"
@@ -1413,8 +1950,9 @@ export class AuthorizationRepository {
     reviewId: string,
     csrf: string,
     binding: string,
-    modality: "browser" | "synthetic-test-driver",
+    modality: "browser" | "synthetic-test-driver" | "provider-app",
   ): any {
+    if (Boolean(this.kernel.app) !== (modality === "provider-app")) denied();
     let until = Infinity;
     return this.kernel.write(
       (db) => {
@@ -1433,6 +1971,27 @@ export class AuthorizationRepository {
           denied();
         until = Math.min(until, row.expires_at);
         const reviewed = parse(row.document);
+        if (this.kernel.app) {
+          const pending = pendingRequest(db, reviewed.client.id, now);
+          if (
+            !pending ||
+            pending.reference !== row.interaction_id ||
+            reviewed.app?.reference !== row.interaction_id ||
+            db
+              .prepare(
+                "SELECT 1 FROM grants WHERE client_id=? AND status='active'",
+              )
+              .get(reviewed.client.id)
+          )
+            denied();
+          verifyAppConsent(
+            this.kernel.app,
+            db,
+            reviewed,
+            policies(db, "rules"),
+            now,
+          );
+        }
         if (this.installed) {
           this.installed.pending(row.interaction_id);
           this.installed.verify(db);
@@ -1510,6 +2069,7 @@ export class AuthorizationRepository {
           grantType: reviewed.grantType,
           issuedAt: iso(now),
           expiresAt: reviewed.expiresAt,
+          ...(this.kernel.app ? { app: reviewed.app } : {}),
           status: "active",
         };
         db.prepare("INSERT INTO grants VALUES(?,?,?,'active',?)").run(
@@ -1542,6 +2102,12 @@ export class AuthorizationRepository {
               grantType: grant.grantType,
               expiresAt: grant.expiresAt,
               modality,
+              ...(this.kernel.app
+                ? {
+                    versions: reviewed.app.versions,
+                    requestId: hash(row.interaction_id),
+                  }
+                : {}),
               ...(reviewed.persistenceElection
                 ? { persistenceElection: reviewed.persistenceElection }
                 : {}),
@@ -2000,6 +2566,21 @@ export class AuthorizationRepository {
             before: storedEntry(db, id)?.record.status ?? null,
           }));
           applyMutation(db, operation, document, current);
+          // Revoke in the mutation transaction, including a withdrawal
+          // (which preserves the last version number). Never rebase consent.
+          if (this.kernel.app && current) {
+            for (const row of db
+              .prepare(
+                `SELECT g.id FROM grants g JOIN grant_refs r ON r.grant_id=g.id
+              WHERE r.entry_id=? AND g.status='active' AND g.client_id IN ('a','b')`,
+              )
+              .all(current.id)) {
+              this.revokeIn(db, String(row.id), {
+                role: "hcp-provider",
+                id: metadata(db).provider_id,
+              });
+            }
+          }
           if (operation === "revise")
             this.invalidateEntryPermissions(db, current, document);
           const graphActor = {
@@ -2729,6 +3310,24 @@ export class AuthorizationRepository {
     }
   }
   /** Private preparation ticket; HTTP may await here, but never inside releaseRead. */
+  private readRevision(db: DatabaseSync, grant: any) {
+    if (!this.kernel.app) return Number(settings(db).policy_revision);
+    // App grants have a closed set of exact versions. Keep the fence on
+    // governance, graph changes and those entries (even if later restored).
+    // An unrelated person's edit must not cancel another enrollment's read.
+    return Number(
+      db
+        .prepare(
+          `SELECT coalesce(max(sequence),0) n FROM audit_events
+      WHERE json_extract(event,'$.eventType') GLOB 'rule.*'
+         OR json_extract(event,'$.eventType') GLOB 'directive.*'
+         OR json_extract(event,'$.eventType') GLOB 'conflict.*'
+         OR json_extract(event,'$.entryId') IN
+           (SELECT entry_id FROM grant_refs WHERE grant_id=?)`,
+        )
+        .get(grant.grantId).n,
+    );
+  }
   prepareRead(
     credential: string,
     kind: "query" | "get",
@@ -2751,7 +3350,7 @@ export class AuthorizationRepository {
         this.reads.set(ticket, {
           credential,
           request,
-          revision: Number(settings(db).policy_revision),
+          revision: this.readRevision(db, grant),
           copyUntil: now + this.copyLifetimeMs,
           selected: JSON.stringify(
             selected.entries.map((e) => [e.entry.id, e.entry.record.version]),
@@ -2766,6 +3365,7 @@ export class AuthorizationRepository {
         !this.protocolFind("AccessToken", credential)
       )
         throw new AuthorityError("unauthenticated");
+      this.recordReadDenial(error, credential, request);
       throw error;
     }
   }
@@ -2777,21 +3377,33 @@ export class AuthorizationRepository {
     handoff: (bytes: string) => void,
     serialize: (result: any) => string = JSON.stringify,
   ): void {
+    const pending = this.reads.get(ticket);
+    // A callback can throw the same error type as a permission check. Only
+    // the provider's own checks can generate an attributed refusal.
+    let checking = true;
     try {
-      this.commitRead(ticket, handoff, serialize);
+      const bytes = this.commitRead(ticket, (value) => {
+        checking = false;
+        const encoded = serialize(value);
+        checking = true;
+        return encoded;
+      });
+      checking = false;
+      handoff(bytes);
     } catch (error) {
       // A failed disclosure can itself be the first access at the deadline.
       // Reconcile after rollback or withheld commit, before returning denial.
       if (error instanceof AuthorityError || error instanceof ReadResultError)
         this.kernel.read(() => undefined);
+      if (pending && checking)
+        this.recordReadDenial(error, pending.credential, pending.request);
       throw error;
     }
   }
   private commitRead(
     ticket: object,
-    handoff: (bytes: string) => void,
     serialize: (result: any) => string,
-  ): void {
+  ): string {
     const prepared = this.reads.get(ticket);
     if (!prepared) denied();
     this.reads.delete(ticket);
@@ -2799,7 +3411,7 @@ export class AuthorizationRepository {
       const { grant, tokenUntil } = this.readAuthority(db, prepared.credential),
         now = this.kernel.now();
       if (
-        Number(settings(db).policy_revision) !== prepared.revision ||
+        this.readRevision(db, grant) !== prepared.revision ||
         prepared.copyUntil <= now
       )
         denied();
@@ -2914,7 +3526,7 @@ export class AuthorizationRepository {
     if (now >= result.authorityUntil)
       throw new AuthorityError("unauthenticated");
     if (now >= result.copyUntil) denied();
-    handoff(result.bytes);
+    return result.bytes;
   }
   /** Internal eligibility only. C3 must add its audited transport release boundary. */
   allowsEntry(
@@ -4976,6 +5588,25 @@ export class AuthorizationRepository {
     view: "audit" | "grant-history" | `entry-history:${string}` = "audit",
   ): any {
     return this.auditPage(credential, options, view);
+  }
+  // The private dashboard needs the complete timeline in one response.
+  // Project it here so raw records never leave the provider and public
+  // audit pagination retains its own filters, associations and cursors.
+  appActivity(credential: string) {
+    if (!this.kernel.app) denied();
+    return this.kernel.read((db) => {
+      const until = this.management(db, credential);
+      const timeline = projectAppActivity(
+        this.configuration.clients,
+        this.auditEvents(db),
+      );
+      // Losing the owned path during projection must close this activation
+      // even if the original file reappears before the next request.
+      this.assertServing();
+      if (this.kernel.now() >= until)
+        throw new AuthorityError("unauthenticated");
+      return timeline;
+    });
   }
   activity(credential: string, options: any = {}): any {
     return this.auditPage(credential, options, "activity");

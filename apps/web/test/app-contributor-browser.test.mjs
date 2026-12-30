@@ -120,6 +120,7 @@ async function run(t, fixture, args = [], approve = true) {
       timing.ready();
       fixture.started = true;
       const code = fs.readFileSync(ready[2], 'utf8').trim();
+      assert.equal(path.dirname(ready[2]), path.join(fixture.root, '.cr-dev-demo-v2'));
       assert.equal(fs.statSync(ready[2]).mode & 0o777, 0o600);
       assert.ok(!text.includes(code));
       return {
@@ -172,8 +173,18 @@ test('launcher distinguishes usage, build, cancellation and unsafe or incomplete
   const missing = stage({ built: false });
   launchCheck(missing, ['--profile', 'do-not-print'], '', 1, /Usage: pnpm dev:demo/);
   launchCheck(missing, [], '', 1, /provider build/);
+  // A stale pre-P2 build must be rejected before its openProfile can touch P1.
+  const stale = path.join(missing.root, 'apps/backend/dist/infrastructure/hcp-experiment');
+  fs.mkdirSync(stale, { recursive: true });
+  fs.writeFileSync(path.join(stale, 'app-management.js'), '');
+  fs.writeFileSync(
+    path.join(stale, 'app-profiles.js'),
+    "exports.openProfile = () => require('node:fs').mkdirSync('.cr-dev-demo');",
+  );
+  launchCheck(missing, [], '', 1, /provider build/);
+  assert.equal(fs.existsSync(path.join(missing.root, '.cr-dev-demo')), false);
   const fixture = stage();
-  const state = path.join(fixture.root, '.cr-dev-demo');
+  const state = path.join(fixture.root, '.cr-dev-demo-v2');
   fs.chmodSync(fixture.root, 0o770);
   launchCheck(fixture, [], '', 1, /checkout.*group/i);
   assert.equal(fs.existsSync(state), false);
@@ -183,7 +194,7 @@ test('launcher distinguishes usage, build, cancellation and unsafe or incomplete
   launchCheck(fixture, [], 'do-not-print\n', 0, /Cancelled/);
   launchCheck(fixture, [], '', 0, /Cancelled/);
   const incomplete = stage();
-  fs.mkdirSync(path.join(incomplete.root, '.cr-dev-demo'), { mode: 0o700 });
+  fs.mkdirSync(path.join(incomplete.root, '.cr-dev-demo-v2'), { mode: 0o700 });
   launchCheck(incomplete, [], '', 1, /incomplete.*preserve/i);
 });
 function post(origin, action, data = {}, headers = {}) {
@@ -261,6 +272,40 @@ test(
     assert.equal(entries.entries.length, 2);
     const activity = await (await post(origin, 'activity', {}, auth)).json();
     assert.equal(activity.events.length, 2);
+    // This page now serves the locked contributor shell. The page URL
+    // itself never accepts mutations or a management session.
+    for (const path of ['/dashboard/permissions', '/dashboard/profiles']) {
+      assert.equal((await fetch(origin + path)).status, 200);
+      for (const method of ['GET', 'POST']) {
+        const result = await fetch(origin + path, {
+          method,
+          headers: { origin, ...auth },
+        });
+        assert.equal(result.status, 404);
+      }
+    }
+    for (const action of [
+      'connections',
+      'connection',
+      'simulateRequest',
+      'reviewAccess',
+      'approveAccess',
+      'cancelAccess',
+      'simulateRead',
+      'reviewCreate',
+      'reviewWithdraw',
+      'profiles',
+      'reviewProfile',
+      'approveProfile',
+      'cancelProfile',
+    ]) {
+      assert.equal((await post(origin, action)).status, 401);
+      assert.equal((await post(origin, action, {}, { 'x-cr-session': session })).status, 401);
+      assert.equal(
+        (await post(origin, action, {}, { ...auth, origin: 'http://example.test' })).status,
+        403,
+      );
+    }
     for (const route of [
       ...legacy,
       '/mcp',
@@ -270,7 +315,6 @@ test(
       '/context-schema',
       '/_next/image',
       '/__nextjs_launch-editor',
-      '/dashboard/permissions',
     ]) {
       for (const headers of [
         {},
@@ -315,6 +359,783 @@ test(
   },
 );
 const focusTab = (page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+test(
+  'Connections keyboard focus follows the acting assistant and respects a later move',
+  { timeout: 120000 },
+  async (t) => {
+    const fixture = stage();
+    const server = await run(t, fixture);
+    if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
+      t.diagnostic('Retained synthetic keyboard journey in ' + fixture.root);
+    const browser = await chromium.launch({
+      executablePath: localUiBrowserPrerequisite(repo).executable,
+      headless: true,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.route('**/*', (route) => {
+      if (new URL(route.request().url()).origin === server.origin) return route.continue();
+      errors.push('Unexpected browser destination');
+      return route.abort();
+    });
+    const client = (id) => page.getByRole('region', { name: 'Controlled client ' + id });
+    const button = (card, name) => card.getByRole('button', { name, exact: true });
+    const heading = (id) => client(id).getByRole('heading', { name: 'Controlled client ' + id });
+    const idle = () => page.locator('main.flow-page [aria-busy="false"]').waitFor();
+    const focusFailures = [];
+    const checkFocus = async (target, step) => {
+      await idle();
+      const other = await target.evaluate((node) =>
+        document.activeElement === node ? null : document.activeElement?.tagName || 'none',
+      );
+      if (other) focusFailures.push(step + ' focused ' + other);
+    };
+    await page.goto(server.origin + '/dashboard/permissions', { timeout: 65000 });
+    await page.getByLabel('Unlock code').fill(server.code);
+    await button(page, 'Unlock dashboard').press('Enter');
+    const a = client('A');
+    const b = client('B');
+    for (const id of ['A', 'B']) {
+      await button(client(id), 'Enroll').press('Enter');
+      await button(client(id), 'Simulate request').waitFor();
+      await checkFocus(heading(id), 'Enroll ' + id);
+    }
+    const select = async (id) => {
+      const card = client(id);
+      await button(card, 'Simulate request').press('Enter');
+      const entry = card.getByRole('checkbox', { name: /numbered checklist/ });
+      await entry.waitFor();
+      await checkFocus(heading(id), 'Simulate request ' + id);
+      await entry.press('Space');
+      await page.keyboard.press('Tab');
+      await checkFocus(card.getByLabel('Access duration'), 'Tab after selection ' + id);
+      await page.keyboard.press('Tab');
+      await checkFocus(button(card, 'Review access'), 'Tab after duration ' + id);
+    };
+    await select('A');
+    await page.keyboard.press('Enter');
+    await button(a, 'Approve access').waitFor();
+    await checkFocus(a.getByRole('heading', { name: 'Review access' }), 'Review A');
+    await page.keyboard.press('Tab');
+    await checkFocus(button(a, 'Approve access'), 'Tab after review A');
+    await page.keyboard.press('Enter');
+    await button(a, 'Revoke access').waitFor();
+    await checkFocus(heading('A'), 'Approve A');
+
+    const search = b.getByLabel('Search words');
+    await search.focus();
+    const refreshed = page.waitForResponse('**/manage/app/connections');
+    await focusTab(page);
+    await refreshed;
+    await checkFocus(search, 'Session refresh while typing in B');
+    await button(a, 'Revoke access').press('Enter');
+    await button(a, 'Simulate request').waitFor();
+    await checkFocus(heading('A'), 'Revoke A');
+
+    await select('B');
+    const review = await holdReply(page, 'reviewAccess');
+    await page.keyboard.press('Enter');
+    assert.equal(await review.captured, 200);
+    const link = page.getByRole('link', { name: 'Activity', exact: true });
+    await link.focus();
+    await review.resume();
+    await button(b, 'Approve access').waitFor();
+    await checkFocus(link, 'Review B after moving to navigation');
+    const approval = await holdReply(page, 'approveAccess');
+    await button(b, 'Approve access').press('Enter');
+    assert.equal(await approval.captured, 200);
+    approval.drop();
+    await button(b, 'Revoke access').waitFor();
+    await checkFocus(page.getByRole('alert').filter({ hasText: /outcome unknown/i }), 'Lost approval B');
+
+    await select('A');
+    await page.keyboard.press('Enter');
+    await button(a, 'Approve access').waitFor();
+    const stale = await holdReply(page, 'approveAccess', { stale: true });
+    await button(a, 'Approve access').press('Enter');
+    assert.equal(await stale.captured, 409);
+    await stale.resume();
+    await button(a, 'Decline').waitFor();
+    await checkFocus(page.getByRole('alert').filter({ hasText: /Request refused/ }), 'Stale approval A');
+
+    // Deliver the action or its follow-up read while the dashboard is inert.
+    // Only a fresh read after the same session resumes can settle the action.
+    const order = [];
+    let approvalPosts = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith('/manage/app/approveAccess')) approvalPosts++;
+      if (request.url().endsWith('/manage/app/connections')) order.push('read');
+    });
+    page.on('response', (response) => {
+      if (response.url().endsWith('/manage/app/session')) order.push('verified');
+    });
+    const overlap = async (control, action, expected, { drop = false, move = false } = {}) => {
+      const held = await holdReply(page, action);
+      await control.press('Enter');
+      assert.equal(await held.captured, 200);
+      if (move) await link.focus();
+      const session = await holdReply(page, 'session');
+      await focusTab(page);
+      assert.equal(await session.captured, 200);
+      order.length = 0;
+      if (drop) {
+        const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/manage/app/' + action));
+        held.drop();
+        await failed;
+      } else await held.resume();
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const fresh = page.waitForResponse('**/manage/app/connections', { timeout: 5000 });
+      await session.resume();
+      assert.equal((await fresh).status(), 200);
+      await idle();
+      assert.deepEqual(order, ['verified', 'read']);
+      const focused = await expected.evaluateAll(
+        (nodes) => nodes.length === 1 && document.activeElement === nodes[0],
+      );
+      if (!focused) focusFailures.push(action + (drop ? ' lost' : ' received') + ' during recheck');
+    };
+    await overlap(button(a, 'Decline'), 'connections', heading('A'), { drop: true });
+    await overlap(button(b, 'Revoke access'), 'connections', heading('B'));
+    await select('B');
+    await page.keyboard.press('Enter');
+    await button(b, 'Approve access').waitFor();
+    await idle();
+    await overlap(
+      button(b, 'Approve access'),
+      'approveAccess',
+      page.getByRole('alert').filter({ hasText: /outcome unknown/i }),
+      { drop: true },
+    );
+    assert.equal(approvalPosts, 1);
+    await button(b, 'Revoke access').waitFor();
+    await overlap(button(a, 'Simulate request'), 'simulateRequest', link, { move: true });
+    const selected = a.getByRole('checkbox', { name: /numbered checklist/ });
+    await selected.press('Space');
+    await overlap(button(a, 'Review access'), 'reviewAccess', a.getByRole('heading', { name: 'Review access' }));
+    assert.deepEqual(errors, []);
+    assert.deepEqual(focusFailures, []);
+    assert.match(await a.innerText(), /numbered checklist/);
+    await button(a, 'Back to selection').press('Enter');
+    await selected.waitFor();
+    assert.equal(await selected.isChecked(), true);
+  },
+);
+
+test(
+  'reviewed creation, temporary access, corrections and withdrawal in an empty profile',
+  { timeout: 150000 },
+  async (t) => {
+    const fixture = stage();
+    const server = await run(t, fixture, ['--profile', 'empty'], false);
+    if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
+      t.diagnostic('Retained synthetic access journey in ' + fixture.root);
+    const browser = await chromium.launch({
+      executablePath: localUiBrowserPrerequisite(repo).executable,
+      headless: true,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.route('**/*', (route) => {
+      if (new URL(route.request().url()).origin === server.origin) return route.continue();
+      errors.push('Unexpected browser destination');
+      return route.abort();
+    });
+    const button = (name, within = page) => within.getByRole('button', { name, exact: true });
+    const visit = (name) => page.getByRole('link', { name, exact: true }).click();
+    const detail = page.getByRole('complementary', { name: 'Memory details' });
+    const marker = 'Offer a printed checklist.';
+    await page.goto(server.origin + '/dashboard/permissions', { timeout: 65000 });
+    await page.getByLabel('Unlock code').fill(server.code);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Controlled client/);
+    await button('Unlock dashboard').click();
+    await page.getByRole('region', { name: 'Controlled client A' }).waitFor();
+    await visit('Context');
+    await page.getByText('No memories yet').waitFor();
+    await button('Add memory').click();
+    await page.getByLabel('Memory text').fill(marker);
+    await button('Review memory').click();
+    await detail.getByText(marker, { exact: true }).waitFor();
+    await button('Back to editing').click();
+    assert.equal(await page.getByLabel('Memory text').inputValue(), marker);
+    await button('Review memory').click();
+    let approvals = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/manage/app/approve')) approvals++;
+    });
+    await page.route(
+      '**/manage/app/approve',
+      async (route) => {
+        assert.equal((await route.fetch()).status(), 200);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await button('Approve and save').click();
+    await page.getByText(/Save outcome unknown/).waitFor();
+    await button('Check saved memories').click();
+    await detail.getByText(/matches your draft/i).waitFor();
+    await button('Discard draft').click();
+    await button(marker).waitFor();
+    assert.equal(approvals, 1);
+    await button('Add memory').click();
+    await page.getByLabel('Category', { exact: true }).selectOption('work_context');
+    const work = 'Project checklist for Thursday.';
+    await page.getByLabel('Memory text').fill(work);
+    await button('Review memory').click();
+    await detail.getByText(/Plan the synthetic person's work/).waitFor();
+    await button('Approve and save').click();
+    await button(work).waitFor();
+    await detail.getByText(work, { exact: true }).waitFor();
+
+    await visit('Connections');
+    const client = (id) => page.getByRole('region', { name: 'Controlled client ' + id, exact: true });
+    const a = client('A'),
+      b = client('B');
+    const action = (card, name) => button(name, card).click();
+    const read = async (card, expected, category = 'general_preferences') => {
+      await card.getByLabel('Read category').selectOption(category);
+      await card.getByLabel('Search words').fill('checklist');
+      await action(card, 'Run query and get');
+      await card.getByRole('status').filter({ hasText: expected }).waitFor();
+      await page.locator('main.flow-page [aria-busy="false"]').waitFor();
+    };
+    const prepare = async (card) => {
+      await action(card, 'Simulate request');
+      const entry = card.getByRole('checkbox', { name: /printed checklist/ });
+      assert.equal(await entry.isChecked(), false);
+      assert.equal(await button('Review access', card).isDisabled(), true);
+      await entry.check();
+      await card.getByLabel('Access duration').selectOption('300');
+      await action(card, 'Review access');
+      await page.getByRole('heading', { name: 'Review access' }).waitFor();
+      const terms = await card.innerText();
+      assert.match(terms, /Synthetic fixture operator/);
+      assert.match(terms, /1 hour/);
+      assert.match(terms, /read.only/i);
+      assert.match(terms, /version \d/i);
+      assert.match(terms, /printed checklist/);
+      assert.doesNotMatch(terms, /Project checklist/);
+      assert.match(terms, /directives/i);
+      if (process.env.CR_KEEP_TEST_ARTIFACTS === '1') {
+        await page.screenshot({
+          path: path.join(fixture.root, 'access-' + Date.now() + '.png'),
+          fullPage: true,
+        });
+      }
+    };
+    for (const card of [a, b]) await action(card, 'Enroll');
+    await action(b, 'Simulate request');
+    await action(b, 'Decline');
+    await read(b, /Access denied/);
+    await prepare(a);
+    // A second person session declines the request before the first
+    // session can approve. The stale review must disappear on refusal.
+    const peer = await (await post(server.origin, 'unlock', { code: await server.nextCode() })).json();
+    const auth = { 'x-cr-session': peer.session, 'x-cr-csrf': peer.csrf };
+    const { clients } = await (await post(server.origin, 'connections', {}, auth)).json();
+    const { clientId, stateKey } = clients.find((c) => c.clientId === 'a');
+    assert.equal(
+      (await post(server.origin, 'connection', { clientId, stateKey, action: 'decline' }, auth)).status,
+      200,
+    );
+    await button('Approve access').click();
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /refused/i })
+      .waitFor();
+    await button('Simulate request', a).waitFor();
+    await read(a, /Access denied/);
+    // Closing this tab's review cannot deny an approval in another tab.
+    await prepare(a);
+    const next = await (await post(server.origin, 'connections', {}, auth)).json();
+    const pending = next.clients.find((c) => c.clientId === 'a');
+    const review = await (
+      await post(server.origin, 'reviewAccess', {
+        clientId,
+        stateKey: pending.stateKey,
+        entries: pending.pending.entries.map(({ id, version }) => ({ id, version })),
+        durationSeconds: 300,
+      }, auth)
+    ).json();
+    assert.equal(
+      (await post(server.origin, 'approveAccess', { handle: review.handle }, auth)).status,
+      200,
+    );
+    await button('Back to selection').click();
+    await button('Revoke access', a).waitFor();
+    assert.doesNotMatch(await page.locator('main').innerText(), /No access granted/i);
+    // A delayed snapshot taken before revocation must not swallow the fresh
+    // access check requested when this tab gets focus again.
+    const captured = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    await page.route('**/manage/app/connections', async (route) => {
+      const response = await route.fetch();
+      captured.resolve(await response.json());
+      await resume.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await button('Refresh').click();
+    const stale = (await captured.promise).clients.find((c) => c.clientId === 'a');
+    try {
+      const revoked = await post(server.origin, 'connection', {
+        clientId, stateKey: stale.stateKey, action: 'revoke',
+      }, auth);
+      assert.equal(revoked.status, 200);
+      await page.evaluate(() => new Promise((resolve) => {
+        window.addEventListener('context-router.session-resumed', () => resolve(true), { once: true });
+        window.dispatchEvent(new Event('focus'));
+      }));
+    } finally {
+      resume.resolve();
+    }
+    await page.locator('main.flow-page [aria-busy="false"]').waitFor();
+    assert.equal(await button('Revoke access', a).count(), 0);
+    await button('Simulate request', a).waitFor();
+    await prepare(a);
+    // Lose a successful approval. Refresh the current grant without replay.
+    let accessApprovals = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/manage/app/approveAccess')) accessApprovals++;
+    });
+    await page.route(
+      '**/manage/app/approveAccess',
+      async (route) => {
+        assert.equal((await route.fetch()).status(), 200);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await button('Approve access').click();
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /outcome unknown/i })
+      .waitFor();
+    await button('Revoke access', a).waitFor();
+    assert.equal(accessApprovals, 1);
+    await read(a, /printed checklist/);
+    await read(a, /Access denied/, 'work_context');
+    await action(a, 'Reconnect');
+    await read(a, /printed checklist/);
+    await read(b, /Access denied/);
+    await prepare(b);
+    await page.locator('main.flow-page [aria-busy="false"]').waitFor();
+    assert.equal(await button('Revoke access', a).isEnabled(), true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await button('Approve access').click();
+    await action(a, 'Revoke access');
+    await read(a, /Access denied/);
+    await read(b, /printed checklist/);
+    await b.getByLabel('Search words').fill('absent-phrase');
+    await action(b, 'Run query and get');
+    await b.getByText(/No matching memories/).waitFor();
+    await page.locator('main.flow-page [aria-busy="false"]').waitFor();
+    await visit('Context');
+    await button(marker).click();
+    for (const value of ['Use a spoken summary.', marker]) {
+      await button('Edit memory').click();
+      await page.getByLabel('New wording').fill(value);
+      await button('Review change').click();
+      await button('Approve and save').click();
+      await button(value).waitFor();
+    }
+    await visit('Connections');
+    await read(b, /Access denied/);
+    await action(b, 'Block');
+    await button('Unblock', b).waitFor();
+    assert.equal(await button('Simulate request', b).count(), 0);
+    await action(b, 'Unblock');
+    await action(b, 'Disconnect');
+    await button('Enroll', b).waitFor();
+    await visit('Context');
+    await button(marker).click();
+    await button('Withdraw memory').click();
+    await detail
+      .getByText(/history/i)
+      .first()
+      .waitFor();
+    await button('Confirm withdrawal').click();
+    await detail.getByText('Withdrawn', { exact: true }).waitFor();
+    assert.equal(await button('Edit memory').count(), 0);
+    await visit('Activity');
+    await page.getByText('Memory withdrawn', { exact: true }).waitFor();
+    await button('Inspect version').first().click();
+    await page.getByText(marker, { exact: true }).waitFor();
+    await button('Access').waitFor({ timeout: 5000 });
+    await button('Access').click();
+    const log = page.getByRole('list', { name: 'Activity' });
+    if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
+      await page.screenshot({ path: path.join(fixture.root, 'access-activity.png') });
+    assert.equal(await button('Inspect version').count(), 0);
+    assert.doesNotMatch(await page.locator('main').innerText(), /checklist|absent-phrase/i);
+    const rows = log.getByRole('listitem');
+    for (const [action, detail] of [
+      ['Request declined', /Controlled client B · Enrollment 1/],
+      ['Access approved', /1 version/],
+      ['Access denied', /Work context/],
+      ['Query attempted', /0 matches.*receipt unconfirmed/i],
+      ['Get attempted', /1 version.*receipt unconfirmed/i],
+      ['Access revoked', /Controlled client A · Enrollment 1/],
+      ['Disconnected', /Controlled client B · Enrollment 1/],
+    ]) {
+      assert.ok(await rows.filter({ hasText: action }).filter({ hasText: detail }).count(), action);
+    }
+    await button('Memory').click();
+    assert.doesNotMatch(await log.innerText(), /Controlled client/);
+    assert.ok(await button('Inspect version').count());
+    await button('All').click();
+    await log.getByText('Memory withdrawn').waitFor();
+    await log.getByText('Get attempted').first().waitFor();
+    assert.equal(await page.getByText(marker, { exact: true }).count(), 0);
+    assert.deepEqual(errors, []);
+  },
+);
+
+async function holdReply(tab, action, { stale = false } = {}) {
+  const pattern = '**/manage/app/' + action;
+  const captured = Promise.withResolvers();
+  const pause = Promise.withResolvers();
+  const guard = setTimeout(() => {
+    captured.resolve('Timed out waiting for ' + action);
+    pause.resolve('drop');
+  }, 14000);
+  const release = (outcome) => {
+    clearTimeout(guard);
+    pause.resolve(outcome);
+  };
+  await tab.route(
+    pattern,
+    async (route) => {
+      const response = await route.fetch(stale ? { postData: { handle: 'stale' } } : {});
+      captured.resolve(response.status());
+      if ((await pause.promise) === 'drop') return route.abort();
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  return {
+    captured: captured.promise,
+    drop: () => release('drop'),
+    async resume() {
+      const late = tab.waitForResponse(pattern);
+      release();
+      const response = await late;
+      if (response.ok()) await response.finished();
+    },
+  };
+}
+
+test(
+  'profile switch notifications only retire the outgoing activation',
+  { timeout: 120000 },
+  async (t) => {
+    const fixture = stage();
+    if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
+      t.diagnostic('Retained synthetic peer switches in ' + fixture.root);
+    const server = await run(t, fixture);
+    const browser = await chromium.launch({
+      executablePath: localUiBrowserPrerequisite(repo).executable,
+      headless: true,
+    });
+    t.after(() => browser.close());
+    const button = (tab, name) => tab.getByRole('button', { name, exact: true });
+    for (const [name, outcome] of [
+      ['Rowan', 'success'],
+      ['Marina', 'dropped'],
+      ['Rowan', 'locked'],
+      ['Marina', 'before commit'],
+      ['Marina', 'refused'],
+    ]) {
+      await t.test(outcome, async (sub) => {
+        const context = await browser.newContext();
+        sub.after(() => context.close());
+        context.setDefaultTimeout(5000);
+        await context.route('**/*', (route) =>
+          new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort(),
+        );
+        async function enter(held = false) {
+          const tab = await context.newPage();
+          await tab.goto(server.origin + '/dashboard', { timeout: 65000 });
+          const reply = held && (await holdReply(tab, 'unlock'));
+          await tab.getByLabel('Unlock code').fill(await server.nextCode());
+          await button(tab, 'Unlock dashboard').click();
+          if (reply) assert.equal(await reply.captured, 200);
+          else await button(tab, 'Edit memory').waitFor();
+          return { tab, reply };
+        }
+        async function draft() {
+          const { tab } = await enter();
+          await button(tab, 'Edit memory').click();
+          await tab.getByLabel('New wording').fill('Keep this live draft');
+          return tab;
+        }
+        const old = await draft();
+        const { tab } = await enter();
+        await tab.getByRole('link', { name: 'Profiles' }).click();
+        await button(tab, 'Switch to ' + name).click();
+        if (outcome === 'before commit') {
+          const opening = await enter(true);
+          const recheck = await holdReply(opening.tab, 'session');
+          await tab.route('**/manage/app/approveProfile', (route) => route.abort());
+          const checked = old.waitForResponse('**/manage/app/session');
+          await button(tab, 'Confirm switch').click();
+          await tab.getByText(/Switch outcome unknown/).waitFor();
+          assert.equal((await checked).status(), 200);
+          assert.equal(await old.getByLabel('New wording').inputValue(), 'Keep this live draft');
+          // Leaving during the extra verification cannot resurrect the
+          // pending unlock, even though its server-side session is live.
+          await opening.reply.resume();
+          assert.equal(await recheck.captured, 200);
+          await opening.tab.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+          await recheck.resume();
+          await button(opening.tab, 'Unlock dashboard').waitFor();
+          return;
+        }
+        // A real refusal sent just before another tab switches must not
+        // return an overtaken session to the previous profile.
+        if (outcome === 'refused') {
+          const refusal = await holdReply(tab, 'approveProfile', { stale: true });
+          await button(tab, 'Confirm switch').click();
+          assert.equal(await refusal.captured, 409);
+          const { tab: other } = await enter();
+          await other.getByRole('link', { name: 'Profiles' }).click();
+          await button(other, 'Switch to ' + name).click();
+          await button(other, 'Confirm switch').click();
+          await old.getByLabel('Unlock code').waitFor();
+          await refusal.resume();
+          await tab.getByLabel('Unlock code').waitFor();
+          return;
+        }
+        const switchReply = await holdReply(tab, 'approveProfile');
+        await button(tab, 'Confirm switch').click();
+        assert.equal(await switchReply.captured, 200);
+        // These two sessions belong to the new profile before the approving
+        // tab has received its response. One unlock is still in transit.
+        const fresh = await draft();
+        const opening = await enter(true);
+        if (outcome === 'locked') await button(tab, 'Lock dashboard').click();
+        if (outcome === 'success') await switchReply.resume();
+        else switchReply.drop();
+        try {
+          await old.getByLabel('Unlock code').waitFor();
+        } finally {
+          await opening.reply.resume();
+        }
+        await opening.tab.getByLabel('Active profile').getByText(name).waitFor();
+        await fresh.getByLabel('Active profile').getByText(name).waitFor();
+        assert.equal(await fresh.getByLabel('New wording').inputValue(), 'Keep this live draft');
+      });
+    }
+  },
+);
+
+test(
+  'switches reviewed profiles, retires other tabs and reopens isolated access Activity',
+  { timeout: 140000 },
+  async (t) => {
+    const fixture = stage();
+    if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
+      t.diagnostic('Retained synthetic profile journey in ' + fixture.root);
+    let server = await run(t, fixture);
+    const browser = await chromium.launch({
+      executablePath: localUiBrowserPrerequisite(repo).executable,
+      headless: true,
+    });
+    t.after(() => browser.close());
+    const context = await browser.newContext();
+    const errors = [];
+    context.on('weberror', (e) => errors.push(e.error().message));
+    await context.route('**/*', (route) => {
+      if (new URL(route.request().url()).origin === server.origin) return route.continue();
+      errors.push('Unexpected browser destination');
+      return route.abort();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const button = (name, within = page) => within.getByRole('button', { name, exact: true });
+    const visit = (name) => page.getByRole('link', { name, exact: true }).click();
+    const unlock = async (tab, code) => {
+      await tab.goto(server.origin + '/dashboard', { timeout: 65000 });
+      await tab.getByLabel('Unlock code').fill(code);
+      await button('Unlock dashboard', tab).click();
+      await tab.getByRole('heading', { name: 'Your context' }).waitFor();
+    };
+    const active = (name) =>
+      page.getByLabel('Active profile').getByText(name, { exact: true }).waitFor();
+    const review = async (name) => {
+      await button('Switch to ' + name).click();
+      await page.getByRole('heading', { name: 'Switch to ' + name + '?' }).waitFor();
+    };
+    const confirm = async (name) => {
+      await button('Confirm switch').click();
+      await active(name);
+      await page.getByText('Current', { exact: true }).waitFor();
+    };
+    await unlock(page, server.code);
+    await page.getByRole('link', { name: 'Profiles' }).waitFor({ timeout: 5000 });
+    await button('Edit memory').click();
+    await page.getByLabel('New wording').fill('Do not switch yet');
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await visit('Profiles');
+    assert.equal(await page.getByLabel('New wording').inputValue(), 'Do not switch yet');
+    await button('Discard draft').click();
+    await visit('Connections');
+    const a = page.getByRole('region', { name: 'Controlled client A' });
+    await button('Enroll', a).click();
+    await button('Simulate request', a).click();
+    await a.getByRole('checkbox', { name: /numbered checklist/ }).check();
+    await button('Review access', a).click();
+    await button('Approve access', a).click();
+    await button('Revoke access', a).waitFor();
+    await visit('Profiles');
+    await button('Switch to Rowan').waitFor();
+    if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
+      await page.screenshot({ path: path.join(fixture.root, 'profile-list.png') });
+    await review('Rowan');
+    if (process.env.CR_KEEP_TEST_ARTIFACTS === '1')
+      await page.screenshot({ path: path.join(fixture.root, 'switch-review.png'), fullPage: true });
+    const main = page.locator('main');
+    const terms = await main.innerText();
+    assert.match(terms, /one-sentence recommendation/);
+    assert.match(terms, /fictional observatory/);
+    assert.match(terms, /synthetic persona statements/);
+    assert.match(terms, /temporary access/i);
+    assert.match(terms, /other tabs/i);
+    assert.match(terms, /copies/i);
+    await page.getByText('Exact sample', { exact: true }).click();
+    assert.match(await main.innerText(), /permittedPurposes/);
+    await button('Cancel').click();
+    await active('Marina');
+    await visit('Connections');
+    await button('Revoke access', a).waitFor();
+    await visit('Profiles');
+    await review('Rowan');
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const peer = await context.newPage();
+    await unlock(peer, await server.nextCode());
+    await button('Edit memory', peer).click();
+    await peer.getByLabel('New wording').fill('Another tab private draft');
+    // A valid session reply already in flight must never restore the previous
+    // profile or its draft after another tab switches.
+    const held = await holdReply(peer, 'session');
+    await focusTab(peer);
+    assert.equal(await held.captured, 200);
+    const changing = await holdReply(page, 'approveProfile');
+    await button('Confirm switch').click();
+    try {
+      assert.equal(await changing.captured, 200);
+      await focusTab(page);
+    } finally {
+      await changing.resume();
+    }
+    await active('Rowan');
+    try {
+      await peer.getByLabel('Unlock code').waitFor({ timeout: 5000 });
+    } finally {
+      await held.resume();
+    }
+    await peer.getByLabel('Unlock code').waitFor();
+    assert.equal(await peer.locator('textarea').count(), 0);
+    await visit('Context');
+    await page.getByRole('button', { name: /one-sentence recommendation/ }).waitFor();
+    assert.doesNotMatch(await main.innerText(), /checklist/);
+    await visit('Connections');
+    await button('Enroll', a).waitFor();
+    await visit('Activity');
+    await button('Access').click();
+    await page.getByText('No access activity yet').waitFor();
+    await visit('Profiles');
+    const label = page.getByLabel('Profile name');
+    await label.fill('marina');
+    await button('Review new profile').click();
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /unique/i })
+      .waitFor();
+    await label.fill('Practice');
+    await button('Review new profile').click();
+    await page.getByRole('heading', { name: 'Create Practice and switch?' }).waitFor();
+    // This time the peer is unlocking when the profile changes. Discard
+    // the superseded login but keep the tab usable with a fresh code.
+    const opening = await holdReply(peer, 'unlock');
+    await peer.getByLabel('Unlock code').fill(await server.nextCode());
+    await button('Unlock dashboard', peer).click();
+    assert.equal(await opening.captured, 200);
+    try {
+      await confirm('Practice');
+    } finally {
+      await opening.resume();
+    }
+    await peer.getByLabel('Unlock code').waitFor({ timeout: 5000 });
+    await peer.getByLabel('Unlock code').fill(await server.nextCode(), { timeout: 5000 });
+    await button('Unlock dashboard', peer).click();
+    await peer.getByLabel('Active profile').getByText('Practice').waitFor({ timeout: 5000 });
+    await peer.close();
+    await visit('Context');
+    await page.getByText('No memories yet').waitFor();
+    await visit('Activity');
+    await page.getByText('No activity yet').waitFor();
+    await visit('Profiles');
+    await review('Marina');
+    assert.equal(await page.getByText('Exact sample', { exact: true }).count(), 0);
+    await confirm('Marina');
+    await visit('Connections');
+    await button('Simulate request', a).waitFor();
+    assert.equal(await button('Revoke access', a).count(), 0);
+    await visit('Activity');
+    await page.getByText('Access revoked').waitFor();
+    await visit('Profiles');
+    await review('Practice');
+    let approvals = 0;
+    await page.route('**/manage/app/approveProfile', async (route) => {
+      approvals++;
+      assert.equal((await route.fetch()).status(), 200);
+      await route.abort();
+    });
+    await button('Confirm switch').click();
+    await page
+      .getByRole('alert')
+      .filter({ hasText: /switch outcome unknown/i })
+      .waitFor();
+    assert.equal(await page.getByLabel('Active profile').count(), 0);
+    await unlock(page, await server.nextCode());
+    await active('Practice');
+    assert.equal(approvals, 1);
+    await page.unroute('**/manage/app/approveProfile');
+    await page.goto('about:blank');
+    await server.stop();
+    server = await run(t, fixture, [], false);
+    await page.clock.install();
+    await page.route('**/manage/app/unlock', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), remainingMs: 120000 } });
+    });
+    await unlock(page, server.code);
+    await active('Marina');
+    await visit('Activity');
+    await page.getByText('Access revoked').waitFor();
+    await button('Refresh').click();
+    await page
+      .getByText(/Controlled client A · Enrollment 1/)
+      .first()
+      .waitFor();
+    await visit('Profiles');
+    await review('Practice');
+    await confirm('Practice');
+    // A new credential does not reset the local lock deadline.
+    await page.clock.fastForward(120001);
+    await page.getByLabel('Unlock code').waitFor();
+    assert.deepEqual(errors, []);
+  },
+);
 
 // Wait for the second public probe even if Chromium dispatches the first
 // request before dispatchEvent returns to the test.

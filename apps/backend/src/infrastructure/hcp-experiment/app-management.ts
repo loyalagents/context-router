@@ -1,6 +1,7 @@
-import type { AppProfile } from "./app-profiles";
-import type { Change, Management, Memory } from "./app-contract";
+import type { AppProfile, Sample } from "./app-profiles";
+import type { Management, Memory } from "./app-contract";
 import { random } from "./authority";
+import { createConnections } from "./app-connections";
 import { AuthorityError, denied, invalid, keys, PURPOSES } from "./policy";
 import { editableStatement, personStatement } from "./person-editor";
 export { requestJson, RequestJsonError } from "./request-json";
@@ -11,13 +12,21 @@ interface BrowserBinding {
   providerCsrf: string;
   csrf: string;
   deadline: number;
-  review?: {
-    handle: string;
-    id: string;
-    csrf: string;
-    operation: string;
-    deadline: number;
-  };
+  review?:
+    | {
+        kind: "profile";
+        handle: string;
+        deadline: number;
+        activate: ReturnType<AppProfile["reviewSwitch"]>["activate"];
+      }
+    | {
+        kind: "memory" | "access";
+        handle: string;
+        id: string;
+        csrf: string;
+        operation: string;
+        deadline: number;
+      };
 }
 const unauthenticated = (): never => {
   throw new AuthorityError("unauthenticated");
@@ -33,6 +42,7 @@ function memory(entry: any, currentVersion = entry.record.version): Memory {
     categories,
     purpose,
     restrictions: entry.usePolicy?.rules?.principal?.permittedPurposes ?? null,
+    withdrawn: entry.record.status === "deleted",
     editable:
       currentVersion === entry.record.version && editableStatement(entry),
   };
@@ -40,22 +50,49 @@ function memory(entry: any, currentVersion = entry.record.version): Memory {
 
 // All calls after request parsing are synchronous through final handoff.
 // Only a run-local handle is visible outside the provider process.
-export function createManagement(profile: AppProfile, now = Date.now) {
-  const { authority } = profile;
+export function createManagement(
+  profile: AppProfile,
+  now = Date.now,
+  samples: readonly Sample[] = [],
+) {
+  let { authority } = profile;
+  let connections = createConnections(authority, memory);
   const instance = random();
+  let activation = random();
   const sessions = new Map<string, BrowserBinding>();
   let unlock: { code: string; deadline: number } | undefined;
-  function issue() {
+  function check() {
     profile.check();
+    // A stale management facade must never follow a switch in another one.
+    if (authority !== profile.authority) unauthenticated();
+  }
+  function bind(deadline: number) {
+    check();
+    const login = profile.login(deadline);
+    const session = random(),
+      csrf = random();
+    sessions.set(session, {
+      token: login.token,
+      providerCsrf: login.csrf,
+      csrf,
+      deadline,
+    });
+    return { session, csrf };
+  }
+  function issue() {
+    check();
     unlock = { code: random(), deadline: now() + 300000 };
     return unlock.code;
   }
   function authenticated(session: string, csrf: string) {
-    profile.check();
+    check();
     const s = sessions.get(session);
     if (!s || !csrf || csrf !== s.csrf || now() >= s.deadline)
       unauthenticated();
-    if (!authority.browserSession(s.token, s.providerCsrf).authenticated)
+    if (
+      !authority.browserSession(s.token, s.providerCsrf).authenticated ||
+      now() >= s.deadline
+    )
       unauthenticated();
     return s;
   }
@@ -66,7 +103,7 @@ export function createManagement(profile: AppProfile, now = Date.now) {
     csrf: string | undefined,
     send: (bytes: string) => void,
   ) {
-    profile.check();
+    check();
     for (const [key, value] of sessions)
       if (now() >= value.deadline) sessions.delete(key);
     // A public run identifier lets an old tab check the launcher before
@@ -89,15 +126,7 @@ export function createManagement(profile: AppProfile, now = Date.now) {
       )
         unauthenticated();
       unlock = undefined;
-      const login = profile.login();
-      session = random();
-      csrf = random();
-      sessions.set(session, {
-        token: login.token,
-        providerCsrf: login.csrf,
-        csrf,
-        deadline: now() + 3600000,
-      });
+      ({ session, csrf } = bind(now() + 3600000));
     }
     const s = authenticated(session, csrf);
     const respond = <K extends keyof Management>(
@@ -110,6 +139,7 @@ export function createManagement(profile: AppProfile, now = Date.now) {
       send(bytes);
     };
     const status = () => ({
+      activation,
       label: profile.label,
       remainingMs: s.deadline - now(),
     });
@@ -123,6 +153,65 @@ export function createManagement(profile: AppProfile, now = Date.now) {
         keys(data, []);
         sessions.delete(session);
         return send(JSON.stringify({ locked: true }));
+      case "profiles":
+        keys(data, []);
+        return respond(action, {
+          current: profile.id,
+          profiles: profile.profiles(),
+        });
+      case "reviewProfile": {
+        const { details, activate } = profile.reviewSwitch(data, samples);
+        const handle = random(),
+          deadline = Math.min(s.deadline, now() + 300000);
+        s.review = { kind: "profile", handle, deadline, activate };
+        return respond(action, {
+          ...details,
+          handle,
+          expiresAt: new Date(deadline).toISOString(),
+        });
+      }
+      case "cancelProfile":
+      case "approveProfile": {
+        keys(data, ["handle"]);
+        const pending = s.review;
+        if (pending?.kind !== "profile" || pending.handle !== data.handle)
+          return denied();
+        delete s.review;
+        if (action === "cancelProfile")
+          return respond(action, { cancelled: true });
+        const checkTime = () => {
+          if (now() >= pending.deadline) denied();
+        };
+        const verify = () => {
+          authenticated(session, csrf);
+          checkTime();
+        };
+        verify();
+        pending.activate(verify, checkTime);
+        unlock = undefined;
+        sessions.clear();
+        activation = random();
+        authority = profile.authority;
+        connections = createConnections(authority, memory);
+        // The approving tab alone receives a new binding. The original
+        // one-hour deadline still applies, including time spent switching.
+        let bytes: string;
+        try {
+          ({ session, csrf } = bind(s.deadline));
+          bytes = JSON.stringify({
+            ...status(),
+            session,
+            csrf,
+          } satisfies Management["approveProfile"][1]);
+          verify();
+        } catch {
+          // A refusal here is after activation. The old profile cannot
+          // resume, even if the provider refused the replacement login.
+          sessions.clear();
+          throw new Error("Profile changed without a confirmed session");
+        }
+        return send(bytes);
+      }
       case "entries":
         keys(data, []);
         return respond(action, {
@@ -139,69 +228,127 @@ export function createManagement(profile: AppProfile, now = Date.now) {
         );
         return respond(action, memory(detail.entry, detail.currentVersion));
       }
-      case "activity": {
+      case "activity":
         keys(data, []);
-        // The provider pages chronologically. Follow its snapshot to the end
-        // before presenting the most recent memory changes, newest first.
-        const events: Change[] = [];
-        let cursor: string | undefined;
-        do {
-          const page = authority.activity(s.token, { limit: 100, cursor });
-          for (const event of page.events) {
-            if (
-              event.eventType === "context.created" ||
-              event.eventType === "context.revised"
-            ) {
-              events.push({
-                eventId: event.eventId,
-                id: event.entryId,
-                timestamp: event.timestamp,
-                type: event.eventType,
-                version: event.data.version,
-                category: event.categories[0],
-                sample:
-                  event.participants.initiator.id ===
-                  "urn:context-router:synthetic-initializer",
-              });
-            }
-          }
-          cursor = page.nextCursor;
-        } while (cursor);
-        return respond(action, { events: events.reverse() });
+        return respond(action, authority.appActivity(s.token));
+      case "connections":
+        keys(data, []);
+        return respond(action, connections.list(s.token));
+      case "connection":
+        connections.change(s.token, data);
+        return respond(action, { committed: true });
+      case "simulateRequest":
+        return respond(action, connections.request(s.token, data));
+      case "simulateRead":
+        return respond(action, connections.read(s.token, data));
+      case "reviewAccess": {
+        const { ticket, details } = connections.review(s.token, data);
+        s.review = {
+          kind: "access",
+          handle: random(),
+          id: ticket.reviewId,
+          csrf: ticket.csrf,
+          operation: random(),
+          deadline: Date.parse(ticket.reviewExpiresAt),
+        };
+        return respond(action, { handle: s.review.handle, ...details });
       }
+      case "cancelAccess":
+      case "approveAccess": {
+        keys(data, ["handle"]);
+        const pending = s.review;
+        if (pending?.kind !== "access" || pending.handle !== data.handle)
+          return denied();
+        delete s.review;
+        if (action === "cancelAccess")
+          return respond(action, { cancelled: true });
+        if (now() >= pending.deadline) denied();
+        authority.approve(
+          s.token,
+          pending.id,
+          pending.csrf,
+          s.token,
+          "provider-app",
+        );
+        return respond(action, { committed: true });
+      }
+      case "reviewCreate":
+      case "reviewWithdraw":
       case "review": {
-        keys(data, ["id", "expectedVersion", "value", "purpose"]);
+        const create = action === "reviewCreate",
+          withdraw = action === "reviewWithdraw";
+        keys(
+          data,
+          create
+            ? ["category", "value"]
+            : withdraw
+              ? ["id", "expectedVersion"]
+              : ["id", "expectedVersion", "value", "purpose"],
+        );
+        if (!create && !Number.isSafeInteger(data.expectedVersion)) invalid();
         if (
-          !Number.isSafeInteger(data.expectedVersion) ||
-          typeof data.value !== "string" ||
-          !data.value.trim() ||
-          data.value.length > 4000
+          create &&
+          !["general_preferences", "work_context"].includes(data.category)
         )
           invalid();
-        const current = authority.managementEntry(s.token, data.id).entry;
-        const before = memory(current);
-        if (!before.editable || before.purpose.code !== data.purpose) denied();
+        if (
+          !withdraw &&
+          (typeof data.value !== "string" ||
+            !data.value.trim() ||
+            data.value.length > 4000)
+        )
+          invalid();
+        const current = create
+          ? undefined
+          : authority.managementEntry(s.token, data.id).entry;
+        const before = current && memory(current);
+        if (
+          !create &&
+          (!before.editable ||
+            (!withdraw && before.purpose.code !== data.purpose))
+        )
+          denied();
+        const purpose = create
+          ? PURPOSES[data.category === "work_context" ? 1 : 0].code
+          : before.purpose.code;
+        const statement = withdraw
+          ? {
+              expectedVersion: data.expectedVersion,
+              purpose,
+              reason: "Person withdrew their statement",
+            }
+          : {
+              ...personStatement(authority, current, { ...data, purpose }),
+              ...(create ? { narrowPurposes: [purpose] } : {}),
+            };
         const review = authority.reviewPersonWrite(
           s.token,
-          "revise",
-          personStatement(authority, current, data),
+          create ? "create" : withdraw ? "withdraw" : "revise",
+          statement,
           data.id,
           s.token,
         );
         s.review = {
+          kind: "memory",
           handle: random(),
           id: review.reviewId,
           csrf: review.csrf,
           operation: random(),
           deadline: Date.parse(review.expiresAt),
         };
-        return respond(action, {
+        const details = {
           handle: s.review.handle,
-          before,
           request: review.request,
           purpose: review.purpose,
           expiresAt: review.expiresAt,
           subject: authority.accountId(),
+        };
+        if (action === "reviewCreate") return respond(action, details);
+        if (action === "reviewWithdraw")
+          return respond(action, { ...details, before });
+        return respond(action, {
+          ...details,
+          before,
           evidenceCount: current.evidence?.length ?? 0,
         });
       }
@@ -209,7 +356,8 @@ export function createManagement(profile: AppProfile, now = Date.now) {
       case "approve": {
         keys(data, ["handle"]);
         const pending = s.review;
-        if (!pending || pending.handle !== data.handle) denied();
+        if (pending?.kind !== "memory" || pending.handle !== data.handle)
+          return denied();
         delete s.review;
         if (action === "cancel") return respond(action, { cancelled: true });
         if (now() >= pending.deadline) denied();

@@ -1,9 +1,12 @@
 # HCP application migration
 
-**P0 merged in [#293](https://github.com/loyalagents/context-router/pull/293). P1 is active.**
-Lucas approved the [P1 contributor journey](#p1-give-contributors-a-working-app).
-The HCP coordinator retains sequencing. Publication, client setup, live use,
-P2 and release need separate decisions.
+**P1 merged in [#295](https://github.com/loyalagents/context-router/pull/295).
+The [local P2 exit checks](#p2-exit-evidence) passed on the uncommitted
+candidate based on `ddadde79`.** Lucas approved fresh synthetic storage,
+Context, Connections, access Activity, in-app profile switching, the
+two-assistant checks and [three review corrections](#p2-review-corrections).
+The HCP coordinator owns the exit assessment.
+Publication, P3, client setup, live use and release need separate decisions.
 The [portfolio](../../README.md) keeps the assisted pilot separate.
 
 Build one local application that contributors can run, change and test with
@@ -81,7 +84,7 @@ Both pins stay at `3b35be43`. Lucas subsequently authorized P1.
 
 ## P1 Give contributors a working app
 
-**Assignment.** The dedicated P1 chat is the sole writer and integrator in an
+**Assignment.** The dedicated P1 chat was the sole writer and integrator in an
 isolated worktree on `codex/hcp-p1-contributor-app` from
 `48cc81d71636e48c3996d05e4d62b4b00ecd56f8`. It owns the root command,
 HCP storage and management composition, React entry and shared components,
@@ -168,13 +171,119 @@ legacy services stopped. Frontend and design contributors can now work independe
 
 ## P2 Complete the shared product flows
 
-**Storage handoff from P1.** Before enabling protocol startup or changing
-registrations, address the current [profile binding](../../../../apps/backend/src/infrastructure/hcp-experiment/store.ts)
-and [fixed catalog](../../../../apps/backend/src/infrastructure/hcp-experiment/app-profiles.ts).
-Protocol key creation or client changes can invalidate the binding and
-prevent both reopen and reset. Decide how to distinguish legitimate
-configuration changes from damage and test both before changing recovery.
-P1 keeps the existing checks and private data intact.
+**Storage checkpoint.** The P2 writer owns the private app composition, provider
+storage, launcher paths, tests and guides in the isolated `codex/hcp-p2-storage`
+checkout from [P1 at `ddadde79`](https://github.com/loyalagents/context-router/commit/ddadde790dc0c4896a52a0fb3ec126b90f42b7ef).
+Independent storage/recovery and authorization reviewers approved the plan
+before implementation. They required validation before reconciliation, checks
+on direct provider calls, stale decision invalidation and interrupted commit
+tests. Writer and reviewers use inherited defaults. Exact settings are unverified.
+
+- A regression test reproduced a refused reopen after OAuth added keys to
+  a previously selected profile. The [app store](../../../../apps/backend/src/infrastructure/hcp-experiment/store.ts)
+  now prepares keys before selection. Reopen and reset verify ownership,
+  identity, fixed A/B registrations, pseudonyms, credentials and enrollment
+  history before changing application state. Native SQLite journal recovery
+  can precede admission. Preserve suspect or incomplete stores for review.
+- The [catalog](../../../../apps/backend/src/infrastructure/hcp-experiment/app-profiles.ts)
+  publishes one complete generation and its inventory together. Named blank
+  profiles use generated IDs. The [contributor app](../../../useful/CONTRIBUTOR_APP.md)
+  starts in a separate directory without migrating, resetting or opening P1 data.
+- [Enrollment](../../../../apps/backend/src/infrastructure/hcp-experiment/app-enrollment.ts)
+  is private application state. A management decision checks the generation and
+  enrollment revision. Its durable event records the transition without granting
+  access. Blocking or disconnecting ends that client's grants and pending consent.
+  On reopen, retire prior sessions, pending decisions and remaining grants before
+  serving. Keep memory versions, enrollment history and duplicate protection.
+  These checks do not detect a complete rollback or defend against the machine
+  owner. [D3 and CR-Q9](#p4-finish-the-cutover) remain open.
+
+**Verification and handoff.** Use isolated SQLite, OAuth, ownership, interruption
+and contributor browser checks, then independent full-diff review. The storage
+checkpoint exposes no connector, protocol listener or new browser action. The
+next checkpoint returns to the coordinator. These are application changes at
+both existing Draft 4 pins. No upstream change is proposed.
+
+**Context and Connections checkpoint.** The backend writer integrates the
+reviewed storage work and parallel React changes from a separate checkout on
+the same P1 base. Both writers and the independent plan and full-diff reviewers
+use inherited defaults. Exact settings are unverified. The plan review required
+one-use decisions, stale tab checks, the separate copy lifetime and explicit
+version checks through final release. Use the [agent workflow](../../../useful/AGENT_WORKFLOW.md#validation-and-context-discipline)
+runtime, persistence, composition and documentation rows. Run focused synthetic
+SQLite, OAuth, MCP, browser and shared dashboard checks. Publication, CI and
+release qualification remain separate.
+
+- Extend the existing [private management contract](../../../../apps/backend/src/infrastructure/hcp-experiment/app-contract.ts)
+  and serve the new React page at `/dashboard/permissions` behind the same
+  unlock. The existing dashboard and protocol servers keep their routes.
+  Creating, correcting and withdrawing memories use the provider’s person
+  review. Withdrawal preserves history. Changes revoke affected approvals
+  in the mutation transaction.
+- The two [simulated assistants](../../../../apps/backend/src/infrastructure/hcp-experiment/app-connections.ts)
+  have separate provider-side capabilities bound to the current profile,
+  registration and enrollment revision. Only authenticated management can
+  pair them. A request yields a reference and status. The person chooses exact
+  versions and sees a one-purpose, read-only review before approval.
+  A registration may have one pending request or approval at a time.
+  Pending requests last up to five minutes. Reconnecting cannot extend
+  approval or reset the request limit. Copies have a separate one-hour ceiling.
+- [Provider checks](../../../../apps/backend/src/infrastructure/hcp-experiment/app-access.ts)
+  apply at review, approval, token validation and the two read boundaries.
+  In-process query and get use the provider’s read transactions and MCP tool
+  serialization. Tests also drive the bearer-protected MCP handler. The
+  contributor origin exposes no MCP or OAuth listener. Read audit records
+  an attempted release with receipt unconfirmed.
+
+**Activity and Profiles checkpoint.** The P2 writer owns provider code,
+management types, launcher, SQLite tests, docs and integration in
+`tmp/hcp-p2-storage`. The React writer owns contributor UI, the shared shell
+and browser tests in `tmp/hcp-p2-activity-ui` on `codex/hcp-p2-activity-ui`.
+Both start from the local Context and Connections snapshot on the P1 base
+above. HEAD stays at that commit with the changes uncommitted. Separate
+reviewers cover storage and authorization, and Activity and browser behavior
+at plan and full-diff review. All roles use inherited defaults. Exact
+settings are unverified.
+
+- The plan reviews identified two risks. A request could expire and later
+  appear declined. Opening a destination during review could change its
+  stored state before confirmation. Tests reproduced missing outcomes and
+  controls before implementation.
+- [Activity](../../../../apps/backend/src/infrastructure/hcp-experiment/app-activity.ts)
+  follows the provider's chronological snapshot across pages. Assign a
+  number per assistant at enrollment. Resolve historical requests and grants
+  against that enrollment, including after disconnection. Record expiry or
+  interruption of a pending request once, with its state change. An attempted
+  release can remain in history even when the provider withholds the response.
+- [Profiles](../../../../apps/web/contributor/Profiles.tsx) uses the private
+  management interface. Hold the catalog lock through review and switching.
+  Open or create the target only on approval. Check the exact sample against
+  the provider before initialization. Refusal before retirement preserves
+  the source. Once retirement begins, an interrupted transition requires a
+  verified restart. A lost reply requires checking the current profile with
+  a fresh unlock. Preserve both stores and all journals.
+- Full-diff review found delayed tab notifications could discard newer drafts.
+  Scope each notification to the outgoing profile activation and verify the
+  session with the server. The provider must also enforce the dashboard's
+  original one-hour deadline at approval commit, including after a switch.
+  Deny unavailable simulator controls without assigning a read attempt to
+  a previous enrollment.
+- Apply the same runtime, persistence, composition and documentation checks
+  as for Context and Connections. Local SQLite and provider checks passed
+  for interrupted commits, pending reads, enrollment history, session expiry
+  and restart. Repeat the [isolated browser journeys](../../../useful/CONTRIBUTOR_APP.md#focused-browser-check)
+  for stale tabs, lost replies, drafts and profile isolation after integrating
+  React. The coordinator owns the exit assessment. Product CI, installed
+  build qualification and human acceptance remain separate.
+
+**HCP adoption.** Draft 4 §8 supplies grant events and attempted read history.
+Attributing those events to a particular enrollment and distinguishing a
+decline from the end of a pending request needed private application events.
+The [connection tests](../../../../apps/backend/test/local-database/hcp-experiment/app-connections.spec.ts)
+cover those distinctions across pages, switches and reopen. This is an
+application adaptation. Upstream work proposed at this checkpoint is **none**.
+
+**Product flows and exit criteria**
 
 - **Context** supports browsing, creating, reviewing changes and withdrawing
   memories. Editing an approved version requires fresh approval, even if the
@@ -199,6 +308,93 @@ reads, edits, restart and switching. Revoke A while another read is available.
 Withhold any pending result overtaken by revocation, deny a fresh read and
 verify B still works. Reopen and check Activity. Give contributors a repeatable
 way to trigger these states without a live assistant.
+
+### P2 exit evidence
+
+The P2 writer used the same checkout and P1 base for the
+[connection tests](../../../../apps/backend/test/local-database/hcp-experiment/app-connections.spec.ts),
+this brief, portfolio and [replay instructions](../../../useful/CONTRIBUTOR_APP.md#replay-the-two-assistant-exit-checks).
+The independent plan review called for checking every response write and
+grant isolation for the same version. The original scenarios passed but
+missed denial attribution for authenticated MCP calls. The writer, plan
+reviewer and independent reviewers of the complete provider and browser
+changes use inherited defaults.
+Exact model and effort settings are unverified.
+
+- The offline React journey exercised creation, review, correction, undo,
+  withdrawal, temporary access, profile isolation and Activity on reopen.
+  The launcher refused all 28 legacy routes. The app and SQLite isolation
+  checks covered ownership, interrupted switches, disconnection and blocking.
+- The protected MCP handler ran in process with the real profile authority.
+  A queried and retrieved one approved version while B and work data stayed
+  denied. After independent approval, B received its own reference for
+  the same version. Neither could use the other's reference. Both A
+  connections and B could read concurrently.
+- The test paused three reads after admission. With 890 seconds left,
+  revoking A withheld A's query and get on different connections. Both
+  replies and fresh retries returned `401 invalid_token` without a result.
+  B's pending query and subsequent query and get succeeded. Only B added
+  a read attempt when the three calls resumed. Reopening preserved the
+  timeline and recorded the end of B's approval.
+- A controlled clock confirmed that reconnect kept the original deadline.
+  Restoring edited text required fresh approval. Switching ended an active
+  grant and a pending request. Restart kept enrollment and ended access.
+  Separate loopback HTTPS tests covered MCP, reads and OAuth. The
+  contributor launcher still serves only the dashboard and management API.
+
+**Adoption finding.** Both pins remain at `3b35be43`. Draft 4 §§5.2.1–2
+define query and get with references scoped to a grant. §6.2.2 places
+the final check at transport handoff. The test controls timing at that
+boundary and checks the actual replies alongside §8 audit events. Activity
+alone cannot prove delivery. This is application test coverage. Upstream
+work proposed is **none**. Product CI, installed builds, real clients,
+formal conformance, D3 and CR-Q9 remain outside these checks.
+
+### P2 review corrections
+
+Lucas approved three corrections on the local P2 snapshot `0c5e95b5` on
+the P1 base above. The P2 writer owns the provider, tests, guides and final
+integration in `tmp/hcp-p2-storage`. The parallel React writer used
+`tmp/hcp-p2-activity-ui` for Connections, session checks and the browser
+test. Independent plan reviews covered authorization, history and keyboard
+behavior before the failing tests. Final review covers the full provider,
+storage, UI and documentation changes. All roles use inherited defaults.
+Exact model and effort settings are unverified.
+
+- **Denials.** The original MCP checks verified the replies but missed
+  six absent Activity events. The [provider](../../../../apps/backend/src/infrastructure/hcp-experiment/authority.ts)
+  now revalidates the app grant before recording the refusal. The simulator
+  separately knows its enrolled caller when there is no live bearer.
+  Invalid credentials alone, malformed calls, empty results and transport
+  errors never establish a permission denial. The replay checks the actor,
+  redaction and history after restart. The [guide](../../../useful/CONTRIBUTOR_APP.md#check-who-had-access)
+  explains the per-registration limit.
+- **Activity.** The dashboard used to rebuild all history on every page.
+  At 5,000 events it fetched 250,000 rows. The private management read
+  now projects one ordered snapshot with ownership and deadline checks.
+  The regression counts rows and checks that public pagination still works.
+  The dashboard still displays the complete timeline. Browser pagination
+  and changes to enrollment storage are outside these corrections.
+- **Connections.** Keyboard actions lost focus when a card changed or
+  a refresh disabled its controls. The [browser test](../../../../apps/web/test/app-contributor-browser.test.mjs)
+  checks both cards, a stale approval, a lost reply and focus moved to
+  navigation during a delayed review.
+
+Independent review found two more cases. Both follow-up plans were
+reviewed and both failures reproduced before the fixes.
+
+- When a profile file disappeared during the history read, restoring it
+  allowed the old session to resume. Activity now uses the same ownership
+  check as other reads. Losing the file shuts down that activation, so
+  even a pending read or a reviewed change cannot proceed.
+- A reply could arrive while the dashboard was hidden for a session
+  check. Connections now waits for the same session to resume, refreshes
+  its view and restores focus. It preserves the warning if an approval
+  reply was lost. Only the read can repeat, never the decision.
+
+These changes affect the application at the same Draft 4 pins. They add
+no protocol endpoint or new upstream requirement. The coordinator owns
+the next decision.
 
 ## P3 Connect Claude Desktop and Claude Code
 
