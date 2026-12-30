@@ -282,7 +282,7 @@ service, peer and authorization expiry continue to use real time.
 
 Main Product CI runs the [web suite in four groups](../../scripts/local-migration/ci-test-partitions.mjs).
 All four jobs are required together. Each runs up to two web files at once.
-[OAuth and HCP source](../../scripts/local-migration/ci-frontend-overlap.mjs) can start
+[OAuth, HCP source and isolated contributor journeys](../../scripts/local-migration/ci-frontend-overlap.mjs) can start
 as soon as the backend build and validated Chromium installation finish.
 Other suites also wait for the production web build. All three prerequisites
 must pass in each job. After the frozen install, Prisma and GraphQL
@@ -314,10 +314,14 @@ caching with the same tracing, compilation and standalone output checks.
   When HCP source starts before Next finishes, it runs at nice level 10 to
   yield CPU to the build. The later grants and historical commands inherit
   the same scheduling priority so they compete equally with HCP source.
-- `frontend-build` runs AI, contributor, client names and the remaining web
-  files before checking generated clients. Two files split the delayed saved
-  snapshot cases between the existing two workers. One covers newer reads and manual
-  saves. The other covers manual deletion and creation.
+- `frontend-build` starts the five contributor journeys in a private development
+  server worker. They use staged sources and the built provider. After the
+  production web build finishes, the second worker runs the launcher and
+  boundary checks, AI, client names, both saved snapshot files and all other
+  web tests assigned to this job. Each worker runs one file at a time. Both
+  share a ten-minute deadline and must finish before generated client checks.
+  Compare `suite=contributor` and `suite=web-rest` within `suite=web`. See the
+  [contributor timings](CONTRIBUTOR_APP.md#focused-browser-check) for individual phases.
 
 For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between
 checkpoints. Write and publication `elapsedMs` start at child launch. The

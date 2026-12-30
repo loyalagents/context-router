@@ -7,7 +7,7 @@ function launch(lane, holdGeneration = false, holdSetup = false, holdGraphql = f
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'source', 'demo', 'historical', 'historical-desktop']) {
+  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'contributor', 'web-rest', 'source', 'demo', 'historical', 'historical-desktop']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
@@ -150,7 +150,7 @@ for (const first of ['prebuild', 'prisma:generate']) {
     await wait('web', 'backend');
     assert.equal(calls.get('web').timeoutMs, first === 'prebuild' ? 298_000 : 295_000);
     assert.equal(calls.get('backend').timeoutMs, 300_000);
-    pass('web', 'backend', 'chromium');
+    pass('web', 'backend', 'chromium', 'contributor', 'web-rest');
     await done;
   });
 }
@@ -164,29 +164,31 @@ test('an exhausted web build budget prevents both builds', { timeout: 5000 }, as
   assert.equal(calls.size, 3);
 });
 
-for (const failed of ['backend', 'chromium', 'web', 'interrupt']) {
-  test('failed ' + failed + ' prevents dependent launches and drains running children', async () => {
-    const { controller, calls, done, wait, pass, fail } = launch('demo');
-    let settled = false;
-    const rejected = assert.rejects(done.finally(() => { settled = true; }), error =>
-      failed === 'interrupt' ? error === controller.signal.reason : error.errors.some(e => e.message === failed));
-    await wait('backend', 'web', 'chromium');
-    const late = failed === 'web' || failed === 'interrupt';
-    if (late) {
-      pass('backend', 'chromium');
-      await wait('source');
-      if (failed === 'interrupt') { controller.abort(); pass('web'); }
-      else fail('web');
-    } else {
-      pass('web');
-      fail(failed);
-    }
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(settled, false);
-    pass(late ? 'source' : failed === 'backend' ? 'chromium' : 'backend');
-    await rejected;
-    assert.equal(calls.size, late ? 6 : 5);
-  });
+for (const [lane, early] of [['demo', 'source'], ['web', 'contributor']]) {
+  for (const failed of ['backend', 'chromium', 'web', 'interrupt']) {
+    test(lane + ' failed ' + failed + ' prevents dependent launches and drains running children', { timeout: 5000 }, async () => {
+      const { controller, calls, done, wait, pass, fail } = launch(lane);
+      let settled = false;
+      const rejected = assert.rejects(done.finally(() => { settled = true; }), error =>
+        failed === 'interrupt' ? error === controller.signal.reason : error.errors.some(e => e.message === failed));
+      await wait('backend', 'web', 'chromium');
+      const late = failed === 'web' || failed === 'interrupt';
+      if (late) {
+        pass('backend', 'chromium');
+        await wait(early);
+        if (failed === 'interrupt') { controller.abort(); pass('web'); }
+        else fail('web');
+      } else {
+        pass('web');
+        fail(failed);
+      }
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(settled, false);
+      pass(late ? early : failed === 'backend' ? 'chromium' : 'backend');
+      await rejected;
+      assert.equal(calls.size, late ? 6 : 5);
+    });
+  }
 }
 
 test('an early test rejection cannot go green or suppress independent tests when Next finishes first', async () => {
@@ -280,7 +282,7 @@ test('failed frozen install drains APT without starting generation, Chromium or 
 });
 
 for (const lane of ['web', 'dashboard']) {
-  test(lane + ' lowers Chromium and backend priority and joins all builds without scheduling tests', { timeout: 5000 }, async () => {
+  test(lane + ' lowers Chromium and backend priority and joins all required work', { timeout: 5000 }, async () => {
     const { calls, done, wait, pass } = launch(lane, true, true);
     await wait('packages', 'apt');
     pass('apt');
@@ -290,11 +292,46 @@ for (const lane of ['web', 'dashboard']) {
     await wait('chromium', 'prisma:generate');
     pass('prisma:generate');
     await wait('backend', 'web');
-    pass('chromium', 'backend', 'web');
+    pass('web', 'chromium', 'backend');
+    if (lane === 'web') {
+      await wait('contributor', 'web-rest');
+      pass('contributor', 'web-rest');
+    }
     await done;
-    assert.equal(calls.size, 7);
+    assert.equal(calls.size, lane === 'web' ? 9 : 7);
     assert.deepEqual(calls.get('chromium').argv, ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web']);
     assert.equal(calls.get('chromium').timeoutMs, 600000);
     for (const [name, options] of calls) assert.equal(options.lowered, name === 'chromium' || name === 'backend');
   });
 }
+
+test('only private contributor journeys overlap Next and both web workers share the deadline', { timeout: 5000 }, async () => {
+  const { calls, done, wait, pass, fail, advance } = launch('web');
+  await wait('backend', 'web', 'chromium');
+  pass('backend');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.has('contributor'), false);
+  pass('chromium');
+  await wait('contributor');
+  assert.equal(calls.has('web-rest'), false);
+  assert.equal(calls.get('contributor').timeoutMs, 600_000);
+  advance(12_000);
+  fail('contributor');
+  await new Promise(resolve => setImmediate(resolve));
+  pass('web');
+  await wait('web-rest');
+  assert.equal(calls.get('web-rest').timeoutMs, 588_000);
+  fail('web-rest');
+  await assert.rejects(done, error => {
+    assert.deepEqual(error.errors.map(e => e.message), ['contributor', 'web-rest']);
+    return true;
+  });
+  assert.notEqual(calls.get('contributor').env.TMPDIR, calls.get('web-rest').env.TMPDIR);
+  for (const lane of ['contributor', 'web-rest']) {
+    const { argv, env } = calls.get(lane);
+    assert.deepEqual(argv, ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/ci-test-partitions.mjs', lane]);
+    assert.equal(env.DATABASE_URL, undefined);
+    assert.equal(env.MIGRATION_TEST_ADMIN_URL, undefined);
+    assert.equal(existsSync(env.TMPDIR), false);
+  }
+});

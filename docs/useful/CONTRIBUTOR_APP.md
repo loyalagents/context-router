@@ -253,14 +253,16 @@ Stop the command after its first successful build. With the
 installed, run from the root
 
 ```sh
-CR_KEEP_TEST_ARTIFACTS=1 node --test apps/web/test/app-contributor-browser.test.mjs
+CR_KEEP_TEST_ARTIFACTS=1 node --unhandled-rejections=strict --test --test-concurrency=2 \
+  apps/web/test/app-contributor-browser.test.mjs \
+  apps/web/test/contributor-boundary-browser.test.mjs
 ```
 
-The test edits a private source copy, checks Context and Session hot reload,
+The browser suite edits private source copies and checks Context and Session hot reload,
 keyboard focus on both assistant cards, draft recovery, competing edits,
 interrupted connections,
 one-use approval, temporary reads, revocation, access Activity, profile
-switches, competing tabs, lost replies and isolated reopens. It also probes the
+switches, competing tabs, lost replies and isolated reopens. The boundary suite probes the
 legacy routes and interrupts a reset during review. The launcher test blocks
 outbound socket connections, including to other local services. Private test copies remain
 in the system temporary directory. Treat them as synthetic evidence.
@@ -287,6 +289,20 @@ session loss and process shutdown. Refresh times include edits and restores.
 sums page creation and navigation, and `tabWaitMs` measures how long the
 test waited for those pages. These intervals overlap. Unmeasured phases are
 null. The records omit paths, URLs, profile data and credentials.
+
+The four P2 journeys start a fresh Chromium process alongside their private
+provider. The launcher waits for complete output before reading each new
+unlock file. No dashboard navigation starts until both processes are ready
+and the origin guard is in place. Compare these overlapping phase totals
+within each launch.
+
+- `browserLaunchMs` includes the pinned executable check and browser launch.
+- `navigationMs` sums dashboard navigations, including the first route.
+- `authenticationMs` measures unlock through the expected UI or intercepted reply.
+- `peerPrepareMs` measures preparing peer clients or tabs, including any
+  navigation or authentication performed during that preparation.
+- `profileSwitchMs` measures confirmation through the observed outcome,
+  including deliberately held, refused and dropped replies.
 
 See [P2 scope and limits](../plans/active/hcp-app-migration/README.md#p2-complete-the-shared-product-flows)
 for remaining work.

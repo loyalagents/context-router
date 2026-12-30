@@ -832,7 +832,7 @@ const webSetupEnv = lane => ({
   CI_APT_RUNNER: '${{ runner.environment }}',
   WEB_PNPM_CACHE: ['browser', 'dashboard'].includes(lane) ? 'miss' : "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}",
   PLAYWRIGHT_BROWSERS_PATH: '${{ runner.temp }}/playwright',
-  ...(['browser', 'demo'].includes(lane) && { LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1' }),
+  ...(['web', 'browser', 'demo'].includes(lane) && { LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1' }),
 });
 const sqliteRunner = lane => 'node scripts/local-migration/ci-sqlite-suites.mjs ' + lane;
 const portable = 'pnpm --filter desktop test';
@@ -983,7 +983,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     env: { ...process.env, ...scenario.env },
   });
   const browsers = '${{ runner.temp }}/playwright';
-  const overlap = lane => ['browser', 'demo'].includes(lane);
+  const overlap = lane => ['web', 'browser', 'demo'].includes(lane);
   const web = lane => overlap(lane) ? 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane :
     'node scripts/local-migration/ci-frontend-pair.mjs ' + lane;
   const prepareWeb = 'bash scripts/local-migration/ci-prepare-web.sh';
@@ -999,20 +999,22 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.ok(!commands(lane).includes(prepareWeb));
     assert.ok(!commands(lane).includes(installBrowserDeps));
     const setup = steps.find(step => step.run === setupWeb(lane));
-    assert.equal(setup['timeout-minutes'], overlap(lane) ? 25 : 22);
+    assert.equal(setup['timeout-minutes'], ['demo', 'browser'].includes(lane) ? 25 : 22);
     assert.deepEqual(setup.env, webSetupEnv(lane));
     assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(web(lane))), [lane]);
-    if (overlap(lane)) assert.equal(steps.at(-2), setup);
+    if (lane === 'web') assert.equal(steps.at(-5), setup);
+    else if (overlap(lane)) assert.equal(steps.at(-2), setup);
     else assert.deepEqual(steps.find(step => step.run === web(lane)).env, {
       PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1',
     });
   }
   const common = jobs.web.steps.filter(step =>
     step.name !== 'Bind tracked schema before generation' && step.name !== 'Prepare pnpm indexes for publication' &&
-    step.uses !== 'actions/cache/save@v5').slice(0, -2);
+    step.uses !== 'actions/cache/save@v5').slice(0, -1);
   const uncached = common.filter(step => step.id !== 'downloads').map(step => step.run === setupWeb('web')
-    ? { ...step, run: setupWeb('dashboard'), env: webSetupEnv('dashboard') } : step);
+    ? { ...step, name: 'Install dependencies, generate Prisma, build both apps and install pinned Chromium',
+        run: setupWeb('dashboard'), env: webSetupEnv('dashboard') } : step);
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), uncached);
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   assert.equal(jobs.dashboard.steps.at(-1)['timeout-minutes'], 16);
@@ -1020,13 +1022,13 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.deepEqual(jobs[lane].steps.slice(0, -2), (lane === 'browser' ? uncached : common).slice(0, -2));
     assert.equal(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
-  assert.equal(jobs.web.steps.at(-2).run, web('web'));
-  assert.equal(jobs.web.steps.at(-2)['timeout-minutes'], 11);
-  for (const lane of ['web', 'demo', 'browser']) assert.equal(jobs[lane].steps.at(-2)['working-directory'], undefined);
+  assert.equal(jobs.web.steps.at(-5).run, web('web'));
+  assert.equal(jobs.web.steps.at(-5)['working-directory'], undefined);
+  for (const lane of ['demo', 'browser']) assert.equal(jobs[lane].steps.at(-2)['working-directory'], undefined);
   const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
   const historicalCommands = Object.keys(jobs).flatMap(commands).filter(cmd =>
     cmd.startsWith('node scripts/local-migration/ci-test-partitions.mjs ') ||
-    cmd.startsWith('node scripts/local-migration/ci-frontend-overlap.mjs demo') ||
+    cmd === web('web') || cmd === web('demo') ||
     cmd.startsWith('node scripts/local-migration/ci-frontend-pair.mjs ') || cmd.includes('examples/demo-10-2026/'));
   assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web'), web('dashboard')].sort());
   const maintenance = parse(await readFile(ciPath, 'utf8'));

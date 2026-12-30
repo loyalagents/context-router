@@ -34,7 +34,8 @@ test('contributor phases add only completed, allowlisted measurements across rep
   let clock = 0;
   const timer = contributorTiming({ enabled: true, restart: false, now: () => clock, report: row => rows.push(row) });
   for (const key of ['contextRefreshMs', 'contextRefreshMs', 'sessionRefreshMs', 'competingRefreshMs',
-    'authenticationMs', 'sessionLossMs', 'tabPrepareMs', 'tabWaitMs', 'shutdownMs', 'private-data']) {
+    'authenticationMs', 'sessionLossMs', 'tabPrepareMs', 'tabWaitMs', 'shutdownMs',
+    'navigationMs', 'navigationMs', 'peerPrepareMs', 'profileSwitchMs', 'browserLaunchMs', 'private-data']) {
     const done = timer.phase(key);
     clock += 5;
     done();
@@ -46,6 +47,7 @@ test('contributor phases add only completed, allowlisted measurements across rep
     type: 'context-router.contributor-phases', version: 1, restart: false,
     contextRefreshMs: 10, sessionRefreshMs: 5, competingRefreshMs: 5, authenticationMs: 5,
     sessionLossMs: 5, tabPrepareMs: 5, tabWaitMs: 5, shutdownMs: 5, focusRetryMs: null,
+    navigationMs: 10, peerPrepareMs: 5, profileSwitchMs: 5, browserLaunchMs: 5,
   });
   assert.ok(!JSON.stringify(rows).includes('private-data'));
   const disabled = contributorTiming({ enabled: false, report: row => rows.push(row) });
@@ -175,4 +177,22 @@ test('uncompleted phases remain unknown and timing failures cannot fail startup'
     const broken = createFixtureTiming({ enabled, now() { throw Error('clock'); }, report() { throw Error('report'); } });
     broken.start('chromiumMs')(); broken.setupComplete(); broken.cleanupStarted(); broken.finish();
   }
+});
+
+test('P2 timings retain the first navigation and only count known compilation routes', () => {
+  let clock = 0;
+  const rows = [];
+  const timer = contributorTiming({ enabled: true, now: () => clock, report: row => rows.push(row) });
+  const first = timer.firstRoute();
+  clock += 50;
+  first();
+  const peer = timer.firstRoute();
+  clock += 30;
+  peer();
+  timer.finish(['permissions', 'profiles', 'activity', 'private'].map(
+    route => 'Compiled /dashboard/' + route + ' in 250ms').join('\n'));
+  assert.equal(rows[0].firstRouteMs, 50);
+  assert.equal(rows[0].compileCount, 3);
+  assert.equal(rows[0].compileMs, 750);
+  assert.ok(!JSON.stringify(rows).includes('private'));
 });

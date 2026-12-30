@@ -87,6 +87,12 @@ case "$*" in
   'pnpm --filter web run prebuild')
     [[ -f packages.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" && -z "\${CR_CI_WEBPACK_CACHE:-}" ]]
     name=graphql code=$GRAPHQL ;;
+  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs contributor'|\
+  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web-rest')
+    [[ -f install.done && -f backend.done && "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" ]]
+    if [[ "$*" == *web-rest ]]; then [[ -f build.done ]]; fi
+    echo ran > "\${!#}.done"
+    exit 0 ;;
   'pnpm --filter web exec node ../../scripts/local-migration/build-next.mjs')
     [[ "$CR_CI_WEBPACK_CACHE" == memory ]]
     [[ -f prisma.done && -f graphql.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" ]]
@@ -199,8 +205,12 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
   ]) {
     const { result, done } = await start(t, { INSTALL: install, BUILD: build, BACKEND: backend });
     if (install === '0' && build === '0' && backend === '0') {
-      await result;
+      const { stdout } = await result;
+      for (const name of ['contributor', 'web-rest', 'web'])
+        assert.equal(stdout.split('frontend-timing: suite=' + name + ' elapsedMs=').length, 2);
       assert.equal(await done('diagnostic'), 'attempted');
+      assert.equal(await done('contributor'), 'ran');
+      assert.equal(await done('web-rest'), 'ran');
     } else {
       await assert.rejects(result, { code: 1 });
       await assert.rejects(done('diagnostic'), { code: 'ENOENT' });

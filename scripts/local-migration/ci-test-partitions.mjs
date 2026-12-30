@@ -50,14 +50,22 @@ export function partition(files, lane) {
 }
 
 export function webArguments(lane) {
-  assert.ok(lane === 'web' || Object.hasOwn(webGroups, lane));
+  const serial = lane === 'contributor' || lane === 'web-rest';
+  const group = serial ? 'web' : lane;
+  assert.ok(group === 'web' || Object.hasOwn(webGroups, group));
   const files = readdirSync(webRoot).filter(name => name.endsWith('.test.mjs')).sort()
     .map(name => path.join(webRoot, name));
-  const selected = partition(files, lane);
-  // Keep snapshots pinned and individually runnable, but share the two
-  // frontend-build file slots with the shorter web tests in CI.
-  if (lane === 'web') selected.push(...partition(files, 'snapshots'));
-  return ['--unhandled-rejections=strict', '--test', '--test-concurrency=2', ...selected];
+  let selected = partition(files, group);
+  if (group === 'web') selected.push(...partition(files, 'snapshots'));
+  // The standalone web command keeps the complete group. In CI only the
+  // staged contributor journeys may run before the production build.
+  if (serial) {
+    const [journeys] = webFiles('app-contributor-browser');
+    assert.ok(selected.includes(journeys), 'Missing contributor journeys');
+    selected = lane === 'contributor' ? [journeys] : selected.filter(file => file !== journeys);
+    assert.ok(selected.length, 'Empty frontend worker');
+  }
+  return ['--unhandled-rejections=strict', '--test', '--test-concurrency=' + (serial ? 1 : 2), ...selected];
 }
 
 export function historicalArguments(lane) {
