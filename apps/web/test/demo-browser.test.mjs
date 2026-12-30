@@ -9,6 +9,8 @@ const navigation=[
  ['Preference Schema','/dashboard/schema'],['Permission Grants','/dashboard/permissions'],
 ];
 
+// Run independent compact cases during each full import. Only the next
+// eligible full demo can take the prepared store, even under a name filter.
 test('selected-agent drawer grants sensitive reads, preserves drafts and shows session audit events', {timeout:90000}, async t => {
   const f = await browserFixture(t, { demo: true, healthDemo: true, nextDashboard: true }); f.page.setDefaultTimeout(10000);
   const fs = await import('node:fs/promises'), path = await import('node:path');
@@ -79,6 +81,20 @@ test('selected-agent drawer grants sensitive reads, preserves drafts and shows s
   assert.equal((await health()).count, 25, 'locking does not terminate or renew the allowance');
 });
 
+test('demo connection details, inspect focus and current labels stay attached to their exact connection', {timeout:60000}, async t=>{
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
+ const rows=f.page.locator('.demo-client-card');await rows.first().waitFor();
+ const labels=await rows.locator('.demo-client-name').allTextContents();assert.match(labels[0],/Claude Code — reader/);assert.match(labels.at(-1),/revoked/);
+ const card=rows.first();assert.equal(await card.getByRole('button',{name:/Inspect /}).isVisible(),false);
+ await card.locator('summary').click();await card.getByRole('button',{name:/Inspect /}).click();
+ const panel=card.getByRole('region',{name:'Connection inspection'});await panel.waitFor();assert.equal(await panel.evaluate(el=>el===document.activeElement),true);
+ await panel.getByRole('heading',{name:'CLI maximum policy',exact:true}).waitFor();
+ assert.equal(await rows.nth(1).getByRole('region',{name:'Connection inspection'}).count(),0);
+ await f.page.getByText('Demo walkthrough (optional)',{exact:true}).click();await f.page.getByRole('button',{name:'Copy step 1 prompt',exact:true}).waitFor();
+ assert.equal(await f.page.getByRole('button',{name:'Review access',exact:true}).isDisabled(),true); // Source-only demo has no bound native client.
+});
+
 test('demo plain-text editor preserves string type, pending draft identity and persisted changes', {timeout:60000},async t=>{
  const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
  const original=(await f.graphql('query { activePreferences { id slug value } }')).activePreferences;
@@ -119,6 +135,46 @@ test('demo structured editor validates JSON and a session lock clears a pending 
  await f.page.getByRole('button',{name:'Save changes',exact:true}).click();await waiting;
  await f.page.getByRole('button',{name:'Lock dashboard',exact:true}).click();await f.page.getByLabel('Unlock token').waitFor();release();
  assert.equal(await f.page.getByRole('complementary',{name:'Context details'}).count(),0);
+});
+
+test('seeded demo client rename preserves historical attribution and exact activity navigation', {timeout:60000}, async t=>{
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);
+ // Presentation metadata only: this source fixture is not native mode-switch proof.
+ await f.page.route('**/api/local/capabilities',async route=>{
+  const response=await route.fetch(),body=await response.json();
+  if(response.status()===200)body.runtime={mode:'demo',launcher:'native',generation:'c'.repeat(32),storeId:'b'.repeat(32)};
+  await route.fulfill({response,json:body});
+ });
+ const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
+ const {readFile}=await import('node:fs/promises');
+ const receipt=JSON.parse(await readFile(f.root+'/demo/generation.json'));
+ const id=receipt.clients.agentA,key='local:'+id,slug='home.demo001.renamed_note',label='Demo laptop 東京';
+ const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-a.token');
+ try{
+  await call(peer,'mutatePreferences',{operation:'CREATE_DEFINITION',definition:{slug,description:'Owned rename integration fixture',valueType:'STRING',scope:'GLOBAL',isSensitive:false}});
+  await call(peer,'mutatePreferences',{operation:'SET_PREFERENCE',preference:{slug,value:'"retained demo note"'}});
+ }finally{await peer.close();}
+ const history=()=>{const c=f.database.connect();try{return c.all('SELECT id,actor_client_key,before_state,after_state FROM preference_audit_events WHERE subject_slug=? ORDER BY id',[slug]);}finally{c.close();}};
+ const before=history();assert.ok(before.length>=2);assert.ok(before.every(event=>event.actor_client_key===key));
+ await f.page.goto(f.ready.origin+'/dashboard/permissions');await f.page.getByLabel('Unlock token').fill(f.bootstrap);await f.page.getByRole('button',{name:'Unlock local dashboard'}).click();
+ await f.page.locator('.demo-client-card').filter({has:f.page.getByRole('button',{name:'Edit permissions '+id,exact:true})}).locator('summary').click();
+ await f.page.getByRole('button',{name:'Rename '+id,exact:true}).click();await f.page.getByLabel('Connection name',{exact:true}).fill(label);await f.page.getByRole('button',{name:'Save name'}).click();await f.page.getByRole('status',{name:'Connection name saved',exact:true}).waitFor();
+ await f.page.getByRole('link',{name:'View activity '+id,exact:true}).click();
+ for(const tab of ['Assistant access','Context changes']){
+  await f.page.getByRole('tab',{name:tab,exact:true}).click();const panel=f.page.getByRole('tabpanel',{name:tab,exact:true});
+  if(tab==='Context changes'){await panel.getByText('Filter activity',{exact:true}).click();await panel.getByRole('button',{name:'More filters',exact:true}).click();}
+  assert.equal(new URL(f.page.url()).hash,'#mcp-client='+id);assert.equal(await panel.getByLabel(tab==='Context changes'?'Actor client key':'Client key').inputValue(),key);
+  await panel.getByText(label,{exact:true}).first().waitFor();
+  const row=panel.getByRole('button').filter({hasText:tab==='Context changes'?'Memory set':'requested a memory change'}).first();await row.click();
+  await panel.getByText('Client key: '+key,{exact:true}).waitFor();await f.page.getByRole('complementary',{name:'Demo mode'}).waitFor();
+ }
+ assert.deepEqual(history(),before,'rename must leave existing audit payloads and exact actor keys intact');
+ await f.page.goto(f.ready.origin+'/dashboard/preferences');await f.page.getByLabel('Search your context').fill(slug);await f.page.getByRole('region',{name:'Saved context'}).getByRole('button').first().click();await f.page.getByText(label,{exact:true}).waitFor();await f.page.getByText('Technical details',{exact:true}).click();
+ assert.ok((await f.page.textContent('body')).includes(key));await f.page.getByRole('complementary',{name:'Demo mode'}).waitFor();
+ const after=JSON.parse(f.cli('local-mcp.js','list').stdout).result;
+ assert.equal(after.find(client=>client.id===id).label,label);
+ assert.equal(after.find(client=>client.id===receipt.clients.agentB).label,'Claude Code — reader');
+ assert.deepEqual(JSON.parse(await readFile(f.root+'/demo/generation.json')),receipt);
 });
 
 for(const demo of [false,true])test(`${demo?'demo':'personal'} uses its intended dashboard and navigation`,{timeout:60000},async t=>{
@@ -163,46 +219,6 @@ for(const demo of [false,true])test(`${demo?'demo':'personal'} uses its intended
 
 });
 
-test('seeded demo client rename preserves historical attribution and exact activity navigation', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);
- // Presentation metadata only: this source fixture is not native mode-switch proof.
- await f.page.route('**/api/local/capabilities',async route=>{
-  const response=await route.fetch(),body=await response.json();
-  if(response.status()===200)body.runtime={mode:'demo',launcher:'native',generation:'c'.repeat(32),storeId:'b'.repeat(32)};
-  await route.fulfill({response,json:body});
- });
- const {connect,call}=await import('../../backend/scripts/demo/mcp-import.mjs');
- const {readFile}=await import('node:fs/promises');
- const receipt=JSON.parse(await readFile(f.root+'/demo/generation.json'));
- const id=receipt.clients.agentA,key='local:'+id,slug='home.demo001.renamed_note',label='Demo laptop 東京';
- const peer=await connect(Number(new URL(f.ready.mcpOrigin).port),f.root+'/demo/exports/agent-a.token');
- try{
-  await call(peer,'mutatePreferences',{operation:'CREATE_DEFINITION',definition:{slug,description:'Owned rename integration fixture',valueType:'STRING',scope:'GLOBAL',isSensitive:false}});
-  await call(peer,'mutatePreferences',{operation:'SET_PREFERENCE',preference:{slug,value:'"retained demo note"'}});
- }finally{await peer.close();}
- const history=()=>{const c=f.database.connect();try{return c.all('SELECT id,actor_client_key,before_state,after_state FROM preference_audit_events WHERE subject_slug=? ORDER BY id',[slug]);}finally{c.close();}};
- const before=history();assert.ok(before.length>=2);assert.ok(before.every(event=>event.actor_client_key===key));
- await f.page.goto(f.ready.origin+'/dashboard/permissions');await f.page.getByLabel('Unlock token').fill(f.bootstrap);await f.page.getByRole('button',{name:'Unlock local dashboard'}).click();
- await f.page.locator('.demo-client-card').filter({has:f.page.getByRole('button',{name:'Edit permissions '+id,exact:true})}).locator('summary').click();
- await f.page.getByRole('button',{name:'Rename '+id,exact:true}).click();await f.page.getByLabel('Connection name',{exact:true}).fill(label);await f.page.getByRole('button',{name:'Save name'}).click();await f.page.getByRole('status',{name:'Connection name saved',exact:true}).waitFor();
- await f.page.getByRole('link',{name:'View activity '+id,exact:true}).click();
- for(const tab of ['Assistant access','Context changes']){
-  await f.page.getByRole('tab',{name:tab,exact:true}).click();const panel=f.page.getByRole('tabpanel',{name:tab,exact:true});
-  if(tab==='Context changes'){await panel.getByText('Filter activity',{exact:true}).click();await panel.getByRole('button',{name:'More filters',exact:true}).click();}
-  assert.equal(new URL(f.page.url()).hash,'#mcp-client='+id);assert.equal(await panel.getByLabel(tab==='Context changes'?'Actor client key':'Client key').inputValue(),key);
-  await panel.getByText(label,{exact:true}).first().waitFor();
-  const row=panel.getByRole('button').filter({hasText:tab==='Context changes'?'Memory set':'requested a memory change'}).first();await row.click();
-  await panel.getByText('Client key: '+key,{exact:true}).waitFor();await f.page.getByRole('complementary',{name:'Demo mode'}).waitFor();
- }
- assert.deepEqual(history(),before,'rename must leave existing audit payloads and exact actor keys intact');
- await f.page.goto(f.ready.origin+'/dashboard/preferences');await f.page.getByLabel('Search your context').fill(slug);await f.page.getByRole('region',{name:'Saved context'}).getByRole('button').first().click();await f.page.getByText(label,{exact:true}).waitFor();await f.page.getByText('Technical details',{exact:true}).click();
- assert.ok((await f.page.textContent('body')).includes(key));await f.page.getByRole('complementary',{name:'Demo mode'}).waitFor();
- const after=JSON.parse(f.cli('local-mcp.js','list').stdout).result;
- assert.equal(after.find(client=>client.id===id).label,label);
- assert.equal(after.find(client=>client.id===receipt.clients.agentB).label,'Claude Code — reader');
- assert.deepEqual(JSON.parse(await readFile(f.root+'/demo/generation.json')),receipt);
-});
-
 test('demo uses the installed local model for smart search while keeping historical identity visible', {timeout:60000}, async t=>{
  const f=await browserFixture(t,{demo:true,model:true,nextDashboard:true});f.page.setDefaultTimeout(10000);
  await f.page.route('**/api/local/capabilities',async route=>{
@@ -234,54 +250,6 @@ test('demo uses the installed local model for smart search while keeping histori
  const results=f.page.getByLabel('Smart search results');await results.getByText('Synthetic historical travel match',{exact:true}).waitFor();
  await results.getByText(slug,{exact:true}).waitFor();assert.equal(f.peer.state.completionBodies.length,1);
  await banner.waitFor();assert.equal((await f.graphql('query { activePreferences { slug } }')).activePreferences.length,192);
-});
-
-test('demo navigation retains its shell, protects edits and makes memory selection keyboard accessible', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
- const nav=f.page.getByRole('navigation',{name:'Main navigation'}),list=f.page.getByRole('region',{name:'Saved context'});
- await f.page.evaluate(()=>{window.demoShellNode=document.querySelector('.demo-sidebar');window.demoDocument=document;});
- for(const [name,heading] of [['Connections','Connections'],['Activity','Activity'],['Context','Your context']]){
-  await nav.getByRole('link',{name,exact:true}).click();await f.page.getByRole('heading',{name:heading,exact:true}).waitFor();
-  assert.equal(await f.page.evaluate(()=>window.demoShellNode===document.querySelector('.demo-sidebar')&&window.demoDocument===document),true);
-  if(name==='Activity')assert.equal(await f.page.getByRole('tab',{name:'Assistant access',exact:true}).getAttribute('aria-selected'),'true');
- }
- await list.getByRole('button').first().waitFor();
- assert.equal(await list.locator('button[tabindex="0"]').count(),1);
- await list.locator('button[tabindex="0"]').focus();await f.page.keyboard.press('ArrowDown');
- assert.equal(await list.getByRole('button').nth(1).getAttribute('aria-pressed'),'true');
- await f.page.keyboard.press('End');assert.equal(await list.getByRole('button').last().getAttribute('aria-pressed'),'true');
- await f.page.keyboard.press('Home');assert.equal(await list.getByRole('button').first().getAttribute('aria-pressed'),'true');
- await f.page.keyboard.press('Tab');assert.equal(await f.page.getByRole('button',{name:'Edit context',exact:true}).evaluate(el=>el===document.activeElement),true);
- const top=(await list.boundingBox()).y;await f.page.getByRole('button',{name:'Edit context',exact:true}).click();
- const editor=f.page.locator('.demo-inspector textarea');await editor.fill('Unsaved navigation fixture');
- assert.equal((await list.boundingBox()).y,top,'edit notice must not shift the list');
- for(const link of [nav.getByRole('link',{name:'Connections',exact:true}), f.page.getByRole('link',{name:'Context Router',exact:true}), f.page.getByRole('link',{name:'Connect to AI',exact:true})]){
-  f.page.once('dialog',dialog=>dialog.dismiss());await link.click();assert.equal(await editor.inputValue(),'Unsaved navigation fixture');
- }
- f.page.once('dialog',dialog=>dialog.accept());await nav.getByRole('link',{name:'Activity',exact:true}).click();await f.page.getByRole('heading',{name:'Activity',exact:true}).waitFor();
- await nav.getByRole('link',{name:'Context',exact:true}).click();await list.waitFor();
- for(const [width,height] of [[1280,720],[1440,900],[1920,1080]]){await f.page.setViewportSize({width,height});assert.equal(await f.page.evaluate(()=>document.documentElement.scrollHeight>window.innerHeight+1),false);assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);}
- await f.page.getByRole('button',{name:'Add or import',exact:true}).click();const tools=f.page.getByRole('region',{name:'Context tools'});
- assert.equal(await tools.evaluate(el=>el===document.activeElement),true);assert.ok((await tools.boundingBox()).y<(await list.boundingBox()).y);
- await f.page.getByRole('button',{name:'Add or import',exact:true}).click();
- await f.page.getByText('More tools',{exact:true}).click();await f.page.getByRole('link',{name:'Memory fields',exact:true}).click();
- await f.page.getByRole('heading',{name:'Memory fields',exact:true}).waitFor();
- await f.page.locator('.demo-more[open]').waitFor();assert.equal(await f.page.getByRole('link',{name:'Memory fields',exact:true}).getAttribute('aria-current'),'page');
- assert.equal(await f.page.getByRole('link',{name:'Back to Dashboard',exact:true}).count(),0);
-});
-
-test('demo connection details, inspect focus and current labels stay attached to their exact connection', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
- await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
- const rows=f.page.locator('.demo-client-card');await rows.first().waitFor();
- const labels=await rows.locator('.demo-client-name').allTextContents();assert.match(labels[0],/Claude Code — reader/);assert.match(labels.at(-1),/revoked/);
- const card=rows.first();assert.equal(await card.getByRole('button',{name:/Inspect /}).isVisible(),false);
- await card.locator('summary').click();await card.getByRole('button',{name:/Inspect /}).click();
- const panel=card.getByRole('region',{name:'Connection inspection'});await panel.waitFor();assert.equal(await panel.evaluate(el=>el===document.activeElement),true);
- await panel.getByRole('heading',{name:'CLI maximum policy',exact:true}).waitFor();
- assert.equal(await rows.nth(1).getByRole('region',{name:'Connection inspection'}).count(),0);
- await f.page.getByText('Demo walkthrough (optional)',{exact:true}).click();await f.page.getByRole('button',{name:'Copy step 1 prompt',exact:true}).waitFor();
- assert.equal(await f.page.getByRole('button',{name:'Review access',exact:true}).isDisabled(),true); // Source-only demo has no bound native client.
 });
 
 test('demo preserves permission drafts during passive refresh and keeps a tab stop after a filtered memory edit', {timeout:60000}, async t=>{
@@ -328,4 +296,38 @@ test('demo access summaries preserve mixed, unavailable and definition-managemen
  assert.doesNotMatch(await row(receipt.clients.agentB).innerText(),/Can read 0|Cannot change/);
  await row(receipt.clients.agentC).getByText(/Can read 145 fields/).waitFor();
  assert.doesNotMatch(await row(receipt.clients.agentC).innerText(),/Cannot change/);
+});
+
+test('demo navigation retains its shell, protects edits and makes memory selection keyboard accessible', {timeout:60000}, async t=>{
+ const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const nav=f.page.getByRole('navigation',{name:'Main navigation'}),list=f.page.getByRole('region',{name:'Saved context'});
+ await f.page.evaluate(()=>{window.demoShellNode=document.querySelector('.demo-sidebar');window.demoDocument=document;});
+ for(const [name,heading] of [['Connections','Connections'],['Activity','Activity'],['Context','Your context']]){
+  await nav.getByRole('link',{name,exact:true}).click();await f.page.getByRole('heading',{name:heading,exact:true}).waitFor();
+  assert.equal(await f.page.evaluate(()=>window.demoShellNode===document.querySelector('.demo-sidebar')&&window.demoDocument===document),true);
+  if(name==='Activity')assert.equal(await f.page.getByRole('tab',{name:'Assistant access',exact:true}).getAttribute('aria-selected'),'true');
+ }
+ await list.getByRole('button').first().waitFor();
+ assert.equal(await list.locator('button[tabindex="0"]').count(),1);
+ await list.locator('button[tabindex="0"]').focus();await f.page.keyboard.press('ArrowDown');
+ assert.equal(await list.getByRole('button').nth(1).getAttribute('aria-pressed'),'true');
+ await f.page.keyboard.press('End');assert.equal(await list.getByRole('button').last().getAttribute('aria-pressed'),'true');
+ await f.page.keyboard.press('Home');assert.equal(await list.getByRole('button').first().getAttribute('aria-pressed'),'true');
+ await f.page.keyboard.press('Tab');assert.equal(await f.page.getByRole('button',{name:'Edit context',exact:true}).evaluate(el=>el===document.activeElement),true);
+ const top=(await list.boundingBox()).y;await f.page.getByRole('button',{name:'Edit context',exact:true}).click();
+ const editor=f.page.locator('.demo-inspector textarea');await editor.fill('Unsaved navigation fixture');
+ assert.equal((await list.boundingBox()).y,top,'edit notice must not shift the list');
+ for(const link of [nav.getByRole('link',{name:'Connections',exact:true}), f.page.getByRole('link',{name:'Context Router',exact:true}), f.page.getByRole('link',{name:'Connect to AI',exact:true})]){
+  f.page.once('dialog',dialog=>dialog.dismiss());await link.click();assert.equal(await editor.inputValue(),'Unsaved navigation fixture');
+ }
+ f.page.once('dialog',dialog=>dialog.accept());await nav.getByRole('link',{name:'Activity',exact:true}).click();await f.page.getByRole('heading',{name:'Activity',exact:true}).waitFor();
+ await nav.getByRole('link',{name:'Context',exact:true}).click();await list.waitFor();
+ for(const [width,height] of [[1280,720],[1440,900],[1920,1080]]){await f.page.setViewportSize({width,height});assert.equal(await f.page.evaluate(()=>document.documentElement.scrollHeight>window.innerHeight+1),false);assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);}
+ await f.page.getByRole('button',{name:'Add or import',exact:true}).click();const tools=f.page.getByRole('region',{name:'Context tools'});
+ assert.equal(await tools.evaluate(el=>el===document.activeElement),true);assert.ok((await tools.boundingBox()).y<(await list.boundingBox()).y);
+ await f.page.getByRole('button',{name:'Add or import',exact:true}).click();
+ await f.page.getByText('More tools',{exact:true}).click();await f.page.getByRole('link',{name:'Memory fields',exact:true}).click();
+ await f.page.getByRole('heading',{name:'Memory fields',exact:true}).waitFor();
+ await f.page.locator('.demo-more[open]').waitFor();assert.equal(await f.page.getByRole('link',{name:'Memory fields',exact:true}).getAttribute('aria-current'),'page');
+ assert.equal(await f.page.getByRole('link',{name:'Back to Dashboard',exact:true}).count(),0);
 });

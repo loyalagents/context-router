@@ -5,7 +5,7 @@ import { unlock, savedPreferences, analyzeSynthetic, applyCounter, holdSavedRead
 
 for (const failRead of [false, true]) {
   test(`a single lost response refreshes without inferring no commit; first read failure=${failRead}`, { timeout: 60000 }, async t => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: true });
     await unlock(f);
     await analyzeSynthetic(f, [['profile.first_name', 'Unconfirmed proposal']]);
     let reads = 0;
@@ -41,7 +41,7 @@ for (const failRead of [false, true]) {
 
 for (const exit of ['lock', 'expiry', 'navigation']) {
   test(`delayed document refresh cannot restore preferences after ${exit}`, { timeout: 60000 }, async t => {
-    const f = await browserFixture(t, { model: true });
+    const f = await browserFixture(t, { model: true, nextModel: exit !== 'navigation' });
     await unlock(f);
     await analyzeSynthetic(f, [['profile.first_name', 'Protected refresh value']]);
     const held = await holdSavedRead(f.page);

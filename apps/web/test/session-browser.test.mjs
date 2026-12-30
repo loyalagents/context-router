@@ -9,7 +9,7 @@ test(
   'disconnected authenticated and locked tabs retire their unusable unlock forms',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await f.page.goto(f.ready.origin + '/dashboard');
     await f.page.getByLabel('Unlock token').fill(f.bootstrap);
     await f.page.getByRole('button', { name: 'Unlock local dashboard' }).click();
@@ -41,7 +41,7 @@ test(
   'disconnected session restoration retires the unlock form',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await f.page.goto(f.ready.origin + '/dashboard');
     await f.page.getByLabel('Unlock token').fill(f.bootstrap);
     await f.page.getByRole('button', { name: 'Unlock local dashboard' }).click();
@@ -58,7 +58,7 @@ test(
   'live session rejection permits a fresh unlock and ignores a delayed failure after Lock',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     const unlock = async (code) => {
       await f.page.getByLabel('Unlock token').fill(code);
       await f.page.getByRole('button', { name: 'Unlock local dashboard' }).click();
@@ -123,7 +123,7 @@ test(
   'unlock capacity feedback permits retry of the same unconsumed token',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await f.page.goto(f.ready.origin + '/dashboard');
     let attempts = 0;
     await f.page.route('**/api/local/unlock', (route) => {
@@ -160,7 +160,7 @@ test(
   'capability failure after unlock does not suggest reusing a consumed token',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await f.page.goto(f.ready.origin + '/dashboard');
     await f.page.route('**/api/local/capabilities', (route) =>
       route.fulfill({ status: 429, body: '{}' }),
@@ -188,7 +188,7 @@ test(
   'production dashboard hydrates with nonce CSP, unlocks without Auth0 and edits local profile',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     const response = await f.page.goto(f.ready.origin + '/dashboard');
     assert.equal(response.status(), 200);
     assert.match(response.headers()['content-security-policy'], /nonce-/);
@@ -270,7 +270,7 @@ test(
   'an idle browser clears private state at the authenticated absolute lifetime',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await f.page.clock.install();
     await f.page.goto(f.ready.origin + '/dashboard');
     await f.page.getByLabel('Unlock token').fill(f.bootstrap);
@@ -296,7 +296,7 @@ test(
   'history masks archived and legacy payloads, confirms both-stream clear and preserves live memory',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await f.page.goto(f.ready.origin + '/dashboard');
     await f.page.getByLabel('Unlock token').fill(f.bootstrap);
     await f.page
@@ -414,7 +414,7 @@ test(
   'history clear invalidates hidden tabs and rejects an older response in another browser window',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     // Seed before navigation so the direct SQLite write cannot race dashboard requests.
     const c = f.database.connect();
     try {
@@ -520,7 +520,7 @@ test(
   'locking during a history clear discards the delayed result without publishing into a closed view',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await f.page.goto(f.ready.origin + '/dashboard/history');
     await f.page.getByLabel('Unlock token').fill(f.bootstrap);
     await f.page
@@ -574,7 +574,7 @@ test(
   'no-model browser creates, edits, exports and archives a personal definition while manual memory remains separate',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'prepared' });
     await f.page.goto(f.ready.origin + '/dashboard/schema');
     await f.page.getByLabel('Unlock token').fill(f.bootstrap);
     await f.page
@@ -662,7 +662,7 @@ test(
   'hostile browser origin and ambient cookies cannot access either authority; RSC shells contain no private data',
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t);
+    const f = await browserFixture(t, { nextManual: 'none' });
     await f.page.goto(f.ready.origin + '/dashboard');
     await f.page.getByLabel('Unlock token').fill(f.bootstrap);
     await f.page

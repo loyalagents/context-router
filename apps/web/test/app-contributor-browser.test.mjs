@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { contributorCacheEnv } from './browser-processes.mjs';
+import { contributorCacheEnv, runContributorTabs } from './browser-processes.mjs';
 import { contributorTiming } from './fixture-timing.mjs';
 import { localUiBrowserPrerequisite } from '../../../scripts/local-migration/local-ui-browser.mjs';
 
@@ -92,6 +92,7 @@ async function run(t, fixture, args = [], approve = true) {
     }
   });
   const stop = async () => {
+    const stopped = timing.phase('shutdownMs');
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     const deadline = setTimeout(() => child.kill('SIGKILL'), 15000);
     try {
@@ -100,6 +101,7 @@ async function run(t, fixture, args = [], approve = true) {
       clearTimeout(deadline);
     }
     assert.doesNotMatch(error, /FORBIDDEN_EGRESS/);
+    stopped();
   };
   t.after(async () => {
     try {
@@ -110,8 +112,10 @@ async function run(t, fixture, args = [], approve = true) {
     if (approve === 'interrupt' && text.includes('Type approve')) {
       return {
         interrupt: async () => {
+          const stopped = timing.phase('shutdownMs');
           child.kill('SIGKILL');
           assert.deepEqual(await closed, [null, 'SIGKILL']);
+          stopped();
         },
       };
     }
@@ -262,9 +266,11 @@ test(
     ]) {
       assert.equal((await post(origin, 'unlock', { code }, headers)).status, 403);
     }
+    const loggedIn = timing.phase('authenticationMs');
     const login = await post(origin, 'unlock', { code });
     assert.equal(login.status, 200);
     const { session, csrf } = await login.json();
+    loggedIn();
     const auth = { 'x-cr-session': session, 'x-cr-csrf': csrf };
     assert.equal((await post(origin, 'unlock', { code })).status, 401);
     assert.equal((await post(origin, 'entries', {}, { 'x-cr-session': session })).status, 401);
@@ -342,7 +348,9 @@ test(
     await paused.interrupt();
     async function reopened(args, approve) {
       const next = await run(t, fixture, args, approve);
+      const loggedIn = next.timing.phase('authenticationMs');
       const { session, csrf } = await (await post(next.origin, 'unlock', { code: next.code })).json();
+      loggedIn();
       const current = await (
         await post(next.origin, 'entries', {}, { 'x-cr-session': session, 'x-cr-csrf': csrf })
       ).json();
@@ -1196,16 +1204,13 @@ async function checkTransientFocus(page, wording, marker, failure) {
   await page.unroute('**/manage/app/*', intercept);
 }
 
-async function checkSessionLoss(browser, server) {
-  for (const outcome of ['changed', 'lock', 'pagehide', 'expired', 'denied', 'malformed', 'late']) {
+async function checkSessionLoss(browser, server, prestart) {
+  const outcomes = ['changed', 'lock', 'pagehide', 'expired', 'denied', 'malformed', 'late'];
+  const options = { prestart, timing: server.timing };
+  await runContributorTabs(browser, server.origin, outcomes, options, async (outcome, tab) => {
     const sessionReply = ['denied', 'malformed', 'late'].includes(outcome);
-    const tab = await browser.newPage();
     const release = Promise.withResolvers();
     try {
-      await tab.route('**/*', (route) =>
-        new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort(),
-      );
-      await tab.goto(server.origin + '/dashboard');
       if (outcome === 'expired') {
         // Shorten only the browser deadline so the delayed probe can still
         // complete within its own five-second network timeout.
@@ -1261,9 +1266,8 @@ async function checkSessionLoss(browser, server) {
       throw new Error('Session probe case ' + outcome, { cause: error });
     } finally {
       release.resolve();
-      await tab.close();
     }
-  }
+  });
 }
 
 test(
@@ -1293,9 +1297,11 @@ test(
       const loaded = server.timing.firstRoute();
       await page.goto(server.origin + '/dashboard', { timeout: 65000 });
       loaded();
+      const loggedIn = server.timing.phase('authenticationMs');
       await page.getByLabel('Unlock code').fill(server.code);
       await page.getByRole('button', { name: 'Unlock dashboard' }).click();
       await page.getByRole('heading', { name: 'Your context' }).waitFor();
+      loggedIn();
       server.timing.authenticated();
       return server;
     };
@@ -1303,11 +1309,13 @@ test(
     const target = path.join(fixture.app, 'contributor/Context.tsx');
     const original = fs.readFileSync(target, 'utf8');
     await page.getByLabel('Search your context').fill('checklist');
+    const refreshedContext = first.timing.phase('contextRefreshMs');
     fs.writeFileSync(target, original.replace('Your context', 'Edited context'));
     await page.getByRole('heading', { name: 'Edited context' }).waitFor();
     assert.equal(await page.getByLabel('Search your context').inputValue(), 'checklist');
     fs.writeFileSync(target, original);
     await page.getByRole('heading', { name: 'Your context' }).waitFor();
+    refreshedContext();
     if (process.env.CR_KEEP_TEST_ARTIFACTS === '1') {
       t.diagnostic('Retained synthetic journey in ' + fixture.root);
       await page.screenshot({ path: path.join(fixture.root, 'library.png') });
@@ -1336,6 +1344,7 @@ test(
     // Editing the session component itself must preserve the tab and draft.
     const sessionFile = path.join(fixture.app, 'contributor/Session.tsx');
     const sessionSource = fs.readFileSync(sessionFile, 'utf8');
+    const refreshedSession = first.timing.phase('sessionRefreshMs');
     fs.writeFileSync(
       sessionFile,
       sessionSource.replace('profile={access.label}', "profile={access.label + ' preview'}"),
@@ -1343,9 +1352,12 @@ test(
     await page.getByText('Marina preview', { exact: true }).waitFor();
     fs.writeFileSync(sessionFile, sessionSource);
     await page.getByText('Marina', { exact: true }).waitFor();
+    refreshedSession();
     assert.equal(await wording.inputValue(), marker);
+    const retried = first.timing.phase('focusRetryMs');
     await checkTransientFocus(page, wording, marker, 'headers');
     await checkTransientFocus(page, wording, marker, 'body');
+    retried();
 
     const reviewWithKeyboard = async () => {
       await focused(wording);
@@ -1413,7 +1425,10 @@ test(
       .getByRole('complementary', { name: 'Version details' })
       .getByText(/Only Marina sees/)
       .waitFor();
-    await checkSessionLoss(browser, first);
+    const checkedLoss = first.timing.phase('sessionLossMs');
+    await checkSessionLoss(browser, first,
+      process.env.LOCAL_UI_TEST_PRESTART === '1' && !!fixture.cacheEnv.NODE_COMPILE_CACHE);
+    checkedLoss();
     const locked = await browser.newPage();
     await locked.goto(first.origin + '/dashboard');
     await locked.getByLabel('Unlock code').fill('no-code-should-be-sent');
@@ -1507,8 +1522,10 @@ test(
           value: 'Competing edit',
         });
         await peerCall('approve', { handle: review.handle });
+        const refreshedConflict = server.timing.phase('competingRefreshMs');
         fs.writeFileSync(target, original.replace('Your context', 'Edited context'));
         await page.getByRole('heading', { name: 'Edited context' }).waitFor();
+        refreshedConflict();
         assert.equal(await page.getByLabel('New wording').inputValue(), 'Keep this draft');
         await page.getByRole('button', { name: 'Review change' }).click();
         await page.getByText(/Could not review this version/).waitFor({ timeout: 5000 });
@@ -1533,8 +1550,10 @@ test(
         await button('Discard draft').click();
         await page.getByRole('button', { name: /Competing edit/ }).waitFor();
         await focused(button('Edit memory'));
+        const restoredConflict = server.timing.phase('competingRefreshMs');
         fs.writeFileSync(target, original);
         await page.getByRole('heading', { name: 'Your context' }).waitFor();
+        restoredConflict();
       }
       if (id === 'rowan') await page.route('**/manage/app/lock', (route) => route.abort(), { times: 1 });
       await page.getByRole('button', { name: 'Lock dashboard' }).click();

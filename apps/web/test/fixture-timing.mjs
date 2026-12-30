@@ -12,7 +12,19 @@ export function contributorTiming({ enabled, restart, report, now = () => perfor
     return Number.isSafeInteger(ms) && ms >= 0 ? ms : null;
   };
   let startupMs = null, firstRouteMs = null, restartMs = null;
+  const phases = {
+    authenticationMs: null, contextRefreshMs: null, sessionRefreshMs: null, competingRefreshMs: null,
+    focusRetryMs: null, sessionLossMs: null, tabPrepareMs: null, tabWaitMs: null, shutdownMs: null,
+  };
   return {
+    phase(key) {
+      if (start === undefined || typeof key !== 'string' || !Object.hasOwn(phases, key)) return () => {};
+      const from = time();
+      return () => {
+        const ms = elapsed(from);
+        if (ms !== null) phases[key] = (phases[key] ?? 0) + ms;
+      };
+    },
     ready() { startupMs = elapsed(start); },
     firstRoute() {
       const from = time();
@@ -31,6 +43,8 @@ export function contributorTiming({ enabled, restart, report, now = () => perfor
         }
         report({ type: 'context-router.contributor-timing', version: 1, restart: !!restart,
           startupMs, firstRouteMs, compileCount, compileMs: compileCount ? compileMs : null, restartMs });
+        if (Object.values(phases).some(ms => ms !== null))
+          report({ type: 'context-router.contributor-phases', version: 1, restart: !!restart, ...phases });
       } catch { /* Optional diagnostics cannot change the outcome. */ }
     },
   };

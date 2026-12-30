@@ -29,6 +29,31 @@ test('contributor measurements separate startup, route, compiler and authenticat
   assert.equal(rows.length, 2);
 });
 
+test('contributor phases add only completed, allowlisted measurements across repeated edits and tabs', () => {
+  const rows = [];
+  let clock = 0;
+  const timer = contributorTiming({ enabled: true, restart: false, now: () => clock, report: row => rows.push(row) });
+  for (const key of ['contextRefreshMs', 'contextRefreshMs', 'sessionRefreshMs', 'competingRefreshMs',
+    'authenticationMs', 'sessionLossMs', 'tabPrepareMs', 'tabWaitMs', 'shutdownMs', 'private-data']) {
+    const done = timer.phase(key);
+    clock += 5;
+    done();
+  }
+  timer.phase('focusRetryMs');
+  timer.finish('private-data');
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[1], {
+    type: 'context-router.contributor-phases', version: 1, restart: false,
+    contextRefreshMs: 10, sessionRefreshMs: 5, competingRefreshMs: 5, authenticationMs: 5,
+    sessionLossMs: 5, tabPrepareMs: 5, tabWaitMs: 5, shutdownMs: 5, focusRetryMs: null,
+  });
+  assert.ok(!JSON.stringify(rows).includes('private-data'));
+  const disabled = contributorTiming({ enabled: false, report: row => rows.push(row) });
+  disabled.phase('shutdownMs')();
+  disabled.finish('');
+  assert.equal(rows.length, 2);
+});
+
 test('browser fixture timing emits one fixed redacted setup/body/cleanup record', () => {
   let clock = 10;
   const rows = [];

@@ -17,6 +17,56 @@ export function contributorCacheEnv(root, env = process.env, argv = process.exec
   return { NODE_COMPILE_CACHE: fs.mkdtempSync(path.join(root, '.node-compile-')) };
 }
 
+// Each newPage owns a fresh browser context. Only navigation to the locked
+// dashboard may overlap. The launcher has just one outstanding unlock code.
+export async function runContributorTabs(browser, origin, outcomes, { prestart, timing }, visit) {
+  async function drain(error, ...tabs) {
+    const failures = [error];
+    for (const tab of tabs) {
+      if (!tab) continue;
+      try { await (await tab).close(); }
+      catch (failure) { failures.push(failure); }
+    }
+    if (failures.length > 1) throw new AggregateError(failures, 'Contributor tab failures');
+    throw error;
+  }
+  async function open() {
+    const prepared = timing.phase('tabPrepareMs');
+    const tab = await browser.newPage();
+    try {
+      await tab.route('**/*', route =>
+        new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+      );
+      await tab.goto(origin + '/dashboard');
+      prepared();
+      return tab;
+    } catch (error) {
+      return drain(error, tab);
+    }
+  }
+  let pending, active;
+  try {
+    for (const [index, outcome] of outcomes.entries()) {
+      const waited = timing.phase('tabWaitMs');
+      const ready = pending ?? open();
+      pending = undefined;
+      active = await ready;
+      waited();
+      if (prestart && index + 1 < outcomes.length) {
+        pending = open();
+        // Observe early errors now, then propagate on claim or teardown.
+        pending.catch(() => {});
+      }
+      await visit(outcome, active);
+      const finished = active;
+      active = undefined;
+      await finished.close();
+    }
+  } catch (error) {
+    return drain(error, active, pending);
+  }
+}
+
 export function fixtureCacheEnv(after, env = process.env, argv = process.execArgv) {
   if (cacheDisabled(env, argv)) return {};
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ui-compile-'));
