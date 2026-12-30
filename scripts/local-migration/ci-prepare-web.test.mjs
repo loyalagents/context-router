@@ -87,6 +87,10 @@ case "$*" in
   'pnpm --filter web run prebuild')
     [[ -f packages.done && "$NODE_ENV" == production && -z "\${PLAYWRIGHT_BROWSERS_PATH:-}" && -z "\${CR_CI_WEBPACK_CACHE:-}" ]]
     name=graphql code=$GRAPHQL ;;
+  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs boundary')
+    [[ -f backend.done ]]
+    echo ran > boundary.done
+    exit 0 ;;
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs contributor'|\
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web-rest')
     [[ -f install.done && -f backend.done && "$PLAYWRIGHT_BROWSERS_PATH" == "$RUNNER_TEMP/playwright" ]]
@@ -206,9 +210,10 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
     const { result, done } = await start(t, { INSTALL: install, BUILD: build, BACKEND: backend });
     if (install === '0' && build === '0' && backend === '0') {
       const { stdout } = await result;
-      for (const name of ['contributor', 'web-rest', 'web'])
+      for (const name of ['boundary', 'contributor', 'web-rest', 'web'])
         assert.equal(stdout.split('frontend-timing: suite=' + name + ' elapsedMs=').length, 2);
       assert.equal(await done('diagnostic'), 'attempted');
+      assert.equal(await done('boundary'), 'ran');
       assert.equal(await done('contributor'), 'ran');
       assert.equal(await done('web-rest'), 'ran');
     } else {

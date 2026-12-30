@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { startContributorPair, waitForContributorOutput } from './contributor-fixture.mjs';
 import { declineCheck } from './hcp-decline.mjs';
-import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareUi, runContributorTabs, startBrowser, waitForStore } from './browser-processes.mjs';
+import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareDraftPair, prepareUi, runContributorTabs, startBrowser, waitForStore } from './browser-processes.mjs';
 import { dashboardSeedSlot, modelUiSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
 
@@ -38,6 +38,46 @@ function probeBrowser(navigate, onClose) {
     },
   };
 }
+
+test('a profile draft can overlap one locked peer only after the first navigation', async () => {
+  for (const prestart of [true, false]) {
+    const events = [];
+    let count = 0;
+    const pair = await prepareDraftPair({ prestart, timing }, async () => {
+      const id = ++count;
+      events.push('open' + id);
+      await Promise.resolve();
+      events.push('ready' + id);
+      return id;
+    }, async tab => {
+      events.push('edit' + tab);
+      await new Promise(resolve => setImmediate(resolve));
+      events.push('drafted');
+    });
+    assert.deepEqual(pair, [1, 2]);
+    assert.deepEqual(events, ['open1', 'ready1', 'edit1', ...(prestart
+      ? ['open2', 'ready2', 'drafted'] : ['drafted', 'open2', 'ready2'])]);
+  }
+});
+
+test('a failed draft or locked peer drains the other operation and reports both failures', async () => {
+  for (const fault of ['edit', 'peer', 'both']) {
+    let count = 0;
+    const finished = [];
+    const task = async name => {
+      if (fault !== name) await new Promise(resolve => setImmediate(resolve));
+      finished.push(name);
+      if (fault === name || fault === 'both') throw Error(name);
+    };
+    await assert.rejects(prepareDraftPair({ prestart: true, timing },
+      () => ++count === 1 ? 1 : task('peer'), () => task('edit')), error => {
+      if (fault === 'both') assert.deepEqual(error.errors.map(e => e.message), ['edit', 'peer']);
+      else assert.equal(error.message, fault);
+      return true;
+    });
+    assert.deepEqual(finished.sort(), ['edit', 'peer']);
+  }
+});
 
 test('contributor session probes prepare at most one fresh locked tab and claim strictly in order', async () => {
   for (const prestart of [false, true]) {

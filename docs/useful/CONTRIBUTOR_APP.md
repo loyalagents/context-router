@@ -301,6 +301,11 @@ within each launch.
 - `authenticationMs` measures unlock through the expected UI or intercepted reply.
 - `peerPrepareMs` measures preparing peer clients or tabs, including any
   navigation or authentication performed during that preparation.
+- `peerWaitMs` measures the remaining wait for the second locked tab in each
+  profile notification pair after the first tab has a draft. With the private
+  cache and `LOCAL_UI_TEST_PRESTART=1`, navigation can overlap the draft.
+  Unlock codes remain sequential. New-profile tabs open only after the
+  server confirms the switch.
 - `profileSwitchMs` measures confirmation through the observed outcome,
   including deliberately held, refused and dropped replies.
 

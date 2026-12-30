@@ -35,7 +35,7 @@ test('contributor phases add only completed, allowlisted measurements across rep
   const timer = contributorTiming({ enabled: true, restart: false, now: () => clock, report: row => rows.push(row) });
   for (const key of ['contextRefreshMs', 'contextRefreshMs', 'sessionRefreshMs', 'competingRefreshMs',
     'authenticationMs', 'sessionLossMs', 'tabPrepareMs', 'tabWaitMs', 'shutdownMs',
-    'navigationMs', 'navigationMs', 'peerPrepareMs', 'profileSwitchMs', 'browserLaunchMs', 'private-data']) {
+    'navigationMs', 'navigationMs', 'peerPrepareMs', 'peerWaitMs', 'profileSwitchMs', 'browserLaunchMs', 'private-data']) {
     const done = timer.phase(key);
     clock += 5;
     done();
@@ -47,7 +47,7 @@ test('contributor phases add only completed, allowlisted measurements across rep
     type: 'context-router.contributor-phases', version: 1, restart: false,
     contextRefreshMs: 10, sessionRefreshMs: 5, competingRefreshMs: 5, authenticationMs: 5,
     sessionLossMs: 5, tabPrepareMs: 5, tabWaitMs: 5, shutdownMs: 5, focusRetryMs: null,
-    navigationMs: 10, peerPrepareMs: 5, profileSwitchMs: 5, browserLaunchMs: 5,
+    navigationMs: 10, peerPrepareMs: 5, peerWaitMs: 5, profileSwitchMs: 5, browserLaunchMs: 5,
   });
   assert.ok(!JSON.stringify(rows).includes('private-data'));
   const disabled = contributorTiming({ enabled: false, report: row => rows.push(row) });

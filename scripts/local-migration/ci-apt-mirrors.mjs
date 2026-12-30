@@ -54,9 +54,37 @@ export async function sampleIndex(url, signal, fetchImpl = fetch) {
   return { size, ms: Math.round(performance.now() - start) };
 }
 
+// Compare equal amounts of the same index, even if the mirrors are in
+// different stages of publication. These bytes are never passed to APT.
+const sampleBytes = 192 * 1024;
+export async function sampleRange(url, signal, fetchImpl = fetch) {
+  const start = performance.now();
+  const range = '0-' + (sampleBytes - 1);
+  const response = await fetchImpl(url, {
+    signal, redirect: 'error', credentials: 'omit',
+    headers: { Range: 'bytes=' + range, 'Accept-Encoding': 'identity' },
+  });
+  const match = /^bytes (\d+-\d+)\/(\d+)$/.exec(response.headers.get('content-range'));
+  const total = Number(match?.[2]);
+  if (response.status !== 206 || match?.[1] !== range || !Number.isSafeInteger(total) ||
+      total < sampleBytes || response.headers.has('content-encoding')) {
+    await response.body?.cancel();
+    throw new Error('Unexpected index range');
+  }
+  let size = 0;
+  const hash = createHash('sha256');
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > sampleBytes) throw new Error('Excess index bytes');
+    hash.update(chunk);
+  }
+  if (size !== sampleBytes) throw new Error('Short index range');
+  return { ms: Math.round(performance.now() - start), total, hash: hash.digest('hex') };
+}
+
 export async function chooseMirror({
   environment = process.env, platform = process.platform, stat = lstatSync, read = readFileSync,
-  probe = sampleIndex, publish = prioritize, timeout = AbortSignal.timeout,
+  probe = sampleIndex, transfer = sampleRange, publish = prioritize, timeout = AbortSignal.timeout,
 } = {}) {
   if (platform !== 'linux' || environment.GITHUB_ACTIONS !== 'true' ||
       environment.CI_APT_RUNNER !== 'github-hosted') return 'disabled';
@@ -76,15 +104,27 @@ export async function chooseMirror({
   if (Number(primary[3]) >= Math.min(Number(archive[3]), Number(security[3]))) return 'unsupported-priority';
 
   const signal = timeout(3000);
-  const [a, b] = await Promise.allSettled([primary, archive].map(entry =>
-    probe(entry[1].replace(/\/$/, '') + '/dists/' + codename + '-updates/InRelease', signal)));
+  const roots = [primary, archive].map(entry => entry[1].replace(/\/$/, '') + '/dists/' + codename);
+  const [a, b] = await Promise.allSettled(roots.map(url => probe(url + '-updates/InRelease', signal)));
   const timing = result => result.status === 'fulfilled' ? result.value.ms : 'unavailable';
-  const summary = ' primaryMs=' + timing(a) + ' archiveMs=' + timing(b);
+  let summary = ' primaryMs=' + timing(a) + ' archiveMs=' + timing(b);
+  const clearWin = (regional, global) => regional.ms > Math.max(global.ms * 1.5, global.ms + 200);
   // Prefer stability for small differences or failed probes. A timed-out
   // primary and a fast complete alternative is also a decisive measurement.
-  const faster = b.status === 'fulfilled' && (a.status === 'fulfilled'
-    ? a.value.size === b.value.size && a.value.ms > Math.max(b.value.ms * 1.5, b.value.ms + 200)
+  let faster = b.status === 'fulfilled' && (a.status === 'fulfilled'
+    ? a.value.size === b.value.size && clearWin(a.value, b.value)
     : signal.aborted && ['TimeoutError', 'AbortError'].includes(a.reason?.name) && b.value.ms < 1500);
+  // A slow InRelease with a sizeable lead but an inconclusive ratio can
+  // hide a throughput problem. Spend only the remaining probe budget.
+  if (!faster && !signal.aborted && a.status === 'fulfilled' && b.status === 'fulfilled' &&
+      a.value.size === b.value.size && a.value.ms >= 500 && a.value.ms > b.value.ms + 200) {
+    const [regional, global] = await Promise.allSettled(roots.map(url =>
+      transfer(url + '-updates/main/binary-amd64/Packages.xz', signal)));
+    const matched = regional.status === 'fulfilled' && global.status === 'fulfilled' &&
+      regional.value.total === global.value.total && regional.value.hash === global.value.hash;
+    summary += ' primaryRangeMs=' + timing(regional) + ' archiveRangeMs=' + timing(global) + ' matched=' + matched;
+    faster = !signal.aborted && matched && clearWin(regional.value, global.value);
+  }
   if (!faster) return 'default' + summary;
   const updated = list.split('\n').map(line => {
     if (line === primary[0]) return line.replace(/priority:\d+/, 'priority:' + archive[3]);

@@ -7,7 +7,7 @@ function launch(lane, holdGeneration = false, holdSetup = false, holdGraphql = f
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'contributor', 'web-rest', 'source', 'demo', 'historical', 'historical-desktop']) {
+  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'boundary', 'contributor', 'web-rest', 'source', 'demo', 'historical', 'historical-desktop']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
@@ -150,7 +150,7 @@ for (const first of ['prebuild', 'prisma:generate']) {
     await wait('web', 'backend');
     assert.equal(calls.get('web').timeoutMs, first === 'prebuild' ? 298_000 : 295_000);
     assert.equal(calls.get('backend').timeoutMs, 300_000);
-    pass('web', 'backend', 'chromium', 'contributor', 'web-rest');
+    pass('web', 'backend', 'chromium', 'boundary', 'contributor', 'web-rest');
     await done;
   });
 }
@@ -185,8 +185,14 @@ for (const [lane, early] of [['demo', 'source'], ['web', 'contributor']]) {
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(settled, false);
       pass(late ? early : failed === 'backend' ? 'chromium' : 'backend');
+      if (late && lane === 'web') {
+        await wait('boundary');
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(settled, false);
+        pass('boundary');
+      }
       await rejected;
-      assert.equal(calls.size, late ? 6 : 5);
+      assert.equal(calls.size, late ? (lane === 'web' ? 7 : 6) : 5);
     });
   }
 }
@@ -263,9 +269,13 @@ for (const lane of ['browser', 'demo', 'web', 'dashboard']) {
     await wait('backend', 'web');
     assert.equal(calls.size, 6);
     pass('backend', 'web');
+    if (lane === 'web') {
+      await wait('boundary');
+      pass('boundary');
+    }
     fail('apt');
     await assert.rejects(done, error => error.errors[0].message === 'apt');
-    assert.equal(calls.size, 6);
+    assert.equal(calls.size, lane === 'web' ? 7 : 6);
   });
 }
 test('failed frozen install drains APT without starting generation, Chromium or tests', { timeout: 5000 }, async () => {
@@ -294,28 +304,34 @@ for (const lane of ['web', 'dashboard']) {
     await wait('backend', 'web');
     pass('web', 'chromium', 'backend');
     if (lane === 'web') {
+      await wait('boundary');
+      pass('boundary');
       await wait('contributor', 'web-rest');
       pass('contributor', 'web-rest');
     }
     await done;
-    assert.equal(calls.size, lane === 'web' ? 9 : 7);
+    assert.equal(calls.size, lane === 'web' ? 10 : 7);
     assert.deepEqual(calls.get('chromium').argv, ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web']);
     assert.equal(calls.get('chromium').timeoutMs, 600000);
     for (const [name, options] of calls) assert.equal(options.lowered, name === 'chromium' || name === 'backend');
   });
 }
 
-test('only private contributor journeys overlap Next and both web workers share the deadline', { timeout: 5000 }, async () => {
+test('only HTTP checks precede Chromium and both web workers share one deadline', { timeout: 5000 }, async () => {
   const { calls, done, wait, pass, fail, advance } = launch('web');
   await wait('backend', 'web', 'chromium');
   pass('backend');
-  await new Promise(resolve => setImmediate(resolve));
+  await wait('boundary');
   assert.equal(calls.has('contributor'), false);
+  assert.equal(calls.get('boundary').timeoutMs, 600_000);
+  advance(2000);
+  fail('boundary');
+  await new Promise(resolve => setImmediate(resolve));
   pass('chromium');
   await wait('contributor');
   assert.equal(calls.has('web-rest'), false);
-  assert.equal(calls.get('contributor').timeoutMs, 600_000);
-  advance(12_000);
+  assert.equal(calls.get('contributor').timeoutMs, 598_000);
+  advance(10_000);
   fail('contributor');
   await new Promise(resolve => setImmediate(resolve));
   pass('web');
@@ -323,15 +339,48 @@ test('only private contributor journeys overlap Next and both web workers share 
   assert.equal(calls.get('web-rest').timeoutMs, 588_000);
   fail('web-rest');
   await assert.rejects(done, error => {
-    assert.deepEqual(error.errors.map(e => e.message), ['contributor', 'web-rest']);
+    assert.deepEqual(error.errors.map(e => e.message), ['boundary', 'contributor', 'web-rest']);
     return true;
   });
-  assert.notEqual(calls.get('contributor').env.TMPDIR, calls.get('web-rest').env.TMPDIR);
-  for (const lane of ['contributor', 'web-rest']) {
+  const suites = ['boundary', 'contributor', 'web-rest'];
+  assert.equal(new Set(suites.map(name => calls.get(name).env.TMPDIR)).size, 3);
+  for (const lane of suites) {
     const { argv, env } = calls.get(lane);
     assert.deepEqual(argv, ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/ci-test-partitions.mjs', lane]);
     assert.equal(env.DATABASE_URL, undefined);
     assert.equal(env.MIGRATION_TEST_ADMIN_URL, undefined);
     assert.equal(existsSync(env.TMPDIR), false);
   }
+});
+
+test('the web remainder reuses the HTTP slot after both builds finish', { timeout: 5000 }, async () => {
+  const { calls, done, wait, pass, advance } = launch('web');
+  await wait('backend', 'web', 'chromium');
+  pass('chromium', 'web');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.has('boundary'), false);
+  pass('backend');
+  await wait('boundary', 'contributor');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.has('web-rest'), false);
+  advance(3000);
+  pass('boundary');
+  await wait('web-rest');
+  assert.equal(calls.get('web-rest').timeoutMs, 597_000);
+  pass('web-rest', 'contributor');
+  await done;
+});
+
+test('a slow Chromium installation cannot reset the boundary test deadline', { timeout: 5000 }, async () => {
+  const { calls, done, wait, pass, advance } = launch('web');
+  await wait('backend', 'web', 'chromium');
+  pass('backend', 'web');
+  await wait('boundary');
+  advance(600_000);
+  pass('boundary', 'chromium');
+  await assert.rejects(done, error => {
+    assert.deepEqual(error.errors.map(e => e.message), ['Frontend deadline expired', 'Frontend deadline expired']);
+    return true;
+  });
+  assert.ok(!calls.has('contributor') && !calls.has('web-rest'));
 });
