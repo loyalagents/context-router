@@ -12,7 +12,7 @@ to the required reading for each task.
 | --- | --- |
 | Install, update or troubleshoot the Mac app | [Installed Mac runbook](useful/INSTALLED_MAC_APP.md) · [App behavior and limits](current/LOCAL_APPLICATION.md) · [Pilot acceptance](plans/active/colleague-pilot/README.md) |
 | Connect a client or change access | [MCP setup](useful/MCP_LOCAL_SETUP.md) · [Edit permissions](useful/MCP_LOCAL_SETUP.md#shared-dashboard-composition) · [Authorization](current/MCP_AUTHORIZATION.md) · [Build-specific results](current/LOCAL_APPLICATION.md#qualification-and-known-limits) |
-| Run a local development session | [Dashboard](useful/LOCAL_UI.md) · [Identity and backup](useful/LOCAL_IDENTITY_ADMIN.md) · [Manual model](useful/LOCAL_MODEL.md) |
+| Run a local development session | [React with synthetic HCP profiles](useful/CONTRIBUTOR_APP.md) · [Existing dashboard](useful/LOCAL_UI.md) · [Identity and backup](useful/LOCAL_IDENTITY_ADMIN.md) · [Manual model](useful/LOCAL_MODEL.md) |
 | Trace an upload or AI operation | [Document analysis and review](current/DOCUMENT_ANALYSIS.md) · [PDF form fill](current/FORM_FILL.md) · [AI workflows](current/WORKFLOWS.md) |
 | Understand stored data | [Storage boundaries](current/STORAGE_BOUNDARIES.md) · [Preference schema](current/PREFERENCE_SCHEMA.md) · [Audit and history](current/AUDIT_AND_ACCESS_HISTORY.md) · [Reset boundaries](current/DATA_RESET.md) |
 | Develop or operate the hosted service | [Setup, branch and tests](useful/HOSTED_DEVELOPMENT.md) · [Login](useful/AUTH0_LOGIN_GATING.md) · [Prisma](useful/PRISMA_COMMANDS.md) · [Cloud Run deployment](useful/CLOUD_RUN_DEPLOY.md) |

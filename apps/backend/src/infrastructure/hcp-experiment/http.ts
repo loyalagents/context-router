@@ -37,22 +37,13 @@ import {
 import { UnrepresentableExport } from "./portability";
 import { COMPLETION_ONLY, WriteConflict, WriteUnresolved } from "./writes";
 import { CONFLICT_DETECTION } from "./conflicts";
-import { GENERAL_PROFILE } from "./fixtures";
+import { editableStatement, personStatement } from "./person-editor";
 import { requestJson, RequestJsonError } from "./request-json";
 import { mcpHandler } from "./mcp";
 import { ReadValidationError } from "./disclosure";
 const HCP_VERSION = "2.0-draft-4";
 const COOKIE = "__Host-hcp-human";
 class UnsupportedVersion extends Error {}
-const editableStatement = (entry: any) =>
-  entry.content.profile === GENERAL_PROFILE &&
-  typeof entry.content.value === "string" &&
-  ["person-declared", "model-inferred"].includes(
-    entry.assertion.declarationType,
-  ) &&
-  ["active", "conflicted", "expired", "deprecated"].includes(
-    entry.record.status,
-  );
 function accessSummary(access: any[]): string {
   return `<section data-access-summary><ul>${access
     .map((detail) => {
@@ -1116,28 +1107,7 @@ export function authorizationHandler(
               expectedVersion: Number(form.expectedVersion),
               reason: "Person withdrew their statement",
             }
-          : {
-              purpose: form.purpose,
-              ...(current
-                ? {
-                    expectedVersion: Number(form.expectedVersion),
-                    reason: "Person edited their statement",
-                  }
-                : {
-                    schema: "https://hcp.example/spec/entry/2.0-draft-4",
-                    subject: { id: authority.accountId() },
-                    classification: { categories: [form.category] },
-                  }),
-              content: {
-                ...(current?.content ?? {
-                  profile:
-                    "https://hcp.example/spec/profiles/general-context/2.0",
-                }),
-                value: form.value,
-              },
-              assertion: { declarationType: "person-declared" },
-              record: { provenance: { source: "person-input" } },
-            };
+          : personStatement(authority, current, form);
         const review = authority.reviewPersonWrite(
           s.token,
           withdraw ? "withdraw" : current ? "revise" : "create",

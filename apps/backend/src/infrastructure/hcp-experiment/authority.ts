@@ -692,6 +692,7 @@ export class AuthorizationRepository {
         !row.review_id ||
         row.review_id !== reviewId ||
         row.review_digest !== digest ||
+        hash(String(row.bundle)) !== digest ||
         Number(row.review_expires) <= now
       )
         denied();

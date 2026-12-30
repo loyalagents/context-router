@@ -4,9 +4,10 @@ A local-first preference/context application: import documents, review suggested
 preferences, manage scoped access, and share context with MCP clients. The managed
 Apple Silicon Mac candidate runs its database, dashboard and selected model locally.
 
-The [HCP application migration](docs/plans/active/hcp-app-migration/README.md)
-will bring the React dashboard and the synthetic provider together in one
-local app. The [Human Context Protocol (HCP)](https://github.com/loyalagents/hcp-spec)
+For frontend work, run **`pnpm dev:demo`** after [contributor setup](#contributor-start).
+The [contributor app](docs/useful/CONTRIBUTOR_APP.md) runs React with Fast Refresh,
+the local HCP provider and fictional profiles on SQLite.
+The [Human Context Protocol (HCP)](https://github.com/loyalagents/hcp-spec)
 defines an open interface for person-governed memory and context. See the
 [integration reference](docs/useful/HCP_INTEGRATION.md) for the pinned draft
 and open requirements. HCP conformance remains unverified.
@@ -22,15 +23,14 @@ For source work, complete [contributor setup](#contributor-start) first.
 
 | Goal | Where to start |
 | --- | --- |
-| Exercise HCP offline | The [synthetic source dashboard](docs/useful/HCP_SOURCE.md) serves HTML from the provider. Use `hcp-source` with a fresh synthetic sandbox. |
-| Work on the current local React dashboard | The [manual dashboard](docs/useful/LOCAL_UI.md) uses the existing SQLite application. [Local MCP](docs/useful/MCP_LOCAL_SETUP.md) defaults to `http://127.0.0.1:8787/mcp`. |
+| Edit Context and Activity in React | [Start the contributor app](docs/useful/CONTRIBUTOR_APP.md), review a fictional memory and reopen the saved change. |
+| Exercise HCP protocol and consent fixtures offline | The [synthetic source dashboard](docs/useful/HCP_SOURCE.md) serves HTML from the provider. Use `hcp-source` with a fresh synthetic sandbox. |
+| Maintain the existing local React dashboard | The [manual dashboard](docs/useful/LOCAL_UI.md) uses the existing SQLite application. [Local MCP](docs/useful/MCP_LOCAL_SETUP.md) defaults to `http://127.0.0.1:8787/mcp`. |
 | Run the hosted service | Root `pnpm dev` starts the hosted backend and web dev servers. See [hosted development](docs/useful/HOSTED_DEVELOPMENT.md) for configuration, branches and tests. |
 | Use the installed Mac app | The [Mac runbook](docs/useful/INSTALLED_MAC_APP.md) covers the menu, dashboard, historical demo, model and administration. It runs separately and lacks Developer ID signing and notarization. |
 
-The shared React and HCP command `pnpm dev:demo` is
-[planned for P1](docs/plans/active/hcp-app-migration/README.md#p1-give-contributors-a-working-app).
-It isn't available yet. See the [work portfolio](docs/plans/README.md) for
-priorities and decisions that still need approval.
+See the [application plan](docs/plans/active/hcp-app-migration/README.md)
+and [work portfolio](docs/plans/README.md) for scope and remaining decisions.
 
 ## Architecture
 

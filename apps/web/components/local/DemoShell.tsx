@@ -18,7 +18,7 @@ export function DemoIcon({ name }: { name: 'context' | 'connections' | 'activity
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
-export default function DemoShell({ children, onLock, busy, aiState }: { children: ReactNode; onLock: () => void; busy: boolean; aiState: string }) {
+export default function DemoShell({ children, onLock, busy, aiState, profile }: { children: ReactNode; onLock: () => void; busy: boolean; aiState?: string; profile?: string }) {
   const pathname = usePathname();
   const drafts = useRef(new Map<symbol, DraftState>());
   const register = useCallback((id: symbol, state: DraftState) => {
@@ -49,10 +49,10 @@ export default function DemoShell({ children, onLock, busy, aiState }: { childre
   }}>
     <aside className="demo-sidebar" aria-label="Application sidebar">
       <Link prefetch={false} className="demo-brand" href="/dashboard"><span className="demo-logo" aria-hidden="true">cr</span>Context Router</Link>
-      <nav aria-label="Main navigation">{links.map(link => <Link prefetch={false} key={link.href} href={link.href} onNavigate={() => { if (link.href === '/dashboard/history') window.dispatchEvent(new Event('context-router.activity-all')); }} aria-current={link.active ? 'page' : undefined}><DemoIcon name={link.icon}/>{link.label}</Link>)}</nav>
-      <details key={pathname} className="demo-more" open={more.some(link => link.href === pathname)}><summary>More tools</summary>{more.map(link => <Link prefetch={false} key={link.href} href={link.href} aria-current={pathname === link.href ? 'page' : undefined}>{link.label}</Link>)}</details>
+      <nav aria-label="Main navigation">{links.filter(link => !profile || link.icon !== 'connections').map(link => <Link prefetch={false} key={link.href} href={link.href} onNavigate={() => { if (link.href === '/dashboard/history') window.dispatchEvent(new Event('context-router.activity-all')); }} aria-current={link.active ? 'page' : undefined}><DemoIcon name={link.icon}/>{link.label}</Link>)}</nav>
+      {!profile && <details key={pathname} className="demo-more" open={more.some(link => link.href === pathname)}><summary>More tools</summary>{more.map(link => <Link prefetch={false} key={link.href} href={link.href} aria-current={pathname === link.href ? 'page' : undefined}>{link.label}</Link>)}</details>}
       <div className="demo-sidebar-bottom">
-        <aside aria-label="Demo mode"><details><summary><span className="demo-badge">Synthetic demo</span></summary><div className="demo-mode-details"><strong>On this Mac · Historical 2024–2025 sample</strong><p>Edits persist. Installed local AI is used when available.</p><p>AI: {aiState} (last checked)</p><p>Use Connections to open Codex or Claude Code, CR → Reset sample data for a fresh sample, or CR → Return to personal mode.</p><p>Clear memory and Clear history do not reset demo identity or connection credentials.</p></div></details></aside>
+        {profile ? <aside aria-label="Active profile" className="profile-details"><span className="demo-badge">Synthetic profile</span><strong>{profile}</strong><p>Changes stay in this checkout.</p></aside> : <aside aria-label="Demo mode"><details><summary><span className="demo-badge">Synthetic demo</span></summary><div className="demo-mode-details"><strong>On this Mac · Historical 2024–2025 sample</strong><p>Edits persist. Installed local AI is used when available.</p><p>AI: {aiState} (last checked)</p><p>Use Connections to open Codex or Claude Code, CR → Reset sample data for a fresh sample, or CR → Return to personal mode.</p><p>Clear memory and Clear history do not reset demo identity or connection credentials.</p></div></details></aside>}
         <button className="demo-lock" type="button" disabled={busy} onClick={onLock}><DemoIcon name="lock"/>Lock dashboard</button>
       </div>
     </aside>

@@ -2,9 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { validateWebTestGroups } from './check-test-groups.mjs';
+import nextConfig from '../next.config.mjs';
 
 const files = (await readdir(import.meta.dirname)).filter(name => name.endsWith('.test.mjs'));
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+
+test('web lint includes contributor sources alongside the default Next directories', () => {
+  for (const dir of ['app', 'pages', 'components', 'lib', 'src', 'contributor'])
+    assert.ok(nextConfig.eslint.dirs.includes(dir), dir);
+});
 
 test('focused direct web commands partition every umbrella test and include irregular browser names', async () => {
   const { helpers, browser } = validateWebTestGroups(manifest.scripts, files);

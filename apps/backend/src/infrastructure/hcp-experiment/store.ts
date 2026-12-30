@@ -37,6 +37,7 @@ import {
 import {
   AuthorizationRepository,
   expireGrants,
+  hash,
   type AuthorizationConfiguration,
 } from "./authority";
 import { AuthorityError } from "./policy";
@@ -65,18 +66,73 @@ export interface ExperimentOptions {
   fixtures?: SyntheticFixture[];
   pendingApproval?: boolean;
 }
+export interface ProfileIdentity {
+  store: string;
+  subject: string;
+  provider: string;
+  root: string;
+  authorization: string;
+}
+function profileIdentity(
+  db: DatabaseSync,
+  configuration: AuthorizationConfiguration,
+  credential: string,
+): ProfileIdentity {
+  const row = db.prepare("SELECT * FROM store_metadata").get();
+  const settings = db
+    .prepare(
+      "SELECT configuration,human_verifier,secrets FROM authorization_settings",
+    )
+    .get();
+  const bootstrap = db
+    .prepare("SELECT mode,state,authority_id FROM fixture_bootstrap")
+    .get();
+  const subjects = db
+    .prepare(
+      "SELECT client_id,pseudonym FROM client_subjects ORDER BY client_id",
+    )
+    .all();
+  const key = settings && JSON.parse(String(settings.secrets))?.cursorKey;
+  const expectedClients = configuration.clients.map((client) => client.id);
+  if (bootstrap?.authority_id) expectedClients.push("urn:context-router:synthetic-initializer");
+  if (
+    settings?.configuration !== JSON.stringify(configuration) ||
+    settings?.human_verifier !== hash(credential) ||
+    typeof key !== "string" ||
+    !/^[\w-]{32}$/.test(key) ||
+    JSON.stringify(subjects.map((s) => s.client_id)) !==
+      JSON.stringify(expectedClients.sort()) ||
+    bootstrap?.mode !== "approved" ||
+    bootstrap.state !== "closed"
+  )
+    throw new Error("Profile binding refused");
+  return {
+    store: String(row.store_id),
+    subject: String(row.subject_id),
+    provider: String(row.provider_id),
+    root: String(row.root_id),
+    authorization: hash(JSON.stringify([settings.secrets, subjects])),
+  };
+}
 const uuid = () => `urn:uuid:${randomUUID()}`;
 const timestamp = (clock: () => number): string => {
   const n = clock();
   if (!Number.isSafeInteger(n)) throw new Error("Invalid experiment clock");
   return new Date(n).toISOString();
 };
-function dataConnection(lease: ExperimentLease, removal = false): DatabaseSync {
+function dataConnection(
+  lease: ExperimentLease,
+  removal = false,
+  app = false,
+): DatabaseSync {
   const file = path.join(lease.root.path, DATA_FILE);
   const expected = lease.dataPin();
   inspectJournal(file + "-journal");
   const db = driver(file);
   try {
+    // Hold the app data file across the terminal prompt and publication.
+    // A competing SQLite writer must not replace a staged bundle or settings.
+    if (app) db.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT");
     validateSchema(
       db,
       DATA_APPLICATION_ID,
@@ -141,11 +197,11 @@ function seed(
   db.prepare(
     "INSERT INTO fixture_bootstrap VALUES(1,?,?,?,NULL,NULL,NULL,NULL)",
   ).run(
-    pendingApproval ? "approved" : "simulated",
+    pendingApproval || !fixtures.length ? "approved" : "simulated",
     pendingApproval ? "pending" : "closed",
     JSON.stringify(fixtures),
   );
-  if (!pendingApproval)
+  if (!pendingApproval && fixtures.length)
     insertFixtures(db, fixtures, clock, (event) => append(db, event, fault));
 }
 
@@ -182,7 +238,33 @@ export class SyntheticExperiment {
   ): SyntheticExperiment {
     // Validate before creating a root or recording any fixture history.
     const fixtures = validateFixtures(options.fixtures ?? syntheticFixtures());
-    const lease = ExperimentLease.acquire(paths, true);
+    return this.initialize(paths, options, fixtures, false);
+  }
+  // Only the app can start without a sample. No initializer grant or events
+  // are fabricated, and the experiment and installed contracts stay strict.
+  static createProfile(
+    paths: ExperimentPaths,
+    sample: SyntheticFixture[] | null,
+  ) {
+    const fixtures = sample === null ? [] : validateFixtures(sample);
+    return this.initialize(
+      paths,
+      { pendingApproval: sample !== null },
+      fixtures,
+      true,
+    );
+  }
+  private static initialize(
+    paths: ExperimentPaths,
+    options: ExperimentOptions,
+    fixtures: SyntheticFixture[],
+    app: boolean,
+  ) {
+    const lease = ExperimentLease.acquire(
+      paths,
+      true,
+      app ? "cr-hcp-app" : undefined,
+    );
     let db: DatabaseSync | undefined;
     try {
       if (
@@ -228,7 +310,7 @@ export class SyntheticExperiment {
       syncClosedFile(file);
       syncDirectory(lease.root);
       lease.transition("ready", storeId, filePin);
-      db = dataConnection(lease, options.logicalRemoval);
+      db = dataConnection(lease, options.logicalRemoval, app);
       const result = new SyntheticExperiment(db, lease, options);
       result.reconcile();
       return result;
@@ -242,13 +324,54 @@ export class SyntheticExperiment {
     paths: ExperimentPaths,
     options: ExperimentOptions = {},
   ): SyntheticExperiment {
-    const lease = ExperimentLease.acquire(paths);
+    return this.reopen(paths, options);
+  }
+  profileIdentity(
+    configuration: AuthorizationConfiguration,
+    credential: string,
+  ) {
+    this.#assert();
+    return profileIdentity(this.#db, configuration, credential);
+  }
+  static openProfile(
+    paths: ExperimentPaths,
+    identity: ProfileIdentity,
+    configuration: AuthorizationConfiguration,
+    credential: string,
+  ) {
+    return this.reopen(paths, {}, { identity, configuration, credential });
+  }
+  private static reopen(
+    paths: ExperimentPaths,
+    options: ExperimentOptions,
+    profile?: {
+      identity: ProfileIdentity;
+      configuration: AuthorizationConfiguration;
+      credential: string;
+    },
+  ) {
+    const lease = ExperimentLease.acquire(
+      paths,
+      false,
+      profile ? "cr-hcp-app" : undefined,
+    );
     let db: DatabaseSync | undefined;
     try {
       const state = lease.state();
       if (state.phase !== "ready" && state.phase !== "initializing")
         throw new Error("HCP store is not ready");
-      db = dataConnection(lease, options.logicalRemoval);
+      db = dataConnection(lease, options.logicalRemoval, Boolean(profile));
+      // Admission precedes claiming, expiry reconciliation and construction
+      // of the authority, which could otherwise initialize missing settings.
+      if (profile) {
+        if (
+          state.phase !== "ready" ||
+          JSON.stringify(
+            profileIdentity(db, profile.configuration, profile.credential),
+          ) !== JSON.stringify(profile.identity)
+        )
+          throw new Error("Profile binding refused");
+      }
       lease.claim();
       if (state.phase === "initializing") {
         // Complete transaction (including fixtures/audit) proved by its marker; no partial repair.
