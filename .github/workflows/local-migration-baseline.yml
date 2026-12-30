@@ -27,7 +27,7 @@ jobs:
       lanes: ${{ steps.selection.outputs.lanes }}
       tooling: ${{ steps.selection.outputs.tooling }}
     steps:
-      # A Mac that never acquires a runner has no checkout step of its own.
+      # Record the tested merge separately from the PR head.
       - name: Check out ${{ github.sha }} for ${{ github.ref }}
         uses: actions/checkout@v4
         with:
@@ -42,7 +42,7 @@ jobs:
         timeout-minutes: 2
         id: selection
         env:
-          CI_MAC_SCHEDULE: daily
+          CI_MAC_SCHEDULE: release-only
   contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -526,8 +526,8 @@ jobs:
     name: frontend-demo-tests
   desktop:
     needs: validation-selection
-    # A selection error fails the aggregate and runs all Linux jobs. It
-    # cannot request a Mac as a side effect of a broken comparison.
+    # Selection and aggregation both require this job to be skipped.
+    # Keep its steps in sync with tag and manual qualification.
     if: ${{ !cancelled() && needs.validation-selection.result == 'success' && fromJSON(needs.validation-selection.outputs.lanes).desktop }}
     runs-on: macos-15
     timeout-minutes: 25
@@ -805,4 +805,4 @@ jobs:
         timeout-minutes: 2
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          CI_MAC_SCHEDULE: daily
+          CI_MAC_SCHEDULE: release-only

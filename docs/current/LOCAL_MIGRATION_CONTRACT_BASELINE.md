@@ -241,8 +241,9 @@ The historical `local-migration-baseline` job name is the final verdict. The
 Draft pull requests run a `draft-linux-preview` on open, reopen and new
 commits. A preview never supplies the final
 verdict. Marking a PR ready for review starts a fresh Product CI run against
-the current test merge, including every selected Linux check. Apple Silicon
-qualification runs separately on the daily main snapshot and release commits. Subsequent commits to a ready PR follow the same qualification rules.
+the current test merge, including every selected Linux check. Subsequent
+commits to a ready PR follow the same rules. [Apple Silicon qualification](#mac-capacity-and-releases)
+runs separately on tag pushes and manual dispatches only.
 Changing the draft state does not change the evidence from an earlier run.
 
 Every main PR and push runs the public-contract checker against a verified base,
@@ -260,7 +261,7 @@ Independent jobs run affected suites once:
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
 | Web | Four Linux jobs start Prisma generation and the web prebuild (toolchain check and GraphQL generation) together after the frozen install. Both must succeed before the two production builds start. Next uses the remainder of the five-minute web budget after prebuild. Disposable hosted Linux web builds enable memory-only Webpack caching and keep parallel compilation, file tracing and standalone output. Pinned Chromium installation waits for the frozen install, verified font restore or fallback, and mirror selection. [Three jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build. The next available slots run permissions and the contributor HTTP boundary in that order. Another starts HCP source, then MCP grants and two serial historical demo workers after the web build. The first free web slot runs the contributor temporary-access journey. Historical workers share one deadline and exclude home and recovery. The dashboard job runs historical recovery alone, then historical home alongside the demo dashboard, launch, session and uncertain refresh suites. The remaining job starts four contributor journeys and runs other files after the web build. Client history and rename tests use two files. The four saved snapshot cases run serially with separate fixtures. The job checks generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests. The two jobs with historical demos each allow five minutes for those commands, including recovery on the dashboard job. Every build, installation and test command must succeed. Web steps report file durations, worker idle time, browser startup, contributor server launches, compilation and restarts, historical fixture timings and CPU pressure by phase. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. All scheduled and release runs include every native group. |
+| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Tag and manual qualification runs include every native group. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Eval fixture verification, orchestrator tests/lint/build and Harbor static checks are selected and reported independently on one runner. The Node checks share one frozen install. Harbor alone needs only Python. |
 
@@ -272,13 +273,12 @@ closure fixtures consume them. The I-9 PDF additionally selects both smokes;
 Maya corpus validation reports select Harbor. Direct source-smoke contract/SDL
 and model fixtures select restart. Edits confined to web `test/*.test.mjs`
 entrypoints run the complete web suite without the unrelated packaged smoke.
-Policy v15 computes the union of affected consumers before applying the
-daily native schedule. Both selection and aggregation bind that decision
-to the event, exact checkout and draft status. Desktop changes retain the
-same Linux checks, including portable desktop tests. Routine PRs and main
-pushes must report the native job as skipped. A failed selection or
-unexpected job outcome still fails the aggregate. The schedule trades
-per-commit native feedback for one full run on the daily main snapshot.
+Policy v16 computes the union of affected consumers before applying
+`CI_MAC_SCHEDULE=release-only`. Selection and aggregation bind that decision
+to the event, exact checkout and draft status. Desktop changes retain all
+applicable Linux checks, including portable desktop tests. Routine PRs and
+pushes to `main` must report the native job as skipped. A failed selection
+or unexpected job outcome still fails the aggregate.
 
 Each job checks out the same immutable `github.sha` and owns separate runner
 resources. Node jobs use pinned Node 24.21.0; jobs using packages select pnpm
@@ -405,19 +405,21 @@ of the current cgroup. These counters can overlap. A dash means unavailable.
 The aggregate independently recomputes selection from Git and requires success
 from selection, contracts and every selected job. It also verifies the scheduled
 tooling job and each individual suite outcome. Unselected jobs and suites
-must be skipped. Failure, cancellation, missing results or unexplained skips fail. It
-reports the checkout/base identities and selection binding. The PR head and actual
+must be skipped. Failure, cancellation, missing results or unexplained skips fail.
+The aggregate names failed or cancelled jobs and reports the checkout and base
+identities and selection binding. The PR head and actual
 test-merge SHA remain distinct; final PR reporting records both. Successful jobs
 from an earlier attempt of the same immutable Actions run may be retained by a
 failed-job rerun.
 
-The aggregate [reports Linux and Mac timings](../../scripts/local-migration/ci-mac-queue.mjs)
-for each dependency from the current attempt's job metadata. Queue time starts
+The aggregate [reports job timings](../../scripts/local-migration/ci-mac-queue.mjs)
+from the current attempt's metadata. The Mac entry reports `skipped` on
+routine Product CI runs. Queue time starts
 at job creation, excluding the wait for prerequisites like selection or contracts.
 Execution starts at runner assignment. A cancelled job
 with no runner or steps reports unassigned time through cancellation. Skips
-and missing or retained results yield no timing sample. This diagnostic
-does not decide any check or retry.
+and missing or retained results yield no timing sample. Timing data has
+no effect on the verdict.
 
 The optional [Mac runner trial](../../.github/workflows/mac-runner-trial.yml)
 requires a confirmed manual branch dispatch. By default it compares
@@ -431,23 +433,6 @@ qualify a build targeting macOS 26 as its minimum. Selecting the
 [billed larger runner](https://docs.github.com/en/actions/concepts/runners/larger-runners)
 `macos-15-xlarge` is limited to `main`. Trial results cannot replace the
 `macos-15` qualification job.
-
-The [Mac retry workflow](../../.github/workflows/retry-macos.yml) uses pinned
-actions and checks out only trusted default-branch code. Only the latest
-scheduled sample can request a single retry on its original commit. A newer
-schedule supersedes that sample. The workflow at the tested commit must
-match the trusted workflow. A retry requires a cancelled job with no runner
-or steps and both GitHub acquisition and capacity annotations. A job that
-started, incomplete evidence, a rerun, a tag or a manual dispatch cannot
-trigger another attempt.
-
-A separate read-only job reports unsuccessful Mac qualification attempts,
-including exhausted retries. It puts confirmed capacity in a notice, a
-started job failure in an error and uncertain evidence in a warning, with
-a link to the source attempt. Product CI names failed or cancelled jobs
-in its own aggregate. These GitHub Actions annotations and summaries leave
-the original job outcomes and personal notification preferences intact.
-GitHub may still send a workflow email according to those preferences.
 
 Routine CI no longer copies the entire checkout/dependencies into an outer gate
 workspace for ordinary source/browser tests, transports three qualification
@@ -476,11 +461,17 @@ persistent self-hosted runner is part of these jobs.
 ### Mac Capacity And Releases
 
 The [Mac native qualification workflow](../../.github/workflows/native-qualification.yml)
-runs daily at 09:17 UTC against the default branch, on tag pushes other than
-deletions, and on manual dispatch for a selected branch or tag. Each run checks
-out the event commit and executes the full Product CI Apple Silicon build and
-headless suite without path filters. The routing tests compare the runner,
-timeouts and every step against Product CI. The workflow has read-only access.
+treats every tag push except a deletion as a release candidate. It also
+accepts a manual dispatch on a selected branch or tag. These are the only
+triggers. Each run checks out the event commit and runs the full Apple
+Silicon build and headless suite without path filters. The routing tests
+compare the runner, timeouts and every step against the native job definition
+in Product CI. The workflow has read-only access.
+
+Removing scheduled runs avoids routine failure notifications when GitHub
+cannot assign a Mac. A native regression can now go undetected until the
+next tag or manual run. Keep [targeted local checks](../useful/AGENT_WORKFLOW.md#default-and-exceptions)
+for changes that affect the Mac.
 
 Push the candidate tag **before** publication, or manually run **Mac native
 qualification** on the candidate ref before creating a release. Verify that the
@@ -489,7 +480,16 @@ job completed successfully. Record the SHA and run URL in the release evidence.
 If the tag moves or the candidate changes, qualify the new commit. If no tag
 run was created, use manual dispatch. A skipped, cancelled or missing job leaves
 release qualification pending. Publication is a separate manual decision.
-Nightly, trial and release jobs cannot substitute for required PR checks.
+Mac qualification and runner trials cannot substitute for required PR checks.
+
+The read-only [Mac qualification report](../../.github/workflows/mac-qualification-report.yml)
+runs on Linux after an unsuccessful tag or manual attempt. It uses pinned
+actions and trusted default-branch code. A capacity notice requires a
+cancelled job with no runner or steps and both GitHub acquisition and
+capacity annotations. A failure after assignment with recorded steps produces
+an error. Incomplete evidence produces a warning. The report links to the
+source attempt and cannot retry the job or change its result. GitHub may
+still email workflow results according to personal notification preferences.
 
 ### Nonruntime CI Selection
 

@@ -17,7 +17,7 @@ import './ci-web-store.test.mjs';
 import './ci-packaging-scratch.test.mjs';
 import './ci-apt-mirrors.test.mjs';
 import './ci-chromium-fonts.test.mjs';
-import './ci-retry-macos.test.mjs';
+import './ci-mac-report.test.mjs';
 import './ci-mac-queue.test.mjs';
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
@@ -186,7 +186,7 @@ test('non-native inputs retain every previously selected Linux job', () => {
   ]) assert.deepEqual(selected([...deployment, changed(file)]), [...CI_LANES].sort(), file);
 });
 
-test('nightly integration defers only Mac and never masks a direct native input', () => {
+test('the consumer map separates indirect backend integration from direct native inputs', () => {
   const linux = CI_LANES.filter(lane => lane !== 'desktop').sort();
   const ordinary = ['domains/documents/read.ts', 'modules/workflow/service.ts',
     'infrastructure/storage/postgres/repository.ts', 'local-ui/handler.ts'];
@@ -213,7 +213,7 @@ test('nightly integration defers only Mac and never masks a direct native input'
   for (const file of ['apps/desktop/native/guardian.m', 'scripts/local-migration/ci-build-desktop.mjs',
     'apps/backend/test/local-database/hcp-experiment/authorization-child.cjs',
     'apps/backend/test/local-ui/recovery/unknown.mjs', 'apps/desktop/test/offline/recovery/review.mjs',
-    'apps/backend/prisma/schema.prisma', '.github/workflows/retry-macos.yml', 'pnpm-lock.yaml']) {
+    'apps/backend/prisma/schema.prisma', '.github/workflows/mac-qualification-report.yml', 'pnpm-lock.yaml']) {
     assert.deepEqual(selected([...mixed, changed(file)]), [...CI_LANES].sort());
   }
   assert.deepEqual(selected([changed('apps/backend/src/main.ts', { newMode: '100755' })]), [...CI_LANES].sort());
@@ -310,13 +310,13 @@ test('draft previews defer only native work and cannot qualify a review-ready re
       assert.throws(() => validateSelectionResults(preview, exported, { ...results, demo: 'skipped' }));
       f.event.action = 'ready_for_review';
       const ready = await f.detect();
-      f.environment.CI_MAC_SCHEDULE = 'daily';
-      const daily = await f.detect();
-      assert.deepEqual(daily.lanes, preview.lanes);
-      assert.notEqual(daily.binding, preview.binding);
-      assert.notEqual(daily.binding, ready.binding);
-      assert.equal(daily.preview, false);
-      assert.throws(() => validateSelectionResults(daily, exported, results));
+      f.environment.CI_MAC_SCHEDULE = 'release-only';
+      const productReady = await f.detect();
+      assert.deepEqual(productReady.lanes, preview.lanes);
+      assert.notEqual(productReady.binding, preview.binding);
+      assert.notEqual(productReady.binding, ready.binding);
+      assert.equal(productReady.preview, false);
+      assert.throws(() => validateSelectionResults(productReady, exported, results));
       delete f.environment.CI_MAC_SCHEDULE;
       assert.equal(ready.profile, 'full');
       assert.equal(ready.lanes.desktop, true);
@@ -709,10 +709,15 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
     if (['validation-selection', 'local-migration-baseline'].includes(name)) {
       assert.deepEqual(job.permissions, name === 'validation-selection' ? { contents: 'read' } : { contents: 'read', actions: 'read' });
       assert.equal(job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with['persist-credentials'], false);
-      assert.equal(job.steps.at(-1).env.CI_MAC_SCHEDULE, 'daily');
+      assert.equal(job.steps.at(-1).env.CI_MAC_SCHEDULE, 'release-only');
       assert.equal(job.steps.at(-1).env.CI_NATIVE_TOKEN, undefined);
     } else assert.equal(job.permissions, undefined);
   }
+  const selection = workflow.jobs['validation-selection'].steps[0];
+  assert.equal(selection.name, 'Check out ${{ github.sha }} for ${{ github.ref }}');
+  assert.equal(selection.uses, 'actions/checkout@v4');
+  assert.equal(selection.with.ref, '${{ github.sha }}');
+  assert.deepEqual(Object.keys(workflow.jobs).filter(key => [workflow.jobs[key].needs].flat().includes('desktop')), ['local-migration-baseline']);
   const desktop = workflow.jobs.desktop;
   assert.equal(desktop.name, 'desktop-native');
   assert.equal(desktop.steps[0].name, 'Check out ${{ github.sha }} for ${{ github.ref }}');
@@ -792,13 +797,13 @@ test('aggregate checks exactly one scheduled tooling job and all three individua
   }
 });
 
-test('nightly and release checks run the entire required Mac job on the event commit', async () => {
+test('only non-deleted tag pushes and manual dispatch qualify the full Mac suite on the event commit', async () => {
   const product = parse(await readFile(dedicatedPath, 'utf8')).jobs.desktop;
   const workflow = parse(await readFile(path.join(path.dirname(dedicatedPath), 'native-qualification.yml'), 'utf8'));
   assert.deepEqual(Object.keys(workflow).sort(), ['jobs', 'name', 'on', 'permissions']);
   assert.equal(workflow.name, 'Mac native qualification');
   assert.deepEqual(workflow.on, {
-    schedule: [{ cron: '17 9 * * *' }], push: { tags: ['**'] }, workflow_dispatch: {},
+    push: { tags: ['**'] }, workflow_dispatch: {},
   });
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.deepEqual(workflow.jobs, { native: {
@@ -1232,28 +1237,30 @@ test('contracts always execute actual documentation consumers and gate behavior 
   assert.doesNotMatch(commands, /pnpm --filter (?:backend|web) build/);
 });
 
-test('daily scheduling preserves every Linux decision and fails closed on bad policy or checkout', async () => {
+test('release-only Mac policy preserves every Linux decision and fails closed on bad policy or checkout', async () => {
   await policyFixture(async f => {
     await f.put('apps/desktop/native/menu.m');
     await f.commit();
     const normal = await f.detect();
     assert.equal(normal.lanes.desktop, true);
-    f.environment.CI_MAC_SCHEDULE = 'daily';
-    const daily = await f.detect();
-    assert.deepEqual(daily.lanes, { ...normal.lanes, desktop: false });
-    assert.notEqual(daily.binding, normal.binding);
-    assert.equal(daily.nativeReuse, null);
-    const exported = { profile: daily.profile, binding: daily.binding, lanes: daily.lanes };
+    f.environment.CI_MAC_SCHEDULE = 'release-only';
+    const routine = await f.detect();
+    assert.deepEqual(routine.lanes, { ...normal.lanes, desktop: false });
+    assert.notEqual(routine.binding, normal.binding);
+    assert.equal(routine.nativeReuse, null);
+    const exported = { profile: routine.profile, binding: routine.binding, lanes: routine.lanes };
     const actual = { selection: 'success', contracts: 'success',
-      ...Object.fromEntries(CI_LANES.map(k => [k, daily.lanes[k] ? 'success' : 'skipped'])) };
-    validateSelectionResults(daily, exported, actual);
+      ...Object.fromEntries(CI_LANES.map(k => [k, routine.lanes[k] ? 'success' : 'skipped'])) };
+    validateSelectionResults(routine, exported, actual);
     for (const desktop of [undefined, 'success', 'cancelled', 'failure']) {
-      assert.throws(() => validateSelectionResults(daily, exported, { ...actual, desktop }));
+      assert.throws(() => validateSelectionResults(routine, exported, { ...actual, desktop }));
     }
-    assert.throws(() => validateSelectionResults(daily, exported, { ...actual, governance: 'skipped' }));
-    f.environment.CI_MAC_SCHEDULE = 'never';
-    await assert.rejects(f.detect(), /classification/);
-    f.environment.CI_MAC_SCHEDULE = 'daily';
+    assert.throws(() => validateSelectionResults(routine, exported, { ...actual, governance: 'skipped' }));
+    for (const invalid of ['daily', 'never', '']) {
+      f.environment.CI_MAC_SCHEDULE = invalid;
+      await assert.rejects(f.detect(), /classification/);
+    }
+    f.environment.CI_MAC_SCHEDULE = 'release-only';
     await f.put('dirty');
     await assert.rejects(f.detect(), /clean checkout/);
   });
@@ -1288,12 +1295,14 @@ test('selection CLI binds lane outputs and actual needs without exposing raw fil
       await assert.rejects(run('--aggregate', { NEEDS_JSON: '{}' }));
       await assert.rejects(run('--select', { GITHUB_SHA: f.base }));
       assert.equal(await readFile(output, 'utf8'), exports, 'failure exports no success');
-      f.environment.CI_MAC_SCHEDULE = 'daily';
-      const daily = await f.detect();
-      const selected = { profile: daily.profile, lanes: JSON.stringify(daily.lanes), binding: daily.binding };
+      f.environment.CI_MAC_SCHEDULE = 'release-only';
+      const routine = await f.detect();
+      const selected = { profile: routine.profile, lanes: JSON.stringify(routine.lanes), binding: routine.binding };
       const scheduled = { ...needs, desktop: { result: 'skipped' },
         'validation-selection': { result: 'success', outputs: selected } };
-      assert.match((await run('--aggregate', { NEEDS_JSON: JSON.stringify(scheduled) })).stdout, /Mac coverage runs daily/);
+      const macPolicy = /Mac qualification runs only on tag pushes or manual dispatch/;
+      assert.match((await run('--select')).stdout, macPolicy);
+      assert.match((await run('--aggregate', { NEEDS_JSON: JSON.stringify(scheduled) })).stdout, macPolicy);
       await assert.rejects(run('--aggregate'), /mismatch/);
       for (const outcome of ['failure', 'cancelled']) {
         const bad = { ...scheduled, demo: { result: outcome }, '::private': { result: 'failure' } };
