@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -59,7 +60,7 @@ test("disposable production web builds can use memory cache without changing tra
 
 test("trace cache stays inside real immutable dependencies and a single trace invocation", async t => {
   const { default: { cacheLookups } } = await import("./trace-worker.cjs");
-  const base = await mkdtemp(path.join(os.tmpdir(), "next-trace-"));
+  const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "next-trace-")));
   t.after(() => rm(base, { recursive: true, force: true }));
   const store = path.join(base, "node_modules/.pnpm");
   const root = path.join(store, "dep/node_modules/dep");
@@ -107,7 +108,7 @@ test("trace cache stays inside real immutable dependencies and a single trace in
 
 test("pinned trace uses real store metadata only for canonical nonlinks and counts avoided callbacks", async t => {
   const { default: { traceFiles } } = await import("./trace-worker.cjs");
-  const base = await mkdtemp(path.join(os.tmpdir(), "next-metadata-"));
+  const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "next-metadata-")));
   t.after(() => rm(base, { recursive: true, force: true }));
   const root = path.join(base, "node_modules/.pnpm/dep/node_modules/dep");
   const file = path.join(root, "package.json");
@@ -144,6 +145,42 @@ test("pinned trace uses real store metadata only for canonical nonlinks and coun
   await writeFile(file, "changed");
   assert.equal((await run().stat(file)).size, 7);
   assert.equal(await run().readFile(file), "changed");
+});
+
+test("pinned trace reuses only exact, verified nonlink directory answers for the three store ancestors", async t => {
+  const { default: { traceFiles } } = await import("./trace-worker.cjs");
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), "trace-ancestors-")));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const base = path.join(tmp, "repo"), modules = path.join(base, "node_modules"), store = path.join(modules, ".pnpm");
+  await mkdir(store, { recursive: true });
+  const hits = { statHits: 0, readlinkHits: 0, packageHits: 0 };
+  const original = async () => "fallback";
+  const run = root => traceFiles(hits, (_, callbacks) => callbacks, [], {
+    base: root, stat: original, readlink: original, readFile: original,
+  });
+  const cache = run(base);
+  for (const dir of [base, modules, store]) {
+    assert.deepEqual(await Promise.all([cache.readlink(dir), cache.readlink(dir)]), [null, null]);
+    assert.equal(await cache.stat(dir), "fallback");
+    assert.equal(await cache.readlink(dir + "/"), "fallback");
+  }
+  for (const other of [tmp, base + "/.", base + "/app", base + "/node_modules/../node_modules"])
+    assert.equal(await cache.readlink(other), "fallback");
+  const link = path.join(tmp, "link");
+  await symlink(base, link);
+  for (const dir of [link, link + "/node_modules", link + "/node_modules/.pnpm"])
+    assert.equal(await run(link).readlink(dir), "fallback");
+  const alias = path.join(tmp, "alias");
+  await symlink(tmp, alias);
+  assert.equal(await run(alias + "/repo").readlink(alias + "/repo"), "fallback");
+  await rm(store, { recursive: true });
+  assert.equal(await run(base).readlink(store), "fallback");
+  await writeFile(store, "file");
+  assert.equal(await run(base).readlink(store), "fallback");
+  await rm(store);
+  await symlink(tmp, store);
+  assert.equal(await run(base).readlink(store), "fallback");
+  assert.deepEqual(hits, { statHits: 0, readlinkHits: 6, packageHits: 0 });
 });
 
 test("only disposable web commands opt into memory caching and pinned worker interception", async () => {

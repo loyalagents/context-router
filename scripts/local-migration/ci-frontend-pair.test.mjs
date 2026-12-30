@@ -34,7 +34,26 @@ test('historical fixture diagnostics preserve results and errors and never print
   assert.equal(await timedHistorical('browser', 'prepareDemo', prepare, true, badWrite)(secret), result);
 });
 
-for (const [lane, history] of [['web', 'home'], ['demo', 'historical']]) {
+test('web keeps its isolated ten-minute run and propagates failures without launching history', async () => {
+  const failure = new Error('web failed');
+  const calls = [];
+  await assert.rejects(runFrontendPair('web', new AbortController().signal, async (argv, options) => {
+    calls.push({ argv, ...options });
+    assert.ok(existsSync(options.env.TMPDIR));
+    throw failure;
+  }), error => error.errors?.length === 1 && error.errors[0] === failure);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].argv, ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/ci-test-partitions.mjs', 'web']);
+  assert.equal(calls[0].timeoutMs, 600_000);
+  assert.equal(calls[0].env.DATABASE_URL, undefined);
+  assert.equal(calls[0].env.MIGRATION_TEST_ADMIN_URL, undefined);
+  assert.equal(calls[0].env.CR_HISTORICAL_TIMING, undefined);
+  assert.equal(calls[0].env.LOCAL_UI_TEST_PRESTART, process.env.LOCAL_UI_TEST_PRESTART);
+  assert.equal(calls[0].env.LOCAL_UI_TEST_TIMING, process.env.LOCAL_UI_TEST_TIMING);
+  assert.equal(existsSync(calls[0].env.TMPDIR), false);
+});
+
+for (const [lane, history] of [['dashboard', 'home'], ['demo', 'historical']]) {
   test(lane + ' overlaps independent suites with private scratch and deadlines', async t => {
     const controller = new AbortController();
     const both = Promise.withResolvers();
@@ -46,7 +65,7 @@ for (const [lane, history] of [['web', 'home'], ['demo', 'historical']]) {
     t.after(() => clearTimeout(timer));
     await runFrontendPair(lane, controller.signal, async (argv, options) => {
       if (argv.at(-1) === 'recovery') {
-        assert.equal(lane, 'web');
+        assert.equal(lane, 'dashboard');
         assert.equal(calls.length, 0);
         assert.deepEqual(argv, ['node', script, 'recovery']);
         assert.equal(options.timeoutMs, 300_000);
@@ -56,13 +75,13 @@ for (const [lane, history] of [['web', 'home'], ['demo', 'historical']]) {
         elapsed = 12_345;
         return;
       }
-      if (lane === 'web') assert.equal(elapsed, 12_345);
+      if (lane === 'dashboard') assert.equal(elapsed, 12_345);
       calls.push({ argv, ...options });
       if (calls.length === (lane === 'demo' ? 3 : 2)) both.resolve();
       await both.promise;
       assert.ok(existsSync(options.env.TMPDIR));
     }, () => elapsed);
-    if (lane === 'web') assert.equal(existsSync(recovery), false);
+    if (lane === 'dashboard') assert.equal(existsSync(recovery), false);
     // Independent mkdir calls can finish in either order.
     calls.sort((a, b) => b.timeoutMs - a.timeoutMs || a.argv.at(-1).localeCompare(b.argv.at(-1)));
     assert.deepEqual(calls.map(c => [c.argv, c.timeoutMs]), [
@@ -98,14 +117,14 @@ for (const [lane, history] of [['web', 'home'], ['demo', 'historical']]) {
   });
 }
 
-for (const failure of ['web', 'home', 'both', 'interrupt']) {
+for (const failure of ['dashboard', 'home', 'both', 'interrupt']) {
   test('frontend pair drains both process groups before cleanup on ' + failure, async () => {
     const controller = new AbortController();
     const started = Promise.withResolvers();
     const finish = Promise.withResolvers();
     const roots = [];
     let settled = false;
-    const check = runFrontendPair('web', controller.signal, async (argv, { env }) => {
+    const check = runFrontendPair('dashboard', controller.signal, async (argv, { env }) => {
       if (argv.at(-1) === 'recovery') return;
       roots.push(env.TMPDIR);
       if (roots.length === 2) started.resolve();
@@ -115,7 +134,7 @@ for (const failure of ['web', 'home', 'both', 'interrupt']) {
     }).finally(() => { settled = true; });
     const rejected = assert.rejects(check, error => {
       if (failure === 'interrupt') assert.equal(error, controller.signal.reason);
-      else assert.deepEqual(error.errors.map(e => e.message), failure === 'both' ? ['web', 'home'] : [failure]);
+      else assert.deepEqual(error.errors.map(e => e.message), failure === 'both' ? ['dashboard', 'home'] : [failure]);
       return true;
     });
     await started.promise;
@@ -173,7 +192,7 @@ for (const mode of ['failed', 'timed out', 'cancelled']) {
     const controller = new AbortController();
     const calls = [];
     let time = 0;
-    await assert.rejects(runFrontendPair('web', controller.signal, async argv => {
+    await assert.rejects(runFrontendPair('dashboard', controller.signal, async argv => {
       const name = argv.at(-1);
       calls.push(name);
       if (name !== 'recovery') return;
@@ -186,7 +205,7 @@ for (const mode of ['failed', 'timed out', 'cancelled']) {
         ? ['fixture failure'] : ['fixture failure', 'Historical demo deadline expired']);
       return true;
     });
-    assert.deepEqual(calls.sort(), mode === 'failed' ? ['home', 'recovery', 'web'] :
-      mode === 'timed out' ? ['recovery', 'web'] : ['recovery']);
+    assert.deepEqual(calls.sort(), mode === 'failed' ? ['dashboard', 'home', 'recovery'] :
+      mode === 'timed out' ? ['dashboard', 'recovery'] : ['recovery']);
   });
 }

@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
+import { contributorCacheEnv } from './browser-processes.mjs';
+import { contributorTiming } from './fixture-timing.mjs';
 import { localUiBrowserPrerequisite } from '../../../scripts/local-migration/local-ui-browser.mjs';
 
 const repo = path.resolve(import.meta.dirname, '../../..');
@@ -44,6 +46,11 @@ function stage({ built = true } = {}) {
   return { root, app };
 }
 async function run(t, fixture, args = [], approve = true) {
+  fixture.cacheEnv ??= contributorCacheEnv(fixture.root);
+  const timing = contributorTiming({
+    enabled: process.env.LOCAL_UI_TEST_TIMING === '1', restart: fixture.started,
+    report: row => t.diagnostic(JSON.stringify(row)),
+  });
   const child = spawn(
     process.execPath,
     [
@@ -56,6 +63,7 @@ async function run(t, fixture, args = [], approve = true) {
     {
       cwd: fixture.root,
       env: {
+        ...fixture.cacheEnv,
         PATH: process.env.PATH,
         HOME: fixture.root,
         TMPDIR: fixture.root,
@@ -94,7 +102,9 @@ async function run(t, fixture, args = [], approve = true) {
     assert.doesNotMatch(error, /FORBIDDEN_EGRESS/);
   };
   t.after(async () => {
-    if (child.exitCode === null && child.signalCode === null) await stop();
+    try {
+      if (child.exitCode === null && child.signalCode === null) await stop();
+    } finally { timing.finish(text); }
   });
   for (let i = 0; i < 600; i++) {
     if (approve === 'interrupt' && text.includes('Type approve')) {
@@ -107,11 +117,14 @@ async function run(t, fixture, args = [], approve = true) {
     }
     const ready = /Open (http:\/\/127\.0\.0\.1:\d+)\/dashboard\nUnlock file: (.+)\n/.exec(text);
     if (ready) {
+      timing.ready();
+      fixture.started = true;
       const code = fs.readFileSync(ready[2], 'utf8').trim();
       assert.equal(fs.statSync(ready[2]).mode & 0o777, 0o600);
       assert.ok(!text.includes(code));
       return {
         origin: ready[1],
+        timing,
         code,
         stop,
         nextCode: async () => {
@@ -186,13 +199,15 @@ test(
   async (t) => {
     assert.equal(new Set(legacy).size, 28, 'Review the live route inventory when registrations change');
     const fixture = stage();
-    const { origin, code, stop } = await run(t, fixture);
+    const { origin, code, stop, timing } = await run(t, fixture);
     function refuseCompetingOwner() {
       launchCheck(fixture, ['--profile', 'empty'], '', 1, /busy.*terminal/i);
     }
     refuseCompetingOwner();
     // Exercise upgrades after Next has attached its own request listener.
+    const served = timing.firstRoute();
     assert.equal((await fetch(origin + '/dashboard')).status, 200);
+    served();
     const { port, host } = new URL(origin);
     for (const [method, url, headers] of [
       ['GET', '/dashboard', 'Host: localhost:' + port],
@@ -287,6 +302,7 @@ test(
       const current = await (
         await post(next.origin, 'entries', {}, { 'x-cr-session': session, 'x-cr-csrf': csrf })
       ).json();
+      next.timing.authenticated();
       assert.equal((await post(next.origin, 'entries', {}, auth)).status, 401);
       await next.stop();
       return current;
@@ -453,10 +469,13 @@ test(
     const start = async (args = [], approve = true) => {
       const server = await run(t, fixture, args, approve);
       expectedOrigin = server.origin;
+      const loaded = server.timing.firstRoute();
       await page.goto(server.origin + '/dashboard', { timeout: 65000 });
+      loaded();
       await page.getByLabel('Unlock code').fill(server.code);
       await page.getByRole('button', { name: 'Unlock dashboard' }).click();
       await page.getByRole('heading', { name: 'Your context' }).waitFor();
+      server.timing.authenticated();
       return server;
     };
     const first = await start();

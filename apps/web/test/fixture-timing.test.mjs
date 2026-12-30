@@ -1,6 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createFixtureTiming } from './fixture-timing.mjs';
+import { contributorTiming, createFixtureTiming } from './fixture-timing.mjs';
+
+test('contributor measurements separate startup, route, compiler and authenticated restart without forwarding output', () => {
+  const rows = [];
+  let clock = 10;
+  const options = { enabled: true, now: () => clock, report: row => rows.push(row) };
+  const timer = contributorTiming({ ...options, restart: true });
+  clock += 100;
+  timer.ready();
+  clock += 12;
+  const loaded = timer.firstRoute();
+  clock += 2600; loaded();
+  clock += 45; timer.authenticated();
+  timer.finish('private\n  ✓ Compiled /dashboard in 2.3s (120 modules)\r\n' +
+    '\x1b[32m✓\x1b[0m Compiled in 45ms\nCompiled /private in 7s\nCompiled in 1234567890s\n');
+  assert.deepEqual(rows, [{ type: 'context-router.contributor-timing', version: 1, restart: true,
+    startupMs: 100, firstRouteMs: 2600, compileCount: 2, compileMs: 2345, restartMs: 2757 }]);
+  const partial = contributorTiming(options);
+  partial.authenticated();
+  partial.finish('private');
+  assert.deepEqual(rows[1], { type: 'context-router.contributor-timing', version: 1, restart: false,
+    startupMs: null, firstRouteMs: null, compileCount: 0, compileMs: null, restartMs: null });
+  const unavailable = () => { throw Error('unavailable'); };
+  contributorTiming({ ...options, enabled: false }).finish('');
+  contributorTiming({ ...options, now: unavailable }).finish('');
+  contributorTiming({ ...options, report: unavailable }).finish('');
+  assert.equal(rows.length, 2);
+});
 
 test('browser fixture timing emits one fixed redacted setup/body/cleanup record', () => {
   let clock = 10;

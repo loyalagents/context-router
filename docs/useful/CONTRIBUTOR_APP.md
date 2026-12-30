@@ -118,5 +118,16 @@ one-use approval, Activity and isolated reopens. It also probes the
 legacy routes and interrupts a reset during review. The launcher test blocks
 outbound socket connections, including to other local services. Private test copies remain
 in the system temporary directory. Treat them as synthetic evidence.
+
+Relaunches of the same private copy reuse a Node compile cache outside the
+watched source and profile. Coverage runs and `NODE_DISABLE_COMPILE_CACHE=1`
+disable it. Set `LOCAL_UI_TEST_TIMING=1` to report `contributor-timing` for
+each launch. `startupMs` ends at server readiness. `firstRouteMs` measures
+the first dashboard request or navigation. `compileMs` sums Next's rounded
+compiler reports over the launch, including hot reloads. `restartMs` runs
+from relaunch through authenticated access. These times overlap. A phase
+that never ran or finished has a null duration, including on the deliberately
+interrupted launch.
+
 See [P1 scope and limits](../plans/active/hcp-app-migration/README.md#p1-give-contributors-a-working-app)
 for remaining work.

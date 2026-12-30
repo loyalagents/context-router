@@ -4,9 +4,63 @@ import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { declineCheck } from './hcp-decline.mjs';
-import { cachedFixtureCli, fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
-import { dashboardSeedSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
+import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
+import { dashboardSeedSlot, modelUiSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
+
+test('prepared model peers are single-use and only plain model cases can claim them', async () => {
+  let launches = 0;
+  const closed = [];
+  const create = async owner => {
+    const id = ++launches;
+    owner.after(() => closed.push(id));
+    return { id };
+  };
+  const disabled = modelUiSlot(false, create, assert.fail);
+  disabled.fill();
+  assert.equal(disabled.take({ model: true }), undefined);
+  const slot = modelUiSlot(true, create, peer => ({
+    workspace: { root: peer.id }, async dispose() { closed.push('ui' + peer.id); },
+  }));
+  slot.fill();
+  slot.fill();
+  for (const mode of [{}, { demo: true, model: true }, { model: true, sharing: true }])
+    assert.equal(slot.take(mode), undefined);
+  const first = await slot.take({ model: true });
+  assert.equal(first.workspace.root, 1);
+  assert.equal(first.peer.id, 1);
+  assert.equal(slot.take({ model: true }), undefined);
+  slot.fill();
+  await slot.close();
+  assert.deepEqual(closed, ['ui2', 2]);
+  await first.dispose();
+  assert.deepEqual(closed, ['ui2', 2, 'ui1', 1]);
+});
+
+test('model preparation drains peer startup, launch and receipt failures even when unused', async () => {
+  for (const failure of ['peer', 'launch', 'admin', 'stop']) {
+    const wait = Promise.withResolvers();
+    const closed = [];
+    const slot = modelUiSlot(true, async owner => {
+      owner.after(() => closed.push('peer'));
+      await wait.promise;
+      if (failure === 'peer') throw Error(failure);
+      return {};
+    }, () => spareUi({ root: 'store' }, () => {
+      if (failure === 'launch') throw Error(failure);
+      return { async stop() { if (failure === 'stop') throw Error(failure); } };
+    }, root => closed.push(root), async () => {
+      if (failure === 'admin') throw Error(failure);
+    }));
+    slot.fill();
+    const closing = assert.rejects(slot.close(), { message: failure });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(closed, []);
+    wait.resolve();
+    await closing;
+    assert.deepEqual(closed, failure === 'peer' ? ['peer'] : ['store', 'peer']);
+  }
+});
 
 test('unused grant spare drains administration even when UI shutdown fails', async () => {
   const pending = Promise.withResolvers();
@@ -150,14 +204,21 @@ test('fixture compile caches are private to one file, disposable and disabled du
   cleanups[0]();
   assert.equal(fs.existsSync(first.NODE_COMPILE_CACHE), false);
   assert.ok(fs.existsSync(second.NODE_COMPILE_CACHE));
+  const privateRoot = second.NODE_COMPILE_CACHE;
+  const cache = contributorCacheEnv(privateRoot, { NODE_COMPILE_CACHE: '/untrusted' }, []);
+  assert.ok(cache.NODE_COMPILE_CACHE.startsWith(privateRoot + '/.node-compile-'));
+  assert.equal(fs.statSync(cache.NODE_COMPILE_CACHE).mode & 0o777, 0o700);
+  assert.notEqual(contributorCacheEnv(privateRoot, {}, []).NODE_COMPILE_CACHE, cache.NODE_COMPILE_CACHE);
   for (const env of [
     { NODE_V8_COVERAGE: 'coverage' },
     { NODE_DISABLE_COMPILE_CACHE: '1' },
     { NODE_OPTIONS: '--experimental-test-coverage' },
   ]) {
     assert.deepEqual(fixtureCacheEnv(register, env, []), {});
+    assert.deepEqual(contributorCacheEnv(privateRoot, env, []), {});
   }
   assert.deepEqual(fixtureCacheEnv(register, {}, ['--experimental-test-coverage']), {});
+  assert.deepEqual(contributorCacheEnv(privateRoot, {}, ['--experimental-test-coverage']), {});
   assert.equal(cleanups.length, 2);
 });
 

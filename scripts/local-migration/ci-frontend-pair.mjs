@@ -49,11 +49,11 @@ export async function withFrontendSuites(signal, run, now, task) {
 }
 
 export async function runFrontendPair(lane, signal, run = runCommand, now = () => performance.now(), deadline = Infinity) {
-  if (lane !== 'web' && lane !== 'demo') throw new Error('Unknown frontend pair');
+  if (!['web', 'dashboard', 'demo'].includes(lane)) throw new Error('Unknown frontend pair');
   return withFrontendSuites(signal, run, now, async execute => {
     const errors = [];
     let remaining = historicalBudget;
-    if (lane === 'web') {
+    if (lane === 'dashboard') {
       // Recovery signals a real importer at a time-bound checkpoint. Run it
       // before starting Chromium and keep the original combined 5-minute cap.
       const start = now();
@@ -65,7 +65,8 @@ export async function runFrontendPair(lane, signal, run = runCommand, now = () =
     // Keep the same two historical file slots. Assign each a fixed queue so
     // the two expensive imports cannot end up on one worker at the tail.
     async function history() {
-      if (lane === 'web') return Promise.allSettled([execute('home', 'h', remaining)]);
+      if (lane === 'web') return [];
+      if (lane === 'dashboard') return Promise.allSettled([execute('home', 'h', remaining)]);
       const end = now() + historicalBudget;
       const finish = startFrontendTiming('suite=historical', now);
       try {
