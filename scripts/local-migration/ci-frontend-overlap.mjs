@@ -32,6 +32,7 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     delete env.LOCAL_UI_TEST_PRESTART;
     delete env.CR_HISTORICAL_TIMING;
     delete env.PLAYWRIGHT_BROWSERS_PATH;
+    delete env.CR_CI_WEBPACK_CACHE;
     const options = { cwd, signal, echo: true, env };
     function prepare(name, argv, extra, timeoutMs) {
       return required(async () => {
@@ -43,7 +44,6 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
         }
       });
     }
-    const build = app => prepare(app, ['pnpm', '--filter', app, 'build'], { NODE_ENV: 'production' }, 300_000);
     // Keep both prerequisites bounded and joined even when one fails. Only
     // Chromium needs the verified font cache and a settled mirror decision.
     const dependencies = (phase, timeout) => prepare(phase,
@@ -54,21 +54,35 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       signal.throwIfAborted();
       throw new AggregateError(errors, 'Frozen installation failed');
     }
-    const installer = ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'];
-    if (setupOnly || lane === 'demo') installer.unshift('/usr/bin/nice', '-n', '10');
+    const installer = ['/usr/bin/nice', '-n', '10', 'node', 'scripts/local-migration/ci-install-chromium.mjs', 'web'];
     const chrome = apt.then(ready => ready && prepare('chromium', installer,
       { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }, 600_000));
 
-    // The installer uses its private directory. Neither build may read a
-    // partially generated Prisma client, even when Chromium finishes first.
-    if (!await prepare('prisma', ['pnpm', '--filter', 'backend', 'prisma:generate'], {}, 300_000)) {
+    // Prebuild reads the checked-in schema. Join both generators before any
+    // compilation and charge prebuild to the existing active web budget.
+    const production = { NODE_ENV: 'production' };
+    const finishWeb = startFrontendTiming('setup=web', now);
+    const started = now();
+    let remaining = 300_000;
+    const graphql = prepare('graphql', ['pnpm', '--filter', 'web', 'run', 'prebuild'], production, remaining)
+      .finally(() => { remaining -= Math.ceil(now() - started); });
+    const prisma = prepare('prisma', ['pnpm', '--filter', 'backend', 'prisma:generate'], {}, 300_000);
+    const generated = await Promise.all([graphql, prisma]);
+    if (!generated.every(Boolean) || remaining <= 0) {
+      finishWeb();
+      if (generated[0] && remaining <= 0) errors.push(new Error('Web build deadline expired'));
       await chrome;
       signal.throwIfAborted();
       throw new AggregateError(errors, 'Frontend preparation failed');
     }
     let nextFinished = false;
-    const next = build('web').finally(() => { nextFinished = true; });
-    const backend = build('backend');
+    const disposable = env.CI === 'true' && env.RUNNER_OS === 'Linux' && env.CI_APT_RUNNER === 'github-hosted';
+    // Invoke the pinned build script directly so pnpm doesn't repeat prebuild.
+    const next = prepare('next', ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/build-next.mjs'],
+      { ...production, ...(disposable && { CR_CI_WEBPACK_CACHE: 'memory' }) }, remaining)
+      .finally(() => { nextFinished = true; finishWeb(); });
+    const backend = prepare('backend', ['/usr/bin/nice', '-n', '5', 'pnpm', '--filter', 'backend', 'build'],
+      production, 300_000);
 
     // Only the early OAuth and source suites can run before Next finishes.
     await Promise.all([backend, chrome]);
@@ -87,14 +101,10 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     if (await next && early && !signal.aborted) {
       const diagnostics = reportBuildDiagnostics(run, options);
       if (lane === 'browser') {
-        // Each slot starts its next file only after its previous process
-        // settles. Keep the original shared deadline and two-file limit.
-        const pending = [['permissions', 'p'], ['snapshots', 's']];
-        async function drain(first) {
-          await first;
-          while (pending.length && !signal.aborted) await suite(...pending.shift());
-        }
-        await Promise.all([drain(early), drain(suite('browser', 'a'))]);
+        // Start permissions in whichever slot frees up first, even on failure.
+        const activity = suite('browser', 'a');
+        await Promise.race([early, activity]);
+        await Promise.all([early, activity, !signal.aborted && suite('permissions', 'p')]);
       } else {
         await Promise.all([early, required(() => runFrontendPair('demo', signal, testRun, now, deadline))]);
       }

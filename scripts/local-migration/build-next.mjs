@@ -15,7 +15,8 @@ export function withTraceShutdown(source) {
   }
   // The worker runs alongside other build phases. Measure both its full
   // lifetime through shutdown and the wait on the build's critical path.
-  return (source.slice(0, end + 2) + '.finally(()=>buildTraceWorker.end()))' + source.slice(end + 2))
+  const shutdown = ".finally(()=>nextBuildSpan.traceChild('ci-trace-shutdown').traceAsyncFn(()=>buildTraceWorker.end())))";
+  return (source.slice(0, end + 2) + shutdown + source.slice(end + 2))
     .replace(call, "buildTracesPromise = nextBuildSpan.traceChild('ci-trace-collection').traceAsyncFn(()=>buildTraceWorker.collectBuildTraces(")
     .replace('await buildTracesPromise;', "await nextBuildSpan.traceChild('ci-trace-wait').traceAsyncFn(()=>buildTracesPromise);");
 }

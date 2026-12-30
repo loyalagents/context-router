@@ -10,6 +10,10 @@ export const throttleFields = ['buildPeriods', 'buildThrottled', 'buildThrottled
 export const nextFields = ['nextMs', 'serverMs', 'edgeMs', 'clientMs', 'lintMs', 'typesMs',
   'staticMs', 'postStaticMs', 'standaloneMs'];
 export const tracedNextFields = [...nextFields, 'traceCollectionMs', 'traceWaitMs'];
+export const webpackFields = ['serverCompileMs', 'serverCloseMs', 'edgeCompileMs', 'edgeCloseMs',
+  'clientCompileMs', 'clientCloseMs'];
+export const fileTraceFields = ['pluginMs', 'collectMs', 'assetsMs', 'entries'];
+export const traceWorkerFields = ['traceWorkMs', 'shutdownMs'];
 
 const output = line => writeSync(process.stdout.fd, line);
 
@@ -185,25 +189,23 @@ export function createCpuMonitor(sample = samplePackagingCpu) {
 
 const traceLimit = 8 * 1024 * 1024;
 
-// Next emits newline-separated arrays. Only the last build and its direct
-// children count. Parallel tracing may run outside this trace, so report the
-// remaining time after static generation separately from standalone copying.
-function phaseTimes(text) {
+// Next emits newline-separated arrays. Anchor each phase to the last build
+// and its direct children before inspecting any compiler details.
+function reportPhases(text, write, label) {
   const spans = text.trim().split('\n').flatMap(line => JSON.parse(line));
   const build = spans.findLast(span => span.name === 'next-build');
   if (!build?.traceId || !Number.isSafeInteger(build.id)) return;
   const children = spans.filter(span => span.traceId === build.traceId && span.parentId === build.id);
   const phases = ['worker-main-server', 'worker-main-edge-server', 'worker-main-client',
     'verify-and-lint', 'verify-typescript-setup', 'static-generation', 'write-standalone-directory'];
-  const select = name => {
-    const matches = children.filter(span => span.name === name);
-    return matches.length === 1 ? matches[0] : undefined;
-  };
+  const unique = matches => matches.length === 1 ? matches[0] : undefined;
+  const select = name => unique(children.filter(span => span.name === name));
   const selected = phases.map(select);
   const end = span => span.timestamp + span.duration;
-  const valid = span => span && Number.isSafeInteger(span.timestamp) &&
-      Number.isSafeInteger(span.duration) && span.duration >= 0 &&
-      span.timestamp >= build.timestamp && end(span) <= end(build);
+  const inside = (span, parent) => span && Number.isSafeInteger(span.timestamp) && span.timestamp >= 0 &&
+      Number.isSafeInteger(span.duration) && span.duration >= 0 && Number.isSafeInteger(end(span)) &&
+      span.timestamp >= parent.timestamp && end(span) <= end(parent);
+  const valid = span => inside(span, build);
   if (![build, ...selected].every(valid)) return;
   const standalone = selected.pop();
   const postStatic = standalone.timestamp - end(selected.at(-1));
@@ -211,7 +213,31 @@ function phaseTimes(text) {
   const values = [build.duration, ...selected.map(span => span.duration), postStatic, standalone.duration];
   const traces = ['ci-trace-collection', 'ci-trace-wait'].map(select);
   if (traces.every(valid)) values.push(...traces.map(span => span.duration));
-  return values.map(duration => Math.round(duration / 1000));
+  const ms = duration => Math.round(duration / 1000);
+  report(write, label, values.length === nextFields.length ? nextFields : tracedNextFields, values.map(ms));
+
+  // Parallel workers can reuse span IDs. Match compiler and time window,
+  // never IDs alone. Close includes any pending filesystem cache flush.
+  const within = (parent, name, compiler) => unique(spans.filter(span =>
+    span.traceId === build.traceId && span.name === name && inside(span, parent) &&
+    (!compiler || span.tags?.name === compiler)));
+  const webpack = ['server', 'edge-server', 'client'].flatMap((compiler, index) =>
+    ['webpack-compilation', 'webpack-close'].map(name => within(selected[index], name, compiler)));
+  if (webpack.every(Boolean)) report(write, label.replace('next', 'webpack'), webpackFields,
+    webpack.map(span => ms(span.duration)));
+
+  const files = ['node-file-trace-plugin', 'collect-traced-files', 'create-trace-assets']
+    .map(name => within(selected[0], name));
+  const count = files[0]?.tags?.traceEntryCount;
+  if (files.every(Boolean) && typeof count === 'string' && /^[0-9]{1,9}$/.test(count)) {
+    report(write, label.replace('next', 'file-trace'), fileTraceFields,
+      [...files.map(span => ms(span.duration)), Number(count)]);
+  }
+  const shutdown = select('ci-trace-shutdown');
+  if (traces.every(valid) && inside(shutdown, traces[0])) {
+    report(write, label.replace('next', 'trace-worker'), traceWorkerFields,
+      [ms(shutdown.timestamp - traces[0].timestamp), ms(shutdown.duration)]);
+  }
 }
 
 export async function reportNextBuild(nextRoot, write = output, label = 'packaging-smoke: next') {
@@ -224,8 +250,7 @@ export async function reportNextBuild(nextRoot, write = output, label = 'packagi
       const bytes = Buffer.alloc(info.size);
       const { bytesRead } = await file.read(bytes);
       if (bytesRead !== bytes.length || (await file.stat()).size !== info.size) return;
-      const values = phaseTimes(bytes.toString('utf8'));
-      if (values) report(write, label, values.length === nextFields.length ? nextFields : tracedNextFields, values);
+      reportPhases(bytes.toString('utf8'), write, label);
     } finally {
       await file.close();
     }

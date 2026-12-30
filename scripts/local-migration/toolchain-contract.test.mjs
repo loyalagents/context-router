@@ -25,12 +25,43 @@ async function readJson(relativePath) {
   );
 }
 
+test("disposable production web builds can use memory cache without changing tracing or compiler workers", async () => {
+  const configUrl = new URL("../../apps/web/next.config.mjs", import.meta.url);
+  const script = `
+    const {default: config} = await import(process.argv[1]);
+    const webpack = {cache: {type: "filesystem"}, sentinel: true};
+    process.stdout.write(JSON.stringify({
+      cache: config.webpack?.(webpack) ?? webpack, custom: !!config.webpack,
+      experimental: config.experimental, output: config.output,
+      root: config.outputFileTracingRoot, excludes: config.outputFileTracingExcludes,
+    }));
+  `;
+  for (const [ci, mode, cache, active] of [
+    ["true", "production", "memory", true], ["true", "production", "", false],
+    ["true", "development", "memory", false], ["", "production", "memory", false],
+  ]) {
+    const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script, configUrl.href], {
+      env: { CI: ci, NODE_ENV: mode, CR_CI_WEBPACK_CACHE: cache },
+    });
+    const result = JSON.parse(stdout);
+    assert.equal(result.custom, active);
+    assert.deepEqual(result.cache, { cache: { type: active ? "memory" : "filesystem" }, sentinel: true });
+    assert.equal(result.experimental.webpackBuildWorker, active ? true : undefined);
+    assert.equal(result.experimental.parallelServerBuildTraces, true);
+    assert.equal(result.experimental.parallelServerCompiles, true);
+    assert.equal(result.output, "standalone");
+    assert.equal(result.root, repositoryRoot);
+    assert.equal(result.excludes, undefined);
+  }
+});
+
 test("only the web build applies the pinned Next trace worker shutdown fix", async () => {
   const { withTraceShutdown } = await import("./build-next.mjs");
   const manifest = await readJson("apps/web/package.json");
   assert.equal(manifest.scripts.build, "node ../../scripts/local-migration/build-next.mjs");
+  assert.equal(manifest.scripts.postbuild, undefined, "Include new lifecycle work in the split CI web build");
   const source = await readFile(path.join(repositoryRoot, "apps/web/node_modules/next/dist/build/index.js"), "utf8");
-  const expected = "}).finally(()=>buildTraceWorker.end())).catch((err)=>{";
+  const expected = "}).finally(()=>nextBuildSpan.traceChild('ci-trace-shutdown').traceAsyncFn(()=>buildTraceWorker.end()))).catch((err)=>{";
   const fixed = withTraceShutdown(source);
   assert.equal(fixed.split(expected).length, 2);
   const start = "nextBuildSpan.traceChild('ci-trace-collection').traceAsyncFn(()=>buildTraceWorker.collectBuildTraces(";

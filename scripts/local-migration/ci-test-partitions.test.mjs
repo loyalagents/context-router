@@ -76,16 +76,18 @@ test('PostgreSQL jobs cover the exact integration discovery once, including new 
   assert.deepEqual([...rest, ...tls].sort(), all);
 });
 
-test('all eight commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
+test('all seven commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
   const root = path.join(apps, 'web/test');
   const all = (await readdir(root)).filter(name => name.endsWith('.test.mjs')).map(name => path.join(root, name)).sort();
   const flags = ['--unhandled-rejections=strict', '--test', '--test-concurrency=2'];
   const main = webArguments('web');
   const pinned = {
-    browser: [browser[0]], oauth: [browser[1]], permissions: [browser[2]], snapshots: [browser[3]],
+    browser: [browser[0]], oauth: [browser[1]], permissions: [browser[2]],
     demo: [demo[0]], source: [demo[1]], dashboard,
   };
   assert.deepEqual(main.slice(0, 3), flags);
+  assert.deepEqual(webArguments('snapshots'), [...flags, browser[3]]);
+  assert.ok(main.includes(browser[3]));
   for (const file of ['ai-browser', 'client-names']) assert.ok(main.includes(path.join(root, file + '.test.mjs')));
   const discovered = main.slice(flags.length);
   for (const [lane, files] of Object.entries(pinned)) {

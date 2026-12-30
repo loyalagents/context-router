@@ -408,7 +408,7 @@ jobs:
         uses: actions/cache/save@v5
         with: *web-downloads-key
         timeout-minutes: 2
-      - name: AI, client names, browser helpers and historical home and recovery
+      - name: AI, client names, browser helpers, saved snapshots and historical home and recovery
         run: node scripts/local-migration/ci-frontend-pair.mjs web
         timeout-minutes: 16
         env:
@@ -444,7 +444,7 @@ jobs:
       - *web-downloads
       - *font-image
       - *font-cache
-      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run OAuth, Activity, permissions and saved snapshots
+      - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity and permissions
         run: node scripts/local-migration/ci-frontend-overlap.mjs browser
         timeout-minutes: 25
         env:

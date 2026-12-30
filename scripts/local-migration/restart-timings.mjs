@@ -1,4 +1,5 @@
-import { cpuSample, contentionTimings, nextFields, tracedNextFields } from "./build-diagnostics.mjs";
+import { cpuSample, contentionTimings, nextFields, tracedNextFields,
+  webpackFields, fileTraceFields, traceWorkerFields } from "./build-diagnostics.mjs";
 import { writeSync } from "node:fs";
 
 const phases = new Set([
@@ -38,8 +39,11 @@ export function restartTimer(write = output, now = () => performance.now(), samp
 const metrics = keys => keys.split(' ').map(key => ' ' + key + '=(?:[0-9]{1,9}|-)').join('');
 const phaseLine = new RegExp('^restart-timing: phase=([a-z0-9-]+) elapsedMs=[0-9]{1,9}' +
   '(?:' + metrics('cpuPressureMs throttledMs') + ')?$');
-const nextLines = [nextFields, tracedNextFields].map(fields =>
-  new RegExp('^restart-next:' + fields.map(key => ' ' + key + '=[0-9]{1,9}').join('') + '$'));
+const nextLines = [
+  ['next', nextFields], ['next', tracedNextFields], ['webpack', webpackFields],
+  ['file-trace', fileTraceFields], ['trace-worker', traceWorkerFields],
+].map(([name, fields]) =>
+  new RegExp('^restart-' + name + ':' + fields.map(key => ' ' + key + '=[0-9]{1,9}').join('') + '$'));
 const archive = metrics('indexMs indexKB installMs archiveMs archiveKB');
 const aptPhases = metrics('unpackMs configureMs triggersMs');
 const detail = metrics('dpkgReadMs libcMs manDbMs fontconfigMs otherTriggerMs');
