@@ -64,8 +64,9 @@ export function webArguments(lane) {
     assert.ok(selected.includes(journeys), 'Missing contributor journeys');
     selected = lane === 'contributor' ? [journeys] : selected.filter(file => file !== journeys);
     assert.ok(selected.length, 'Empty frontend worker');
+    return ['--unhandled-rejections=strict', '--test', '--test-concurrency=1', ...selected];
   }
-  return ['--unhandled-rejections=strict', '--test', '--test-concurrency=' + (serial ? 1 : 2), ...selected];
+  return ['--unhandled-rejections=strict', '--test', '--test-concurrency=2', ...selected];
 }
 
 export function historicalArguments(lane) {
