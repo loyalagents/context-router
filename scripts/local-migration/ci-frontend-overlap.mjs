@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { reportCpuModel } from './build-diagnostics.mjs';
 import { webBuildEnvironment } from './build-next.mjs';
-import { startFrontendTiming } from './ci-frontend-timing.mjs';
-import { runFrontendPair, withFrontendSuites } from './ci-frontend-pair.mjs';
+import { startFrontendTiming, workerTimes } from './ci-frontend-timing.mjs';
+import { runDemoHistory, withFrontendSuites } from './ci-frontend-pair.mjs';
 import { createSignalAbortController, runCommand } from './gate-runner.mjs';
 
 const cwd = path.resolve(import.meta.dirname, '../..');
@@ -84,33 +84,9 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     const backend = prepare('backend', ['/usr/bin/nice', '-n', '5', 'pnpm', '--filter', 'backend', 'build'],
       production, 300_000);
 
-    // Both contributor files use private staged dev sources. The launcher
-    // and HTTP boundary need only backend/dist. No browser starts before
-    // host validation. Start the common test clock with the first worker.
-    const providerReady = await backend;
-    if (lane === 'web') {
-      const deadline = now() + 600_000;
-      const suite = (name, dir) => required(() => execute(name, dir, Math.floor(deadline - now())));
-      const finishTests = startFrontendTiming('suite=web', now);
-      const boundary = providerReady && !errors.length ? suite('boundary', 'b') : undefined;
-      const browserReady = await chrome;
-      const journeys = boundary && browserReady && !signal.aborted ? suite('contributor', 'e') : undefined;
-      // A failed test still frees its slot. Gate the remaining tests on
-      // successful preparation, independently of either test verdict.
-      if (await next && journeys && !signal.aborted) {
-        const diagnostics = reportBuildDiagnostics(run, options);
-        await boundary;
-        await Promise.all([journeys, suite('web-rest', 'w')]);
-        finishTests();
-        await diagnostics;
-      } else {
-        await Promise.all([boundary, journeys]);
-        finishTests();
-      }
-      signal.throwIfAborted();
-      if (errors.length) throw new AggregateError(errors, 'Frontend preparation or checks failed');
-      return;
-    }
+    await backend;
+    // Keep the original web deadline, including time waiting for Chromium.
+    const webDeadline = now() + 600_000;
     await chrome;
     if (lane === 'dashboard') {
       await next;
@@ -121,23 +97,42 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       return;
     }
     yieldToBuild = lane === 'demo' && !nextFinished;
-    const deadline = now() + 600_000;
-    const suite = (name, dir) => required(() => execute(name, dir, Math.floor(deadline - now())));
-    const earlyName = lane === 'browser' ? 'oauth' : 'source';
-    const early = errors.length ? undefined : suite(earlyName, 'e');
+    const deadline = lane === 'web' ? webDeadline : now() + 600_000;
+    const workers = workerTimes(lane, now);
+    const suite = (slot, name, dir) => required(async () => {
+      const stop = workers.start(slot);
+      try { await execute(name, dir, Math.floor(deadline - now())); }
+      finally { stop(); }
+    });
+    const earlyName = { web: 'contributor', browser: 'oauth', demo: 'source' }[lane];
+    const finishTests = lane === 'web' && !errors.length ? startFrontendTiming('suite=web', now) : undefined;
+    const early = errors.length ? undefined : suite(0, earlyName, 'e');
     if (await next && early && !signal.aborted) {
       const diagnostics = reportBuildDiagnostics(run, options);
-      if (lane === 'browser') {
-        // Start permissions in whichever slot frees up first, even on failure.
-        const activity = suite('browser', 'a');
-        await Promise.race([early, activity]);
-        await Promise.all([early, activity, !signal.aborted && suite('permissions', 'p')]);
-      } else {
-        await Promise.all([early, required(() => runFrontendPair('demo', signal, testRun, now, deadline))]);
+      const history = lane === 'demo' ? runDemoHistory(execute, now) : [];
+      // Each slot takes the next whole file after its previous command has
+      // settled. A failed check frees its slot but stays in the error list.
+      const queue = {
+        web: [],
+        browser: [['permissions', 'p'], ['boundary', 'b']],
+        demo: [['access', 't']],
+      }[lane];
+      async function drain(slot, first) {
+        await first;
+        while (!signal.aborted && queue.length) {
+          const [name, dir] = queue.shift();
+          await suite(slot, name, dir);
+        }
       }
+      const second = lane === 'web' ? 'web-rest' : lane;
+      await Promise.all([drain(0, early), drain(1, suite(1, second, 'w'))]);
+      workers.finish();
+      finishTests?.();
+      for (const result of await history) if (result.status === 'rejected') errors.push(result.reason);
       await diagnostics;
     } else {
       await early;
+      finishTests?.();
     }
     signal.throwIfAborted();
     if (errors.length) throw new AggregateError(errors, 'Frontend preparation or checks failed');

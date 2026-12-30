@@ -20,7 +20,7 @@ test('focused direct web commands partition every umbrella test and include irre
   assert.ok(browser.includes('app-contributor-browser.test.mjs'));
   assert.ok(browser.includes('contributor-boundary-browser.test.mjs'));
   assert.ok(browser.includes('saved-snapshot-browser.test.mjs'));
-  assert.ok(browser.includes('saved-snapshot-writes-browser.test.mjs'));
+  assert.ok(browser.includes('contributor-access-browser.test.mjs'));
   assert.ok(browser.includes('uncertain-refresh-browser.test.mjs'));
   assert.ok(browser.includes('grant-browser.test.mjs'));
   assert.ok(browser.includes('session-browser.test.mjs'));

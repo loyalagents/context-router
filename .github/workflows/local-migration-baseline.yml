@@ -436,7 +436,7 @@ jobs:
         timeout-minutes: 1
       - *font-image
       - *font-cache
-      - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity and permissions
+      - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity, permissions and contributor HTTP checks
         run: node scripts/local-migration/ci-frontend-overlap.mjs browser
         timeout-minutes: 25
         env:
@@ -513,7 +513,7 @@ jobs:
       - *web-downloads
       - *font-image
       - *font-cache
-      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants and historical demos
+      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants, contributor access and historical demos
         run: node scripts/local-migration/ci-frontend-overlap.mjs demo
         timeout-minutes: 25
         env:
