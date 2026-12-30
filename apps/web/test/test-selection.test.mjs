@@ -18,6 +18,7 @@ test('focused direct web commands partition every umbrella test and include irre
   assert.ok(browser.includes('client-names.test.mjs'));
   assert.ok(browser.includes('client-names-history.test.mjs'));
   assert.ok(browser.includes('app-contributor-browser.test.mjs'));
+  assert.ok(browser.includes('profile-switch-browser.test.mjs'));
   assert.ok(browser.includes('contributor-boundary-browser.test.mjs'));
   assert.ok(browser.includes('saved-snapshot-browser.test.mjs'));
   assert.ok(browser.includes('contributor-access-browser.test.mjs'));

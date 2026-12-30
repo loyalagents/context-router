@@ -272,7 +272,9 @@ their own stores after claiming the UI.
 
 Before selected AI, saved snapshot and uncertain refresh cases, the fixture can prepare one
 fresh synthetic TLS peer, gated UI and private store for the next model
-case. Only a model case without demo or sharing can claim them. Demo and
+case. In the AI suite the last manual case prepares the file-picker fixture.
+The file-picker case then prepares a fresh fixture for document analysis.
+Only a model case without demo or sharing can claim them. Demo and
 temporary sharing fixtures start their own processes. File teardown drains
 unused work, stops leftover peers and UIs and removes spare workspaces
 before removing the compile cache. Disabling the cache disables prestart.
@@ -296,14 +298,19 @@ caching with the same tracing, compilation and standalone output checks.
 - `frontend-browser-tests` starts OAuth and Activity as their prerequisites
   finish. After the web build, the next available slot runs permissions,
   including both demo session permission changes and their Activity checks.
-  The next slot to open runs the contributor launcher and HTTP boundary checks.
+  The next available slots take client-name changes and then the shorter
+  contributor launcher and HTTP boundary checks. Either slot can take the
+  next file as soon as it finishes its current work.
   Independent manual Activity cases run between the full demo exchange
   cases. Only one fresh full import can be prepared ahead of time.
 - `frontend-dashboard-tests` runs historical recovery alone, then historical
-  home alongside the demo dashboard, launch, session and five uncertain
-  refresh cases. Independent compact cases run while a full demo store is
-  prepared. Only one such store can be queued in the dashboard file. Full
-  health and model cases still run their own imports.
+  home alongside the two web workers. The demo dashboard and launch files
+  start first. The first free worker takes the contributor profile-switch
+  journey before the shorter session and uncertain refresh files. The five
+  uncertain refresh cases stay together. Independent compact cases run
+  while a full demo store is prepared. Only one such store can be queued
+  in the dashboard file. Full health and model cases still run their own
+  imports.
   Recovery and home share five minutes. The manifest case checks
   the first completed record and every 32nd record through 192. Each record
   requires two validated MCP mutations. Each half of the import, manifest
@@ -317,9 +324,9 @@ caching with the same tracing, compilation and standalone output checks.
   yield CPU to the build. The contributor temporary-access journey runs
   when the first of the two web slots opens, independently of historical
   imports. Later commands inherit the scheduling priority of HCP source.
-- `frontend-build` starts the four remaining contributor journeys after
+- `frontend-build` starts the three remaining contributor journeys after
   the backend and Chromium are ready. The other worker starts after all
-  three prerequisites and runs AI, client names, saved snapshots and the
+  three prerequisites and runs AI, client history, saved snapshots and the
   remaining tests. One file runs all four saved snapshot cases in order.
   The first three each request a fresh prepared model fixture for the next
   case. Both workers share ten minutes from backend readiness and must pass

@@ -386,7 +386,7 @@ jobs:
           restore-keys: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-
           key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
         timeout-minutes: 2
-      - name: Build both apps and run contributor journeys alongside AI, client names, helpers and saved snapshots
+      - name: Build both apps and run contributor journeys alongside AI, client history, helpers and saved snapshots
         run: node scripts/local-migration/ci-frontend-overlap.mjs web
         env:
           CI_APT_RUNNER: ${{ runner.environment }}
@@ -436,7 +436,7 @@ jobs:
         timeout-minutes: 1
       - *font-image
       - *font-cache
-      - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity, permissions and contributor HTTP checks
+      - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity, permissions, client names and contributor HTTP checks
         run: node scripts/local-migration/ci-frontend-overlap.mjs browser
         timeout-minutes: 25
         env:
@@ -480,7 +480,7 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
         timeout-minutes: 22
       - *font-save
-      - name: Historical recovery, then home alongside dashboard, launch, session and uncertain refresh
+      - name: Historical recovery, then home alongside dashboard, launch, profile switching, session and uncertain refresh
         run: node scripts/local-migration/ci-frontend-pair.mjs dashboard
         timeout-minutes: 16
         env:

@@ -22,3 +22,39 @@ export async function navigate(server, tab, route = '/dashboard') {
   navigated();
   first();
 }
+
+export const focusTab = (page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+export async function holdReply(tab, action, { stale = false } = {}) {
+  const pattern = '**/manage/app/' + action;
+  const captured = Promise.withResolvers();
+  const pause = Promise.withResolvers();
+  const guard = setTimeout(() => {
+    captured.resolve('Timed out waiting for ' + action);
+    pause.resolve('drop');
+  }, 14000);
+  const release = (outcome) => {
+    clearTimeout(guard);
+    pause.resolve(outcome);
+  };
+  await tab.route(
+    pattern,
+    async (route) => {
+      const response = await route.fetch(stale ? { postData: { handle: 'stale' } } : {});
+      captured.resolve(response.status());
+      if ((await pause.promise) === 'drop') return route.abort();
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  return {
+    captured: captured.promise,
+    drop: () => release('drop'),
+    async resume() {
+      const late = tab.waitForResponse(pattern);
+      release();
+      const response = await late;
+      if (response.ok()) await response.finished();
+    },
+  };
+}
