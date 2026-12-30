@@ -248,6 +248,7 @@ test("C5 exact raw history retries and re-exported history remain duplicates aft
     status = undefined;
     const response = await f.management(route, options);
     if (Number.isInteger(response.status)) status = response.status;
+    assert.equal(status, 200);
     return response;
   }
   const bundle = (await request("export", "/v2/export")).json,
@@ -275,6 +276,7 @@ test("C5 exact raw history retries and re-exported history remain duplicates aft
         json: { export: source },
       })
     ).json;
+    assert.ok(typeof review?.reviewId === "string" && review.reviewId.length > 0);
     const result = await request(stage + "-apply", "/v2/import", {
       method: "POST",
       json: {
@@ -283,7 +285,6 @@ test("C5 exact raw history retries and re-exported history remain duplicates aft
         subjects: review.subjects,
       },
     });
-    assert.equal(result.status, 200);
     return result.json;
   };
   assert.equal((await apply("initial", raw)).outcomes[0].outcome, "imported");
