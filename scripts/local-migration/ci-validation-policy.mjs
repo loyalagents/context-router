@@ -18,7 +18,7 @@ export const NONRUNTIME_PATHS = Object.freeze([
   'docs/useful/AGENT_WORKFLOW.md', 'print-repo-structure.sh',
   'scripts/print-repo-structure.test.mjs',
 ]);
-const POLICY_VERSION = 14;
+const POLICY_VERSION = 15;
 // Fixed job coverage, not commands or a general dependency scheduler.
 export const CI_LANES = Object.freeze(['backend', 'sqlite', 'hcp', 'governance', 'postgres', 'identity', 'web', 'browser', 'dashboard', 'demo', 'packaging', 'desktop', 'orchestrator', 'eval', 'harbor', 'restart']);
 const PRODUCT_LANES = ['backend', 'postgres', 'web', 'packaging', 'desktop', 'eval'];
@@ -231,7 +231,12 @@ export async function selectValidation({ cwd, environment = process.env, event, 
   // actual merge afresh, even if metadata is incomplete or inconsistent.
   const preview = eventName === 'pull_request' && event.pull_request.draft === true &&
     ['opened', 'synchronize', 'reopened'].includes(event.action);
-  if (preview) lanes.desktop = false;
+  // Apply the schedule after classification. The underlying consumer map
+  // remains available to callers without the routine workflow policy.
+  const schedule = environment.CI_MAC_SCHEDULE;
+  if (schedule !== undefined && schedule !== 'daily') fail('classification');
+  const daily = schedule === 'daily';
+  if (preview || daily) lanes.desktop = false;
   let nativeReuse = null;
   if (github && eventName === 'push' && lanes.desktop && changes.length && !event.forced &&
       parents[1] === baseSha && parents.length <= 3) {
@@ -243,8 +248,8 @@ export async function selectValidation({ cwd, environment = process.env, event, 
   }
   const profile = Object.values(lanes).every(Boolean) ? 'full' : Object.values(lanes).some(Boolean) ? 'selective' : 'nonruntime';
   const reason = preview ? 'draft-preview' : nativeReuse ? 'verified-pr-native' : ambiguousBaseShas.length ? 'ambiguous-base' : advancedBase ? 'advanced-base' : !changes.length ? 'empty-diff' : profile === 'full' ? 'full-required' : 'affected-consumers';
-  const identity = { policyVersion: POLICY_VERSION, eventName, checkoutSha, baseSha, branchBaseSha, ambiguousBaseShas, pullRequestHeadSha, profile, reason, lanes, preview, changes, nativeReuse };
-  return { policyVersion: POLICY_VERSION, profile, reason, lanes, preview, baseSha, checkoutSha, paths, nativeReuse,
+  const identity = { policyVersion: POLICY_VERSION, eventName, checkoutSha, baseSha, branchBaseSha, ambiguousBaseShas, pullRequestHeadSha, profile, reason, lanes, preview, daily, changes, nativeReuse };
+  return { policyVersion: POLICY_VERSION, profile, reason, lanes, preview, daily, baseSha, checkoutSha, paths, nativeReuse,
     binding: createHash('sha256').update(JSON.stringify(identity)).digest('hex') };
 }
 
@@ -294,11 +299,19 @@ async function main() {
   const lanes = JSON.parse(exported.lanes ?? 'null');
   // Independently reverify every claimed skip. If selection scheduled a Mac
   // (including on an API outage), never replace its real outcome retroactively.
-  const github = mode === '--select' || lanes?.desktop === false
+  const github = !process.env.CI_MAC_SCHEDULE && (mode === '--select' || lanes?.desktop === false)
     ? githubReader(process.env.GITHUB_REPOSITORY, process.env.CI_NATIVE_TOKEN) : undefined;
   const selection = await selectValidation({ cwd: process.cwd(), github,
     event: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(eventBytes)) });
   if (mode === '--aggregate') {
+    // Only fixed lane identifiers and enumerated outcomes enter annotations.
+    // The independent comparison below is still the sole verdict.
+    for (const name of ['validation-selection', 'contracts', ...CI_LANES, 'tooling', 'tooling-selective']) {
+      const result = needs[name]?.result;
+      if (result === 'failure' || result === 'cancelled') {
+        console.error(`::error title=Product CI check ${result}::${name} reported ${result}. Inspect that job before merging.`);
+      }
+    }
     validateSelectionResults(selection,
       { profile: exported.profile, binding: exported.binding, lanes },
       workflowOutcomes(selection.lanes, needs));
@@ -306,8 +319,10 @@ async function main() {
   const required = CI_LANES.filter(lane => selection.lanes[lane]);
   const reuse = selection.nativeReuse;
   const evidence = reuse ? `\n\nNative coverage from PR #${reuse.pr}, head ${reuse.head}, test merge ${reuse.merge}, tree ${reuse.tree}, run ${reuse.run}, attempt ${reuse.attempt}, job ${reuse.job}.` : '';
+  const schedule = selection.daily
+    ? ' Mac coverage runs daily on main. Releases require Mac qualification on the exact commit.' : '';
   const prefix = selection.preview ? 'Draft Linux preview only. Ready for review triggers fresh qualification. ' : '';
-  const message = prefix + `${mode === '--aggregate' ? 'Selected checks passed' : 'Selected checks'}: contracts${required.length ? ', ' + required.join(', ') : ' only; runtime checks not applicable'}; policy v${POLICY_VERSION}, ${selection.reason}.${evidence}`;
+  const message = prefix + `${mode === '--aggregate' ? 'Selected checks passed' : 'Selected checks'}: contracts${required.length ? ', ' + required.join(', ') : ' only; runtime checks not applicable'}; policy v${POLICY_VERSION}, ${selection.reason}.${evidence}${schedule}`;
   // Fixed lane names and verified hashes only; never print raw diff paths.
   console.log(message);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,

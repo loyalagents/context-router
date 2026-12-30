@@ -107,7 +107,7 @@ evidence it adds beyond applicable CI and focused checks.
 | --- | --- | --- |
 | Every runtime change (baseline) | Backend tests first; focused tests for changed behavior and affected consumers, including real integration/browser/native/persistence/recovery coverage as needed; all applicable CI on the final candidate. | When another row identifies additional evidence the full run supplies, or a current scoped commitment below requires it. No automatic local duplicate of full CI. |
 | Mac filesystem, process, persistence, native dependency, toolchain, packaging or composition behavior | Identify what CI does and does not prove on the target Mac; run supported affected Mac checks below and record remaining platform evidence. | When a named gap requires aggregate lifecycle/cross-phase evidence or other Mac coverage supplied by the full run beyond those checks and CI. |
-| Gate or CI mechanism | Test routing, selection, failure handling and affected consumers. Run all final Product CI jobs for CI, gate or shared input changes except the selector’s explicit Linux-only CI helpers, which require all Linux jobs. Any change to CI requirements, including removing or demoting a check, needs explicit task scope, rationale, focused tests and independent review. Preserve what retained checks prove. | When local runner behavior/coverage changes need its aggregate evidence beyond focused checks and CI, or another named gap needs that evidence. A CI-only delta with unchanged local inputs does not by itself require a full local run. |
+| Gate or CI mechanism | Test routing, selection, failure handling and affected consumers. Run all Linux Product CI jobs for CI, gate or shared input changes. The full native suite runs daily and on release candidates. Any change to CI requirements, including removing or demoting a check, needs explicit task scope, rationale, focused tests and independent review. Preserve what retained checks prove. | When local runner behavior/coverage changes need its aggregate evidence beyond focused checks and CI, or another named gap needs that evidence. A CI-only delta with unchanged local inputs does not by itself require a full local run. |
 | Artifact delivered for testing or release | Verify the actual artifact and compare its source/build inputs with the source CI tested, as specified below; perform applicable installed, replacement, recovery and manual acceptance checks. Green source CI does not qualify a delivered artifact. | Apply the other relevant rows and current scoped delivery commitments; installed-artifact qualification remains separate. |
 | Documentation or tests only | Affected readers/checkers/tests, links and whitespace, plus exact-candidate CI under existing routing. Carry forward only evidence with unchanged relevant inputs and an explicit impact assessment. | When an exception above applies; otherwise no full local gate or application build beyond what the affected tests require. |
 
@@ -277,14 +277,13 @@ not applicable. See the [selection and evidence policy](../current/LOCAL_MIGRATI
 
 Routine main CI has no three-receipt transport or same-attempt requirement; a
 failed-job rerun can retain successful jobs within the same immutable run.
-Portable desktop tests run on Linux. PRs affecting native inputs still require
-the Apple Silicon build and headless fixtures. Ordinary backend application
-changes and the listed Linux CI helpers get the full Mac suite on the
-daily main snapshot. This defers Mac feedback and can cover several merged
-changes together. When the Mac is selected, a main push may skip repeating
-that job only when selection and aggregation independently verify a successful
-PR native job on the identical Git tree with matching base and head. Record
-the linked PR run and job when relying on this evidence.
+Portable desktop tests run on Linux. Product CI schedules the full Apple
+Silicon build and headless suite separately on the daily main snapshot.
+This includes native inputs and workflow changes. Review-ready PRs still
+require a fresh verdict for their test merge. Each daily run can cover
+several merged changes together, and intermediate revisions may never run
+on Apple Silicon. Keep targeted local Mac checks for affected behavior and
+any explicit pre-merge requirement in an active plan.
 
 The legacy profiles' receipts and full local aggregate evidence retain their original
 meanings when explicitly used. Installed-artifact evidence stays separate from
@@ -306,10 +305,12 @@ the other checks and stop polling. Include the PR head, tested merge, run link
 and attempt. Report required Mac coverage as pending. A cancellation without
 an assigned runner or any steps can mean a capacity failure. Check the Actions
 annotations. Leave the [single guarded retry](../../.github/workflows/retry-macos.yml)
-to the workflow for Product CI and the latest daily Mac qualification.
+to the workflow for the latest daily Mac qualification.
 Tag and manual runs are excluded. Do not manually requeue jobs, dispatch comparisons, or push
 commits to obtain another runner. If a build or test actually failed, diagnose
 that failure. A missing required pass still blocks qualification.
+Routine PR merges do not wait for the daily run. The separate Mac report
+identifies unassigned capacity, a failed job or unverified evidence.
 
 Before publishing a release, verify the successful `native-qualification` job
 from a tag push or manual run on the exact release commit. Record the SHA

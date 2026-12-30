@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { retryMac, githubClient } from './ci-retry-macos.mjs';
+import { retryMac, githubClient, macNotice } from './ci-retry-macos.mjs';
 
 const repository = 'owner/repo';
 const head = 'a'.repeat(40);
@@ -74,14 +74,21 @@ function fixture(event = 'pull_request', recordedBase = base) {
 
 test('retry runs only trusted pinned code and only the final verdict depends on native', async () => {
   const workflow = parse(await readFile(new URL('../../.github/workflows/retry-macos.yml', import.meta.url), 'utf8'));
-  assert.deepEqual(workflow.on, { workflow_run: { workflows: [product.name, nightly.name], types: ['completed'] } });
+  assert.deepEqual(workflow.on, { workflow_run: { workflows: [nightly.name], types: ['completed'] } });
   assert.deepEqual(workflow.permissions, {});
-  assert.deepEqual(Object.keys(workflow.jobs), ['retry']);
+  assert.deepEqual(Object.keys(workflow.jobs), ['retry', 'report']);
+  const report = workflow.jobs.report;
+  assert.deepEqual(report.permissions, { contents: 'read', actions: 'read', checks: 'read' });
+  assert.deepEqual(report.steps.slice(0, 2), workflow.jobs.retry.steps.slice(0, 2));
+  assert.equal(report.steps[2].run, 'node scripts/local-migration/ci-retry-macos.mjs --report');
+  assert.doesNotMatch(report.if, /run_attempt/);
+  assert.match(report.if, /conclusion != 'success'/);
+  assert.equal(report.needs, undefined);
   assert.match(workflow.jobs.retry.if, /github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1/);
   assert.match(workflow.jobs.retry.if, /name == 'Mac native qualification' && github.event.workflow_run.event == 'schedule'/);
   assert.deepEqual(Object.keys(nightly.jobs), ['native']);
   const { permissions, steps } = workflow.jobs.retry;
-  assert.deepEqual(permissions, { actions: 'write', checks: 'read', contents: 'read', 'pull-requests': 'read' });
+  assert.deepEqual(permissions, { actions: 'write', checks: 'read', contents: 'read' });
   assert.equal(steps.length, 3);
   assert.match(steps[0].uses, /^actions\/checkout@[a-f0-9]{40}$/);
   assert.deepEqual(steps[0].with, { ref: '${{ github.sha }}', 'persist-credentials': false,
@@ -288,4 +295,27 @@ test('API errors fail visibly without repeating the POST or exposing the token',
   });
   await assert.rejects(github(retry, 'POST'), { message: 'GitHub POST failed (403)' });
   assert.deepEqual(calls, [['https://api.github.com/repos/owner/repo/' + retry, 'POST', 'error']]);
+});
+
+test('read-only Mac notices distinguish acquisition, exhausted retry, real failure and unknown outcomes', async () => {
+  for (const n of [1, 2]) {
+    const f = scheduled();
+    f.run.run_attempt = f.mac.run_attempt = n;
+    f.data['actions/runs/42/attempts/' + n + '/jobs?per_page=100'] = f.list;
+    assert.match(await macNotice(f.args), n === 1 ? /^::notice.*capacity/ : /^::notice.*capacity.*exhausted/);
+    f.notes.pop();
+    assert.match(await macNotice(f.args), /^::warning.*unverified/);
+    f.mac.conclusion = 'failure';
+    f.mac.runner_id = 123;
+    f.mac.steps.push({ name: 'private' });
+    const failed = await macNotice(f.args);
+    assert.match(failed, /^::error.*failed/);
+    assert.doesNotMatch(failed, /private/);
+    f.mac.head_sha = base;
+    assert.match(await macNotice(f.args), /^::warning.*unverified/);
+    assert.deepEqual(f.writes, []);
+  }
+  const f = scheduled();
+  assert.match(await macNotice({ ...f.args, github: async () => { throw new Error('private'); } }), /^::warning.*unverified/);
+  assert.deepEqual(f.writes, []);
 });

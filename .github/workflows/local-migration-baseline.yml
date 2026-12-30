@@ -20,8 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
     timeout-minutes: 5
     outputs:
       profile: ${{ steps.selection.outputs.profile }}
@@ -44,7 +42,7 @@ jobs:
         timeout-minutes: 2
         id: selection
         env:
-          CI_NATIVE_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          CI_MAC_SCHEDULE: daily
   contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -534,7 +532,9 @@ jobs:
     name: frontend-demo-tests
   desktop:
     needs: validation-selection
-    if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).desktop) }}
+    # A selection error fails the aggregate and runs all Linux jobs. It
+    # cannot request a Mac as a side effect of a broken comparison.
+    if: ${{ !cancelled() && needs.validation-selection.result == 'success' && fromJSON(needs.validation-selection.outputs.lanes).desktop }}
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -771,7 +771,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     needs:
       - validation-selection
       - contracts
@@ -812,4 +811,4 @@ jobs:
         timeout-minutes: 2
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          CI_NATIVE_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          CI_MAC_SCHEDULE: daily

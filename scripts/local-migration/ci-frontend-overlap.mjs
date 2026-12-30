@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { reportCpuModel } from './build-diagnostics.mjs';
+import { webBuildEnvironment } from './build-next.mjs';
 import { startFrontendTiming } from './ci-frontend-timing.mjs';
 import { runFrontendPair, withFrontendSuites } from './ci-frontend-pair.mjs';
 import { createSignalAbortController, runCommand } from './gate-runner.mjs';
@@ -79,7 +80,7 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     const disposable = env.CI === 'true' && env.RUNNER_OS === 'Linux' && env.CI_APT_RUNNER === 'github-hosted';
     // Invoke the pinned build script directly so pnpm doesn't repeat prebuild.
     const next = prepare('next', ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/build-next.mjs'],
-      { ...production, ...(disposable && { CR_CI_WEBPACK_CACHE: 'memory' }) }, remaining)
+      webBuildEnvironment(production, disposable), remaining)
       .finally(() => { nextFinished = true; finishWeb(); });
     const backend = prepare('backend', ['/usr/bin/nice', '-n', '5', 'pnpm', '--filter', 'backend', 'build'],
       production, 300_000);

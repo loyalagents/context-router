@@ -7,6 +7,7 @@ import {
   readFile,
   readdir,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -37,6 +38,7 @@ test("disposable production web builds can use memory cache without changing tra
     }));
   `;
   for (const [ci, mode, cache, active] of [
+    ["1", "production", "memory", true],
     ["true", "production", "memory", true], ["true", "production", "", false],
     ["true", "development", "memory", false], ["", "production", "memory", false],
   ]) {
@@ -53,6 +55,70 @@ test("disposable production web builds can use memory cache without changing tra
     assert.equal(result.root, repositoryRoot);
     assert.equal(result.excludes, undefined);
   }
+});
+
+test("trace cache stays inside real immutable dependencies and a single trace invocation", async t => {
+  const { default: { cacheLookups } } = await import("./trace-worker.cjs");
+  const base = await mkdtemp(path.join(os.tmpdir(), "next-trace-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const store = path.join(base, "node_modules/.pnpm");
+  const root = path.join(store, "dep/node_modules/dep");
+  await mkdir(root, { recursive: true });
+  await writeFile(path.join(root, "package.json"), "{}");
+  await writeFile(path.join(root, "index.js"), "code");
+  await writeFile(path.join(base, "package.json"), "mutable");
+  await symlink(base, path.join(root, "workspace"));
+  await symlink(path.join(base, "package.json"), path.join(root, "linked"));
+  let calls = 0;
+  const read = async () => ++calls;
+  const options = { base, readFile: read, stat: read, readlink: read, ignore: () => true };
+  const cache = cacheLookups(options);
+  assert.equal(cache.ignore, options.ignore);
+  const file = path.join(root, "package.json");
+  for (const key of ["stat", "readlink", "readFile"]) {
+    const [a, b] = await Promise.all([cache[key](file), cache[key](file)]);
+    assert.equal(a, b);
+    assert.equal(await cache[key](file), a);
+    assert.notEqual(await cacheLookups(options)[key](file), a);
+  }
+  assert.equal(calls, 6);
+  for (const mutable of [path.join(root, "linked"), path.join(root, "workspace/package.json"),
+    path.join(base, "package.json"), path.join(base, ".next/package.json"), store + "-other/package.json",
+    root + "/../dep/package.json", path.join(root, "missing")]) {
+    assert.notEqual(await cache.stat(mutable), await cache.stat(mutable));
+  }
+  const code = path.join(root, "index.js");
+  assert.notEqual(await cache.readFile(code), await cache.readFile(code));
+  let attempts = 0;
+  const unstable = cacheLookups({ ...options, stat: async () => {
+    if (++attempts === 1) throw new Error("no result");
+    return attempts === 2 ? null : attempts;
+  } });
+  await assert.rejects(unstable.stat(file), /no result/);
+  assert.equal(await unstable.stat(file), null);
+  assert.equal(await unstable.stat(file), 3);
+  const other = path.join(base, "other");
+  await mkdir(other);
+  await symlink(path.join(base, "node_modules"), path.join(other, "node_modules"));
+  const linked = cacheLookups({ ...options, base: other });
+  const escaped = path.join(other, "node_modules/.pnpm/dep/node_modules/dep/package.json");
+  assert.notEqual(await linked.stat(escaped), await linked.stat(escaped));
+});
+
+test("only disposable web commands opt into memory caching and pinned worker interception", async () => {
+  const { webBuildEnvironment, withTraceShutdown } = await import("./build-next.mjs");
+  const { default: { instrumentCollector } } = await import("./trace-worker.cjs");
+  const env = { NODE_ENV: "production", CI: "1" };
+  const hosted = webBuildEnvironment(env, true);
+  assert.equal(hosted.CR_CI_WEBPACK_CACHE, "memory");
+  assert.deepEqual(webBuildEnvironment(hosted, false), env);
+  assert.deepEqual(env, { NODE_ENV: "production", CI: "1" });
+  const source = await readFile(path.join(repositoryRoot, "apps/web/node_modules/next/dist/build/index.js"), "utf8");
+  const collector = await readFile(path.join(repositoryRoot, "apps/web/node_modules/next/dist/build/collect-build-traces.js"), "utf8");
+  assert.match(instrumentCollector(collector), /traceFiles/);
+  assert.throws(() => instrumentCollector(collector + " "), /Review/);
+  assert.match(withTraceShutdown(source, true), /trace-worker\.cjs/);
+  assert.doesNotMatch(withTraceShutdown(source), /trace-worker\.cjs/);
 });
 
 test("only the web build applies the pinned Next trace worker shutdown fix", async () => {

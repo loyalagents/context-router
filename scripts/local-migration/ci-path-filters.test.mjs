@@ -310,6 +310,14 @@ test('draft previews defer only native work and cannot qualify a review-ready re
       assert.throws(() => validateSelectionResults(preview, exported, { ...results, demo: 'skipped' }));
       f.event.action = 'ready_for_review';
       const ready = await f.detect();
+      f.environment.CI_MAC_SCHEDULE = 'daily';
+      const daily = await f.detect();
+      assert.deepEqual(daily.lanes, preview.lanes);
+      assert.notEqual(daily.binding, preview.binding);
+      assert.notEqual(daily.binding, ready.binding);
+      assert.equal(daily.preview, false);
+      assert.throws(() => validateSelectionResults(daily, exported, results));
+      delete f.environment.CI_MAC_SCHEDULE;
       assert.equal(ready.profile, 'full');
       assert.equal(ready.lanes.desktop, true);
       assert.throws(() => validateSelectionResults(ready, exported, results));
@@ -676,7 +684,9 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   for (const lane of direct) {
     const job = workflow.jobs[lane];
     assert.equal(job.needs, 'validation-selection');
-    assert.equal(job.if, "${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes)." + lane + ") }}");
+    assert.equal(job.if, lane === 'desktop'
+      ? "${{ !cancelled() && needs.validation-selection.result == 'success' && fromJSON(needs.validation-selection.outputs.lanes).desktop }}"
+      : "${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes)." + lane + ") }}");
     assert.ok(job['timeout-minutes'] > 0);
   }
   for (const [lane, job] of Object.entries(workflow.jobs)) {
@@ -697,9 +707,10 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   for (const [name, job] of Object.entries(workflow.jobs)) {
     if (['validation-selection', 'local-migration-baseline'].includes(name)) {
-      assert.deepEqual(job.permissions, { contents: 'read', actions: 'read', 'pull-requests': 'read' });
+      assert.deepEqual(job.permissions, name === 'validation-selection' ? { contents: 'read' } : { contents: 'read', actions: 'read' });
       assert.equal(job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with['persist-credentials'], false);
-      assert.equal(job.steps.at(-1).env.CI_NATIVE_TOKEN, "${{ github.event_name == 'push' && github.token || '' }}");
+      assert.equal(job.steps.at(-1).env.CI_MAC_SCHEDULE, 'daily');
+      assert.equal(job.steps.at(-1).env.CI_NATIVE_TOKEN, undefined);
     } else assert.equal(job.permissions, undefined);
   }
   const desktop = workflow.jobs.desktop;
@@ -1217,6 +1228,33 @@ test('contracts always execute actual documentation consumers and gate behavior 
   assert.doesNotMatch(commands, /pnpm --filter (?:backend|web) build/);
 });
 
+test('daily scheduling preserves every Linux decision and fails closed on bad policy or checkout', async () => {
+  await policyFixture(async f => {
+    await f.put('apps/desktop/native/menu.m');
+    await f.commit();
+    const normal = await f.detect();
+    assert.equal(normal.lanes.desktop, true);
+    f.environment.CI_MAC_SCHEDULE = 'daily';
+    const daily = await f.detect();
+    assert.deepEqual(daily.lanes, { ...normal.lanes, desktop: false });
+    assert.notEqual(daily.binding, normal.binding);
+    assert.equal(daily.nativeReuse, null);
+    const exported = { profile: daily.profile, binding: daily.binding, lanes: daily.lanes };
+    const actual = { selection: 'success', contracts: 'success',
+      ...Object.fromEntries(CI_LANES.map(k => [k, daily.lanes[k] ? 'success' : 'skipped'])) };
+    validateSelectionResults(daily, exported, actual);
+    for (const desktop of [undefined, 'success', 'cancelled', 'failure']) {
+      assert.throws(() => validateSelectionResults(daily, exported, { ...actual, desktop }));
+    }
+    assert.throws(() => validateSelectionResults(daily, exported, { ...actual, governance: 'skipped' }));
+    f.environment.CI_MAC_SCHEDULE = 'never';
+    await assert.rejects(f.detect(), /classification/);
+    f.environment.CI_MAC_SCHEDULE = 'daily';
+    await f.put('dirty');
+    await assert.rejects(f.detect(), /clean checkout/);
+  });
+});
+
 test('selection CLI binds lane outputs and actual needs without exposing raw filenames', async () => {
   await policyFixture(async f => {
     await f.put('docs/current/bad\n::warning::injected.md'); await f.commit();
@@ -1246,6 +1284,21 @@ test('selection CLI binds lane outputs and actual needs without exposing raw fil
       await assert.rejects(run('--aggregate', { NEEDS_JSON: '{}' }));
       await assert.rejects(run('--select', { GITHUB_SHA: f.base }));
       assert.equal(await readFile(output, 'utf8'), exports, 'failure exports no success');
+      f.environment.CI_MAC_SCHEDULE = 'daily';
+      const daily = await f.detect();
+      const selected = { profile: daily.profile, lanes: JSON.stringify(daily.lanes), binding: daily.binding };
+      const scheduled = { ...needs, desktop: { result: 'skipped' },
+        'validation-selection': { result: 'success', outputs: selected } };
+      assert.match((await run('--aggregate', { NEEDS_JSON: JSON.stringify(scheduled) })).stdout, /Mac coverage runs daily/);
+      await assert.rejects(run('--aggregate'), /mismatch/);
+      for (const outcome of ['failure', 'cancelled']) {
+        const bad = { ...scheduled, demo: { result: outcome }, '::private': { result: 'failure' } };
+        await assert.rejects(run('--aggregate', { NEEDS_JSON: JSON.stringify(bad) }), error => {
+          assert.ok(error.stderr.includes('::error title=Product CI check ' + outcome + '::demo reported ' + outcome));
+          assert.doesNotMatch(error.stderr, /private|injected/);
+          return true;
+        });
+      }
       assert.doesNotMatch(await readFile(summary, 'utf8'), /warning|injected|docs\/current/);
     } finally { await rm(io, { recursive: true, force: true }); }
   });

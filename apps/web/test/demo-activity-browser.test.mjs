@@ -5,6 +5,9 @@ import {demoClientsFixture, demoConnectionsFixture, openDemo} from './demo-brows
 
 test('demo sidebar clears the Activity client filter and Back restores it', {timeout:60000},async t=>{
  const f=await browserFixture(t,{nextManual:'prepared'});f.page.setDefaultTimeout(10000);await openDemo(f);
+ // A full import runs ahead of the first exchange. Independent manual
+ // cases between exchanges give each subsequent one-slot import time to finish.
+ prepareNextExchange();
  const id=f.initialClient.id;
  await f.page.goto(f.ready.origin+'/dashboard/history#mcp-client='+id);const panel=f.page.getByRole('tabpanel',{name:'Assistant access',exact:true});
  await panel.getByRole('button',{name:'Remove client filter',exact:true}).waitFor();
@@ -54,6 +57,28 @@ test('Activity polling preserves paginated browsing even with short pages', {tim
  const before=requests;await advanceActivityPoll(f.page);assert.equal(requests,before);assert.equal(await f.page.locator('.demo-history-row').count(),3);
 });
 
+test('demo exchange panels show actual JSON, copy both sides, stack on narrow screens and show errors', {timeout:90000},async t=>{
+ const f=await exchangeBrowserFixture(t,true);await f.latest().click();
+ const request=f.panel.getByLabel('Request JSON',{exact:true}),response=f.panel.getByLabel('Response JSON',{exact:true});await response.waitFor();
+ const sent=JSON.parse(await request.innerText()),received=JSON.parse(await response.innerText());
+ assert.equal(sent.method,'tools/call');assert.deepEqual(sent.params,{name:'searchPreferences',arguments:f.args});assert.deepEqual(received.result,f.wire);
+ await f.context.grantPermissions(['clipboard-read','clipboard-write']);
+ for(const label of ['Request','Response']){
+  const pane=f.panel.getByLabel(label+' JSON',{exact:true});await f.panel.getByRole('button',{name:'Copy '+label.toLowerCase(),exact:true}).click();
+  await f.panel.getByText(label+' copied',{exact:true}).waitFor();assert.equal(await f.page.evaluate(()=>navigator.clipboard.readText()),await pane.innerText());
+ }
+ await f.page.setViewportSize({width:1440,height:1000});const wide=await Promise.all([request.boundingBox(),response.boundingBox()]);assert.ok(wide[1].x>wide[0].x);
+ await f.page.setViewportSize({width:600,height:1000});const narrow=await Promise.all([request.boundingBox(),response.boundingBox()]);assert.equal(narrow[0].x,narrow[1].x);assert.ok(narrow[1].y>narrow[0].y);
+ await f.latest().click();assert.equal(await response.count(),0);
+ const denied=await f.peer.callTool({name:'mutatePreferences',arguments:{operation:'SET_PREFERENCE',preference:{slug:'health.demo001.denied',value:'"synthetic"'}}});assert.equal(denied.isError,true);
+ await f.panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await f.panel.getByText(/attempted to request a memory change/).waitFor();await f.latest().click();await response.waitFor();assert.deepEqual(JSON.parse(await response.innerText()).result,denied);
+ for(const reason of ['too-large','not-captured']){
+  await f.latest().click();await f.page.route('**/api/local/mcp/exchange',route=>route.fulfill({json:{available:false,reason}}));await f.latest().click();
+  await f.panel.getByText(reason==='too-large'?'This call exceeded the 1 MiB capture limit. Its full bodies were not retained.':'Full call bodies are unavailable. Only recent calls from this demo app session are retained. Make a new call, then open its details.',{exact:true}).waitFor();assert.equal(await response.count(),0);
+  await f.page.unroute('**/api/local/mcp/exchange');
+ }
+});
+
 test('an in-flight Activity poll cannot replace details opened while it was waiting', {timeout:60000},async t=>{
  const f=await demoConnectionsFixture(t,{controlPolling:true,nextManual:'prepared'});let holdPoll=false,release,seen,done;
  const hold=new Promise(resolve=>release=resolve),waiting=new Promise(resolve=>seen=resolve),settled=new Promise(resolve=>done=resolve);t.after(()=>release?.());
@@ -77,8 +102,6 @@ function deferredActivityReply(t) {
 }
 
 test('activity reveal waits for both streams, marks unloaded gaps, and preserves collapse on focus', {timeout:60000},async t=>{
- // The remaining permission journeys have independent manual stores.
- prepareNextExchange();
  const f=await permissionActivityFixture(t),gate=deferredActivityReply(t),changes=deferredActivityReply(t),now=Date.now();let historyReads=0,permissionReads=0,failChanges=false,failRequests=false;
  const request=(n,time)=>({id:'synthetic-request-'+n,occurredAt:new Date(time).toISOString(),clientKey:'local:'+f.id,surface:'TOOLS_CALL',operationName:n===0?'listPreferenceSlugs':'searchPreferences',outcome:'SUCCESS',correlationId:'synthetic',latencyMs:1,requestMetadata:null,responseMetadata:null,errorMetadata:null});
  await f.page.route('**/api/local/mcp/changes',async route=>{permissionReads++;if(failChanges)return route.fulfill({status:503,json:{}});const response=await route.fetch(),body=await response.json();body.items[0].occurredAt=new Date(now-86400000).toISOString();body.items.push({...body.items[0],id:'f'.repeat(32),changes:[...body.items[0].changes,{kind:'sensitive',before:'Allowed',after:'Blocked'}],occurredAt:new Date(now-90000000).toISOString()});await route.fulfill({response,json:body});changes.seen();});
@@ -109,6 +132,8 @@ test('activity reveal waits for both streams, marks unloaded gaps, and preserves
  await f.panel.getByText('Filter activity',{exact:true}).click();await f.panel.getByLabel('Operation',{exact:true}).fill('different-scope');await f.panel.getByRole('button',{name:'Apply',exact:true}).click();await f.panel.getByText('Synthetic request read failed',{exact:true}).waitFor();assert.equal(await f.panel.locator('.demo-history-row').count(),0);assert.equal(await f.panel.getByText('No assistant activity matches these filters.',{exact:true}).count(),0);
 });
 
+delayedExchange('collapse');
+
 for(const action of ['clear','client','lock'])test('delayed session activity cannot return after '+action,{timeout:60000},async t=>{
  const f=await permissionActivityFixture(t),gate=deferredActivityReply(t);await f.link.click();await f.panel.locator('[data-permission-change]').waitFor();let held=false,heldRequest,cancelled=false,reads=0;
  f.page.on('requestfailed',request=>{if(request===heldRequest)cancelled=true;});
@@ -123,6 +148,8 @@ for(const action of ['clear','client','lock'])test('delayed session activity can
  }
  gate.release();await f.page.waitForTimeout(150);assert.equal(await f.page.locator('[data-permission-change]').count(),0);
 });
+
+delayedExchange('clear');
 
 test('activity clear distinguishes stored history and refreshes after an uncertain session clear', {timeout:60000},async t=>{
  const f=await permissionActivityFixture(t),gate=deferredActivityReply(t);await f.link.click();const row=f.panel.locator('[data-permission-change]');await row.waitFor();
@@ -176,29 +203,8 @@ async function exchangeBrowserFixture(t, anotherExchange) {
  await latest().waitFor();return {...f,peer,args,wire,panel,latest};
 }
 
-test('demo exchange panels show actual JSON, copy both sides, stack on narrow screens and show errors', {timeout:90000},async t=>{
- const f=await exchangeBrowserFixture(t,true);await f.latest().click();
- const request=f.panel.getByLabel('Request JSON',{exact:true}),response=f.panel.getByLabel('Response JSON',{exact:true});await response.waitFor();
- const sent=JSON.parse(await request.innerText()),received=JSON.parse(await response.innerText());
- assert.equal(sent.method,'tools/call');assert.deepEqual(sent.params,{name:'searchPreferences',arguments:f.args});assert.deepEqual(received.result,f.wire);
- await f.context.grantPermissions(['clipboard-read','clipboard-write']);
- for(const label of ['Request','Response']){
-  const pane=f.panel.getByLabel(label+' JSON',{exact:true});await f.panel.getByRole('button',{name:'Copy '+label.toLowerCase(),exact:true}).click();
-  await f.panel.getByText(label+' copied',{exact:true}).waitFor();assert.equal(await f.page.evaluate(()=>navigator.clipboard.readText()),await pane.innerText());
- }
- await f.page.setViewportSize({width:1440,height:1000});const wide=await Promise.all([request.boundingBox(),response.boundingBox()]);assert.ok(wide[1].x>wide[0].x);
- await f.page.setViewportSize({width:600,height:1000});const narrow=await Promise.all([request.boundingBox(),response.boundingBox()]);assert.equal(narrow[0].x,narrow[1].x);assert.ok(narrow[1].y>narrow[0].y);
- await f.latest().click();assert.equal(await response.count(),0);
- const denied=await f.peer.callTool({name:'mutatePreferences',arguments:{operation:'SET_PREFERENCE',preference:{slug:'health.demo001.denied',value:'"synthetic"'}}});assert.equal(denied.isError,true);
- await f.panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await f.panel.getByText(/attempted to request a memory change/).waitFor();await f.latest().click();await response.waitFor();assert.deepEqual(JSON.parse(await response.innerText()).result,denied);
- for(const reason of ['too-large','not-captured']){
-  await f.latest().click();await f.page.route('**/api/local/mcp/exchange',route=>route.fulfill({json:{available:false,reason}}));await f.latest().click();
-  await f.panel.getByText(reason==='too-large'?'This call exceeded the 1 MiB capture limit. Its full bodies were not retained.':'Full call bodies are unavailable. Only recent calls from this demo app session are retained. Make a new call, then open its details.',{exact:true}).waitFor();assert.equal(await response.count(),0);
-  await f.page.unroute('**/api/local/mcp/exchange');
- }
-});
-
-for(const action of ['collapse','clear','lock'])test('delayed demo exchange cannot reappear after '+action,{timeout:90000},async t=>{
+function delayedExchange(action) {
+ test('delayed demo exchange cannot reappear after '+action,{timeout:90000},async t=>{
  const f=await exchangeBrowserFixture(t,action!=='lock'),gate=deferredActivityReply(t);let finished;const settled=new Promise(resolve=>finished=resolve);
  await f.page.route('**/api/local/mcp/exchange',async route=>{try{const response=await route.fetch();gate.seen();await gate.hold;await route.fulfill({response});}catch{}finally{finished();}});
  await f.latest().click();await gate.waiting;
@@ -211,3 +217,6 @@ for(const action of ['collapse','clear','lock'])test('delayed demo exchange cann
  }
  gate.release();await settled;await f.page.waitForTimeout(100);assert.equal(await f.page.getByLabel('Response JSON',{exact:true}).count(),0);
 });
+}
+
+delayedExchange('lock');
