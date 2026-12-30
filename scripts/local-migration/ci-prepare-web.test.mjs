@@ -90,6 +90,7 @@ case "$*" in
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs boundary'|\
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs browser'|\
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs permissions'|\
+  'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs client-names'|\
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs oauth'|\
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs contributor'|\
   'pnpm --filter web exec node ../../scripts/local-migration/ci-test-partitions.mjs web-rest')
@@ -214,6 +215,7 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
         assert.equal(stdout.split('frontend-timing: suite=' + name + ' elapsedMs=').length, 2);
       assert.equal(await done('diagnostic'), 'attempted');
       await assert.rejects(done('boundary'), { code: 'ENOENT' });
+      await assert.rejects(done('client-names'), { code: 'ENOENT' });
       assert.equal(await done('contributor'), 'ran');
       assert.equal(await done('web-rest'), 'ran');
     } else {
@@ -227,10 +229,10 @@ test('web setup overlaps three bounded commands, waits for all and propagates an
   }
 });
 
-test('browser job joins the HTTP boundary exactly once after the builds and installer', async t => {
+test('browser job joins client names and the HTTP boundary exactly once after the builds and installer', async t => {
   const { result, done } = await start(t, { LANE: 'browser', INSTALL: '0', BUILD: '0' });
   const { stdout } = await result;
-  for (const name of ['oauth', 'browser', 'permissions', 'boundary']) {
+  for (const name of ['oauth', 'browser', 'permissions', 'client-names', 'boundary']) {
     assert.equal(await done(name), 'ran');
     assert.equal(stdout.split('frontend-timing: suite=' + name + ' elapsedMs=').length, 2);
   }

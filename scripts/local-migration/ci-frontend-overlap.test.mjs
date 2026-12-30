@@ -7,7 +7,7 @@ function launch(lane, holdGeneration = false, holdSetup = false, holdGraphql = f
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'snapshots', 'boundary', 'access', 'contributor', 'web-rest', 'source', 'demo', 'historical', 'historical-desktop']) {
+  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'client-names', 'snapshots', 'boundary', 'access', 'contributor', 'web-rest', 'source', 'demo', 'historical', 'historical-desktop']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
@@ -115,15 +115,21 @@ for (const [lane, early, first] of [
       await wait('permissions');
       assert.equal(calls.get('permissions').timeoutMs, first === 'browser' ? 558_000 : 588_000);
       assert.equal(calls.has('snapshots'), false);
+      assert.equal(calls.has('client-names'), false);
       assert.equal(calls.has('boundary'), false);
       advance(8000);
       pass(first === 'browser' ? 'oauth' : 'browser');
+      await wait('client-names');
+      assert.equal(calls.get('client-names').timeoutMs, first === 'browser' ? 550_000 : 580_000);
+      assert.equal(calls.has('boundary'), false);
+      advance(5000);
+      pass(first === 'browser' ? 'permissions' : 'client-names');
       await wait('boundary');
-      assert.equal(calls.get('boundary').timeoutMs, first === 'browser' ? 550_000 : 580_000);
-      pass('permissions', 'boundary');
+      assert.equal(calls.get('boundary').timeoutMs, first === 'browser' ? 545_000 : 575_000);
+      pass('permissions', 'client-names', 'boundary');
     }
     await done;
-    assert.equal(calls.size, lane === 'demo' ? 10 : 9);
+    assert.equal(calls.size, 10);
     assert.equal(calls.has('snapshots'), false);
     const dirs = new Set();
     for (const [name, { env, argv, signal, echo, lowered }] of calls) {
@@ -141,7 +147,7 @@ for (const [lane, early, first] of [
       assert.equal(existsSync(env.TMPDIR), false);
       dirs.add(env.TMPDIR);
     }
-    assert.equal(dirs.size, lane === 'demo' ? 5 : 4);
+    assert.equal(dirs.size, 5);
   });
 }
 
@@ -212,12 +218,14 @@ test('an early test rejection cannot go green or suppress independent tests when
   fail('oauth');
   await wait('permissions');
   fail('permissions');
+  await wait('client-names');
+  fail('client-names');
   await wait('boundary');
   fail('boundary');
   pass('browser');
 
   await assert.rejects(done, error => {
-    assert.deepEqual(error.errors.map(e => e.message).sort(), ['boundary', 'oauth', 'permissions']);
+    assert.deepEqual(error.errors.map(e => e.message).sort(), ['boundary', 'client-names', 'oauth', 'permissions']);
     return true;
   });
 });
@@ -365,6 +373,7 @@ test('web waits for backend when Next and Chromium finish first', { timeout: 500
   pass('backend');
   await wait('web-rest', 'contributor');
   assert.equal(calls.has('boundary'), false);
+  assert.equal(calls.has('client-names'), false);
   assert.equal(calls.has('access'), false);
   pass('web-rest', 'contributor');
   await done;
@@ -402,6 +411,7 @@ for (const [lane, first, second, queued] of [
     else pass(first, 'historical', 'historical-desktop');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls.has(queued), false);
+    assert.equal(calls.has('client-names'), false);
     assert.ok(existsSync(root));
     pass(second);
     await assert.rejects(done, error => error === controller.signal.reason);

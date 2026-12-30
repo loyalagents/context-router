@@ -14,12 +14,14 @@ const postgresGroups = {
   identity: [path.join(apps, 'backend/test/integration/local-identity.repository.spec.ts')],
 };
 const webFiles = (...names) => names.map(name => path.join(webRoot, name + '.test.mjs'));
+const profileSwitch = 'profile-switch-browser';
 const webGroups = {
   browser: webFiles('demo-activity-browser'),
   oauth: webFiles('hcp-oauth-browser'),
   permissions: webFiles('permissions-browser'),
   snapshots: webFiles('saved-snapshot-browser'),
-  dashboard: webFiles('demo-browser', 'demo-launch-browser', 'session-browser', 'uncertain-refresh-browser'),
+  // Node sorts file paths. Keep the three longer journeys ahead of the two shorter files.
+  dashboard: webFiles('demo-browser', 'demo-launch-browser', profileSwitch, 'session-browser', 'uncertain-refresh-browser'),
   demo: webFiles('grant-browser'),
   source: webFiles('hcp-source-browser'),
 };
@@ -51,6 +53,7 @@ export function partition(files, lane) {
 
 const staged = {
   contributor: webFiles('app-contributor-browser'),
+  'client-names': webFiles('client-names'),
   boundary: webFiles('contributor-boundary-browser'),
   access: webFiles('contributor-access-browser'),
 };
@@ -62,12 +65,15 @@ export function webArguments(lane) {
   const files = readdirSync(webRoot).filter(name => name.endsWith('.test.mjs')).sort()
     .map(name => path.join(webRoot, name));
   let selected = partition(files, group);
+  // The standalone web command keeps the journey extracted from app-contributor.
+  // In CI the dashboard command owns it, so web-rest must leave it out.
+  if (lane === 'web') selected.push(...webFiles(profileSwitch));
   if (group === 'web') selected.push(...partition(files, 'snapshots'));
   // CI schedules the staged files separately. The standalone web command
   // still runs all of them, including the access and HTTP checks.
   if (serial) {
     const moved = Object.values(staged).flat();
-    for (const file of moved) assert.ok(selected.includes(file), 'Missing contributor file');
+    for (const file of moved) assert.ok(selected.includes(file), 'Missing staged web test: ' + path.basename(file));
     selected = lane === 'web-rest' ? selected.filter(file => !moved.includes(file)) : staged[lane];
     assert.ok(selected.length, 'Empty frontend worker');
     return ['--unhandled-rejections=strict', '--test', '--test-concurrency=1', ...selected];

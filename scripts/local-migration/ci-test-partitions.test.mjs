@@ -39,7 +39,7 @@ const governance = ['governance-http', 'source'].map(wrapper);
 const sqlite = [...boundaries, ...governance];
 const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser', 'saved-snapshot-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
-const dashboard = ['demo-browser', 'demo-launch-browser', 'session-browser', 'uncertain-refresh-browser']
+const dashboard = ['demo-browser', 'demo-launch-browser', 'profile-switch-browser', 'session-browser', 'uncertain-refresh-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
 const demo = ['grant-browser', 'hcp-source-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
@@ -102,7 +102,12 @@ test('PostgreSQL jobs cover the exact integration discovery once, including new 
   assert.deepEqual([...rest, ...tls].sort(), all);
 });
 
-test('all ten commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
+test('dashboard starts both demos before profile switching, then session and uncertain refresh', () => {
+  // Node sorts even explicitly supplied paths before assigning the two slots.
+  assert.deepEqual(webArguments('dashboard').slice(3).sort(), dashboard);
+});
+
+test('all eleven commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
   const root = path.join(apps, 'web/test');
   const all = (await readdir(root)).filter(name => name.endsWith('.test.mjs')).map(name => path.join(root, name)).sort();
   const flags = ['--unhandled-rejections=strict', '--test', '--test-concurrency=2'];
@@ -122,13 +127,17 @@ test('all ten commands in the four CI web jobs retain strict settings and cover 
   const journeys = webArguments('contributor');
   const boundary = webArguments('boundary');
   const access = webArguments('access');
+  const names = webArguments('client-names');
   const rest = webArguments('web-rest');
   assert.deepEqual(journeys, [...serial, path.join(root, 'app-contributor-browser.test.mjs')]);
   assert.deepEqual(rest.slice(0, 3), serial);
   assert.deepEqual(boundary, [...serial, path.join(root, 'contributor-boundary-browser.test.mjs')]);
   assert.deepEqual(access, [...serial, path.join(root, 'contributor-access-browser.test.mjs')]);
-  const discovered = [...journeys.slice(3), ...boundary.slice(3), ...access.slice(3), ...rest.slice(3)];
-  assert.deepEqual([...discovered].sort(), main.slice(3).sort());
+  assert.deepEqual(names, [...serial, path.join(root, 'client-names.test.mjs')]);
+  assert.ok(rest.includes(path.join(root, 'client-names-history.test.mjs')));
+  const discovered = [journeys, boundary, access, names, rest].flatMap(args => args.slice(3));
+  // The standalone web command retains the entire contributor suite.
+  assert.deepEqual([...discovered, path.join(root, 'profile-switch-browser.test.mjs')].sort(), main.slice(3).sort());
   for (const [lane, files] of Object.entries(pinned)) {
     const args = webArguments(lane);
     assert.deepEqual(args, [...flags, ...files]);
