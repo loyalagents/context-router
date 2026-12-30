@@ -439,7 +439,6 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - *web-downloads
       - *font-image
       - *font-cache
       - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity and permissions
@@ -447,7 +446,7 @@ jobs:
         timeout-minutes: 25
         env:
           CI_APT_RUNNER: ${{ runner.environment }}
-          WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+          WEB_PNPM_CACHE: miss
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
           LOCAL_UI_TEST_TIMING: "1"
           LOCAL_UI_TEST_PRESTART: "1"
@@ -477,7 +476,7 @@ jobs:
         timeout-minutes: 1
       - *font-image
       - *font-cache
-      # Compare a cold, isolated pnpm store with the other three web jobs.
+      # Browser and dashboard use fresh stores. Web and demo restore verified downloads.
       - name: Install dependencies, generate Prisma, build both apps and install pinned Chromium
         run: node scripts/local-migration/ci-frontend-overlap.mjs dashboard
         env:

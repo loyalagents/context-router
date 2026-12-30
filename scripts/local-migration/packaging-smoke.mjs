@@ -300,6 +300,7 @@ export async function verifySealedStage(stageRoot, expected, recordWorker, creat
 // The tree digest independently covers manifest.json as well. Always drain the
 // worker before reporting a manifest failure or allowing cleanup to start.
 export async function verifyStageContents(expected, readManifest, scanTree, recordWorker) {
+  let manifestDone, treeDone;
   const [manifest, tree] = await Promise.allSettled([
     (async () => {
       const start = performance.now();
@@ -318,9 +319,12 @@ export async function verifyStageContents(expected, readManifest, scanTree, reco
       recordWorkerTime(recordWorker, "manifestHashMs", hash - parse);
       recordWorkerTime(recordWorker, "manifestCompareMs", compare - hash);
       return digest === expected.manifestSha256 && matches;
-    })(),
-    Promise.resolve().then(scanTree),
+    })().finally(() => { manifestDone = performance.now(); }),
+    Promise.resolve().then(scanTree).finally(() => { treeDone = performance.now(); }),
   ]);
+  // Only the time after the first branch settles is exclusive to the other.
+  recordWorkerTime(recordWorker, "treeWaitMs", Math.max(0, treeDone - manifestDone));
+  recordWorkerTime(recordWorker, "manifestWaitMs", Math.max(0, manifestDone - treeDone));
   if (manifest.status === "rejected") throw manifest.reason;
   if (tree.status === "rejected") throw tree.reason;
   if (!manifest.value || tree.value !== expected.stageTreeSha256) {

@@ -1,14 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { browserFixture } from "./browser-fixture.mjs";
-import { clients, seed, unlock } from "./client-names-fixture.mjs";
+import { clientNamesFixture, clients, seed, unlock } from "./client-names-fixture.mjs";
 
 test(
   "client names rename one instance and resolve old history through exact activity navigation",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       a = f.initialClient;
     const b = f.provision(a.label, path.join(f.root, "second.token"));
     assert.notEqual(b.id, a.id);
@@ -141,7 +140,7 @@ for (const outcome of ["confirmed", "lost-response"])
     `client names retain ${outcome} rename through passive invalidation without retry`,
     { timeout: 60000 },
     async (t) => {
-      const f = await browserFixture(t),
+      const f = await clientNamesFixture(t),
         a = f.initialClient;
       await unlock(f);
       await f.page
@@ -213,7 +212,7 @@ test(
   "client names lookup failure keeps history usable and retries reads; unknown fragments never filter",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       a = f.initialClient;
     seed(f, a);
     let reads = 0;
@@ -254,7 +253,7 @@ test(
   "client names reject stale drafts, retain instance identity and discard delayed writes on lock",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       a = f.initialClient;
     await unlock(f);
     await f.page
@@ -329,7 +328,7 @@ test(
   "client names refresh on CLI changes and exact filters survive focus, manual edits and browser back and forward",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       a = f.initialClient;
     const b = f.provision(a.label, path.join(f.root, "second.token"));
     assert.notEqual(b.id, a.id);
@@ -412,7 +411,7 @@ test(
   "client names refresh only represented IDs after changing the selected instance",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       a = f.initialClient;
     const b = f.provision("Second client", path.join(f.root, "second.token"));
     assert.notEqual(b.id, a.id);
@@ -475,7 +474,7 @@ test(
   "client names batch loaded pages, include revoked names and keep missing IDs visible",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       a = f.initialClient;
     seed(f, a);
     f.cli("local-mcp.js", "revoke", "--id", a.id);
@@ -541,7 +540,7 @@ test(
   "client names label existing preference attribution and discard delayed name reads on lock",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       a = f.initialClient;
     await unlock(f, "/dashboard");
     await f.page
@@ -600,7 +599,7 @@ for (const exit of ["expiry", "navigation"])
     `client names discard a delayed rename on ${exit}`,
     { timeout: 60000 },
     async (t) => {
-      const f = await browserFixture(t),
+      const f = await clientNamesFixture(t),
         a = f.initialClient;
       await unlock(f);
       await f.page
@@ -649,7 +648,7 @@ test(
   "client names with colliding short IDs remain inspectable and empty activity keeps the selected name",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t),
       a = f.initialClient;
     const b = f.provision(a.label, path.join(f.root, "second.token"));
     assert.notEqual(b.id, a.id);
@@ -697,7 +696,7 @@ test(
   "client names preserve typing while a fresh expected-name read is pending",
   { timeout: 60000 },
   async (t) => {
-    const f = await browserFixture(t),
+    const f = await clientNamesFixture(t, { last: true }),
       a = f.initialClient;
     await unlock(f);
     await f.page

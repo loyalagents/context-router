@@ -328,9 +328,9 @@ selection if any tooling check applies. A selection failure schedules all
 three immediately and still fails the verdict. Each suite has its own step
 and deadline. Failure of one suite does not suppress the others.
 
-The dashboard job measures a cold install with a fresh private pnpm store.
-It still restores verified font archives. For comparison, the other three
-web jobs restore a dedicated pnpm download store keyed by platform,
+The dashboard and browser jobs measure cold installs with fresh private
+pnpm stores. Both still restore verified font archives. For comparison, the
+web build and demo jobs restore a dedicated pnpm download store keyed by platform,
 toolchain, lockfile, workspace and cache configuration. Only the web build
 on a push to main can publish it, after a successful frozen install, builds and browser setup. The
 [cache helper](../../scripts/local-migration/ci-web-store.mjs) clears pnpm's
@@ -804,6 +804,12 @@ read, parse, hash and comparison times. Both report cumulative milliseconds
 across rechecks. These intervals overlap other measurements. Neither
 record contains file names or determines success.
 
+Each recheck starts the manifest and full tree checks together and waits for
+both to settle. The optional `packaging-smoke: verify-wait` record totals the
+time after the first check settles. `treeWaitMs` counts time waiting for the
+tree when the manifest finishes first. `manifestWaitMs` counts the reverse.
+These times are already included in `stage-verify`.
+
 The optional `packaging-smoke: transport` record totals worker launch through
 module initialization (`startupMs`), scanner encoding (`encodeMs`), delivery
 from the runner to the coordinator (`handoffMs`), coordinator decoding
@@ -856,6 +862,10 @@ packaging and restart builds.
   inside Webpack. `entries` counts trace entry points.
 - `trace-worker` separates parallel collection before shutdown from the time
   spent ending the worker.
+- `trace-cache` counts callbacks avoided during collection. `statHits` and
+  `readlinkHits` include the first lookup when the worker's metadata check
+  already proved the answer. `packageHits` counts repeated package manifest
+  reads served by an existing result or an in-flight read.
 
 Hosted Linux frontend, direct packaging and restart web builds use a
 memory-only Webpack cache. The pinned trace worker reuses metadata and

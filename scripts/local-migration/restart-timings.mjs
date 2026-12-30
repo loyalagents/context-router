@@ -1,5 +1,5 @@
 import { cpuSample, contentionTimings, nextFields, tracedNextFields,
-  webpackFields, fileTraceFields, traceWorkerFields } from "./build-diagnostics.mjs";
+  webpackFields, fileTraceFields, traceWorkerFields, traceCacheFields } from "./build-diagnostics.mjs";
 import { writeSync } from "node:fs";
 
 const phases = new Set([
@@ -41,7 +41,7 @@ const phaseLine = new RegExp('^restart-timing: phase=([a-z0-9-]+) elapsedMs=[0-9
   '(?:' + metrics('cpuPressureMs throttledMs') + ')?$');
 const nextLines = [
   ['next', nextFields], ['next', tracedNextFields], ['webpack', webpackFields],
-  ['file-trace', fileTraceFields], ['trace-worker', traceWorkerFields],
+  ['file-trace', fileTraceFields], ['trace-worker', traceWorkerFields], ['trace-cache', traceCacheFields],
 ].map(([name, fields]) =>
   new RegExp('^restart-' + name + ':' + fields.map(key => ' ' + key + '=[0-9]{1,9}').join('') + '$'));
 const archive = metrics('indexMs indexKB installMs archiveMs archiveKB');

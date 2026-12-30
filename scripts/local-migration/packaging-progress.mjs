@@ -1,7 +1,7 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { fileIoFields, readSizeFields, sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
-import { cpuFields, cpuModelPattern, nextFields, pressureFields, tracedNextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
+import { cpuFields, cpuModelPattern, nextFields, pressureFields, traceCacheFields, tracedNextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
   'context-prepared',
@@ -44,6 +44,8 @@ const readsPrefix = 'packaging-smoke: reads ';
 const fileIoPrefix = 'packaging-smoke: file-io ';
 const manifestPrefix = 'packaging-smoke: manifest ';
 const manifestFields = ['manifestReadMs', 'manifestParseMs', 'manifestHashMs', 'manifestCompareMs'];
+const waitPrefix = 'packaging-smoke: verify-wait ';
+const waitFields = ['treeWaitMs', 'manifestWaitMs'];
 const transportPrefix = 'packaging-smoke: transport ';
 const modelPrefix = 'packaging-smoke: cpu-model ';
 const sealPrefix = 'packaging-smoke: seal ';
@@ -172,6 +174,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const readSizes = !truncated && parseNumericRecord(lines, readsPrefix, readSizeFields);
   const fileIoTimings = !truncated && parseNumericRecord(lines, fileIoPrefix, fileIoFields);
   const manifestTimings = !truncated && parseNumericRecord(lines, manifestPrefix, manifestFields);
+  const verificationWait = !truncated && parseNumericRecord(lines, waitPrefix, waitFields);
   const transportTimings = !truncated && parseNumericRecord(lines, transportPrefix, transportFields);
   const models = lines.filter(line => line.startsWith(modelPrefix));
   const cpuModel = !truncated && models.length === 1 && models[0].slice(modelPrefix.length);
@@ -188,6 +191,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   }
   const nextBuild = !truncated && (parseNumericRecord(lines, 'packaging-smoke: next ', tracedNextFields) ??
     parseNumericRecord(lines, 'packaging-smoke: next ', nextFields));
+  const traceCache = !truncated && parseNumericRecord(lines, 'packaging-smoke: trace-cache ', traceCacheFields);
   return {
     schemaVersion: 1, availability, milestones,
     ...(!complete && { reason: truncated ? 'truncated' : invalid ? 'invalid-sequence' :
@@ -199,6 +203,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(readSizes && { readSizes }),
     ...(fileIoTimings && { fileIoTimings }),
     ...(manifestTimings && { manifestTimings }),
+    ...(verificationWait && { verificationWait }),
     ...(transportTimings && { transportTimings }),
     ...(cpuModel && cpuModelPattern.test(cpuModel) && { cpuModel }),
     ...(sealTimings && { sealTimings }),
@@ -208,6 +213,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(pressure && { pressure }),
     ...(Object.keys(writes).length && { writes }),
     ...(nextBuild && { nextBuild }),
+    ...(traceCache && { traceCache }),
   };
 }
 
@@ -222,7 +228,7 @@ export function createPackagingOperationTimer({
   const seal = new Map();
   const details = [
     [verifyPrefix, verifyFields], [readsPrefix, readSizeFields], [fileIoPrefix, fileIoFields],
-    [manifestPrefix, manifestFields], [transportPrefix, transportFields],
+    [manifestPrefix, manifestFields], [waitPrefix, waitFields], [transportPrefix, transportFields],
   ];
   const detailTotals = new Map();
   const detailKeys = new Set(details.flatMap(([, fields]) => fields));
