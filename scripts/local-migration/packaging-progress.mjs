@@ -1,6 +1,6 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { readSizeFields, sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
+import { fileIoFields, readSizeFields, sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
 import { cpuFields, cpuModelPattern, nextFields, pressureFields, tracedNextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
@@ -41,6 +41,9 @@ const filesystemPrefix = 'packaging-smoke: filesystem ';
 const workerPrefix = 'packaging-smoke: workers ';
 const verifyPrefix = 'packaging-smoke: verify ';
 const readsPrefix = 'packaging-smoke: reads ';
+const fileIoPrefix = 'packaging-smoke: file-io ';
+const manifestPrefix = 'packaging-smoke: manifest ';
+const manifestFields = ['manifestReadMs', 'manifestParseMs', 'manifestHashMs', 'manifestCompareMs'];
 const transportPrefix = 'packaging-smoke: transport ';
 const modelPrefix = 'packaging-smoke: cpu-model ';
 const sealPrefix = 'packaging-smoke: seal ';
@@ -167,6 +170,8 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     parseNumericRecord(lines, workerPrefix, workerFields.slice(0, -1)));
   const verifyTimings = !truncated && parseNumericRecord(lines, verifyPrefix, verifyFields);
   const readSizes = !truncated && parseNumericRecord(lines, readsPrefix, readSizeFields);
+  const fileIoTimings = !truncated && parseNumericRecord(lines, fileIoPrefix, fileIoFields);
+  const manifestTimings = !truncated && parseNumericRecord(lines, manifestPrefix, manifestFields);
   const transportTimings = !truncated && parseNumericRecord(lines, transportPrefix, transportFields);
   const models = lines.filter(line => line.startsWith(modelPrefix));
   const cpuModel = !truncated && models.length === 1 && models[0].slice(modelPrefix.length);
@@ -192,6 +197,8 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(workerTimings && { workerTimings }),
     ...(verifyTimings && { verifyTimings }),
     ...(readSizes && { readSizes }),
+    ...(fileIoTimings && { fileIoTimings }),
+    ...(manifestTimings && { manifestTimings }),
     ...(transportTimings && { transportTimings }),
     ...(cpuModel && cpuModelPattern.test(cpuModel) && { cpuModel }),
     ...(sealTimings && { sealTimings }),
@@ -213,9 +220,12 @@ export function createPackagingOperationTimer({
   const removal = { count: 0, elapsedMs: 0 };
   const workers = new Map(workerFields.map(name => [name, 0]));
   const seal = new Map();
-  const verify = new Map();
-  const reads = new Map();
-  const transport = new Map();
+  const details = [
+    [verifyPrefix, verifyFields], [readsPrefix, readSizeFields], [fileIoPrefix, fileIoFields],
+    [manifestPrefix, manifestFields], [transportPrefix, transportFields],
+  ];
+  const detailTotals = new Map();
+  const detailKeys = new Set(details.flatMap(([, fields]) => fields));
   let failed = false;
   let finished = false;
   let active = 0;
@@ -236,8 +246,7 @@ export function createPackagingOperationTimer({
     recordWorker(name, ms) {
       if (finished || !Number.isFinite(ms) || ms < 0) return;
       if (sealFields.includes(name) && validCount(Math.round(ms))) seal.set(name, Math.round(ms));
-      const group = verifyFields.includes(name) ? verify : readSizeFields.includes(name) ? reads :
-        transportFields.includes(name) ? transport : workers;
+      const group = detailKeys.has(name) ? detailTotals : workers;
       if (group === workers && !workers.has(name)) return;
       const total = (group.get(name) ?? 0) + ms;
       if (validCount(Math.round(total))) group.set(name, total);
@@ -278,20 +287,11 @@ export function createPackagingOperationTimer({
           write(workerPrefix + workerFields.map(name => `${name}=${Math.round(workers.get(name))}`).join(' ') + '\n');
         } catch { /* Optional worker details do not affect the filesystem record. */ }
       }
-      if (!failed && verify.size === verifyFields.length) {
+      for (const [prefix, fields] of details) {
+        if (failed || !fields.every(name => detailTotals.has(name))) continue;
         try {
-          write(verifyPrefix + verifyFields.map(name => `${name}=${Math.round(verify.get(name))}`).join(' ') + '\n');
-        } catch { /* Optional verification detail. */ }
-      }
-      if (!failed && reads.size === readSizeFields.length) {
-        try {
-          write(readsPrefix + readSizeFields.map(name => `${name}=${Math.round(reads.get(name))}`).join(' ') + '\n');
-        } catch { /* Read size diagnostics are optional. */ }
-      }
-      if (!failed && transport.size === transportFields.length) {
-        try {
-          write(transportPrefix + transportFields.map(name => `${name}=${Math.round(transport.get(name))}`).join(' ') + '\n');
-        } catch { /* Transport measurements are optional. */ }
+          write(prefix + fields.map(name => `${name}=${Math.round(detailTotals.get(name))}`).join(' ') + '\n');
+        } catch { /* Each diagnostic record is optional. */ }
       }
       if (!failed && seal.size === sealFields.length) {
         try {

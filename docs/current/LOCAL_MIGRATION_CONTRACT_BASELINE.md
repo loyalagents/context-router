@@ -258,7 +258,7 @@ Independent jobs run affected suites once:
 | Backend | Generate Prisma and build on Linux, then run unit tests. [Run the full local model and MCP suites together](../../scripts/local-migration/ci-backend-pair.mjs) in separate process groups and temporary directories. Each retains its own five-minute deadline and two-file limit. Both must finish successfully before the complete local browser suite runs. |
 | SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. All three partition the same `test:local-database:tests-only` Jest discovery. The [suite runner](../../scripts/local-migration/ci-sqlite-suites.mjs) in the HCP job runs write HTTP and durable writes concurrently in separate serial Jest processes. Read starts when durable writes finish. MCP runs after read and write HTTP both settle. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs top-level bootstrap and backup serially, then HCP OAuth in a fresh Jest process. A parallel process runs every remaining SQLite suite serially, including new files. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
-| Web | Four Linux jobs start Prisma generation and the web prebuild (toolchain check and GraphQL generation) together after the frozen install. Both must succeed before the two production builds start. Next uses the remainder of the five-minute web budget after prebuild. Disposable hosted Linux web builds enable memory-only Webpack caching and keep parallel compilation, file tracing and standalone output. Pinned Chromium installation waits for the frozen install, verified font restore or fallback, and mirror selection. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions as a slot opens. The other starts HCP source, then MCP grants and two serial historical demo workers after the web build. The workers share one deadline and exclude home and recovery. A third job runs the demo dashboard, launch, session and uncertain refresh suites. The fourth runs the time-sensitive recovery test alone, then overlaps the remaining web files (including two pairs of saved snapshot cases) with historical demo home before checking generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps report browser startup, historical fixture timings and CPU pressure by phase. Build logs stay in runner temp. |
+| Web | Four Linux jobs start Prisma generation and the web prebuild (toolchain check and GraphQL generation) together after the frozen install. Both must succeed before the two production builds start. Next uses the remainder of the five-minute web budget after prebuild. Disposable hosted Linux web builds enable memory-only Webpack caching and keep parallel compilation, file tracing and standalone output. Pinned Chromium installation waits for the frozen install, verified font restore or fallback, and mirror selection. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions as a slot opens. The other starts HCP source, then MCP grants and two serial historical demo workers after the web build. The workers share one deadline and exclude home and recovery. A third job runs the demo dashboard, launch, session and uncertain refresh suites. The fourth runs the time-sensitive recovery test alone, then runs two web files at a time alongside historical demo home. Node sorts filenames, so the AI and contributor suites start first. Client history and rename tests use two files, as do the four saved snapshot cases. The job checks generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests and five minutes for historical demos including recovery. Every build, installation and test command must succeed. Web steps report browser startup, historical fixture timings and CPU pressure by phase. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
 | Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. All scheduled and release runs include every native group. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
@@ -707,9 +707,13 @@ source tree. Each pass reads all file bytes and literal link targets again,
 checks store ancestry and restores the original sorted depth-first order before
 hashing. Small stores and non-directory layouts use the single-worker walk.
 
-After Prisma generation, Nest and Next build concurrently with separate
-output directories, homes, caches, temporary files and logs. Web codegen
-reads the tracked SDL. Next compiles server and edge code concurrently and
+Packaging runs Prisma generation alongside the web prebuild, which checks
+the toolchain and generates the GraphQL client from the tracked SDL.
+Both must pass before Nest and Next build concurrently. Each branch uses
+separate outputs, homes, caches, temporary files and logs. Packaging runs
+the pinned Next entry point directly so prebuild runs exactly once. The
+two web steps share the original ten-minute budget and contribute two
+intervals to the `web-build` total. Next compiles server and edge code concurrently and
 runs server file tracing alongside the rest of the build.
 The [web build entry point](../../scripts/local-migration/build-next.mjs)
 runs the Next CLI with a process-local fix for 15.5.7. It waits for the
@@ -723,9 +727,11 @@ app and local UI before sealing. The web build receives no database URL. Failure
 cancels the other build, and both commands settle before the source snapshot,
 deployment or cleanup. After the source snapshot, the two production pnpm
 deployments run concurrently with separate destinations, homes, caches,
-temporary directories and logs. Both retain offline copy mode and settle
-before any payload copying or verification. Workers copy the staged payloads
-and exit before verification begins.
+temporary directories and logs. Both retain offline copy mode. A third
+task copies the independent Next standalone, static and optional public
+files into `stage/web`. All three settle before copying the local UI
+deployment, auditing hardlinks or sealing. Failure cancels the other tasks
+and cleanup waits for any in-flight copy to finish.
 During cleanup a worker checks the root identity and prepares only directories
 for removal. The coordinator checks the root again before asynchronous removal.
 The seal worker validates the full stage before changing permissions and
@@ -734,7 +740,10 @@ below, with fresh listings and independent work queues. Each excludes the
 stage root row. After writing the manifest atomically the worker uses the
 independent reference traversal to compute the final digest including the root.
 Each recheck reads the entire stage again while independently parsing, hashing
-and comparing the manifest. The seal uses up to three scanners. On hosts with
+and comparing the manifest. For a frozen seal owned by the runner, the
+comparison checks the fresh bytes against the exact indented JSON and
+trailing newline reconstructed from the expected object. External or
+mutable expectations still use parsed content comparison. The seal uses up to three scanners. On hosts with
 at least four available CPUs, rechecks with all three payloads and a shared
 store delegate web to a fourth scanner. The coordinator retains the root,
 manifest and other entries. Otherwise it also walks web. The scanners share
@@ -788,6 +797,13 @@ and read milliseconds by those three size ranges (`small`, `medium`, `large`).
 It counts repeated reads, including the manifest, across the verification
 workers. Their read times overlap and exclude hashing.
 
+The optional `packaging-smoke: file-io` record totals scanner time in
+`lstat`, open, synchronous read (including EOF checks) and close calls.
+The optional `packaging-smoke: manifest` record totals independent manifest
+read, parse, hash and comparison times. Both report cumulative milliseconds
+across rechecks. These intervals overlap other measurements. Neither
+record contains file names or determines success.
+
 The optional `packaging-smoke: transport` record totals worker launch through
 module initialization (`startupMs`), scanner encoding (`encodeMs`), delivery
 from the runner to the coordinator (`handoffMs`), coordinator decoding
@@ -820,7 +836,7 @@ not rule out contention elsewhere on a runner.
 On Linux the optional `writes-clone`, `writes-deploy` and `writes-remove`
 records measure elapsed time, host CPU utilization in thousandths, process
 CPU milliseconds and changes in the kernel's logical write and storage
-byte counters. The deploy interval covers both concurrent commands. Process
+byte counters. The deploy interval covers both concurrent commands and the standalone copy. Process
 CPU excludes child processes. Storage accounting can differ from logical
 bytes on tmpfs or copy-on-write filesystems and does not prove durability.
 Missing counters or malformed records do not affect the verdict.
