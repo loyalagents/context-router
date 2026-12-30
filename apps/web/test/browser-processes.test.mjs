@@ -10,7 +10,7 @@ import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixt
 
 const origin = 'http://127.0.0.1:1234';
 const timing = { phase: () => () => {} };
-function probeBrowser(navigate) {
+function probeBrowser(navigate, onClose) {
   const tabs = [];
   return {
     tabs,
@@ -30,7 +30,7 @@ function probeBrowser(navigate) {
           assert.equal(url, origin + '/dashboard');
           await navigate?.(tab);
         },
-        async close() { tab.closed++; },
+        async close() { tab.closed++; onClose?.(tab); },
       };
       tabs.push(tab);
       return tab;
@@ -57,10 +57,13 @@ test('contributor session probes prepare at most one fresh locked tab and claim 
 test('failed contributor probes drain late tabs and preserve early navigation errors', async () => {
   for (const fault of ['navigation', 'probe', 'both']) {
     const wait = Promise.withResolvers();
+    const firstClosed = Promise.withResolvers();
     const browser = probeBrowser(async tab => {
       if (!tab.index) return;
       if (fault === 'probe') await wait.promise;
       else throw Error('navigation');
+    }, tab => {
+      if (!tab.index) firstClosed.resolve();
     });
     const run = runContributorTabs(browser, origin, [0, 1, 2], { prestart: true, timing }, async index => {
       assert.equal(index, 0);
@@ -72,8 +75,13 @@ test('failed contributor probes drain late tabs and preserve early navigation er
       else assert.equal(error.message, fault);
       return true;
     });
-    await new Promise(resolve => setImmediate(resolve));
-    wait.resolve();
+    if (fault === 'probe') {
+      // The active probe has failed and its tab is closed. The pending
+      // navigation must still be owned until it completes and closes.
+      await Promise.race([firstClosed.promise, failed]);
+      assert.deepEqual(browser.tabs.map(tab => tab.closed), [1, 0]);
+      wait.resolve();
+    }
     await failed;
     assert.deepEqual(browser.tabs.map(tab => tab.closed), [1, 1]);
   }
