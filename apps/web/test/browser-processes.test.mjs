@@ -741,15 +741,22 @@ async function tryPort(port) {
   await new Promise(resolve => server.close(resolve));
 }
 
+// Capture the synthetic phases locally so only real HCP runs emit CI samples.
+function captureSourcePhases() {
+  const completed = [];
+  return { completed, options: { ahead: true, phase: name => () => completed.push(name) } };
+}
+
 test('source reservation survives initialization and releases only on claim or joined disposal', async () => {
   for (const claim of [true, false]) {
     const initialized = Promise.withResolvers(), work = Promise.withResolvers();
     const removed = [];
+    const { completed, options } = captureSourcePhases();
     const slot = prestartSlot(() => prepareSource('private', async (root, port) => {
       assert.equal(root, 'private');
       initialized.resolve(port);
       await work.promise;
-    }, root => removed.push(root), true));
+    }, root => removed.push(root), options));
     slot.fill();
     const port = await initialized.promise;
     const spare = claim ? slot.take() : undefined;
@@ -766,20 +773,23 @@ test('source reservation survives initialization and releases only on claim or j
     await draining;
     await tryPort(port);
     assert.deepEqual(removed, claim ? [] : ['private']);
+    assert.deepEqual(completed, claim ? ['initialize-ahead', 'claim'] : ['initialize-ahead']);
   }
 });
 
 test('failed source preparation releases the port and fails the claimant or unused spare cleanup', async () => {
   for (const method of ['claim', 'dispose']) {
     let port, removed;
+    const { completed, options } = captureSourcePhases();
     const spare = prepareSource('private', async (_, assigned) => {
       port = assigned;
       throw new Error('failed initialization');
-    }, root => { removed = root; }, true);
+    }, root => { removed = root; }, options);
     await new Promise(resolve => setImmediate(resolve));
     await assert.rejects(spare[method](), /failed initialization/);
     await tryPort(port);
     assert.equal(removed, method === 'dispose' ? 'private' : undefined);
+    assert.deepEqual(completed, method === 'claim' ? ['initialize-ahead', 'claim'] : ['initialize-ahead']);
   }
 });
 

@@ -38,14 +38,14 @@ export async function initializeAhead(sandbox, port, launch = options =>
 
 // The issuer includes the port. Keep it reserved from before initialization
 // until the provider can bind, including while a finished spare is unclaimed.
-export function prepareSource(sandbox, initialize, remove, ahead = false) {
+export function prepareSource(sandbox, initialize, remove, { ahead = false, phase = sourcePhase } = {}) {
   const probe = net.createServer(socket => socket.destroy());
   async function release() {
     if (probe.listening) await new Promise((resolve, reject) =>
       probe.close(error => error ? reject(error) : resolve()));
   }
   const ready = (async () => {
-    const done = sourcePhase(ahead ? 'initialize-ahead' : 'initialize');
+    const done = phase(ahead ? 'initialize-ahead' : 'initialize');
     try {
       probe.listen(0, '127.0.0.1');
       await once(probe, 'listening');
@@ -59,7 +59,7 @@ export function prepareSource(sandbox, initialize, remove, ahead = false) {
   return {
     sandbox,
     async claim() {
-      const done = ahead ? sourcePhase('claim') : () => {};
+      const done = ahead ? phase('claim') : () => {};
       try { await ready; await release(); }
       finally { done(); }
     },

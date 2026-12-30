@@ -714,7 +714,7 @@ function lifecycleRoot() {
 
 const removeRoot = sandbox => fs.rmSync(sandbox, { recursive: true, force: true });
 const prestart = process.env.LOCAL_UI_TEST_PRESTART === "1" && !cacheDisabled(process.env, process.execArgv);
-const sources = prestartSlot(() => prepareSource(lifecycleRoot(), initializeAhead, removeRoot, true));
+const sources = prestartSlot(() => prepareSource(lifecycleRoot(), initializeAhead, removeRoot, { ahead: true }));
 after(() => sources.close());
 
 async function lifecycleFixture(t, { trusted = true, profile, nextSource = false } = {}) {
