@@ -290,9 +290,13 @@ async function installer(t, mode, scenario = '') {
     const args = process.argv.slice(2).join(' ');
     const skip = process.env.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS;
     const scenario = ${JSON.stringify(scenario)};
-    const phase = args === 'install-deps chromium' ? 'deps' : skip === '1' ? 'download' : 'validate';
-    if (phase !== 'deps') assert.equal(args, '${mode === 'web' ? 'install chromium' : 'install --no-shell chromium'}');
-    if (phase !== 'download') assert.equal(skip, '0');
+    const phase = args === 'install-deps chromium' ? 'deps' : args === 'install ffmpeg' ? 'ffmpeg' :
+      skip === '1' ? 'download' : 'validate';
+    if (phase === 'download' || phase === 'validate')
+      assert.equal(args, '${mode === 'web' ? 'install chromium' : 'install --no-shell chromium'}');
+    assert.equal(skip, ['download', 'ffmpeg'].includes(phase) ? '1' : '0');
+    assert.equal(process.env.PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT,
+      phase === 'ffmpeg' ? '5000' : ${JSON.stringify(process.env.PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT)});
     if (phase === 'deps' && scenario === 'apt') {
       assert.equal(process.env.LC_ALL, 'C');
       console.log('Get:1 http://archive.ubuntu.com/ubuntu resolute-updates InRelease');
@@ -301,6 +305,37 @@ async function installer(t, mode, scenario = '') {
     }
     process.on('SIGTERM', () => { writeFileSync(phase + '.stopped', ''); process.exit(1); });
     writeFileSync(phase + '.ready', '');
+    const ffmpeg = 'FFmpeg (playwright ffmpeg v1011)';
+    const chrome = 'Chrome for Testing 153.0.8010.12 (playwright chromium v1243)';
+    if (phase === 'ffmpeg') {
+      if (scenario === 'abort-prefetch') await sleep(5000);
+      assert.ok(!existsSync('download.ready'));
+      if (scenario === 'fallback') {
+        console.log('Downloading ' + ffmpeg + ' from private');
+        mkdirSync('ffmpeg-1011');
+        writeFileSync('ffmpeg-1011/INSTALLATION_COMPLETE', 'partial');
+        writeFileSync('ffmpeg.done', 'failed');
+        process.exit(7);
+      }
+      if (scenario === 'signal') {
+        process.removeAllListeners('SIGTERM');
+        process.kill(process.pid, 'SIGTERM');
+        await sleep(5000);
+      }
+      writeFileSync('ffmpeg.done', 'finished');
+      process.exit(0);
+    }
+    if (phase === 'download') {
+      assert.ok(existsSync('ffmpeg.done'));
+      if (scenario === 'fallback') {
+        assert.ok(!existsSync('ffmpeg-1011/INSTALLATION_COMPLETE'));
+        console.log('Downloading ' + chrome + ' from private');
+        console.log(chrome + ' downloaded to private');
+        console.log('Downloading ' + ffmpeg + ' from private');
+        console.log(ffmpeg + ' downloaded to private');
+      }
+    }
+    if (scenario === 'signal' && phase === 'deps') process.exit(0);
     if (phase !== 'validate') {
       for (let i = 0; i < 200 && !(existsSync('deps.ready') && existsSync('download.ready')); i++) await sleep(10);
       assert.ok(existsSync('deps.ready') && existsSync('download.ready'));
@@ -432,10 +467,10 @@ test('Chromium installation drains failures, rejects warnings and checks the exa
 });
 
 test('Chromium cancellation stops and drains both initial children or the final validator', async t => {
-  for (const phase of ['first', 'final']) {
+  for (const phase of ['prefetch', 'first', 'final']) {
     const { start, file, controller } = await installer(t, 'smoke', 'abort-' + phase);
     const result = assert.rejects(start(), { name: 'AbortError' });
-    const active = phase === 'first' ? ['deps', 'download'] : ['validate'];
+    const active = phase === 'prefetch' ? ['deps', 'ffmpeg'] : phase === 'first' ? ['deps', 'download'] : ['validate'];
     for (const name of active) {
       for (let i = 0; i < 200; i++) {
         if (await file(name + '.ready').then(() => true, () => false)) break;
@@ -445,6 +480,53 @@ test('Chromium cancellation stops and drains both initial children or the final 
     controller.abort();
     await result;
     for (const name of active) assert.equal(await file(name + '.stopped'), '');
-    if (phase === 'first') await assert.rejects(file('validate.ready'), { code: 'ENOENT' });
+    if (phase === 'prefetch') await assert.rejects(file('download.ready'), { code: 'ENOENT' });
+    if (phase !== 'final') await assert.rejects(file('validate.ready'), { code: 'ENOENT' });
   }
+});
+
+test('a terminated FFmpeg process cannot be treated as a network fallback', async t => {
+  const { start, file } = await installer(t, 'web', 'signal');
+  await assert.rejects(start(), /SIGTERM/);
+  await assert.rejects(file('download.ready'), { code: 'ENOENT' });
+});
+
+test('a failed short FFmpeg prefetch falls back to the unmodified required install and validation', async t => {
+  for (const mode of ['smoke', 'web']) {
+    const { start, file, lines } = await installer(t, mode, 'fallback');
+    await start();
+    assert.equal(await file('ffmpeg.done'), 'failed');
+    for (const phase of ['deps', 'download', 'validate']) assert.equal(await file(phase + '.done'), 'finished');
+    assert.match(lines.join(''), /chromium-artifact: name=ffmpeg elapsedMs=\d+ attempts=2 retries=1 status=downloaded\n/);
+    assert.match(lines.join(''), /chromium-artifact: name=chromium elapsedMs=\d+ attempts=1 retries=0 status=downloaded\n/);
+    assert.doesNotMatch(lines.join(''), /private/);
+  }
+});
+
+test('per-artifact timings join retries across commands without charging another artifact or exposing paths', async () => {
+  const { artifactTimings } = await import('./ci-install-chromium.mjs');
+  let clock = 1;
+  const stats = artifactTimings(() => clock);
+  const ffmpeg = 'FFmpeg (playwright ffmpeg v1011)';
+  const shell = 'Chrome Headless Shell 153.0.8010.12 (playwright chromium-headless-shell v1243)';
+  stats.consume('Downloading FF');
+  stats.consume('mpeg (playwright ffmpeg v1011) from private\r\n');
+  clock += 5;
+  stats.finish();
+  clock += 400;
+  stats.consume('Downloading ' + shell + ' from private\n');
+  clock += 25;
+  stats.consume(shell + ' downloaded to private\n');
+  stats.consume('Downloading ' + ffmpeg + ' from private\n');
+  clock += 11;
+  stats.consume('Downloading ' + ffmpeg + ' from private\n');
+  clock += 17;
+  stats.consume(ffmpeg + ' downloaded to private\n');
+  stats.consume('Downloading FFmpeg (playwright other v1011) from private\n');
+  stats.consume('x'.repeat(600) + 'Downloading ' + ffmpeg + ' from private\n');
+  stats.finish();
+  assert.deepEqual(stats.report(), [
+    'chromium-artifact: name=ffmpeg elapsedMs=33 attempts=3 retries=2 status=downloaded\n',
+    'chromium-artifact: name=chromium-headless-shell elapsedMs=25 attempts=1 retries=0 status=downloaded\n',
+  ]);
 });

@@ -373,8 +373,9 @@ jobs:
           echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
           echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
         timeout-minutes: 1
-      - &web-downloads
-        name: Restore pnpm downloads
+      # A skipped restore gives the same private, verified install as a miss.
+      - name: Restore pnpm downloads
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/restore@v5
         id: downloads
         with: &web-downloads-key
@@ -485,7 +486,7 @@ jobs:
         timeout-minutes: 1
       - *font-image
       - *font-cache
-      # Browser and dashboard use fresh stores. Web and demo restore verified downloads.
+      # Browser and dashboard always use fresh stores, as do PR web builds.
       - name: Install dependencies, generate Prisma, build both apps and install pinned Chromium
         run: node scripts/local-migration/ci-frontend-overlap.mjs dashboard
         env:
@@ -524,7 +525,11 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - *web-downloads
+      - name: Restore pnpm downloads
+        uses: actions/cache/restore@v5
+        id: downloads
+        with: *web-downloads-key
+        timeout-minutes: 2
       - *font-image
       - *font-cache
       - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants, contributor access and historical demos

@@ -49,6 +49,7 @@ const aptPhases = metrics('unpackMs configureMs triggersMs');
 const detail = metrics('dpkgReadMs libcMs manDbMs fontconfigMs otherTriggerMs');
 const aptLine = new RegExp('^chromium-apt: mirror=(?:azure|ec2|archive|security|mixed|unknown)' +
   archive + '(?:' + aptPhases + '(?:' + detail + ')?)?$');
+const artifactLine = /^chromium-artifact: name=(?:ffmpeg|chromium|chromium-headless-shell) elapsedMs=[0-9]{1,9} attempts=[1-9][0-9]{0,2} retries=[0-9]{1,3} status=(?:downloaded|incomplete)$/;
 const installLine = new RegExp('^chromium-install: depsMs=[0-9]{1,9} downloadMs=[0-9]{1,9} validationMs=[0-9]{1,9} wallMs=[0-9]{1,9}' +
   '(?:' + metrics('cpuPressureMs throttledMs') + ')?$');
 
@@ -59,7 +60,7 @@ export function forwardRestartTimings(tail, write = output) {
     const line = row.replace(/^\[stdout\] /, "");
     const match = phaseLine.exec(line);
     if ((match && phases.has(match[1])) ||
-        aptLine.test(line) || installLine.test(line) || nextLines.some(pattern => pattern.test(line))) {
+        aptLine.test(line) || artifactLine.test(line) || installLine.test(line) || nextLines.some(pattern => pattern.test(line))) {
       try { write(line); } catch { return; }
     }
   }

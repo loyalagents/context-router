@@ -309,9 +309,14 @@ caching with the same tracing, compilation and standalone output checks.
   start first. The first free worker takes the contributor profile-switch
   journey before the shorter session and uncertain refresh files. The five
   uncertain refresh cases stay together. Independent compact cases run
-  while a full demo store is prepared. Only one such store can be queued
-  in the dashboard file. Full health and model cases still run their own
-  imports.
+  while a full demo store is prepared. The connection details case starts
+  the full health import. The demo navigation case starts the full model
+  import. Each mode can queue one fresh store and only a matching fixture
+  can claim it. The claiming test still owns its UI, provisioning, browser
+  and any model peer. In the launch file each eligible manual case except
+  the last prepares the next manual store. Demo roles are set up after
+  claim. Filtered runs create missing stores on demand and drain unused
+  preparations at teardown.
   Recovery and home share five minutes. The manifest case checks
   the first completed record and every 32nd record through 192. Each record
   requires two validated MCP mutations. Each half of the import, manifest

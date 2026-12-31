@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {browserFixture} from './browser-fixture.mjs';
+import {browserFixture, prepareNextExchange} from './browser-fixture.mjs';
 import {openDemo} from './demo-browser-fixture.mjs';
 
 const navigation=[
@@ -11,6 +11,21 @@ const navigation=[
 
 // Run independent compact cases during each full import. Only the next
 // eligible full demo can take the prepared store, even under a name filter.
+test('demo connection details, inspect focus and current labels stay attached to their exact connection', {timeout:60000}, async t=>{
+ prepareNextExchange();
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
+ const rows=f.page.locator('.demo-client-card');await rows.first().waitFor();
+ const labels=await rows.locator('.demo-client-name').allTextContents();assert.match(labels[0],/Claude Code — reader/);assert.match(labels.at(-1),/revoked/);
+ const card=rows.first();assert.equal(await card.getByRole('button',{name:/Inspect /}).isVisible(),false);
+ await card.locator('summary').click();await card.getByRole('button',{name:/Inspect /}).click();
+ const panel=card.getByRole('region',{name:'Connection inspection'});await panel.waitFor();assert.equal(await panel.evaluate(el=>el===document.activeElement),true);
+ await panel.getByRole('heading',{name:'CLI maximum policy',exact:true}).waitFor();
+ assert.equal(await rows.nth(1).getByRole('region',{name:'Connection inspection'}).count(),0);
+ await f.page.getByText('Demo walkthrough (optional)',{exact:true}).click();await f.page.getByRole('button',{name:'Copy step 1 prompt',exact:true}).waitFor();
+ assert.equal(await f.page.getByRole('button',{name:'Review access',exact:true}).isDisabled(),true); // Source-only demo has no bound native client.
+});
+
 test('selected-agent drawer grants sensitive reads, preserves drafts and shows session audit events', {timeout:90000}, async t => {
   const f = await browserFixture(t, { demo: true, healthDemo: true, nextDashboard: true }); f.page.setDefaultTimeout(10000);
   const fs = await import('node:fs/promises'), path = await import('node:path');
@@ -79,20 +94,6 @@ test('selected-agent drawer grants sensitive reads, preserves drafts and shows s
   await f.page.getByRole('button', { name: 'Lock dashboard', exact: true }).click();
   await f.page.getByLabel('Unlock token').waitFor(); assert.equal(await control.count(), 0);
   assert.equal((await health()).count, 25, 'locking does not terminate or renew the allowance');
-});
-
-test('demo connection details, inspect focus and current labels stay attached to their exact connection', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
- await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
- const rows=f.page.locator('.demo-client-card');await rows.first().waitFor();
- const labels=await rows.locator('.demo-client-name').allTextContents();assert.match(labels[0],/Claude Code — reader/);assert.match(labels.at(-1),/revoked/);
- const card=rows.first();assert.equal(await card.getByRole('button',{name:/Inspect /}).isVisible(),false);
- await card.locator('summary').click();await card.getByRole('button',{name:/Inspect /}).click();
- const panel=card.getByRole('region',{name:'Connection inspection'});await panel.waitFor();assert.equal(await panel.evaluate(el=>el===document.activeElement),true);
- await panel.getByRole('heading',{name:'CLI maximum policy',exact:true}).waitFor();
- assert.equal(await rows.nth(1).getByRole('region',{name:'Connection inspection'}).count(),0);
- await f.page.getByText('Demo walkthrough (optional)',{exact:true}).click();await f.page.getByRole('button',{name:'Copy step 1 prompt',exact:true}).waitFor();
- assert.equal(await f.page.getByRole('button',{name:'Review access',exact:true}).isDisabled(),true); // Source-only demo has no bound native client.
 });
 
 test('demo plain-text editor preserves string type, pending draft identity and persisted changes', {timeout:60000},async t=>{
@@ -178,7 +179,7 @@ test('seeded demo client rename preserves historical attribution and exact activ
 });
 
 for(const demo of [false,true])test(`${demo?'demo':'personal'} uses its intended dashboard and navigation`,{timeout:60000},async t=>{
- const f=await browserFixture(t,{demo});f.page.setDefaultTimeout(5000);
+ const f=await browserFixture(t,{demo,nextDashboardModel:demo});f.page.setDefaultTimeout(5000);
  // Only admitted presentation metadata is response-injected. The database,
  // historical seed, identity, grants, APIs and browser authentication are real.
  await f.page.route('**/api/local/capabilities',async route=>{

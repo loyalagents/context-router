@@ -265,6 +265,31 @@ for (const sample of ['full', 'readable-work']) test(sample === 'full'
   assert.deepEqual(removed, [2, 1]);
 });
 
+for (const mode of ['healthDemo', 'model']) {
+  test('only the matching full ' + mode + ' case can claim a fresh seed', async () => {
+    const full = { demo: true, demoSample: 'full' };
+    const matching = { ...full, [mode]: true };
+    const removed = [];
+    let created = 0;
+    const slot = demoSeedSlot(true, 'full', () => prepareSpareStore(
+      { root: ++created }, async ({ root }) => root, root => removed.push(root)), { [mode]: true });
+    assert.equal(slot.take(matching), undefined);
+    slot.fill();
+    for (const other of [full, { ...full, [mode === 'model' ? 'healthDemo' : 'model']: true },
+      { ...full, model: true, healthDemo: true }, { ...matching, demo: false },
+      { ...matching, sharing: true }, { ...matching, demoSample: 'categories' }]) {
+      assert.equal(slot.take(other), undefined);
+    }
+    const claimed = slot.take(matching);
+    assert.equal(await claimed.ready, 1);
+    assert.equal(slot.take(matching), undefined);
+    slot.fill();
+    await slot.close();
+    await claimed.dispose();
+    assert.deepEqual(removed, [2, 1]);
+  });
+}
+
 test('early seed rejection reaches the claiming test without an unhandled rejection', async () => {
   const spare = prepareSpareStore({ root: 1 }, async () => { throw new Error('setup failed'); });
   await new Promise(resolve => setImmediate(resolve));

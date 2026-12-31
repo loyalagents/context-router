@@ -328,11 +328,12 @@ selection if any tooling check applies. A selection failure schedules all
 three immediately and still fails the verdict. Each suite has its own step
 and deadline. Failure of one suite does not suppress the others.
 
-The dashboard and browser jobs measure cold installs with fresh private
-pnpm stores. Both still restore verified font archives. For comparison, the
-web build and demo jobs restore a dedicated pnpm download store keyed by platform,
-toolchain, lockfile, workspace and cache configuration. Only the web build
-on a push to main can publish it, after a successful frozen install, builds and browser setup. The
+The dashboard and browser jobs use fresh private pnpm stores, as does the
+web build on PRs. All four jobs still restore verified font archives. The
+demo job and the web build on pushes to main restore a dedicated pnpm
+download store keyed by platform, toolchain, lockfile, workspace and cache
+configuration. Only the web build on a push to main can publish it, after
+a successful frozen install, builds and browser setup. The
 [cache helper](../../scripts/local-migration/ci-web-store.mjs) clears pnpm's
 file verification timestamps before publication. Restore reads the indexes
 without rewriting them and discards partial matches, unusable stores and
@@ -369,8 +370,14 @@ priorities on a recognized hosted runner. All original mirrors remain
 available. Unrecognized configuration or an inconclusive probe leaves APT
 unchanged. Once setup finishes, the
 pinned Playwright CLI installs system dependencies and downloads
-browser binaries concurrently. Only the download defers host validation.
-Both must succeed before the final install with host validation enabled.
+browser binaries concurrently. The [download helper](../../scripts/local-migration/ci-install-chromium.mjs)
+first asks the pinned CLI to fetch FFmpeg with a five-second socket idle
+timeout. This limit applies only to that prefetch. If it exits unsuccessfully,
+the helper sets aside any partial FFmpeg directory before retrying through
+the normal Chromium installation. Cancellation or termination stops the
+operation. The normal download always runs with the original settings.
+Only downloads defer host validation. Both the normal download and system
+dependencies must succeed before the final install with host validation enabled.
 Each job requires fresh validation markers for the pinned Chromium revision
 in a new private directory. Web jobs also require the headless shell. The
 real browser tests still run. All four frontend jobs run the Chromium installer
@@ -391,8 +398,12 @@ Failure cancels the peer and both settle before cleanup. Local smokes still
 require an already installed browser.
 
 The optional `chromium-install` line reports dependency, download, validation
-and total milliseconds. The first two overlap. Compare total elapsed time
-across runners. The mirror and font summaries include probe durations and
+and total milliseconds. The first two overlap. Download time includes the
+FFmpeg prefetch. Each `chromium-artifact` line names a pinned download,
+counts observed attempts and retries, and totals milliseconds from the
+CLI’s download announcements to completion, retry or command exit. The
+time excludes work on other artifacts. An incomplete sample means no
+matching completion was observed. Compare total elapsed time across runners. The mirror and font summaries include probe durations and
 metadata failures. The `chromium-apt` line measures the observed index
 refresh and installation separately. The dpkg database read, unpacking,
 configuration and trigger intervals are part of installation. Times between

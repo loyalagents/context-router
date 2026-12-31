@@ -1,8 +1,9 @@
 // Ubuntu Product CI. The outer GNU timeout bounds this entire process group.
 import { spawn } from 'node:child_process';
-import { lstatSync, mkdirSync, writeSync } from 'node:fs';
+import { lstatSync, mkdirSync, renameSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { cpuSample, contentionTimings } from './build-diagnostics.mjs';
 
 const web = createRequire(new URL('../../apps/web/package.json', import.meta.url));
@@ -10,10 +11,65 @@ const playwright = web.resolve('playwright/package.json');
 const core = createRequire(playwright).resolve('playwright-core/package.json');
 const { browsers } = web(path.join(path.dirname(core), 'browsers.json'));
 
+function boundedLines(observe) {
+  let pending = '', overflow = false;
+  return function consume(chunk) {
+    const parts = chunk.toString().split(/[\r\n]/);
+    for (const [i, part] of parts.entries()) {
+      if (pending.length + part.length > 512) overflow = true;
+      if (!overflow) pending += part;
+      if (i === parts.length - 1) break;
+      if (!overflow) observe(pending);
+      pending = '';
+      overflow = false;
+    }
+  };
+}
+
+// Playwright emits one start per attempt. Match only the pinned titles, never
+// forward URLs or paths, and close unfinished spans at each CLI process exit.
+export function artifactTimings(now = () => performance.now()) {
+  const titles = ['ffmpeg', 'chromium', 'chromium-headless-shell'].map(name => {
+    const { title, browserVersion, revision } = browsers.find(browser => browser.name === name);
+    const label = name === 'ffmpeg' ? 'FFmpeg' : title + ' ' + browserVersion;
+    return { name, text: `${label} (playwright ${name} v${revision})` };
+  });
+  const samples = new Map();
+  let current;
+  function stop(status) {
+    if (!current) return;
+    current.elapsed += now() - current.start;
+    current.status = status;
+    current = undefined;
+  }
+  const consume = boundedLines(raw => {
+    const line = stripVTControlCharacters(raw);
+    for (const { name, text } of titles) {
+      if (line.startsWith('Downloading ' + text + ' from ')) {
+        stop('incomplete');
+        if (!samples.has(name)) samples.set(name, { name, attempts: 0, elapsed: 0 });
+        current = samples.get(name);
+        current.start = now();
+        current.attempts++;
+      } else if (current?.name === name && line.startsWith(text + ' downloaded to ')) {
+        stop('downloaded');
+      }
+    }
+  });
+  return {
+    consume,
+    finish() { consume('\n'); stop('incomplete'); },
+    report() {
+      return [...samples.values()].map(({ name, elapsed, attempts, status }) =>
+        `chromium-artifact: name=${name} elapsedMs=${Math.round(elapsed)} attempts=${attempts} retries=${attempts - 1} status=${status}\n`);
+    },
+  };
+}
+
 // Observe the pinned CLI without supplying an alternative package list or
 // running APT twice. Keep only bounded numeric data and known mirror names.
 export function aptTimings(now = () => performance.now()) {
-  let pending = '', overflow = false, mirror = 'unknown';
+  let mirror = 'unknown';
   let start, install, archives, archiveEnd, indexKB, archiveKB;
   const totals = {};
   const triggers = new Map([['libc-bin', 'libc'], ['man-db', 'manDb'], ['fontconfig', 'fontconfig']]);
@@ -59,17 +115,7 @@ export function aptTimings(now = () => performance.now()) {
   }
   const elapsed = (from, to) => from === undefined || to === undefined ? '-' : Math.round(to - from);
   return {
-    consume(chunk) {
-      const parts = chunk.toString().split(/[\r\n]/);
-      for (const [i, part] of parts.entries()) {
-        if (pending.length + part.length > 512) overflow = true;
-        if (!overflow) pending += part;
-        if (i === parts.length - 1) break;
-        if (!overflow) observe(pending);
-        pending = '';
-        overflow = false;
-      }
-    },
+    consume: boundedLines(observe),
     report() {
       if (start === undefined) return;
       const end = now();
@@ -100,6 +146,7 @@ export async function installChromium(mode, directory, signal, {
   const beforeCpu = cpuSample();
   const start = performance.now();
   const install = mode === 'smoke' ? ['install', '--no-shell', 'chromium'] : ['install', 'chromium'];
+  const artifacts = artifactTimings();
   function run(args, prefetch = false) {
     return new Promise((resolve, reject) => {
       signal.throwIfAborted();
@@ -108,11 +155,11 @@ export async function installChromium(mode, directory, signal, {
         PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS: prefetch ? '1' : '0' };
       const apt = args[0] === 'install-deps' ? aptTimings() : null;
       if (apt) env.LC_ALL = 'C';
-      const child = spawn(process.execPath, [cli, ...args], { env, stdio: apt ? ['inherit', 'pipe', 'inherit'] : 'inherit' });
-      if (apt) {
-        child.stdout.on('data', apt.consume);
-        child.stdout.pipe(process.stdout, { end: false });
-      }
+      const ffmpeg = args[1] === 'ffmpeg';
+      if (ffmpeg) env.PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT = '5000';
+      const child = spawn(process.execPath, [cli, ...args], { env, stdio: ['inherit', 'pipe', 'inherit'] });
+      child.stdout.on('data', (apt ?? artifacts).consume);
+      child.stdout.pipe(process.stdout, { end: false });
       const stop = () => child.kill('SIGTERM');
       signal.addEventListener('abort', stop, { once: true });
       let failure;
@@ -120,23 +167,46 @@ export async function installChromium(mode, directory, signal, {
       child.once('close', (code, killed) => {
         signal.removeEventListener('abort', stop);
         try {
+          if (!apt) artifacts.finish();
           const summary = apt?.report();
           if (summary) write(summary);
         } catch { /* Diagnostics cannot change the verdict. */ }
         if (signal.aborted) reject(signal.reason);
-        else if (failure || code !== 0) reject(failure ?? new Error('Playwright ' + args[0] + ' failed: ' + (killed ?? code)));
-        else resolve(Math.round(performance.now() - before));
+        else if (failure || killed || (code !== 0 && !ffmpeg)) {
+          reject(failure ?? new Error('Playwright ' + args[0] + ' failed: ' + (killed ?? code)));
+        } else resolve({ code, elapsedMs: Math.round(performance.now() - before) });
       });
     });
   }
 
-  // Only prefetch defers validation. The real install reuses the downloads
-  // and validates the completed APT installation before consumers may run.
-  const [deps, download] = await Promise.allSettled([run(['install-deps', 'chromium']), run(install, true)]);
-  signal.throwIfAborted();
-  if (deps.status === 'rejected') throw deps.reason;
-  if (download.status === 'rejected') throw download.reason;
-  const validationMs = await run(install);
+  async function downloadAll() {
+    const before = performance.now();
+    // The CLI locks its registry. Prefetch only FFmpeg with the shorter idle
+    // timeout, then always run the full pinned install with normal retries.
+    const result = await run(['install', 'ffmpeg'], true);
+    signal.throwIfAborted();
+    if (result.code !== 0) {
+      // A failed attempt must never supply a completion marker to the retry.
+      const { revision } = browsers.find(browser => browser.name === 'ffmpeg');
+      const root = path.join(directory, 'ffmpeg-' + revision);
+      if (lstatSync(root, { throwIfNoEntry: false })) renameSync(root, path.join(directory, '.failed-ffmpeg'));
+    }
+    await run(install, true);
+    return Math.round(performance.now() - before);
+  }
+
+  // Only the downloads defer validation. Join both sides before validating.
+  const [deps, download] = await Promise.allSettled([run(['install-deps', 'chromium']), downloadAll()]);
+  let validationMs;
+  try {
+    signal.throwIfAborted();
+    if (deps.status === 'rejected') throw deps.reason;
+    if (download.status === 'rejected') throw download.reason;
+    validationMs = (await run(install)).elapsedMs;
+  } finally {
+    try { for (const line of artifacts.report()) write(line); }
+    catch { /* Diagnostics cannot change the verdict. */ }
+  }
   // The pinned CLI can print a host validation warning and still return zero.
   for (const name of mode === 'smoke' ? ['chromium'] : ['chromium', 'chromium-headless-shell']) {
     const { revision } = browsers.find(browser => browser.name === name);
@@ -148,7 +218,7 @@ export async function installChromium(mode, directory, signal, {
   }
   const wallMs = Math.round(performance.now() - start);
   try {
-    write(`chromium-install: depsMs=${deps.value} downloadMs=${download.value} validationMs=${validationMs} wallMs=${wallMs}${contentionTimings(beforeCpu, cpuSample())}\n`);
+    write(`chromium-install: depsMs=${deps.value.elapsedMs} downloadMs=${download.value} validationMs=${validationMs} wallMs=${wallMs}${contentionTimings(beforeCpu, cpuSample())}\n`);
   } catch { /* Timing output is optional. */ }
 }
 
