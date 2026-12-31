@@ -205,6 +205,7 @@ export async function runLocalMcpSmoke({
   environment = process.env,
   signal,
   verifyArtifact = async () => {},
+  beginProbe,
   localUi,
 }) {
   const root = path.join(
@@ -251,6 +252,7 @@ export async function runLocalMcpSmoke({
       identity: { operation },
       recovery: 'Reap only the recorded owned process group.',
     });
+    const timing = beginProbe?.(localUi ? id.replace(/^local-mcp-/, 'local-ui-') : id);
     const handle = createGatedNodeChild({
       entrypoint: path.join(fixture, 'entry.cjs'),
       operation,
@@ -259,7 +261,7 @@ export async function runLocalMcpSmoke({
       signal,
       preload: path.join(fixture, 'policy.cjs'),
     });
-    const owned = { id, handle, reaped: false };
+    const owned = { id, handle, reaped: false, timing, server: operation === 'serve-model' };
     children.push(owned);
     await activateJournaledNodeChild({
       handle,
@@ -267,11 +269,13 @@ export async function runLocalMcpSmoke({
       resourceId: id,
       identity: { operation },
     });
+    if (!owned.server) timing?.execution();
     return owned;
   }
   const uiStderr = (value) => localUi ? value.replace(' ⚠ "next start" does not work with "output: standalone" configuration. Use "node .next/standalone/server.js" instead.\n', '') : value;
   async function finish(owned, code, extra = {}) {
     const rawResult = await bounded(owned.handle.result);
+    if (!owned.server) owned.timing?.shutdown();
     const result = { ...rawResult, stderr: uiStderr(rawResult.stderr) };
     try {
       assertLocalDatabaseChildResult(result, code);
@@ -328,7 +332,7 @@ export async function runLocalMcpSmoke({
       },
     });
     await journal.cleanupFinished(owned.id, { status: 'exited' });
-    await verifyArtifact();
+    await verifyArtifact(owned.timing);
     return result;
   }
   try {
@@ -425,6 +429,7 @@ export async function runLocalMcpSmoke({
           }
         })(),
       );
+      server.timing?.execution();
       const browserReadiness = localUi ? readiness : undefined;
       if (localUi) {
         assert.deepEqual(Object.keys(readiness).sort(), ['mcpOrigin', 'modelConfigured', 'origin', 'type', 'unlockFile', 'version']);
@@ -509,6 +514,7 @@ export async function runLocalMcpSmoke({
       if (localUi) await localUi.verifyGeneration({ readiness: browserReadiness, root, generation,
         identity: JSON.parse(identity), tokens, journal, signal, cwd, home, temporaryDirectory, readMcp: () => b('searchPreferences') });
       assert.equal(peer.counters.completions, 1);
+      server.timing?.shutdown();
       process.kill(
         -server.handle.child.pid,
         generation === 1 ? 'SIGTERM' : 'SIGINT',

@@ -6,7 +6,9 @@ import { claimStoreEntries } from "./store-entries.mjs";
 
 const split = typeof workerData !== "string";
 const root = split ? workerData.root : workerData;
-const store = path.join(root, "node_modules", ".pnpm");
+const directories = [root];
+if (split) for (const part of workerData.parts) directories.push(path.join(directories.at(-1), part));
+const store = directories.at(-1);
 let offset;
 
 // The reference format is sorted depth-first, not a global path sort.
@@ -29,7 +31,7 @@ function visit(absolute, relative, rows) {
 }
 
 function checkAncestors() {
-  for (const [i, directory] of [root, path.dirname(store), store].entries()) {
+  for (const [i, directory] of directories.entries()) {
     const info = lstatSync(directory);
     const expected = workerData.ancestors[i];
     if (!info.isDirectory() || info.dev !== expected.dev || info.ino !== expected.ino) {
@@ -50,7 +52,7 @@ if (!split) {
   const groups = [];
   for (const name of claimStoreEntries(entries, cursor)) {
     const group = [];
-    visit(path.join(store, name), path.join("node_modules", ".pnpm", name), group);
+    visit(path.join(store, name), path.join(...workerData.parts, name), group);
     groups.push([name, group]);
   }
   checkAncestors();

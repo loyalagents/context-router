@@ -713,8 +713,12 @@ inodes shared between its private pnpm store and staged payload before sealing.
 A worker scans every staged inode and compares possible hardlinks against
 both the mutable source and the store without descending through symlinks.
 Packaging captures and verifies the caller's paths in two independent slots,
-retaining input order and each directory's original digest format. Errors stop
-new reads and all active workers settle before cleanup.
+retaining input order and each directory's original digest format. In direct
+packaging, each slot can use two workers for the root `node_modules/.pnpm`
+or the pnpm store's `files` directory. They check ancestor identities, claim
+entries from a fresh listing and restore sorted depth-first order, including
+all siblings such as the store index. Small and linked layouts use the normal
+walk. Errors stop new reads and all active workers settle before cleanup.
 The disposable workspace copies up to four regular dependency files at once
 across all roots. Standalone packaging and restart drain the normal file queue before
 splitting the root pnpm virtual store across four workers. Each worker claims
@@ -782,8 +786,9 @@ at least four available CPUs, rechecks with all three payloads and a shared
 store delegate web to a fourth scanner. The coordinator retains the root,
 manifest and other entries. Otherwise it also walks web. The scanners share
 one root listing, read regular files synchronously and validate links against
-the whole stage. Rechecks append single entry names directly to canonical
-POSIX directory paths. Other inputs retain normal path joining. Each recheck
+the whole stage. The worker traversal handles directories and links synchronously.
+Rechecks validate the canonical POSIX root once and append single entry
+names to those paths. Other inputs retain normal path joining. Each recheck
 worker reuses a private buffer for files up to 64 KiB and allocates another
 on demand for files over 64 KiB through 4 MiB. It checks EOF at the observed
 size and hashes the bytes before the next read. Files over 4 MiB still get
@@ -795,8 +800,8 @@ backend and local UI store listings, each with an independent atomic cursor.
 They check ancestor identities before the fixed walk, immediately
 before claiming entries and after scanning. Smaller stores and other layouts
 use the normal traversal. For each recheck the smoke runner starts the
-coordinator and delegated scanners together. Each scanner transfers one
-UTF-8 JSON buffer with a flat list of fields. Each record contains the path
+coordinator and delegated scanners together. Each delegated scanner appends fields
+directly during traversal and transfers one flat UTF-8 JSON buffer. Each record contains the path
 and mode followed by null for directories, the target for links, or the size
 and SHA-256 for files. Once the scanners exit successfully, the runner transfers
 those buffers to the coordinator. It restores the original field names and
@@ -815,6 +820,17 @@ separately checked manifest. Clone counts are zero when the gate has already
 prepared the workspace. Copy-on-write can avoid physical writes. These rates
 measure logical work and do not determine the verdict. Concurrent operation
 times overlap, so use milestone differences for elapsed time.
+
+Each optional `packaging-smoke: probe=` line reports a fixed local probe
+name and four durations. Startup runs through command activation or service
+readiness. Execution runs until a one-shot command returns or the smoke
+requests shutdown. Shutdown covers process exit checks and work before
+verification. Verification measures the existing stage recheck. Browser
+probes finish after cleanup and have no separate stage check. The parent
+server clock pauses for nested browser and revocation probes. Standalone
+identity and model rechecks have their own labels. These records omit
+unfinished probes and exclude setup outside the probes. They never determine
+the verdict.
 
 The optional `packaging-smoke: workers` record contains cumulative milliseconds
 per slot. The backend, local UI, web and root scans time traversal and file
@@ -907,6 +923,9 @@ packaging and restart builds.
 Hosted Linux frontend, direct packaging and restart web builds use a
 memory-only Webpack cache. The pinned trace worker reuses metadata and
 package manifests only during one traversal of the frozen pnpm store.
+An exact repeat of a validated path can return immediately from that
+callback's own cache. The worker still checks new paths and drops failed
+or missing package reads.
 For the canonical workspace root, `node_modules` and `.pnpm`, only a verified
 nonlink answer is reused. Directory stats still go to Next. Mutable output,
 application files, unresolved entries and symlinks bypass reuse. The worker retains the complete trace and standalone output.

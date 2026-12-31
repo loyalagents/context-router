@@ -158,6 +158,7 @@ export async function runLocalUiSmoke({
       recovery:
         'Reap only the recorded browser process group before removing its private profile and owned temporary directory.',
     });
+    const timing = options.beginProbe?.(id);
     let handle,
       browser,
       reaped = false,
@@ -218,6 +219,7 @@ export async function runLocalUiSmoke({
         timeout: 10000,
       });
       assert.equal(browser.version(), browserPrerequisite.version);
+      timing?.execution();
       const context = await browser.newContext({ serviceWorkers: 'block' });
       const errors = [],
         outbound = [],
@@ -413,6 +415,7 @@ export async function runLocalUiSmoke({
       assert.deepEqual(outbound, []);
       assert.deepEqual(violations, []);
       assert.deepEqual(sockets, []);
+      timing?.shutdown();
       await withLocalUiSmokeDeadline(context.close(), 5000, 'context-close');
       await withLocalUiSmokeDeadline(browser.close(), 5000, 'browser-disconnect');
       browser = undefined;
@@ -480,6 +483,7 @@ export async function runLocalUiSmoke({
         throw error;
       }
     }
+    timing?.finish();
   };
   const result = await runLocalMcpSmoke({
     ...options,

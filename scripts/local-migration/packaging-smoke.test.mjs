@@ -89,6 +89,58 @@ const timingNames = packagingProgress.PACKAGING_MILESTONES.filter((name) => name
 const timingLine = (name, elapsedMs) => `packaging-smoke: milestone=${name} elapsedMs=${elapsedMs}\n`;
 const completeTimingLog = () => timingNames.map((name, index) => timingLine(name, index)).join("");
 
+test("probe phases exclude nested work and project only bounded, known names and durations", () => {
+  let now = 0;
+  const lines = [];
+  const begin = packagingProgress.createPackagingProbeTimer({ now: () => now, write: line => lines.push(line) });
+  const server = begin("local-ui-server-1");
+  now = 12;
+  server.execution();
+  now = 20;
+  const browser = begin("local-ui-browser-1");
+  now = 25;
+  browser.execution();
+  now = 42;
+  browser.shutdown();
+  now = 46;
+  browser.finish();
+  now = 52;
+  server.shutdown();
+  now = 63;
+  server.verification();
+  now = 96;
+  server.finish();
+  server.finish();
+  assert.equal(begin("local-ui-server-1"), undefined);
+  assert.equal(begin("local-ui-server-1\nsecret"), undefined);
+  assert.equal(lines.length, 2);
+  const parse = (log, truncated) => packagingProgress.parsePackagingTimings(Buffer.from(log), { truncated });
+  assert.deepEqual(parse(lines.join("")).probeTimings, {
+    "local-ui-browser-1": { startupMs: 5, executionMs: 17, shutdownMs: 4, verificationMs: 0 },
+    "local-ui-server-1": { startupMs: 12, executionMs: 14, shutdownMs: 11, verificationMs: 33 },
+  });
+  for (const invalid of [lines[0].trim(), lines[0].repeat(2), lines[0].replace("=5", "=-5"),
+    lines[0].replace("=5", "=999999999999999999999"), lines[0].replace("browser", "unknown")]) {
+    const timing = parse(completeTimingLog() + invalid);
+    assert.equal(timing.probeTimings, undefined);
+    assert.equal(timing.availability, "complete");
+  }
+  assert.equal(parse(lines[0], true).probeTimings, undefined);
+});
+
+test("optional probe clocks and sinks cannot interrupt verification or report bogus elapsed times", () => {
+  for (const now of [() => { throw new Error("clock"); }, () => NaN, (() => { let n = 10; return () => n--; })()]) {
+    const lines = [];
+    const probe = packagingProgress.createPackagingProbeTimer({ now, write: line => lines.push(line) })("local-model-admin-1");
+    probe?.execution();
+    probe?.finish();
+    assert.deepEqual(lines, []);
+  }
+  const probe = packagingProgress.createPackagingProbeTimer({ write() { throw new Error("closed"); } })("local-identity-before");
+  probe.verification();
+  assert.doesNotThrow(() => probe.finish());
+});
+
 test("Linux write diagnostics keep numeric deltas only and preserve failures and return values", async () => {
   const { measureWrites } = await import("./build-diagnostics.mjs");
   const lines = [];
@@ -2564,6 +2616,37 @@ test("verification paths preserve canonical joins and literal names without chan
       assert.equal(verificationChildren(parent)(name), path.join(parent, name));
     }
   }
+});
+
+test("delegated verification emits the same fields directly and rechecks nested links and files", async () => {
+  const { scanStageEntries, createVerificationReader, encodeInventory, encodeFields } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  await temporaryDirectory("direct-fields-", async root => {
+    const stage = await realpath(root);
+    const nested = path.join(stage, "backend/日本語/a");
+    await mkdir(nested, { recursive: true });
+    await writeFile(path.join(nested, "data"), "one");
+    await symlink("a/data", path.join(nested, "../link"));
+    const io = { lstat: fs.lstatSync, realpath: fs.realpathSync.native, readdir: fs.readdirSync,
+      readlink: fs.readlinkSync, readFile: fs.readFileSync };
+    const worker = { ...io, verification: createVerificationReader(fs) };
+    const compact = () => scanStageEntries(stage, ["backend"], false, worker, [], undefined, true);
+    const packet = async () => {
+      const reference = await scanStageEntries(stage, ["backend"], false, io);
+      const fields = await compact();
+      assert.equal(fields[0], "backend");
+      assert.deepEqual(encodeFields(fields), encodeInventory(reference));
+      return fields;
+    };
+    const first = await packet();
+    await writeFile(path.join(nested, "data"), "two");
+    assert.notDeepEqual(await packet(), first);
+    await symlink("missing", path.join(nested, "broken"));
+    await assert.rejects(compact(), /dangling stage symlink/);
+    await rm(path.join(nested, "broken"));
+    await symlink("cycle", path.join(nested, "cycle"));
+    await assert.rejects(compact(), /symlink cycle/);
+  });
 });
 
 test("stage inventory transfers preserve exact sorted bytes and reject missing or corrupt packets", async () => {
