@@ -370,6 +370,24 @@ it cannot authorize an edit. Coordinate changes to these contracts with the
 Keep one writer for shared routes and authority. Presentation changes alone
 leave `authority.ts`, schema, launcher and browser ownership unchanged.
 
+### Source browser test timings
+
+With `LOCAL_UI_TEST_PRESTART=1`, the C6 lifecycle tests can initialize one
+independent synthetic source for the next case. A worker creates its own
+certificates and store while the test process reserves the loopback port.
+The worker must finish before the provider starts. Each case still opens
+its own browser, establishes any required trust and checks shutdown.
+Custom profiles initialize in their own tests. Coverage runs and disabled
+compile caches turn off advance preparation.
+
+With `LOCAL_UI_TEST_TIMING=1`, `context-router.hcp-source-timing` records
+phase durations in milliseconds. Compare `initialize-ahead` with `claim`
+to see how much preparation remained at handoff. Separate records cover
+inline initialization, provider startup, browser opens, trusted browser
+close and lifecycle teardown. Both `cli-ready` and `cli-exit` start at the
+observed open command. A launch that never reaches readiness has no ready
+sample. These times can overlap.
+
 Focused verification after a backend build uses the existing tests:
 
 ```sh

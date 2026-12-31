@@ -4,7 +4,7 @@ import {browserFixture, prepareNextExchange} from './browser-fixture.mjs';
 import {demoClientsFixture, demoConnectionsFixture, openDemo} from './demo-browser-fixture.mjs';
 
 test('demo sidebar clears the Activity client filter and Back restores it', {timeout:60000},async t=>{
- const f=await browserFixture(t,{nextManual:'prepared'});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{nextManual:'prepared',nextReadable:true});f.page.setDefaultTimeout(10000);await openDemo(f);
  // A full import runs ahead of the first exchange. Independent manual
  // cases between exchanges give each subsequent one-slot import time to finish.
  prepareNextExchange();

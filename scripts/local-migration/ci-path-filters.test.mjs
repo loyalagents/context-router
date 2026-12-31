@@ -819,6 +819,16 @@ test('concurrency cancels only superseded PRs and cannot coalesce pending pushes
   assert.equal(workflow.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' }}");
 });
 
+test('only the four short Linux jobs queue behind their counterparts without replacing pending checks', async () => {
+  const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
+  const queued = Object.keys(jobs).filter(id => jobs[id].concurrency).sort();
+  assert.deepEqual(queued, ['hcp', 'identity', 'postgres', 'restart']);
+  for (const id of queued) {
+    assert.deepEqual(jobs[id].concurrency, { group: 'product-ci-' + id, queue: 'max', 'cancel-in-progress': false });
+    assert.equal(jobs[id].needs, 'validation-selection');
+  }
+});
+
 test('parallel file runners keep all cases and each SQLite process runs Jest in band', async () => {
   const scripts = async app => JSON.parse(await readFile(path.join(repositoryRoot, 'apps', app, 'package.json'), 'utf8')).scripts;
   const backend = await scripts('backend');

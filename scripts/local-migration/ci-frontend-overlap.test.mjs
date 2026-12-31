@@ -122,14 +122,10 @@ for (const [lane, early, first] of [
       await wait('client-names');
       assert.equal(calls.get('client-names').timeoutMs, first === 'browser' ? 550_000 : 580_000);
       assert.equal(calls.has('boundary'), false);
-      advance(5000);
-      pass(first === 'browser' ? 'permissions' : 'client-names');
-      await wait('boundary');
-      assert.equal(calls.get('boundary').timeoutMs, first === 'browser' ? 545_000 : 575_000);
-      pass('permissions', 'client-names', 'boundary');
+      pass('permissions', 'client-names');
     }
     await done;
-    assert.equal(calls.size, 10);
+    assert.equal(calls.size, lane === 'demo' ? 10 : 9);
     assert.equal(calls.has('snapshots'), false);
     const dirs = new Set();
     for (const [name, { env, argv, signal, echo, lowered }] of calls) {
@@ -147,7 +143,7 @@ for (const [lane, early, first] of [
       assert.equal(existsSync(env.TMPDIR), false);
       dirs.add(env.TMPDIR);
     }
-    assert.equal(dirs.size, 5);
+    assert.equal(dirs.size, lane === 'demo' ? 5 : 4);
   });
 }
 
@@ -169,7 +165,7 @@ for (const first of ['prebuild', 'prisma:generate']) {
     await wait('web', 'backend');
     assert.equal(calls.get('web').timeoutMs, first === 'prebuild' ? 298_000 : 295_000);
     assert.equal(calls.get('backend').timeoutMs, 300_000);
-    pass('web', 'backend', 'chromium', 'contributor', 'web-rest');
+    pass('web', 'backend', 'chromium', 'contributor', 'web-rest', 'boundary');
     await done;
   });
 }
@@ -220,12 +216,10 @@ test('an early test rejection cannot go green or suppress independent tests when
   fail('permissions');
   await wait('client-names');
   fail('client-names');
-  await wait('boundary');
-  fail('boundary');
   pass('browser');
 
   await assert.rejects(done, error => {
-    assert.deepEqual(error.errors.map(e => e.message).sort(), ['boundary', 'client-names', 'oauth', 'permissions']);
+    assert.deepEqual(error.errors.map(e => e.message).sort(), ['client-names', 'oauth', 'permissions']);
     return true;
   });
 });
@@ -320,10 +314,10 @@ for (const lane of ['web', 'dashboard']) {
     pass('web', 'chromium', 'backend');
     if (lane === 'web') {
       await wait('contributor', 'web-rest');
-      pass('contributor', 'web-rest');
+      pass('contributor', 'web-rest', 'boundary');
     }
     await done;
-    assert.equal(calls.size, lane === 'web' ? 9 : 7);
+    assert.equal(calls.size, lane === 'web' ? 10 : 7);
     assert.deepEqual(calls.get('chromium').argv, ['node', 'scripts/local-migration/ci-install-chromium.mjs', 'web']);
     assert.equal(calls.get('chromium').timeoutMs, 600000);
     for (const [name, options] of calls) assert.equal(options.lowered, name === 'chromium' || name === 'backend');
@@ -348,13 +342,16 @@ test('both web workers wait for Chromium and share the deadline from backend rea
   pass('web');
   await wait('web-rest');
   assert.equal(calls.get('web-rest').timeoutMs, 588_000);
+  await wait('boundary');
+  assert.equal(calls.get('boundary').timeoutMs, 588_000);
   fail('web-rest');
+  fail('boundary');
   await assert.rejects(done, error => {
-    assert.deepEqual(error.errors.map(e => e.message), ['contributor', 'web-rest']);
+    assert.deepEqual(error.errors.map(e => e.message).sort(), ['boundary', 'contributor', 'web-rest']);
     return true;
   });
-  const suites = ['contributor', 'web-rest'];
-  assert.equal(new Set(suites.map(name => calls.get(name).env.TMPDIR)).size, 2);
+  const suites = ['contributor', 'web-rest', 'boundary'];
+  assert.equal(new Set(suites.map(name => calls.get(name).env.TMPDIR)).size, 3);
   for (const lane of suites) {
     const { argv, env } = calls.get(lane);
     assert.deepEqual(argv, ['pnpm', '--filter', 'web', 'exec', 'node', '../../scripts/local-migration/ci-test-partitions.mjs', lane]);
@@ -375,7 +372,9 @@ test('web waits for backend when Next and Chromium finish first', { timeout: 500
   assert.equal(calls.has('boundary'), false);
   assert.equal(calls.has('client-names'), false);
   assert.equal(calls.has('access'), false);
-  pass('web-rest', 'contributor');
+  pass('web-rest');
+  await wait('boundary');
+  pass('boundary', 'contributor');
   await done;
 });
 
@@ -387,14 +386,14 @@ test('a slow Chromium installation cannot reset the web test deadline', { timeou
   advance(600_000);
   pass('chromium');
   await assert.rejects(done, error => {
-    assert.deepEqual(error.errors.map(e => e.message), ['Frontend deadline expired', 'Frontend deadline expired']);
+    assert.deepEqual(error.errors.map(e => e.message), Array(3).fill('Frontend deadline expired'));
     return true;
   });
-  assert.ok(!calls.has('contributor') && !calls.has('web-rest'));
+  assert.ok(!calls.has('contributor') && !calls.has('web-rest') && !calls.has('boundary'));
 });
 
 for (const [lane, first, second, queued] of [
-  ['browser', 'oauth', 'browser', 'boundary'], ['demo', 'source', 'demo', 'access'],
+  ['browser', 'oauth', 'browser', 'client-names'], ['web', 'contributor', 'web-rest', 'boundary'], ['demo', 'source', 'demo', 'access'],
 ]) {
   test(lane + ' cancellation prevents queued work and drains all active children', { timeout: 5000 }, async () => {
     const { controller, calls, done, wait, pass } = launch(lane);
@@ -404,14 +403,15 @@ for (const [lane, first, second, queued] of [
     if (lane === 'browser') {
       pass(first);
       await wait('permissions');
-    } else await wait('historical', 'historical-desktop');
+    } else if (lane === 'demo') await wait('historical', 'historical-desktop');
     const root = calls.get(second).env.TMPDIR;
     controller.abort();
     if (lane === 'browser') pass('permissions');
-    else pass(first, 'historical', 'historical-desktop');
+    else if (lane === 'demo') pass(first, 'historical', 'historical-desktop');
+    else pass(first);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls.has(queued), false);
-    assert.equal(calls.has('client-names'), false);
+    assert.equal(calls.has('boundary'), false);
     assert.ok(existsSync(root));
     pass(second);
     await assert.rejects(done, error => error === controller.signal.reason);
