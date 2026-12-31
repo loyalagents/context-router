@@ -2022,6 +2022,66 @@ test("split source hashes preserve DFS boundaries, bytes and literal symlinks ac
   assert.deepEqual(await captureCallerIntegrity(paths, options), await captureCallerIntegrity(paths));
 });
 
+test("direct caller splits both stores without losing siblings, order, link targets or identity checks", async t => {
+  const { splitCallerDigest } = await import("./gate-runner.mjs");
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "caller-stores-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const stores = new Map([[path.join(tmp, "node_modules"), ".pnpm"], [path.join(tmp, "v10"), "files"]]);
+  const options = { callerStores: stores, parallel: true };
+  for (const [root, child] of stores) {
+    const store = path.join(root, child);
+    await mkdir(store, { recursive: true });
+    for (const sibling of [".before", "index", "z"]) await writeFile(path.join(root, sibling), sibling);
+    assert.equal(await splitCallerDigest(root, child), undefined);
+    for (const key of ["ff", "00", "02", "a", "a-1", "a.txt", "Ω"]) {
+      await mkdir(path.join(store, key));
+      await writeFile(path.join(store, key, "data"), key);
+    }
+    await symlink("../missing", path.join(store, "link"));
+    const serial = await captureCallerIntegrity([root]);
+    assert.equal(await splitCallerDigest(root, child), serial.get(root).sha256);
+  }
+  const snapshot = await captureCallerIntegrity(stores.keys(), options);
+  assert.deepEqual(snapshot, await captureCallerIntegrity(stores.keys()));
+  await assertCallerIntegrity(snapshot, options);
+  for (const [root, child] of stores) {
+    const store = path.join(root, child);
+    const before = await captureCallerIntegrity([root], options);
+    await writeFile(path.join(store, "00/data"), "changed");
+    await assert.rejects(assertCallerIntegrity(before, options), /caller path changed/);
+    await writeFile(path.join(store, "00/data"), "00");
+    await writeFile(path.join(root, "index"), "changed");
+    await assert.rejects(assertCallerIntegrity(before, options), /caller path changed/);
+    await rename(store, store + "-old");
+    await symlink(child + "-old", store);
+    assert.equal(await splitCallerDigest(root, child), undefined);
+    assert.deepEqual(await captureCallerIntegrity([root], options), await captureCallerIntegrity([root]));
+  }
+});
+
+test("caller store workers reject a replaced root after listing and before taking any claims", async t => {
+  const { splitCallerDigest } = await import("./gate-runner.mjs");
+  const { Worker } = await import("node:worker_threads");
+  const { mkdirSync, renameSync } = await import("node:fs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "caller-replace-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = path.join(root, "files");
+  await mkdir(store);
+  for (let i = 0; i < 8; i++) await writeFile(path.join(store, String(i)), "data");
+  const workers = [];
+  await assert.rejects(splitCallerDigest(root, "files", undefined, workerData => {
+    if (!workerData.slot) {
+      renameSync(store, store + "-old");
+      mkdirSync(store);
+    }
+    const worker = new Worker(new URL("./caller-tree-worker.mjs", import.meta.url), { workerData, env: {}, execArgv: [] });
+    workers.push(worker);
+    return worker;
+  }), /store changed during hashing/);
+  assert.equal(workers.length, 2);
+  assert.ok(workers.every(worker => worker.threadId === -1));
+});
+
 test("source inventory stops and drains existing workers on spawn failure and cancellation", async t => {
   const { splitSourceDigest } = await import("./gate-runner.mjs");
   const root = await mkdtemp(path.join(os.tmpdir(), "split-fail-"));

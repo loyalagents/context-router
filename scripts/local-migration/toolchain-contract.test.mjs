@@ -147,6 +147,37 @@ test("pinned trace uses real store metadata only for canonical nonlinks and coun
   assert.equal(await run().readFile(file), "changed");
 });
 
+test("warm trace hits remain exact, callback-specific and scoped to one collector", async t => {
+  const { default: { traceFiles } } = await import("./trace-worker.cjs");
+  const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "trace-exact-")));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = path.join(base, "node_modules/.pnpm/dep");
+  await mkdir(root, { recursive: true });
+  const file = path.join(root, "index.js");
+  const manifest = path.join(root, "package.json");
+  await writeFile(file, "a");
+  await writeFile(manifest, "{}");
+  const hits = { statHits: 0, readlinkHits: 0, packageHits: 0 };
+  let reads = 0;
+  const run = () => traceFiles(hits, (_, callbacks) => callbacks, [], {
+    base, stat: async () => "stat", readlink: async () => "link",
+    readFile: async p => p === manifest ? ++reads === 1 ? null : "{}" : "original",
+  });
+  const cache = run();
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await cache.readlink(file), null);
+    assert.equal((await cache.stat(file)).size, 1);
+    assert.equal(await cache.readFile(file), "original");
+    assert.equal(await cache.stat(root + "/./index.js"), "stat");
+    assert.equal(await cache.readlink(file + "/"), "link");
+    assert.equal(await cache.readFile(manifest), i ? "{}" : null);
+  }
+  assert.equal(reads, 2);
+  assert.deepEqual(hits, { statHits: 3, readlinkHits: 3, packageHits: 1 });
+  await writeFile(file, "ab");
+  assert.equal((await run().stat(file)).size, 2);
+});
+
 test("pinned trace reuses only exact, verified nonlink directory answers for the three store ancestors", async t => {
   const { default: { traceFiles } } = await import("./trace-worker.cjs");
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), "trace-ancestors-")));

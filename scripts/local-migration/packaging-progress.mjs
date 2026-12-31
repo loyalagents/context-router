@@ -71,6 +71,65 @@ function parseNumericRecord(lines, prefix, names) {
   return result;
 }
 
+const probeFields = ['startupMs', 'executionMs', 'shutdownMs', 'verificationMs'];
+const probeLabels = [
+  'identity-before', 'identity-after',
+  ...['identity', 'database'].flatMap(suite => [1, 2, 3, 4].map(i => `${suite}-admin-${i}`)),
+  ...['identity', 'database', 'model'].flatMap(suite => [1, 2].map(i => `${suite}-preview-${i}`)),
+  'database-probe-1', 'database-probe-2', 'database-probe-3', 'model-admin-1',
+  'model-probe-1', 'model-probe-2', 'model-after-1', 'model-after-2',
+  ...['mcp', 'ui'].flatMap(suite => ['initialize', 'setup', 'revoke', 'recovery', 'server-1', 'server-2']
+    .map(operation => `${suite}-${operation}`)),
+  'ui-browser-1', 'ui-browser-2',
+].map(label => 'local-' + label);
+const probePrefix = name => `packaging-smoke: probe=${name} `;
+
+// A server can run a revocation command or a browser inside its execution
+// interval. Charge that time only to the nested probe, including its recheck.
+export function createPackagingProbeTimer({
+  now = () => performance.now(),
+  write = line => writeSync(process.stdout.fd, line),
+} = {}) {
+  const seen = new Set();
+  let active, last = 0, failed = false;
+  function tick() {
+    try {
+      const time = now();
+      if (!Number.isFinite(time) || time < last || time > Number.MAX_SAFE_INTEGER) failed = true;
+      if (!failed && active) active.totals[active.phase] += time - last;
+      last = time;
+    } catch { failed = true; }
+  }
+  return name => {
+    if (failed || !probeLabels.includes(name) || seen.has(name)) return;
+    seen.add(name);
+    tick();
+    const parent = active;
+    const probe = { totals: [0, 0, 0, 0], phase: 0 };
+    active = probe;
+    function advance(phase) {
+      if (active !== probe) return;
+      tick();
+      probe.phase = phase;
+    }
+    return {
+      execution: () => advance(1),
+      shutdown: () => advance(2),
+      verification: () => advance(3),
+      finish() {
+        if (active !== probe) return;
+        tick();
+        active = parent;
+        if (failed) return;
+        try {
+          const fields = probeFields.map((key, i) => `${key}=${Math.round(probe.totals[i])}`);
+          write(probePrefix(name) + fields.join(' ') + '\n');
+        } catch { /* Optional timings never affect process cleanup or verification. */ }
+      },
+    };
+  };
+}
+
 function filesystemLine(clone, inventory, totals, removalMs) {
   const rate = (files, { count, elapsedMs }) => elapsedMs ? Math.round(files * count * 1000 / elapsedMs) : 0;
   let stageFiles = 0, stageBytes = 0;
@@ -191,12 +250,18 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   }
   const nextBuild = !truncated && (parseNumericRecord(lines, 'packaging-smoke: next ', tracedNextFields) ??
     parseNumericRecord(lines, 'packaging-smoke: next ', nextFields));
+  const probeTimings = {};
+  if (!truncated) for (const name of probeLabels) {
+    const row = parseNumericRecord(lines, probePrefix(name), probeFields);
+    if (row) probeTimings[name] = row;
+  }
   const traceCache = !truncated && parseNumericRecord(lines, 'packaging-smoke: trace-cache ', traceCacheFields);
   return {
     schemaVersion: 1, availability, milestones,
     ...(!complete && { reason: truncated ? 'truncated' : invalid ? 'invalid-sequence' :
       earlyFailure ? 'failed-before-finalization' : milestones.length ? 'incomplete-sequence' : 'no-milestones' }),
     ...(operationTimings && { operationTimings }),
+    ...(Object.keys(probeTimings).length && { probeTimings }),
     ...(filesystem && { filesystem }),
     ...(workerTimings && { workerTimings }),
     ...(verifyTimings && { verifyTimings }),

@@ -7,7 +7,7 @@ import { runLocalUiSmoke } from './local-ui-smoke.mjs';
 import { runLocalMcpSmoke } from './local-mcp-smoke.mjs';
 import { createCpuMonitor, measureWrites, reportCpuModel, reportNextBuild } from './build-diagnostics.mjs';
 import { webBuildEnvironment } from './build-next.mjs';
-import { createPackagingOperationTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
+import { createPackagingOperationTimer, createPackagingProbeTimer, createPackagingProgressReporter } from './packaging-progress.mjs';
 import { recordWorkerTime } from './digest-worker.mjs';
 
 import assert from "node:assert/strict";
@@ -1281,6 +1281,7 @@ async function prepareExecutionContext({
       "node",
       "corepack",
     );
+  const callerStores = new Map([[path.join(repositoryRoot, "node_modules"), ".pnpm"], [storeRoot, "files"]]);
   const callerIntegrity = await measure('caller-snapshot', () => captureCallerIntegrity(
     directCallerIntegrityPaths({
       repositoryRoot,
@@ -1288,7 +1289,7 @@ async function prepareExecutionContext({
       storeRoot,
       sourceCorepack,
     }),
-    { signal, parallel: true, recordWorker },
+    { signal, parallel: true, recordWorker, callerStores },
   ));
   const buildRoot = allocateScratch ? await allocateScratch(privateRoot) : privateRoot;
   const sourceRoot = path.join(buildRoot, "source");
@@ -1347,6 +1348,7 @@ async function prepareExecutionContext({
     storeRoot,
     callerStatusBefore,
     callerIntegrity,
+    callerStores,
     gitEnvironment,
   };
 }
@@ -3953,10 +3955,16 @@ async function runPackagingSmokeWithPrivateUmask({
         await workers?.close();
       }
     });
-    const verifyArtifact = async () => {
-      const verified = await checkStage();
-      if (!signal?.aborted) workers?.warm();
-      return verified;
+    const beginProbe = createPackagingProbeTimer();
+    const verifyArtifact = async probe => {
+      probe?.verification();
+      try {
+        const verified = await checkStage();
+        if (!signal?.aborted) workers?.warm();
+        return verified;
+      } finally {
+        probe?.finish();
+      }
     };
     await verifyArtifact();
     progress('stage-sealed');
@@ -4204,7 +4212,7 @@ async function runPackagingSmokeWithPrivateUmask({
           localDatabaseUrl,
           "local-identity-database-migrate.log",
         ),
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     progress('local-identity-complete');
     const localDatabase = await runLocalDatabaseSmoke({
@@ -4216,21 +4224,21 @@ async function runPackagingSmokeWithPrivateUmask({
       journal,
       environment,
       signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     progress('local-database-complete');
     const localModel = await runLocalModelSmoke({
       entrypoint: stage.localDatabaseEntrypoint, cwd: hostileCwd,
       home: path.join(runtimeRoot, 'local-model-home'), temporaryDirectory: path.join(runtimeRoot, 'local-model-tmp'),
       stateParent: secretDirectory, journal, environment, signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     progress('local-model-complete');
     const localMcp = await runLocalMcpSmoke({
       entrypoint: stage.localMcpEntrypoint, cwd: hostileCwd,
       home: path.join(runtimeRoot, 'local-mcp-home'), temporaryDirectory: path.join(runtimeRoot, 'local-mcp-tmp'),
       stateParent: secretDirectory, journal, environment, signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     progress('local-mcp-complete');
     const localUi = await runLocalUiSmoke({
@@ -4239,7 +4247,7 @@ async function runPackagingSmokeWithPrivateUmask({
       // enough for Linux's 108-byte sockaddr_un, inside the same owned tree.
       home: path.join(runtimeRoot, 'local-ui-home'), temporaryDirectory: path.join(runtimeRoot, 'ui'),
       stateParent: secretDirectory, journal, environment: browserEnvironment, signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     progress('local-ui-complete');
     assert.equal(localDatabase.sqlite, stage.native.sqlite.version);
@@ -4463,7 +4471,7 @@ async function runPackagingSmokeWithPrivateUmask({
             await measure('source-verify', () => assertCallerIntegrity(sourceSnapshot, { sourceRoot: context.sourceRoot, signal: cleanupSignal }));
           }
           await measure('caller-verify', () => assertCallerIntegrity(context.callerIntegrity, {
-            signal: cleanupSignal, parallel: true, recordWorker,
+            signal: cleanupSignal, parallel: true, recordWorker, callerStores: context.callerStores,
           }));
           if (
             context.callerStatusBefore &&
