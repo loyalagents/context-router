@@ -179,7 +179,7 @@ test('seeded demo client rename preserves historical attribution and exact activ
 });
 
 for(const demo of [false,true])test(`${demo?'demo':'personal'} uses its intended dashboard and navigation`,{timeout:60000},async t=>{
- const f=await browserFixture(t,{demo,nextDashboardModel:demo});f.page.setDefaultTimeout(5000);
+ const f=await browserFixture(t,{demo,nextDashboardModel:true});f.page.setDefaultTimeout(5000);
  // Only admitted presentation metadata is response-injected. The database,
  // historical seed, identity, grants, APIs and browser authentication are real.
  await f.page.route('**/api/local/capabilities',async route=>{

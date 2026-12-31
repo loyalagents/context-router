@@ -310,8 +310,9 @@ caching with the same tracing, compilation and standalone output checks.
   journey before the shorter session and uncertain refresh files. The five
   uncertain refresh cases stay together. Independent compact cases run
   while a full demo store is prepared. The connection details case starts
-  the full health import. The demo navigation case starts the full model
-  import. Each mode can queue one fresh store and only a matching fixture
+  the full health import. Personal navigation starts the full model import.
+  Demo navigation requests the same spare if personal navigation was filtered
+  out. Each mode can queue one fresh store and only a matching fixture
   can claim it. The claiming test still owns its UI, provisioning, browser
   and any model peer. In the launch file each eligible manual case except
   the last prepares the next manual store. Demo roles are set up after
@@ -332,12 +333,13 @@ caching with the same tracing, compilation and standalone output checks.
   imports. Later commands inherit the scheduling priority of HCP source.
   See [source preparation and timings](HCP_SOURCE.md#source-browser-test-timings).
 - `frontend-build` starts the three remaining contributor journeys after
-  the backend and Chromium are ready. The other worker starts after all
-  three prerequisites and runs AI, client history, saved snapshots and the
-  remaining tests. One file runs all four saved snapshot cases in order.
-  The first three each request a fresh prepared model fixture for the next
-  case. Once the web build finishes, the first available worker runs the
-  contributor launcher and HTTP boundary checks. Both workers share ten
+  the backend and Chromium are ready. If Next is still building, the second
+  worker starts the contributor launcher and HTTP boundary checks. The first
+  free worker after Next finishes runs AI, client history, saved snapshots
+  and the remaining tests. If Next is already built, the second worker starts
+  those tests first and the next free worker runs the boundary checks.
+  One file runs all four saved snapshot cases in order. The first three each
+  request a fresh prepared model fixture for the next case. Both workers share ten
   minutes from backend readiness and must pass before the generated client
   checks. Compare `suite=contributor`, `suite=web-rest` and `suite=boundary`
   within `suite=web`. See the

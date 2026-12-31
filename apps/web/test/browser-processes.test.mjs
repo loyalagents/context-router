@@ -290,6 +290,24 @@ for (const mode of ['healthDemo', 'model']) {
   });
 }
 
+test('a dashboard model seed survives personal and ordinary demo navigation without a second import', async () => {
+  let imports = 0;
+  const seed = Promise.withResolvers();
+  const slot = demoSeedSlot(true, 'full', () => prepareSpareStore(
+    { root: ++imports }, () => seed.promise, () => {}), { model: true });
+  slot.fill();
+  for (const demo of [false, true]) {
+    assert.equal(slot.take({ demo, demoSample: 'full' }), undefined);
+    slot.fill();
+  }
+  assert.equal(imports, 1);
+  seed.resolve('ready');
+  const claimed = slot.take({ demo: true, model: true, demoSample: 'full' });
+  assert.equal(await claimed.ready, 'ready');
+  await claimed.dispose();
+  await slot.close();
+});
+
 test('early seed rejection reaches the claiming test without an unhandled rejection', async () => {
   const spare = prepareSpareStore({ root: 1 }, async () => { throw new Error('setup failed'); });
   await new Promise(resolve => setImmediate(resolve));

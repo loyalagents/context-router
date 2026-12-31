@@ -832,6 +832,17 @@ identity and model rechecks have their own labels. These records omit
 unfinished probes and exclude setup outside the probes. They never determine
 the verdict.
 
+Each UI generation launches a fresh Chromium profile alongside server startup.
+Navigation waits for the server and MCP checks. Browser probe startup measures
+only the remaining wait for the connection. Optional `packaging-smoke: detail=`
+records separate Chromium launch, CDP connection and that wait from Next
+preparation, backend loading, store wait and UI initialization. Model details
+time application startup, readiness and each synthetic request. PDF worker
+lifetime falls inside the document request. In parallel, the copied parser
+must parse successfully and drain before worker removal and the negative
+control. Both branches settle before cleanup. These times overlap and should
+not be added to the probe totals.
+
 The optional `packaging-smoke: workers` record contains cumulative milliseconds
 per slot. The backend, local UI, web and root scans time traversal and file
 hashing across all rechecks. When web is not delegated its time is included

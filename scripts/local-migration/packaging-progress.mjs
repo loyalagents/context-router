@@ -84,6 +84,17 @@ const probeLabels = [
 ].map(label => 'local-' + label);
 const probePrefix = name => `packaging-smoke: probe=${name} `;
 
+const detailPrefix = name => 'packaging-smoke: detail=' + name + ' ';
+const detailFields = new Map();
+for (const generation of [1, 2]) {
+  detailFields.set('local-ui-server-' + generation, ['nextPrepareMs', 'backendLoadMs', 'storeWaitMs', 'backendInitMs']);
+  detailFields.set('local-ui-browser-' + generation, ['launchMs', 'cdpMs', 'waitMs']);
+  detailFields.set('local-model-probe-' + generation, [
+    'applicationMs', 'readinessMs', 'textMs', 'structuredMs', 'pdfRequestMs', 'unsupportedMs',
+    'pdfParserMs', 'copyMs', 'copiedParseMs', 'missingWorkerMs',
+  ]);
+}
+
 // A server can run a revocation command or a browser inside its execution
 // interval. Charge that time only to the nested probe, including its recheck.
 export function createPackagingProbeTimer({
@@ -105,6 +116,7 @@ export function createPackagingProbeTimer({
     seen.add(name);
     tick();
     const parent = active;
+    let reported = false, finished = false;
     const probe = { totals: [0, 0, 0, 0], phase: 0 };
     active = probe;
     function advance(phase) {
@@ -113,12 +125,25 @@ export function createPackagingProbeTimer({
       probe.phase = phase;
     }
     return {
+      // Optional child IPC is independent of the strict stdout evidence.
+      // Never serialize arbitrary properties, identifiers or string values.
+      detail(values) {
+        const fields = detailFields.get(name);
+        if (!fields || reported || finished || failed) return;
+        try {
+          if (Object.keys(values).length !== fields.length ||
+              !fields.every(key => Object.hasOwn(values, key) && validCount(values[key]))) return;
+          reported = true;
+          write(detailPrefix(name) + fields.map(key => key + '=' + values[key]).join(' ') + '\n');
+        } catch { /* Diagnostics never affect the smoke verdict. */ }
+      },
       execution: () => advance(1),
       shutdown: () => advance(2),
       verification: () => advance(3),
       finish() {
         if (active !== probe) return;
         tick();
+        finished = true;
         active = parent;
         if (failed) return;
         try {
@@ -255,6 +280,11 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     const row = parseNumericRecord(lines, probePrefix(name), probeFields);
     if (row) probeTimings[name] = row;
   }
+  const probeDetails = {};
+  if (!truncated) for (const [name, fields] of detailFields) {
+    const row = parseNumericRecord(lines, detailPrefix(name), fields);
+    if (row) probeDetails[name] = row;
+  }
   const traceCache = !truncated && parseNumericRecord(lines, 'packaging-smoke: trace-cache ', traceCacheFields);
   return {
     schemaVersion: 1, availability, milestones,
@@ -262,6 +292,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
       earlyFailure ? 'failed-before-finalization' : milestones.length ? 'incomplete-sequence' : 'no-milestones' }),
     ...(operationTimings && { operationTimings }),
     ...(Object.keys(probeTimings).length && { probeTimings }),
+    ...(Object.keys(probeDetails).length && { probeDetails }),
     ...(filesystem && { filesystem }),
     ...(workerTimings && { workerTimings }),
     ...(verifyTimings && { verifyTimings }),

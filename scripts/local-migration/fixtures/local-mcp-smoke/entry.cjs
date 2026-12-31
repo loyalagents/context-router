@@ -24,7 +24,8 @@ exports.runLocalIdentityEntrypoint = async ({ argv: [operation] }) => {
     if (process.env.LOCAL_UI_SMOKE_WEB_ROOT) {
       const { pathToFileURL } = require('node:url');
       const { runLocalUi } = await import(pathToFileURL(path.join(process.env.LOCAL_UI_SMOKE_WEB_ROOT, 'local-ui.mjs')));
-      return runLocalUi(['serve-model', '--port', '0', '--mcp-port', '0', '--unlock-dir', path.join(root, 'exports')]);
+      return runLocalUi(['serve-model', '--port', '0', '--mcp-port', '0', '--unlock-dir', path.join(root, 'exports')],
+        undefined, timings => process.send?.(timings, () => {}));
     }
     return require(path.join(dist, 'local-mcp.js')).runLocalMcp([
       'serve-model',

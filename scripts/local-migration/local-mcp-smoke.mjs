@@ -238,7 +238,7 @@ export async function runLocalMcpSmoke({
   };
   const children = [],
     peers = [];
-  let primary,
+  let primary, browser,
     created = false;
   const cleanup = [];
   async function start(id, operation, extra = {}) {
@@ -269,6 +269,7 @@ export async function runLocalMcpSmoke({
       resourceId: id,
       identity: { operation },
     });
+    if (localUi && owned.server && timing?.detail) handle.child.once('message', timing.detail);
     if (!owned.server) timing?.execution();
     return owned;
   }
@@ -403,6 +404,7 @@ export async function runLocalMcpSmoke({
           certificateSha256: digest(material.cert),
         },
       });
+      browser = await localUi?.prepareGeneration({ root, generation });
       const server = await start(
         `local-mcp-server-${generation}`,
         'serve-model',
@@ -511,8 +513,8 @@ export async function runLocalMcpSmoke({
           .structuredContent.matchedActivePreferences[0].value,
         'persisted',
       );
-      if (localUi) await localUi.verifyGeneration({ readiness: browserReadiness, root, generation,
-        identity: JSON.parse(identity), tokens, journal, signal, cwd, home, temporaryDirectory, readMcp: () => b('searchPreferences') });
+      if (localUi) await browser.verify({ readiness: browserReadiness,
+        identity: JSON.parse(identity), tokens, readMcp: () => b('searchPreferences') });
       assert.equal(peer.counters.completions, 1);
       server.timing?.shutdown();
       process.kill(
@@ -581,6 +583,8 @@ export async function runLocalMcpSmoke({
   } catch (error) {
     primary = error;
   }
+  try { await browser?.dispose(); }
+  catch (error) { cleanup.push(error); }
   for (const owned of children)
     if (!owned.reaped) {
       const errors = await terminateAndReapJournaledNodeChild(
