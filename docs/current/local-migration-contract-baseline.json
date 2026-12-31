@@ -2586,14 +2586,17 @@
         {
           "path": "scripts/local-migration/ci-install-chromium.mjs",
           "fingerprints": [
-            "spawn(process.execPath, [cli, ...args], { env, stdio: apt ? ['inherit', 'pipe', 'inherit'] : 'inherit' })",
+            "spawn(process.execPath, [cli, ...args], { env, stdio: ['inherit', 'pipe', 'inherit'] })",
+            "if (ffmpeg) env.PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT = '5000'",
+            "const result = await run(['install', 'ffmpeg'], true)",
+            "await run(install, true)",
             "run(['install-deps', 'chromium'])",
-            "const validationMs = await run(install)"
+            "validationMs = (await run(install)).elapsedMs"
           ]
         }
       ],
       "destination": "Workspace Playwright CLI, Ubuntu package repositories and Playwright browser distribution on disposable Ubuntu Product CI runners",
-      "payload": "Pinned Chromium installation and dependency commands, runner environment and private browser directory. Prefetch defers host validation until both installation tasks settle.",
+      "payload": "Pinned FFmpeg prefetch, Chromium installation and dependency commands, runner environment and private browser directory. Only FFmpeg prefetch uses a five-second idle timeout. Normal installation and host validation remain required.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [

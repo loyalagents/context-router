@@ -1006,7 +1006,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   for (const lane of ['web', 'browser', 'dashboard', 'demo']) {
     const steps = jobs[lane].steps;
     assert.deepEqual(steps.filter(step => step.if).map(step => step.uses ?? step.run), lane === 'web'
-      ? ['node scripts/local-migration/ci-web-store.mjs --publish', 'actions/cache/save@v5'] : []);
+      ? ['actions/cache/restore@v5', 'node scripts/local-migration/ci-web-store.mjs --publish', 'actions/cache/save@v5'] : []);
     assert.ok(!commands(lane).includes('pnpm --filter backend prisma:generate'), 'parallel setup owns Prisma');
     const builds = overlap(lane) ? [web(lane)] : [setupWeb(lane), web(lane)];
     assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
@@ -1034,7 +1034,13 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   assert.equal(jobs.dashboard.steps.at(-1)['timeout-minutes'], 16);
   for (const lane of ['browser', 'demo']) {
-    assert.deepEqual(jobs[lane].steps.slice(0, -2), (lane === 'browser' ? uncached : common).slice(0, -2));
+    const expected = lane === 'browser' ? uncached : common.map(step => {
+      if (step.id !== 'downloads') return step;
+      const { if: webOnly, ...restore } = step;
+      assert.equal(webOnly, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+      return restore;
+    });
+    assert.deepEqual(jobs[lane].steps.slice(0, -2), expected.slice(0, -2));
     assert.equal(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
   assert.equal(jobs.web.steps.at(-5).run, web('web'));
@@ -1102,7 +1108,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.web.steps.at(-1).run, integrity);
 });
 
-test('browser and dashboard use cold private stores while web and demo retain verified downloads and main-only publication', async () => {
+test('PR web builds use a fresh store while demo retains verified downloads and only main publishes', async () => {
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const cached = Object.entries(jobs).flatMap(([id, job]) => job.steps
     .filter(step => step.uses?.startsWith('actions/cache/')).map(step => [id, step]));
@@ -1117,6 +1123,8 @@ test('browser and dashboard use cold private stores while web and demo retain ve
     assert.equal(step['continue-on-error'], undefined);
   }
   const downloads = cached[0][1];
+  const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  assert.equal(downloads.if, mainOnly);
   assert.equal(downloads.id, 'downloads');
   assert.match(downloads.with.key, /^web-pnpm-v2-/);
   assert.deepEqual(Object.keys(downloads.with).sort(), ['key', 'path']);
@@ -1130,7 +1138,10 @@ test('browser and dashboard use cold private stores while web and demo retain ve
     assert.equal(steps[install]['continue-on-error'], undefined);
     if (step.uses === 'actions/cache/restore@v5') {
       assert.ok(steps.indexOf(step) < install);
-      assert.deepEqual(step, downloads);
+      const { if: condition, ...restore } = step;
+      assert.equal(condition, lane === 'web' ? mainOnly : undefined);
+      assert.deepEqual({ ...restore, if: mainOnly }, downloads);
+      assert.equal(steps[install].env.WEB_PNPM_CACHE, "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}");
     } else {
       assert.equal(steps.indexOf(step), install + 3);
       assert.equal(steps[install + 2].run, 'node scripts/local-migration/ci-web-store.mjs --publish');

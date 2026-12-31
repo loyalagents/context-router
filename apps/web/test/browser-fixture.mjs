@@ -82,18 +82,19 @@ async function prepareDemoStore(workspace, mode = 'prepare-full') {
 }
 
 const freshDemo = () => prepareSpareStore(createWorkspace(), prepareDemoStore, remove);
-const exchange = prestartSlot(freshDemo);
+const exchange = demoSeedSlot(prestart, 'full', freshDemo, { healthDemo: true });
+const dashboardModel = demoSeedSlot(prestart, 'full', freshDemo, { model: true });
 const dashboard = demoSeedSlot(prestart, 'full', freshDemo);
 const readable = demoSeedSlot(prestart, 'readable-work', () => prepareSpareStore(
   createWorkspace(), workspace => prepareDemoStore(workspace, 'prepare-readable-work'), remove));
 
 export function prepareNextExchange() {
-  if (prestart) exchange.fill();
+  exchange.fill();
 }
 
 after(async () => {
   const failures = [];
-  for (const pending of [readable, exchange, dashboard, slot, models]) {
+  for (const pending of [readable, exchange, dashboardModel, dashboard, slot, models]) {
     try { await pending.close(); }
     catch (error) { failures.push(error); }
   }
@@ -103,7 +104,8 @@ after(async () => {
 
 export async function browserFixture(t, {
   model = false, demo = false, healthDemo = false, demoSample = 'full', sharing = false,
-  anotherExchange = false, nextDashboard = false, nextReadable = false, nextManual = 'server', nextModel = false,
+  anotherExchange = false, nextDashboard = false, nextDashboardModel = false,
+  nextReadable = false, nextManual = 'server', nextModel = false,
 } = {}) {
   if (sharing && (model || demo)) throw new Error('Sharing requires an isolated model-free fixture');
   if (healthDemo && !demo) throw new Error('Health fixture requires the demo seed');
@@ -115,9 +117,10 @@ export async function browserFixture(t, {
   });
   const eligible = prestart && !demo && !model && !sharing;
   const spare = eligible ? slot.take() : await models.take({ model, demo, sharing });
-  const demoOptions = { demo, demoSample, model, healthDemo };
+  const demoOptions = { demo, demoSample, model, healthDemo, sharing };
   const prepared = demo
-    ? (healthDemo && !model ? exchange.take() : readable.take(demoOptions) ?? dashboard.take(demoOptions))
+    ? exchange.take(demoOptions) ?? dashboardModel.take(demoOptions) ??
+      readable.take(demoOptions) ?? dashboard.take(demoOptions)
     : spare?.admin;
   const workspace = prepared?.workspace ?? spare?.workspace ?? createWorkspace();
   const { root, env } = workspace;
@@ -203,6 +206,7 @@ export async function browserFixture(t, {
       // test's remaining provisioning, UI startup and browser interactions.
       if (anotherExchange) prepareNextExchange();
       if (nextDashboard) dashboard.fill();
+      if (nextDashboardModel) dashboardModel.fill();
       // Seed importer and demo agents must still precede the synthetic peer.
       const provisionDone = timing.start('provisionMs');
       initialClient = provision(peerLabel, path.join(root, 'mcp.token'));
