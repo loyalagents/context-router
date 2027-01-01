@@ -1128,15 +1128,15 @@ test('demo session permission change links to Activity without requests, survive
  assert.equal(await panel.locator('.demo-history-row').count(),0,'permission changes appear even before any assistant request');
  await f.page.reload();await row.waitFor();assert.equal(await row.count(),1);
  const denied=await peer.callTool({name:'searchPreferences',arguments:{query:'travel.demo001.'}});assert.equal(denied.isError,true);
- await panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await panel.locator('.demo-history-meta').filter({hasText:'Denied'}).waitFor();
- const deniedRow=panel.locator('.demo-history-row').filter({hasText:'Denied'});
+ await panel.getByRole('button',{name:'Refresh activity',exact:true}).click();await panel.locator('.demo-outcome').filter({hasText:'Blocked'}).waitFor();
+ const deniedRow=panel.locator('.demo-history-row').filter({hasText:'Blocked'});
  assert.equal(await deniedRow.locator('[title="local:'+id+'"]').count(),1);
  assert.match(await deniedRow.innerText(),/attempted to search context/);
  assert.equal(await row.count(),1);const order=await panel.locator('[data-permission-change], .demo-history-row').evaluateAll(nodes=>nodes.map(n=>n.hasAttribute('data-permission-change')?'change':'request'));assert.deepEqual(order,['request','change']);
  await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Activity',exact:true}).click();await f.page.waitForFunction(()=>location.hash==='');await f.page.goBack();await row.waitFor();assert.equal(new URL(f.page.url()).hash,href.slice(href.indexOf('#')));
  if(process.env.ACTIVITY_DEMO_SCREENSHOT)await f.page.screenshot({path:process.env.ACTIVITY_DEMO_SCREENSHOT,fullPage:true});
  await f.page.getByText('History maintenance',{exact:true}).click();f.page.once('dialog',dialog=>dialog.accept());await f.page.getByRole('button',{name:'Clear session permission changes',exact:true}).click();await f.page.getByText('Session permission changes cleared. New changes may appear.',{exact:true}).waitFor();
- await row.waitFor({state:'hidden'});await panel.getByText('This permission change is no longer available in this app session.',{exact:true}).waitFor();assert.equal(await panel.locator('.demo-history-meta').filter({hasText:'Denied'}).count(),1);
+ await row.waitFor({state:'hidden'});await panel.getByText('This permission change is no longer available in this app session.',{exact:true}).waitFor();assert.equal(await panel.locator('.demo-outcome').filter({hasText:'Blocked'}).count(),1);
 });
 
 test('demo session permission rows respect client and request filters and remain after a lost Save response', {timeout:60000},async t=>{

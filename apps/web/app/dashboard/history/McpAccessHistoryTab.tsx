@@ -3,7 +3,9 @@
 import DemoMcpExchange from '@/components/local/DemoMcpExchange';
 import { PermissionActivityRow, type PermissionActivityPage, type PermissionRevealState } from '@/components/local/SessionPermissionActivity';
 import { authenticatedFetch, localJson } from '@/lib/authenticated-fetch';
-import { ClientName } from '@/components/local/ClientNames';
+import { ClientName, useIsSampleImporter } from '@/components/local/ClientNames';
+import { returnedMemories } from '@/components/local/access-levels';
+import { renderWithSetupGroups } from '@/components/local/DemoSetupGroup';
 import { useLocalSession } from '@/components/local/LocalSession';
 
 import { gql } from '@apollo/client';
@@ -50,6 +52,16 @@ const OUTCOME_LABELS: Record<string, string> = {
   DENY: 'Denied',
   ERROR: 'Error',
 };
+
+/** A successful search can still return nothing; that is not proof that access was blocked. */
+function demoOutcome(item: McpAccessHistoryItem): { kind: string; label: string } {
+  if (item.outcome === 'DENY') return { kind: 'blocked', label: 'Blocked' };
+  if (item.outcome !== 'SUCCESS') return { kind: 'failed', label: 'Failed' };
+  return returnedCount(item) === 0 ? { kind: 'empty', label: 'Nothing returned' } : { kind: 'allowed', label: 'Allowed' };
+}
+function returnedCount(item: McpAccessHistoryItem): number | null {
+  return returnedMemories(item.operationName, item.responseMetadata);
+}
 
 const SURFACE_OPTIONS = [
   { value: 'TOOLS_CALL', label: 'Tool call' },
@@ -189,6 +201,7 @@ export default function McpAccessHistoryTab({
   permissionReveal,
 }: McpAccessHistoryTabProps) {
   const demo = useLocalSession()?.capabilities.runtime?.mode === 'demo';
+  const isSample = useIsSampleImporter();
   const FilterContainer = demo ? 'details' : 'div';
   const [draftFilters, setDraftFilters] = useState<McpAccessFilters>({...DEFAULT_FILTERS, clientKey: clientFilter ?? ''});
   const [appliedFilters, setAppliedFilters] = useState<McpAccessFilters>({...DEFAULT_FILTERS, clientKey: clientFilter ?? ''});
@@ -434,10 +447,12 @@ export default function McpAccessHistoryTab({
     <div className="space-y-6">
       <div className="bg-white rounded-lg shadow p-6">
         <div>
+          {!demo && <>
           <h2 className="text-lg font-semibold">{demo ? 'Assistant access' : 'MCP Access'}</h2>
           <p className="text-sm text-gray-600 mt-1">
             {demo ? 'See dashboard permission changes and requests made by your assistants.' : 'Review request-level MCP tool and resource access by connected clients.'}
           </p>
+          </>}
         </div>
 
         {demo && <div className="mt-3 text-sm text-gray-600">
@@ -641,11 +656,12 @@ export default function McpAccessHistoryTab({
           </div>
         ) : rows.length === 0 && (error || permissionError) ? null : rows.length === 0 ? (
           <div className="p-10 text-center text-gray-500">
-            {demo ? (isFiltered ? 'No assistant activity matches these filters.' : 'No assistant activity yet. Change permissions or use your connected assistant, then return here.') : (isFiltered ? 'No MCP access events match the current filters.' : 'No MCP access history yet.')}
+            {demo ? (isFiltered ? 'No assistant activity matches these filters.' : 'Nothing here yet. Change access in Connections, or ask a connected assistant for something.') : (isFiltered ? 'No MCP access events match the current filters.' : 'No MCP access history yet.')}
           </div>
         ) : (
           <div className="divide-y divide-gray-200">
-            {rows.map((row) => {
+            {demo && !isFiltered && !permissionError && rows.every(row => row.kind === 'request' && isSample(row.item.clientKey)) && <p className="demo-nothing-yet">Nothing from you or your assistants yet. The only events so far are from loading the sample data.</p>}
+            {renderWithSetupGroups(rows, row => demo && row.kind === 'request' && isSample(row.item.clientKey) && sanitizedAppliedFilters.clientKey !== row.item.clientKey, row => row.item.id, (row) => {
               if (row.kind === 'permission') return <PermissionActivityRow key={'permission:'+row.item.id} event={row.item} onExpandedChange={permissionExpanded} highlight={row.item.id===highlightChangeId} active={shouldLoad && revealReady && !isLoadingInitial && !isLoadingMore} revealState={permissionReveal} olderThanLoaded={hasNextPage && !!items.at(-1) && Date.parse(row.item.occurredAt)<Date.parse(items.at(-1)!.occurredAt)} relativeTime={formatRelativeTimestamp(row.item.occurredAt)} absoluteTime={formatAbsoluteTimestamp(row.item.occurredAt)}/>;
               const item=row.item;
               const isExpanded = Boolean(expandedIds[item.id]);
@@ -659,20 +675,16 @@ export default function McpAccessHistoryTab({
                     className="w-full text-left"
                   >
                     {demo ? <div className="demo-history-row">
-                      <div><p><strong><ClientName clientKey={item.clientKey} showId={false}/></strong>{' '}
+                      <div><p><span className="demo-outcome" data-outcome={demoOutcome(item).kind}>{demoOutcome(item).label}</span>{' '}<strong><ClientName clientKey={item.clientKey} showId={false}/></strong>{' '}
                         {item.outcome !== 'SUCCESS' && 'attempted to '}
                         {item.operationName === 'searchPreferences' || item.operationName === 'smartSearchPreferences' ? (item.outcome === 'SUCCESS' ? 'searched context' : 'search context') : item.operationName === 'listPreferenceSlugs' ? (item.outcome === 'SUCCESS' ? 'listed available context fields' : 'list available context fields') : item.operationName === 'mutatePreferences' ? (item.outcome === 'SUCCESS' ? 'requested a memory change' : 'request a memory change') : item.operationName}
                       </p><p className="demo-history-meta">
                         {(() => {
-                          const metadata = item.responseMetadata;
-                          if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || item.outcome !== 'SUCCESS') return null;
-                          const key = item.operationName === 'searchPreferences' ? 'activeCount' : item.operationName === 'smartSearchPreferences' ? 'matchedActiveCount' : null;
-                          const count = key ? (metadata as Record<string, unknown>)[key] : undefined;
-                          return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? <span>{count} {count === 1 ? 'memory' : 'memories'} returned · </span> : null;
+                          const count = item.outcome === 'SUCCESS' ? returnedCount(item) : null;
+                          return count !== null ? <span>{count} {count === 1 ? 'memory' : 'memories'} returned · </span> : null;
                         })()}
                         <span title={formatAbsoluteTimestamp(item.occurredAt)}>{formatRelativeTimestamp(item.occurredAt)}</span>
-                        {item.outcome !== 'SUCCESS' && <span className={item.outcome === 'DENY' ? 'text-amber-800' : 'text-red-700'}> · {OUTCOME_LABELS[item.outcome] || item.outcome}</span>}
-                      </p></div><span className="demo-history-details">Details {isExpanded ? '▴' : '▾'}</span>
+                      </p></div><span className="demo-history-details">{isExpanded ? 'Hide message ▴' : 'View message ▾'}</span>
                     </div> : <>
                     <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                       <div className="min-w-0">

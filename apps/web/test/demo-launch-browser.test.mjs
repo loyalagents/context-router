@@ -208,7 +208,7 @@ test('Review access opens the selected assistant exact permissions and preserves
 
 test('passive context refresh keeps automatic selection and layout stable through reorder and removal', {timeout:60000},async t=>{
  const f=await browserFixture(t,{demo:true,demoSample:'refresh'});f.page.setDefaultTimeout(10000);await openDemo(f);
- const list=f.page.getByRole('region',{name:'Saved context'}),selected=()=>list.locator('[aria-pressed="true"]');
+ const list=f.page.getByRole('region',{name:'Saved context'}),selected=()=>list.locator('[aria-pressed="true"] .demo-context-value');
  const firstId=await f.page.locator('.demo-inspector details code').nth(1).textContent();
  const first=await selected().innerText(),before=(await list.boundingBox()).y;
  const waiting = Promise.withResolvers(), hold = Promise.withResolvers();

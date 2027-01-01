@@ -5,6 +5,7 @@ import { authenticatedFetch } from '@/lib/authenticated-fetch';
 import { GRAPHQL_URL } from '@/lib/runtime-config';
 import AuditHistoryTab from '../preferences/components/AuditHistoryTab';
 import McpAccessHistoryTab from './McpAccessHistoryTab';
+import { ActivityGuide } from '@/components/local/DemoSetupGroup';
 import { useLocalSession } from '@/components/local/LocalSession';
 import { ClearSessionPermissionActivity, type PermissionRevealState } from '@/components/local/SessionPermissionActivity';
 import { activityChangeId, activityClientKey, localClientId } from '@/lib/local-client-name';
@@ -129,6 +130,7 @@ export default function HistoryTabs({
       </div>
 
       <div id="audit-panel" role="tabpanel" aria-labelledby="audit-tab" hidden={activeTab !== 'audit'}>
+        {demo && <ActivityGuide what="Each row is one edit to a memory: who made it, with the old and new value." how="Edit any memory, then come back." href="/dashboard" action="Go to Context" />}
         <AuditHistoryTab
           key={`audit-${generation}`}
           invalidationSignal={pending.current.signal}
@@ -142,6 +144,7 @@ export default function HistoryTabs({
       </div>
 
       <div id="mcp-panel" role="tabpanel" aria-labelledby="mcp-tab" hidden={activeTab !== 'mcp'}>
+        {demo && <ActivityGuide what="Each row is one thing an assistant asked for, or one access change you made. The label shows the result." how="Change an assistant's access, or ask a connected assistant for something." href="/dashboard/permissions" action="Go to Connections" />}
         <McpAccessHistoryTab
           highlightChangeId={highlightChangeId}
           permissionReveal={permissionReveal}

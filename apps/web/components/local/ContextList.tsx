@@ -16,6 +16,9 @@ export function ContextFilters({
   interacting,
   setSearch,
   setCategory,
+  placeholder = 'Search your context',
+  maxLength,
+  action,
 }: {
   search: string;
   category: string;
@@ -23,6 +26,10 @@ export function ContextFilters({
   interacting: boolean;
   setSearch: (value: string) => void;
   setCategory: (value: string) => void;
+  placeholder?: string;
+  maxLength?: number;
+  /** Rendered between the search box and the category filter. */
+  action?: React.ReactNode;
 }) {
   return (
     <>
@@ -30,7 +37,8 @@ export function ContextFilters({
         <DemoIcon name="search" />
         <input
           aria-label="Search your context"
-          placeholder="Search your context"
+          placeholder={placeholder}
+          maxLength={maxLength}
           value={search}
           disabled={interacting}
           onChange={(event) => {
@@ -38,6 +46,7 @@ export function ContextFilters({
           }}
         />
       </label>
+      {action}
       <select
         className="demo-category-select"
         aria-label="Context category"
@@ -66,6 +75,8 @@ export function ContextList<T extends { id: string; category?: string | null; va
   interacting,
   choose,
   empty,
+  groups,
+  renderItem,
 }: {
   categories: string[];
   filtering: boolean;
@@ -74,6 +85,9 @@ export function ContextList<T extends { id: string; category?: string | null; va
   interacting: boolean;
   choose: (id: string) => void;
   empty: React.ReactNode;
+  /** Replaces category grouping. Its members must follow the order of `ordered`. */
+  groups?: { name: string; members: T[] }[];
+  renderItem?: (item: T) => React.ReactNode;
 }) {
   return (
     <section className="demo-context-list" aria-label="Saved context">
@@ -82,8 +96,13 @@ export function ContextList<T extends { id: string; category?: string | null; va
         {filtering ? ' found' : ''}
       </div>
       {ordered.length
-        ? categories.map((name) => {
-            const members = ordered.filter((item) => (item.category || 'Other') === name);
+        ? (
+            groups ??
+            categories.map((name) => ({
+              name,
+              members: ordered.filter((item) => (item.category || 'Other') === name),
+            }))
+          ).map(({ name, members }) => {
             if (!members.length) return null;
             return (
               <div key={name} className="demo-category-group">
@@ -123,7 +142,11 @@ export function ContextList<T extends { id: string; category?: string | null; va
                       buttons?.[next]?.focus();
                     }}
                   >
-                    <span className="demo-context-value">{contextText(item.value)}</span>
+                    {renderItem ? (
+                      renderItem(item)
+                    ) : (
+                      <span className="demo-context-value">{contextText(item.value)}</span>
+                    )}
                   </button>
                 ))}
               </div>

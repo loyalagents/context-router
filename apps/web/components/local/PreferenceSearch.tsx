@@ -1,35 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { authenticatedFetch } from '@/lib/authenticated-fetch';
-import { operationFailure } from '@/lib/local-upload';
 import type {
   Preference,
   PreferenceDefinition,
 } from '@/app/dashboard/preferences/types';
-import { AiControls, useAiOperation } from './AiControls';
-
-interface SearchResult {
-  queryInterpretation: string;
-  matchedDefinitions: { slug: string; description: string }[];
-  matchedActivePreferences: Pick<Preference, 'id' | 'slug' | 'value'>[];
-}
-const query = /* GraphQL */ `
-  query LocalSmartSearch($input: SmartPreferenceSearchInput!) {
-    smartSearchPreferences(input: $input) {
-      queryInterpretation
-      matchedDefinitions {
-        slug
-        description
-      }
-      matchedActivePreferences {
-        id
-        slug
-        value
-      }
-    }
-  }
-`;
+import { AiControls } from './AiControls';
+import { useSmartSearch } from './useSmartSearch';
 
 export default function PreferenceSearch({
   preferences,
@@ -38,10 +15,8 @@ export default function PreferenceSearch({
   preferences: Preference[];
   definitions: PreferenceDefinition[];
 }) {
-  const operation = useAiOperation('search');
+  const { operation, result: smart, error, search, reset, cancel } = useSmartSearch();
   const [text, setText] = useState('');
-  const [smart, setSmart] = useState<SearchResult | null>(null);
-  const [error, setError] = useState('');
   const normalized = text.trim().toLowerCase();
   const literal = normalized
     ? preferences.filter((item) =>
@@ -60,48 +35,6 @@ export default function PreferenceSearch({
         ),
       )
     : [];
-  const search = async () => {
-    if (!text.trim() || operation.pending || !operation.available) return;
-    const request = operation.begin();
-    setSmart(null);
-    setError('');
-    try {
-      const response = await authenticatedFetch('/graphql', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...request.headers },
-        signal: request.signal,
-        body: JSON.stringify({
-          query,
-          variables: {
-            input: { query: text.trim(), includeSuggestions: false },
-          },
-        }),
-      });
-      const payload = await response.json();
-      if (!response.ok || payload.errors?.length) {
-        const message = payload.errors?.[0]?.message ?? '';
-        throw new Error(
-          /local model busy/i.test(message)
-            ? 'The local model is busy. Wait for the current operation to finish.'
-            : /deadline/i.test(message)
-              ? 'Smart search reached its deadline.'
-              : message === 'Local model context limit' || message === 'Local model input limit'
-                ? 'This search exceeds the local model’s context limit. Literal search is still available.'
-                : message === 'Local model invalid response'
-                  ? 'The local model could not return valid search results. You can retry or use literal search.'
-              : 'Smart search is unavailable. Check model status.',
-        );
-      }
-      request.signal.throwIfAborted();
-      if (operation.isCurrent(request.controller))
-        setSmart(payload.data.smartSearchPreferences);
-    } catch (cause) {
-      if (operation.isCurrent(request.controller))
-        setError(operationFailure(cause, request.signal));
-    } finally {
-      operation.finish(request.controller);
-    }
-  };
   if (!operation.session) return null;
   return (
     <section
@@ -116,10 +49,8 @@ export default function PreferenceSearch({
           value={text}
           maxLength={4000}
           onChange={(e) => {
-            operation.cancel();
+            reset();
             setText(e.target.value);
-            setSmart(null);
-            setError('');
           }}
           className="block w-full border rounded p-2"
         />
@@ -131,17 +62,14 @@ export default function PreferenceSearch({
       <button
         type="button"
         disabled={!operation.available || operation.pending || !text.trim()}
-        onClick={search}
+        onClick={() => void search(text)}
         className="bg-blue-600 text-white rounded px-4 py-2 disabled:bg-gray-400"
       >
         Smart search
       </button>
       <AiControls
         operation={operation}
-        onCancel={() => {
-          setSmart(null);
-          setError('Smart search cancelled.');
-        }}
+        onCancel={cancel}
       />
       {normalized && (
         <div aria-label="Literal search results">
