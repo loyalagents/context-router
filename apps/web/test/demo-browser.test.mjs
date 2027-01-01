@@ -268,12 +268,13 @@ test('demo preserves permission drafts during passive refresh and keeps a tab st
  const list=f.page.getByRole('region',{name:'Saved context'});assert.ok(await list.getByRole('button').count()>1);
  const rows = list.locator('.demo-context-row');
  await list.getByText('3 memories found', { exact: true }).waitFor();
- const survivor = await rows.nth(1).innerText();
+ // Compare the memory text: each row's access line loads separately.
+ const survivor = await rows.nth(1).locator('.demo-context-value').innerText();
  await list.getByRole('button').first().click();await f.page.getByRole('button',{name:'Edit context',exact:true}).click();await f.page.locator('.demo-inspector textarea').fill('Synthetic updated memory without the search term');
  await f.page.getByRole('button',{name:'Save changes',exact:true}).click();await f.page.getByRole('button',{name:'Edit context',exact:true}).waitFor();
  await list.getByText('2 memories found', { exact: true }).waitFor();
  assert.equal(await rows.count(), 2);
- assert.equal(await list.locator('button[aria-pressed="true"]').innerText(), survivor);
+ assert.equal(await list.locator('button[aria-pressed="true"] .demo-context-value').innerText(), survivor);
  assert.equal(await list.locator('button[tabindex="0"]').count(),1);assert.equal(await list.locator('button[aria-pressed="true"]').count(),1);
 });
 
