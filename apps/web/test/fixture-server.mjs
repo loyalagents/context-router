@@ -18,14 +18,15 @@ export function prestartSlot(create) {
   };
 }
 
-// A filtered run may skip either side of a handoff. Never give the full
-// dashboard import to a different fixture, even if its test runs next.
-export function dashboardSeedSlot(enabled, create) {
+// A filtered run may skip either side of a handoff. Never give a prepared
+// demo import to a different fixture, even if its test runs next.
+export function demoSeedSlot(enabled, sample, create, { model = false, healthDemo = false } = {}) {
   const slot = prestartSlot(create);
   return {
     fill() { if (enabled) slot.fill(); },
-    take({ demo, demoSample, model, healthDemo }) {
-      if (demo && demoSample === 'full' && !model && !healthDemo) return slot.take();
+    take(options) {
+      if (options.demo && !options.sharing && options.demoSample === sample &&
+          !!options.model === model && !!options.healthDemo === healthDemo) return slot.take();
     },
     close: slot.close,
   };

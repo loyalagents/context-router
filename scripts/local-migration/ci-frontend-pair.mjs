@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createSignalAbortController, runCommand } from './gate-runner.mjs';
-import { startFrontendTiming } from './ci-frontend-timing.mjs';
+import { startFrontendTiming, workerTimes } from './ci-frontend-timing.mjs';
 
 const script = 'scripts/local-migration/ci-test-partitions.mjs';
 const historicalBudget = 300_000;
@@ -48,6 +48,21 @@ export async function withFrontendSuites(signal, run, now, task) {
   finally { await rm(root, { recursive: true, force: true }); }
 }
 
+// Run both historical queues independently of the web slots. In particular,
+// finishing grants frees a browser slot even while imports are still running.
+export async function runDemoHistory(execute, now) {
+  const end = now() + historicalBudget;
+  const finish = startFrontendTiming('suite=historical', now);
+  const workers = workerTimes('historical', now);
+  const tasks = ['historical', 'historical-desktop'].map(async (name, index) => {
+    const stop = workers.start(index);
+    try { await execute(name, index ? 'd' : 'h', historicalBudget, end); }
+    finally { stop(); }
+  });
+  try { return await Promise.allSettled(tasks); }
+  finally { workers.finish(); finish(); }
+}
+
 export async function runFrontendPair(lane, signal, run = runCommand, now = () => performance.now(), deadline = Infinity) {
   if (!['web', 'dashboard', 'demo'].includes(lane)) throw new Error('Unknown frontend pair');
   return withFrontendSuites(signal, run, now, async execute => {
@@ -67,14 +82,7 @@ export async function runFrontendPair(lane, signal, run = runCommand, now = () =
     async function history() {
       if (lane === 'web') return [];
       if (lane === 'dashboard') return Promise.allSettled([execute('home', 'h', remaining)]);
-      const end = now() + historicalBudget;
-      const finish = startFrontendTiming('suite=historical', now);
-      try {
-        return await Promise.allSettled([
-          execute('historical', 'h', historicalBudget, end),
-          execute('historical-desktop', 'd', historicalBudget, end),
-        ]);
-      } finally { finish(); }
+      return runDemoHistory(execute, now);
     }
     const [[frontend], historical] = await Promise.all([
       Promise.allSettled([execute(lane, 'w', Math.min(600_000, Math.floor(deadline - now())))]),

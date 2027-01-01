@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { chooseMirror, sampleIndex, swapArchivePriorities } from './ci-apt-mirrors.mjs';
+import { chooseMirror, sampleIndex, sampleRange, swapArchivePriorities } from './ci-apt-mirrors.mjs';
 
 const list = 'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n' +
   'http://archive.ubuntu.com/ubuntu/\t\tpriority:2\n' +
@@ -20,6 +20,7 @@ function fixture(contents = list) {
       probes.push({ url, signal });
       return { ms: probes.length === 1 ? 1500 : 200, size: 137000 };
     },
+    transfer: () => assert.fail('unexpected range probe'),
     publish: (...args) => writes.push(args),
   };
   return { options, probes, writes };
@@ -37,6 +38,63 @@ test('hosted runner samples both existing archives concurrently and retains ever
     assert.equal(await measuring, 'archive primaryMs=1500 archiveMs=200');
     assert.deepEqual(writes, [[contents, contents.replace(':2\n', ':1\n').replace(':1\n', ':2\n')]]);
   }
+});
+
+test('slow, borderline InRelease times trigger matched concurrent ranges within the same deadline', async () => {
+  for (const outcome of ['faster', 'similar', 'different bytes', 'different size', 'error', 'timeout']) {
+    const { options, writes } = fixture();
+    const controller = new AbortController();
+    let deadlines = 0;
+    const requests = [];
+    options.timeout = ms => { deadlines++; assert.equal(ms, 3000); return controller.signal; };
+    options.probe = async url => ({ ms: url.includes('azure') ? 1060 : 727, size: 137000 });
+    const gate = Promise.withResolvers();
+    options.transfer = async (url, signal) => {
+      requests.push({ url, signal });
+      await gate.promise;
+      if (url.includes('azure')) return { ms: 1200, hash: 'a', total: 1000000 };
+      if (outcome === 'error') throw new Error('private');
+      if (outcome === 'timeout') controller.abort();
+      return { ms: outcome === 'similar' ? 1100 : 150,
+        hash: outcome === 'different bytes' ? 'b' : 'a', total: outcome === 'different size' ? 900000 : 1000000 };
+    };
+    const result = chooseMirror(options);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(deadlines, 1);
+    assert.deepEqual(requests, ['azure.', ''].map(prefix => ({
+      url: 'http://' + prefix + 'archive.ubuntu.com/ubuntu/dists/resolute-updates/main/binary-amd64/Packages.xz',
+      signal: controller.signal,
+    })));
+    gate.resolve();
+    const summary = await result;
+    assert.match(summary, /primaryRangeMs=1200 archiveRangeMs=(150|1100|unavailable) matched=(true|false)$/);
+    assert.doesNotMatch(summary, /private/);
+    assert.equal(summary.split(' ')[0], outcome === 'faster' ? 'archive' : 'default');
+    assert.equal(writes.length, outcome === 'faster' ? 1 : 0);
+  }
+});
+
+test('throughput samples require exactly the requested partial index and cancel ignored ranges', async () => {
+  const signal = new AbortController().signal;
+  const size = 196608;
+  const range = 'bytes 0-196607/1200000';
+  const sample = (body, status = 206, contentRange = range, headers = {}) =>
+    sampleRange('fixture', signal, async (url, options) => {
+      assert.deepEqual(options, { signal, redirect: 'error', credentials: 'omit',
+        headers: { Range: 'bytes=0-196607', 'Accept-Encoding': 'identity' } });
+      return new Response(body, { status, headers: { 'content-range': contentRange, ...headers } });
+    });
+  const valid = await sample(new Uint8Array(size));
+  assert.equal(valid.total, 1200000);
+  assert.notEqual(valid.hash, (await sample(new Uint8Array(size).fill(42))).hash);
+  for (const invalid of ['bytes 1-196608/1200000', 'bytes 0-196607/20', 'bytes 0-196607/*', ''])
+    await assert.rejects(sample(new Uint8Array(size), 206, invalid), /Unexpected/);
+  await assert.rejects(sample(new Uint8Array(size), 206, range, { 'content-encoding': 'gzip' }), /Unexpected/);
+  await assert.rejects(sample(new Uint8Array(size - 1)), /Short/);
+  await assert.rejects(sample(new Uint8Array(size + 1)), /Excess/);
+  let cancelled = false;
+  await assert.rejects(sample(new ReadableStream({ cancel() { cancelled = true; } }), 200), /Unexpected/);
+  assert.ok(cancelled);
 });
 
 test('padded and reordered lists keep the security row unchanged even for equal fallback priorities', async t => {

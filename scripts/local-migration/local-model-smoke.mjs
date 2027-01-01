@@ -99,7 +99,7 @@ async function createServer(material, template, reply = '{"answer":"synthetic"}'
 }
 export { credentials as createSmokeModelCredentials, createServer as createSmokeModelPeer };
 export async function runLocalModelSmoke({ entrypoint, cwd, home, temporaryDirectory, stateParent, journal,
-  environment = process.env, signal, verifyArtifact = async () => {} }) {
+  environment = process.env, signal, verifyArtifact = async () => {}, beginProbe }) {
   const root = path.join(await realpath(stateParent), `local-model-${randomUUID()}`);
   const databaseRoot = path.join(root, 'data'), stateRoot = path.join(root, 'identity');
   const recovery = { root, instruction: MODEL_ROOT_RECOVERY };
@@ -114,6 +114,7 @@ export async function runLocalModelSmoke({ entrypoint, cwd, home, temporaryDirec
   async function run(id, operation, { probe = false, previewSignal, extra = {} } = {}) {
     await journal.acquiring({ id, type: probe ? 'local-model-probe-process' : previewSignal ? 'local-model-preview-process' : 'local-model-admin-process',
       owned: true, identity: { operation }, recovery: 'Reap only the recorded owned process group.' });
+    const timing = beginProbe?.(id);
     const handle = createGatedNodeChild({ entrypoint: probe ? path.join(fixtureDirectory, 'probe.cjs') : entrypoint,
       operation, cwd, env: { ...env, ...extra }, signal, preload: path.join(fixtureDirectory, 'policy.cjs') });
     const owned = { id, handle, reaped: false }; children.push(owned);
@@ -125,16 +126,20 @@ export async function runLocalModelSmoke({ entrypoint, cwd, home, temporaryDirec
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
       })());
+      timing?.execution();
       const listeners = await countListeningSockets(handle.child.pid, { cwd, env: buildListenerInspectionEnvironment(environment), signal });
       assert.equal(listeners, 0);
       await journal.acquired(id, { identity: { listenerCount: 0, requestedSignal: previewSignal } });
+      timing?.shutdown();
       process.kill(-handle.child.pid, previewSignal);
-    }
-    const result = await bounded(handle.result); await gone(handle.child.pid); owned.reaped = true;
+    } else timing?.execution();
+    const result = await bounded(handle.result);
+    if (!previewSignal) timing?.shutdown();
+    await gone(handle.child.pid); owned.reaped = true;
     try { assertLocalDatabaseChildResult(result, previewSignal === 'SIGTERM' ? 143 : previewSignal === 'SIGINT' ? 130 : 0, previewSignal ? readiness : undefined); }
     catch { throw new Error(`Local model smoke ${id} fixed output failed: ${/^Local model probe failed during [a-z-]+\n$/u.test(result.stderr) ? result.stderr.trim() : 'unexpected process result'}`); }
     await journal.acquired(id, { identity: { exitCode: result.code, childSignal: null, groupGone: true } });
-    await journal.cleanupFinished(id, { status: 'exited' }); await verifyArtifact();
+    await journal.cleanupFinished(id, { status: 'exited' }); await verifyArtifact(timing);
     if (probe) {
       const evidence = decodeLocalModelProbe(result.stdout);
       await journal.acquired(id, { identity: { controls: evidence.controls, connections: evidence.connections, copiedLayoutParsed: evidence.copiedLayoutParsed, missingWorkerRejected: evidence.missingWorkerRejected, identityDigest: evidence.identityDigest, sqliteThreads: evidence.sqliteThreads } });
@@ -182,7 +187,7 @@ export async function runLocalModelSmoke({ entrypoint, cwd, home, temporaryDirec
       await journal.cleanupFinished(fixtureId, { status: 'closed' });
       assert.ok((await readFile(path.join(stateRoot, 'identity.json'))).equals(stateBytes));
       assert.deepEqual(await readdir(temporaryDirectory), []);
-      await verifyArtifact();
+      await verifyArtifact(beginProbe?.(`local-model-after-${generation}`));
     }
     await journal.acquired('local-model-state', { identity: { generations: 2, parserChildren: 6, identityStable: true, freshCredentials: true, copiedLayoutParsed: true, missingWorkerRejected: true } });
   } catch (error) { primary = error; }

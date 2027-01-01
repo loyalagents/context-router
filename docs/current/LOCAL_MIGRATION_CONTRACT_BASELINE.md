@@ -241,8 +241,9 @@ The historical `local-migration-baseline` job name is the final verdict. The
 Draft pull requests run a `draft-linux-preview` on open, reopen and new
 commits. A preview never supplies the final
 verdict. Marking a PR ready for review starts a fresh Product CI run against
-the current test merge, including every selected Linux check. Apple Silicon
-qualification runs separately on the daily main snapshot and release commits. Subsequent commits to a ready PR follow the same qualification rules.
+the current test merge, including every selected Linux check. Subsequent
+commits to a ready PR follow the same rules. [Apple Silicon qualification](#mac-capacity-and-releases)
+runs separately on tag pushes and manual dispatches only.
 Changing the draft state does not change the evidence from an earlier run.
 
 Every main PR and push runs the public-contract checker against a verified base,
@@ -258,9 +259,9 @@ Independent jobs run affected suites once:
 | Backend | Generate Prisma and build on Linux, then run unit tests. [Run the full local model and MCP suites together](../../scripts/local-migration/ci-backend-pair.mjs) in separate process groups and temporary directories. Each retains its own five-minute deadline and two-file limit. Both must finish successfully before the complete local browser suite runs. |
 | SQLite | Always selected alongside Backend. Three Linux jobs independently generate Prisma and build the backend. All three partition the same `test:local-database:tests-only` Jest discovery. The [suite runner](../../scripts/local-migration/ci-sqlite-suites.mjs) in the HCP job runs write HTTP and durable writes concurrently in separate serial Jest processes. Read starts when durable writes finish. MCP runs after read and write HTTP both settle. Another runs governance HTTP and source alongside the complete portable desktop suite with up to two desktop files at once. The [runner](../../scripts/local-migration/ci-governance.mjs) uses separate temporary directories and deadlines and requires both commands to pass. The third job runs top-level bootstrap and backup serially, then HCP OAuth in a fresh Jest process. A parallel process runs every remaining SQLite suite serially, including new files. None receives a hosted database/admin environment or PostgreSQL service. |
 | PostgreSQL | Backend and evaluation inputs select both Linux jobs. Each prepares a separate migrated PostgreSQL fixture. One runs the full local identity repository suite with its direct TLS, deployment and recovery fixtures. The other runs every remaining integration suite, including new files, seed typechecking, hosted end-to-end tests and both deterministic stored-state I-9 scenarios with explicit `NODE_ENV=test` for the plain Node eval harness. Both partitions use serial Jest integration discovery. These are real database tests, not live model evaluations. |
-| Web | Four Linux jobs start Prisma generation and the web prebuild (toolchain check and GraphQL generation) together after the frozen install. Both must succeed before the two production builds start. Next uses the remainder of the five-minute web budget after prebuild. Disposable hosted Linux web builds enable memory-only Webpack caching and keep parallel compilation, file tracing and standalone output. Pinned Chromium installation waits for the frozen install, verified font restore or fallback, and mirror selection. [Two jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build, then permissions as a slot opens. The other starts HCP source, then MCP grants and two serial historical demo workers after the web build. The workers share one deadline and exclude home and recovery. A third job runs historical recovery alone, then historical home alongside the demo dashboard, launch, session and uncertain refresh suites. The fourth runs two remaining web files at a time. Node sorts filenames, so the AI and contributor suites start first. Client history and rename tests use two files, as do the four saved snapshot cases. The job checks generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests. The two jobs with historical demos each allow five minutes for those commands, including recovery on the dashboard job. Every build, installation and test command must succeed. Web steps report browser startup, contributor server launches, compilation and restarts, historical fixture timings and CPU pressure by phase. Build logs stay in runner temp. |
+| Web | Four Linux jobs start Prisma generation and the web prebuild (toolchain check and GraphQL generation) together after the frozen install. Both must succeed before the two production builds start. Next uses the remainder of the five-minute web budget after prebuild. Disposable hosted Linux web builds enable memory-only Webpack caching and keep parallel compilation, file tracing and standalone output. Pinned Chromium installation waits for the frozen install, verified font restore or fallback, and mirror selection. [Three jobs](../../scripts/local-migration/ci-frontend-overlap.mjs) can start backend-only browsers once the backend and validated Chromium are ready. One starts OAuth, then Activity after the web build. The next available slots take permissions and then client names. Another starts HCP source, then MCP grants and two serial historical demo workers after the web build. The first free web slot runs the contributor temporary-access journey. Historical workers share one deadline and exclude home and recovery. The dashboard job runs historical recovery alone, then historical home alongside two web workers. The workers take the demo dashboard, launch and contributor profile switch before session and uncertain refresh. The remaining job starts three contributor journeys and runs AI, client history and other files after the web build. The first worker to finish also runs the contributor launcher and HTTP boundary checks after the web build. The four saved snapshot cases run serially with separate fixtures. The job checks generated-client determinism against the tracked SDL hash captured before generation. [Concurrent commands](../../scripts/local-migration/ci-frontend-pair.mjs) use separate temporary roots and process groups. Each job allows ten minutes for web tests. The two jobs with historical demos each allow five minutes for those commands, including recovery on the dashboard job. Every build, installation and test command must succeed. Web steps report file durations, worker idle time, browser startup, contributor server launches, compilation and restarts, historical fixture timings and CPU pressure by phase. Build logs stay in runner temp. |
 | Packaging | Supported standalone sealed-package smoke, including relocated production dependency closure, all six compositions, retained state, process ownership, cleanup and caller integrity. Product/runtime changes still select it because changed imports can affect deployed closure. |
-| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. All scheduled and release runs include every native group. |
+| Desktop | The Mac job uses a frozen install of the workspace root, backend, desktop and their transitive dependencies. Linux keeps the full workspace install. After Prisma generation, [build the backend and native guardian and shell concurrently](../../scripts/local-migration/ci-build-desktop.mjs) on Apple Silicon macOS. Both must pass before the [native runner](../../apps/desktop/test/run-native.mjs) starts four concurrent groups of serial headless fixtures. The default group uses ports 3210–3213 and includes new files. Six suites use the maintenance fixture on ports 3220, 3221 and 3223. The third group uses no guardian ports. The fourth runs publication faults, model processes, setup recovery and sleep clocks, using ports 3230, 3231 and 3233 for its guardians. Tag and manual qualification runs include every native group. |
 | Source restart | Complete existing source restart smoke for hosted boot/composition/config/catalog/MCP/authentication and web auth/middleware/support-route changes. It adds hosted OAuth/MCP response and Auth0 redirect/discovery assertions beyond the staged package's probes. Unrelated runtime edits no longer run this additional matrix/rebuild. |
 | Developer tools | Eval fixture verification, orchestrator tests/lint/build and Harbor static checks are selected and reported independently on one runner. The Node checks share one frozen install. Harbor alone needs only Python. |
 
@@ -272,13 +273,12 @@ closure fixtures consume them. The I-9 PDF additionally selects both smokes;
 Maya corpus validation reports select Harbor. Direct source-smoke contract/SDL
 and model fixtures select restart. Edits confined to web `test/*.test.mjs`
 entrypoints run the complete web suite without the unrelated packaged smoke.
-Policy v15 computes the union of affected consumers before applying the
-daily native schedule. Both selection and aggregation bind that decision
-to the event, exact checkout and draft status. Desktop changes retain the
-same Linux checks, including portable desktop tests. Routine PRs and main
-pushes must report the native job as skipped. A failed selection or
-unexpected job outcome still fails the aggregate. The schedule trades
-per-commit native feedback for one full run on the daily main snapshot.
+Policy v16 computes the union of affected consumers before applying
+`CI_MAC_SCHEDULE=release-only`. Selection and aggregation bind that decision
+to the event, exact checkout and draft status. Desktop changes retain all
+applicable Linux checks, including portable desktop tests. Routine PRs and
+pushes to `main` must report the native job as skipped. A failed selection
+or unexpected job outcome still fails the aggregate.
 
 Each job checks out the same immutable `github.sha` and owns separate runner
 resources. Node jobs use pinned Node 24.21.0; jobs using packages select pnpm
@@ -328,11 +328,12 @@ selection if any tooling check applies. A selection failure schedules all
 three immediately and still fails the verdict. Each suite has its own step
 and deadline. Failure of one suite does not suppress the others.
 
-The dashboard and browser jobs measure cold installs with fresh private
-pnpm stores. Both still restore verified font archives. For comparison, the
-web build and demo jobs restore a dedicated pnpm download store keyed by platform,
-toolchain, lockfile, workspace and cache configuration. Only the web build
-on a push to main can publish it, after a successful frozen install, builds and browser setup. The
+The dashboard and browser jobs use fresh private pnpm stores, as does the
+web build on PRs. All four jobs still restore verified font archives. The
+demo job and the web build on pushes to main restore a dedicated pnpm
+download store keyed by platform, toolchain, lockfile, workspace and cache
+configuration. Only the web build on a push to main can publish it, after
+a successful frozen install, builds and browser setup. The
 [cache helper](../../scripts/local-migration/ci-web-store.mjs) clears pnpm's
 file verification timestamps before publication. Restore reads the indexes
 without rewriting them and discards partial matches, unusable stores and
@@ -361,12 +362,22 @@ unchanged. No package checks depend on its output.
 
 During dependency setup a [bounded probe](../../scripts/local-migration/ci-apt-mirrors.mjs)
 compares the updates index from the runner's regional and Ubuntu archive
-mirrors. Only a clear win can swap their priorities on a recognized hosted
-runner. All original mirrors remain available. Unrecognized configuration
-or an inconclusive probe leaves APT unchanged. Once setup finishes, the
+mirrors. If the regional probe takes at least 500 ms and trails by more
+than 200 ms without a decisive ratio, compare the first 192 KiB of both
+package indexes within the same three-second deadline. Only equal ranges
+with matching content and total index size count. Only a clear win can swap
+priorities on a recognized hosted runner. All original mirrors remain
+available. Unrecognized configuration or an inconclusive probe leaves APT
+unchanged. Once setup finishes, the
 pinned Playwright CLI installs system dependencies and downloads
-browser binaries concurrently. Only the download defers host validation.
-Both must succeed before the final install with host validation enabled.
+browser binaries concurrently. The [download helper](../../scripts/local-migration/ci-install-chromium.mjs)
+first asks the pinned CLI to fetch FFmpeg with a five-second socket idle
+timeout. This limit applies only to that prefetch. If it exits unsuccessfully,
+the helper sets aside any partial FFmpeg directory before retrying through
+the normal Chromium installation. Cancellation or termination stops the
+operation. The normal download always runs with the original settings.
+Only downloads defer host validation. Both the normal download and system
+dependencies must succeed before the final install with host validation enabled.
 Each job requires fresh validation markers for the pinned Chromium revision
 in a new private directory. Web jobs also require the headless shell. The
 real browser tests still run. All four frontend jobs run the Chromium installer
@@ -387,8 +398,12 @@ Failure cancels the peer and both settle before cleanup. Local smokes still
 require an already installed browser.
 
 The optional `chromium-install` line reports dependency, download, validation
-and total milliseconds. The first two overlap. Compare total elapsed time
-across runners. The mirror and font summaries include probe durations and
+and total milliseconds. The first two overlap. Download time includes the
+FFmpeg prefetch. Each `chromium-artifact` line names a pinned download,
+counts observed attempts and retries, and totals milliseconds from the
+CLI’s download announcements to completion, retry or command exit. The
+time excludes work on other artifacts. An incomplete sample means no
+matching completion was observed. Compare total elapsed time across runners. The mirror and font summaries include probe durations and
 metadata failures. The `chromium-apt` line measures the observed index
 refresh and installation separately. The dpkg database read, unpacking,
 configuration and trigger intervals are part of installation. Times between
@@ -401,19 +416,40 @@ of the current cgroup. These counters can overlap. A dash means unavailable.
 The aggregate independently recomputes selection from Git and requires success
 from selection, contracts and every selected job. It also verifies the scheduled
 tooling job and each individual suite outcome. Unselected jobs and suites
-must be skipped. Failure, cancellation, missing results or unexplained skips fail. It
-reports the checkout/base identities and selection binding. The PR head and actual
+must be skipped. Failure, cancellation, missing results or unexplained skips fail.
+The aggregate names failed or cancelled jobs and reports the checkout and base
+identities and selection binding. The PR head and actual
 test-merge SHA remain distinct; final PR reporting records both. Successful jobs
 from an earlier attempt of the same immutable Actions run may be retained by a
 failed-job rerun.
 
-The aggregate [reports Linux and Mac timings](../../scripts/local-migration/ci-mac-queue.mjs)
-for each dependency from the current attempt's job metadata. Queue time starts
+Overlapping Product CI runs queue matching SQLite HCP, PostgreSQL,
+PostgreSQL identity and restart jobs in four distinct groups. Each uses
+[GitHub’s maximum queue](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency)
+of 100 pending jobs without cancelling an active job. This leaves more room
+for long jobs to start. New commits to a PR still supersede its older runs.
+Every selected check remains required.
+
+The aggregate [reports job timings](../../scripts/local-migration/ci-mac-queue.mjs)
+from the current attempt's metadata. The Mac entry reports `skipped` on
+routine Product CI runs. Queue time starts
 at job creation, excluding the wait for prerequisites like selection or contracts.
 Execution starts at runner assignment. A cancelled job
 with no runner or steps reports unassigned time through cancellation. Skips
-and missing or retained results yield no timing sample. This diagnostic
-does not decide any check or retry.
+and missing or retained results yield no timing sample. Timing data has
+no effect on the verdict.
+
+The `linux-concurrency` line samples assigned `ubuntu-latest` jobs in this
+repository from the first selected Linux job’s creation through the last
+completion. It counts other runs and jobs with overlapping execution,
+the combined peak and the peak from other runs alone. `at20Seconds`
+measures wall time with at least 20 active jobs. `queuedAt20Seconds`
+counts the portion when at least one sampled job in this run was also
+waiting. This cannot identify the cause of a wait or see other repositories.
+The report looks back six hours for earlier starts, reads one page of runs
+and samples up to six other runs in parallel. It flags partial data for
+truncation, retries or incomplete job reads and reports unavailable on
+lookup failure.
 
 The optional [Mac runner trial](../../.github/workflows/mac-runner-trial.yml)
 requires a confirmed manual branch dispatch. By default it compares
@@ -427,23 +463,6 @@ qualify a build targeting macOS 26 as its minimum. Selecting the
 [billed larger runner](https://docs.github.com/en/actions/concepts/runners/larger-runners)
 `macos-15-xlarge` is limited to `main`. Trial results cannot replace the
 `macos-15` qualification job.
-
-The [Mac retry workflow](../../.github/workflows/retry-macos.yml) uses pinned
-actions and checks out only trusted default-branch code. Only the latest
-scheduled sample can request a single retry on its original commit. A newer
-schedule supersedes that sample. The workflow at the tested commit must
-match the trusted workflow. A retry requires a cancelled job with no runner
-or steps and both GitHub acquisition and capacity annotations. A job that
-started, incomplete evidence, a rerun, a tag or a manual dispatch cannot
-trigger another attempt.
-
-A separate read-only job reports unsuccessful Mac qualification attempts,
-including exhausted retries. It puts confirmed capacity in a notice, a
-started job failure in an error and uncertain evidence in a warning, with
-a link to the source attempt. Product CI names failed or cancelled jobs
-in its own aggregate. These GitHub Actions annotations and summaries leave
-the original job outcomes and personal notification preferences intact.
-GitHub may still send a workflow email according to those preferences.
 
 Routine CI no longer copies the entire checkout/dependencies into an outer gate
 workspace for ordinary source/browser tests, transports three qualification
@@ -472,11 +491,17 @@ persistent self-hosted runner is part of these jobs.
 ### Mac Capacity And Releases
 
 The [Mac native qualification workflow](../../.github/workflows/native-qualification.yml)
-runs daily at 09:17 UTC against the default branch, on tag pushes other than
-deletions, and on manual dispatch for a selected branch or tag. Each run checks
-out the event commit and executes the full Product CI Apple Silicon build and
-headless suite without path filters. The routing tests compare the runner,
-timeouts and every step against Product CI. The workflow has read-only access.
+treats every tag push except a deletion as a release candidate. It also
+accepts a manual dispatch on a selected branch or tag. These are the only
+triggers. Each run checks out the event commit and runs the full Apple
+Silicon build and headless suite without path filters. The routing tests
+compare the runner, timeouts and every step against the native job definition
+in Product CI. The workflow has read-only access.
+
+Removing scheduled runs avoids routine failure notifications when GitHub
+cannot assign a Mac. A native regression can now go undetected until the
+next tag or manual run. Keep [targeted local checks](../useful/AGENT_WORKFLOW.md#default-and-exceptions)
+for changes that affect the Mac.
 
 Push the candidate tag **before** publication, or manually run **Mac native
 qualification** on the candidate ref before creating a release. Verify that the
@@ -485,7 +510,16 @@ job completed successfully. Record the SHA and run URL in the release evidence.
 If the tag moves or the candidate changes, qualify the new commit. If no tag
 run was created, use manual dispatch. A skipped, cancelled or missing job leaves
 release qualification pending. Publication is a separate manual decision.
-Nightly, trial and release jobs cannot substitute for required PR checks.
+Mac qualification and runner trials cannot substitute for required PR checks.
+
+The read-only [Mac qualification report](../../.github/workflows/mac-qualification-report.yml)
+runs on Linux after an unsuccessful tag or manual attempt. It uses pinned
+actions and trusted default-branch code. A capacity notice requires a
+cancelled job with no runner or steps and both GitHub acquisition and
+capacity annotations. A failure after assignment with recorded steps produces
+an error. Incomplete evidence produces a warning. The report links to the
+source attempt and cannot retry the job or change its result. GitHub may
+still email workflow results according to personal notification preferences.
 
 ### Nonruntime CI Selection
 
@@ -679,8 +713,12 @@ inodes shared between its private pnpm store and staged payload before sealing.
 A worker scans every staged inode and compares possible hardlinks against
 both the mutable source and the store without descending through symlinks.
 Packaging captures and verifies the caller's paths in two independent slots,
-retaining input order and each directory's original digest format. Errors stop
-new reads and all active workers settle before cleanup.
+retaining input order and each directory's original digest format. In direct
+packaging, each slot can use two workers for the root `node_modules/.pnpm`
+or the pnpm store's `files` directory. They check ancestor identities, claim
+entries from a fresh listing and restore sorted depth-first order, including
+all siblings such as the store index. Small and linked layouts use the normal
+walk. Errors stop new reads and all active workers settle before cleanup.
 The disposable workspace copies up to four regular dependency files at once
 across all roots. Standalone packaging and restart drain the normal file queue before
 splitting the root pnpm virtual store across four workers. Each worker claims
@@ -748,8 +786,9 @@ at least four available CPUs, rechecks with all three payloads and a shared
 store delegate web to a fourth scanner. The coordinator retains the root,
 manifest and other entries. Otherwise it also walks web. The scanners share
 one root listing, read regular files synchronously and validate links against
-the whole stage. Rechecks append single entry names directly to canonical
-POSIX directory paths. Other inputs retain normal path joining. Each recheck
+the whole stage. The worker traversal handles directories and links synchronously.
+Rechecks validate the canonical POSIX root once and append single entry
+names to those paths. Other inputs retain normal path joining. Each recheck
 worker reuses a private buffer for files up to 64 KiB and allocates another
 on demand for files over 64 KiB through 4 MiB. It checks EOF at the observed
 size and hashes the bytes before the next read. Files over 4 MiB still get
@@ -761,10 +800,13 @@ backend and local UI store listings, each with an independent atomic cursor.
 They check ancestor identities before the fixed walk, immediately
 before claiming entries and after scanning. Smaller stores and other layouts
 use the normal traversal. For each recheck the smoke runner starts the
-coordinator and delegated scanners together. Each scanner transfers one
-UTF-8 JSON buffer. Once the scanners exit successfully, the runner transfers
-those buffers to the coordinator. It decodes them, sorts all entries by path
-and hashes the same inventory format as the reference. Both checks settle
+coordinator and delegated scanners together. Each delegated scanner appends fields
+directly during traversal and transfers one flat UTF-8 JSON buffer. Each record contains the path
+and mode followed by null for directories, the target for links, or the size
+and SHA-256 for files. Once the scanners exit successfully, the runner transfers
+those buffers to the coordinator. It restores the original field names and
+order, sorts all entries by path and hashes the same inventory format as
+the reference. Both checks settle
 and all workers exit before cleanup.
 
 The optional `packaging-smoke: seal` record separates initial validation,
@@ -778,6 +820,17 @@ separately checked manifest. Clone counts are zero when the gate has already
 prepared the workspace. Copy-on-write can avoid physical writes. These rates
 measure logical work and do not determine the verdict. Concurrent operation
 times overlap, so use milestone differences for elapsed time.
+
+Each optional `packaging-smoke: probe=` line reports a fixed local probe
+name and four durations. Startup runs through command activation or service
+readiness. Execution runs until a one-shot command returns or the smoke
+requests shutdown. Shutdown covers process exit checks and work before
+verification. Verification measures the existing stage recheck. Browser
+probes finish after cleanup and have no separate stage check. The parent
+server clock pauses for nested browser and revocation probes. Standalone
+identity and model rechecks have their own labels. These records omit
+unfinished probes and exclude setup outside the probes. They never determine
+the verdict.
 
 The optional `packaging-smoke: workers` record contains cumulative milliseconds
 per slot. The backend, local UI, web and root scans time traversal and file
@@ -870,6 +923,9 @@ packaging and restart builds.
 Hosted Linux frontend, direct packaging and restart web builds use a
 memory-only Webpack cache. The pinned trace worker reuses metadata and
 package manifests only during one traversal of the frozen pnpm store.
+An exact repeat of a validated path can return immediately from that
+callback's own cache. The worker still checks new paths and drops failed
+or missing package reads.
 For the canonical workspace root, `node_modules` and `.pnpm`, only a verified
 nonlink answer is reused. Directory stats still go to Next. Mutable output,
 application files, unresolved entries and symlinks bypass reuse. The worker retains the complete trace and standalone output.

@@ -779,7 +779,7 @@ export default function AuditHistoryTab({
                     </div>                    </>}
                   </button>
 
-                  {demo && (!isSensitive || showSensitiveValues) && item.targetType === 'PREFERENCE' && <DemoBeforeAfter before={item.beforeState} after={item.afterState}/>}
+                  {demo && (!isSensitive || showSensitiveValues) && item.targetType === 'PREFERENCE' && <DemoBeforeAfter before={item.beforeState} after={item.afterState} eventType={item.eventType}/>}
                   {isExpanded && (
                     <div className="mt-5 space-y-4">
                       {demo && <p className="text-xs break-all">Memory field: <code>{item.subjectSlug}</code> · {ORIGIN_LABELS[item.origin] || item.origin} · {formatAbsoluteTimestamp(item.occurredAt)}{item.correlationId ? ` · Correlation ID: ${item.correlationId}` : ''}</p>}

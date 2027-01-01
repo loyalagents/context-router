@@ -24,7 +24,7 @@ test('Linux diagnostics cover all aggregate dependencies and distinguish waiting
     .map(id => jobs[id].name ?? id);
   const linux = names.map(name => ({ ...job, name, labels: ['ubuntu-latest'] }));
   const lines = await queueLines(env, read(job, ...linux));
-  assert.deepEqual(lines.slice(1).sort(), names.map(name =>
+  assert.deepEqual(lines.filter(line => line.startsWith('linux-queue ')).sort(), names.map(name =>
     'linux-queue attempt=2 job=' + name + ' status=assigned queueSeconds=9 executionSeconds=892').sort());
   const sample = { ...job, name: 'tooling', labels: ['ubuntu-latest'] };
   for (const [extra, expected] of [
@@ -111,4 +111,59 @@ test('Mac trial runs identical native steps and restricts explicit paid opt-in t
   }
   assert.deepEqual(await macQueueLines({ ...env, GITHUB_WORKFLOW: trial.name, CI_TRIAL_RUNNER: 'untrusted' },
     read(job)), ['mac-queue status=unavailable']);
+});
+
+const stamp = seconds => '2026-05-01T12:00:' + String(seconds).padStart(2, '0') + 'Z';
+const own = { ...job, name: 'frontend-demo-tests', labels: ['ubuntu-latest'], run_attempt: 1,
+  created_at: stamp(0), started_at: stamp(10), completed_at: stamp(40) };
+const sibling = { id: 25, run_attempt: 1, status: 'completed', created_at: job.created_at,
+  updated_at: stamp(45), name: '::warning::secret' };
+const other = { ...own, run_id: 25, name: 'private', created_at: job.created_at, started_at: job.started_at };
+const jobsPage = (...jobs) => ({ total_count: jobs.length, jobs });
+
+async function concurrency(runs, getJobs, count = runs.length) {
+  const lines = await queueLines({ ...env, GITHUB_RUN_ATTEMPT: '1' }, async endpoint => {
+    if (endpoint === 'actions/runs/23/attempts/1/jobs?per_page=100') return jobsPage(own);
+    if (endpoint === 'actions/runs?per_page=100&created=2026-05-01T06%3A00%3A00Z..2026-05-01T12%3A00%3A40Z')
+      return { total_count: count, workflow_runs: runs };
+    return getJobs(endpoint);
+  });
+  assert.ok(lines.includes('linux-queue attempt=1 job=frontend-demo-tests status=assigned queueSeconds=10 executionSeconds=30'));
+  assert.doesNotMatch(lines.join('\n'), /private|secret/);
+  return lines.at(-1);
+}
+
+test('Linux concurrency intersects assigned jobs across workflows and counts ties only once', async () => {
+  const calls = [];
+  const result = await concurrency([sibling, { ...sibling, id: 23 }, { ...sibling, id: 26, updated_at: stamp(0) },
+    { ...sibling, id: 27, created_at: stamp(40) }], endpoint => {
+    calls.push(endpoint);
+    return jobsPage(...Array.from({ length: 19 }, (_, i) => ({ ...other, runner_id: i + 100,
+      status: 'in_progress', completed_at: null })),
+      { ...other, completed_at: stamp(10) }, { ...other, started_at: stamp(18), completed_at: stamp(20) },
+      { ...other, status: 'queued' }, { ...other, labels: ['macos-15'] }, { ...other, conclusion: 'skipped' },
+      { ...other, runner_id: 0 }, { ...other, completed_at: stamp(0) });
+  });
+  assert.deepEqual(calls, ['actions/runs/25/attempts/1/jobs?per_page=100']);
+  assert.equal(result, 'linux-concurrency status=sampled otherRuns=1 otherJobs=21 peak=21 peakOther=20 at20Seconds=40 queuedAt20Seconds=10');
+  assert.equal(await concurrency([]), 'linux-concurrency status=sampled otherRuns=0 otherJobs=0 peak=1 peakOther=0 at20Seconds=0 queuedAt20Seconds=0');
+});
+
+test('Linux concurrency bounds reads, excludes stale attempts and preserves queue data on partial or failed reads', async () => {
+  const requests = [];
+  const runs = Array.from({ length: 7 }, (_, i) => ({ ...sibling, id: i + 25 }));
+  runs.push({ ...sibling, id: 'private' });
+  const line = await concurrency(runs, async endpoint => {
+    requests.push(endpoint);
+    if (requests.length === 1) throw new Error('private');
+    if (requests.length === 2) return { jobs: [other], total_count: 101 };
+    return jobsPage({ ...other, run_id: Number(endpoint.split('/')[2]), run_attempt: 2 });
+  });
+  assert.equal(requests.length, 6);
+  assert.match(line, /^linux-concurrency status=partial otherRuns=0 otherJobs=0 /);
+  assert.match(await concurrency([], undefined, 101), /status=partial/);
+  assert.match(await concurrency([{ ...sibling, id: '../' }]), /status=partial/);
+  const rows = await queueLines(env, read({ ...own, run_attempt: 2 }));
+  assert.equal(rows.at(-1), 'linux-concurrency status=unavailable');
+  assert.ok(rows.some(line => line.startsWith('linux-queue ') && line.includes('queueSeconds=10')));
 });

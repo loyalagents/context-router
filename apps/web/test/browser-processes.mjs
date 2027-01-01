@@ -5,7 +5,7 @@ import path from 'node:path';
 
 // Node's test runner gives each file its own process. Only the synthetic
 // CLI and UI children share compiled code, never a parent-supplied cache.
-function cacheDisabled(env, argv) {
+export function cacheDisabled(env, argv) {
   return env.NODE_V8_COVERAGE || env.NODE_DISABLE_COMPILE_CACHE ||
     argv.includes('--experimental-test-coverage') || env.NODE_OPTIONS?.includes('--experimental-test-coverage');
 }
@@ -15,6 +15,83 @@ function cacheDisabled(env, argv) {
 export function contributorCacheEnv(root, env = process.env, argv = process.execArgv) {
   if (cacheDisabled(env, argv)) return {};
   return { NODE_COMPILE_CACHE: fs.mkdtempSync(path.join(root, '.node-compile-')) };
+}
+
+// Both tabs belong to this activation's guarded context. Wait for the first
+// route, then overlap only locked navigation with editing the first tab.
+export async function prepareDraftPair({ prestart, timing }, openLocked, draft) {
+  const first = await openLocked();
+  if (!prestart) {
+    await draft(first);
+    const waited = timing.phase('peerWaitMs');
+    const second = await openLocked();
+    waited();
+    return [first, second];
+  }
+  let waited;
+  const edit = async () => {
+    await draft(first);
+    waited = timing.phase('peerWaitMs');
+  };
+  const [edited, peer] = await Promise.allSettled([
+    edit(),
+    Promise.resolve().then(openLocked),
+  ]);
+  const failures = [edited, peer].filter(result => result.status === 'rejected').map(result => result.reason);
+  if (failures.length === 1) throw failures[0];
+  if (failures.length) throw new AggregateError(failures, 'Draft and peer preparation failed');
+  waited();
+  return [first, peer.value];
+}
+
+// Each newPage owns a fresh browser context. Only navigation to the locked
+// dashboard may overlap. The launcher has just one outstanding unlock code.
+export async function runContributorTabs(browser, origin, outcomes, { prestart, timing }, visit) {
+  async function drain(error, ...tabs) {
+    const failures = [error];
+    for (const tab of tabs) {
+      if (!tab) continue;
+      try { await (await tab).close(); }
+      catch (failure) { failures.push(failure); }
+    }
+    if (failures.length > 1) throw new AggregateError(failures, 'Contributor tab failures');
+    throw error;
+  }
+  async function open() {
+    const prepared = timing.phase('tabPrepareMs');
+    const tab = await browser.newPage();
+    try {
+      await tab.route('**/*', route =>
+        new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+      );
+      await tab.goto(origin + '/dashboard');
+      prepared();
+      return tab;
+    } catch (error) {
+      return drain(error, tab);
+    }
+  }
+  let pending, active;
+  try {
+    for (const [index, outcome] of outcomes.entries()) {
+      const waited = timing.phase('tabWaitMs');
+      const ready = pending ?? open();
+      pending = undefined;
+      active = await ready;
+      waited();
+      if (prestart && index + 1 < outcomes.length) {
+        pending = open();
+        // Observe early errors now, then propagate on claim or teardown.
+        pending.catch(() => {});
+      }
+      await visit(outcome, active);
+      const finished = active;
+      active = undefined;
+      await finished.close();
+    }
+  } catch (error) {
+    return drain(error, active, pending);
+  }
 }
 
 export function fixtureCacheEnv(after, env = process.env, argv = process.execArgv) {

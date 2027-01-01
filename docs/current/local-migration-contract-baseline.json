@@ -2539,16 +2539,18 @@
       "id": "product-ci-mac-retry",
       "sources": [
         {
-          "path": "scripts/local-migration/ci-retry-macos.mjs",
+          "path": "scripts/local-migration/ci-mac-report.mjs",
           "fingerprints": [
             "await fetchImpl(`https://api.github.com/repos/${repository}/${endpoint}`",
-            "redirect: 'error', signal: AbortSignal.timeout(10000)",
-            "await github(`actions/jobs/${mac.id}/rerun`, 'POST')"
+            "method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000)",
+            "await github(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`)",
+            "const endpoint = 'check-runs/' + checkId",
+            "await github(endpoint + '/annotations?per_page=100')"
           ]
         }
       ],
-      "destination": "GitHub REST API for this repository from the default-branch Mac capacity retry workflow",
-      "payload": "Job-scoped Actions token with rerun permission and repository, workflow, commit, pull request, check and job identifiers. The sole write requests a rerun of an unassigned Product CI native job and its aggregate or the single unassigned scheduled native qualification job.",
+      "destination": "GitHub REST API for this repository from the default-branch Mac qualification report",
+      "payload": "Read-only Actions token and repository, run, attempt and check identifiers to inspect job metadata and annotations after unsuccessful tag or manual qualification.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
@@ -2564,6 +2566,10 @@
             "environment.CI_APT_RUNNER !== 'github-hosted'",
             "fetchImpl(url, { signal, redirect: 'error', credentials: 'omit' })",
             "'-updates/InRelease'",
+            "const sampleBytes = 192 * 1024",
+            "fetchImpl(url, {\n    signal, redirect: 'error', credentials: 'omit',",
+            "headers: { Range: 'bytes=' + range, 'Accept-Encoding': 'identity' }",
+            "transfer(url + '-updates/main/binary-amd64/Packages.xz', signal)",
             "execFileSync('sudo', ['-n', 'sh', '-ec'",
             "'prefer-archive', digest(before), digest(after)",
             "sha256sum --check --status"
@@ -2571,7 +2577,7 @@
         }
       ],
       "destination": "Existing regional and archive Ubuntu mirrors and the local APT mirror list on disposable hosted Ubuntu Product CI runners",
-      "payload": "Two credential-free GET requests for the public updates InRelease index using the runner distribution codename. A fixed privileged command receives two expected digests to swap only the archive priorities while preserving all fallback URLs.",
+      "payload": "Two credential-free GET requests for the public updates InRelease index using the runner distribution codename. A slow regional result with an inconclusive lead can trigger two credential-free range requests for the first 192 KiB of the public updates main amd64 Packages.xz index on the same hosts within the original deadline. A fixed privileged command receives two expected digests to swap only the archive priorities while preserving all fallback URLs.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
@@ -2610,14 +2616,17 @@
         {
           "path": "scripts/local-migration/ci-install-chromium.mjs",
           "fingerprints": [
-            "spawn(process.execPath, [cli, ...args], { env, stdio: apt ? ['inherit', 'pipe', 'inherit'] : 'inherit' })",
+            "spawn(process.execPath, [cli, ...args], { env, stdio: ['inherit', 'pipe', 'inherit'] })",
+            "if (ffmpeg) env.PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT = '5000'",
+            "const result = await run(['install', 'ffmpeg'], true)",
+            "await run(install, true)",
             "run(['install-deps', 'chromium'])",
-            "const validationMs = await run(install)"
+            "validationMs = (await run(install)).elapsedMs"
           ]
         }
       ],
       "destination": "Workspace Playwright CLI, Ubuntu package repositories and Playwright browser distribution on disposable Ubuntu Product CI runners",
-      "payload": "Pinned Chromium installation and dependency commands, runner environment and private browser directory. Prefetch defers host validation until both installation tasks settle.",
+      "payload": "Pinned FFmpeg prefetch, Chromium installation and dependency commands, runner environment and private browser directory. Only FFmpeg prefetch uses a five-second idle timeout. Normal installation and host validation remain required.",
       "defaultRuntime": false,
       "disposition": "RETAIN",
       "ownerSteps": [
@@ -6426,7 +6435,7 @@
       "path": "scripts/local-migration/ci-apt-mirrors.mjs",
       "sinks": {
         "exec-file": 1,
-        "fetch": 1
+        "fetch": 2
       }
     },
     {
@@ -6442,13 +6451,13 @@
       }
     },
     {
-      "path": "scripts/local-migration/ci-native-reuse.mjs",
+      "path": "scripts/local-migration/ci-mac-report.mjs",
       "sinks": {
         "fetch": 1
       }
     },
     {
-      "path": "scripts/local-migration/ci-retry-macos.mjs",
+      "path": "scripts/local-migration/ci-native-reuse.mjs",
       "sinks": {
         "fetch": 1
       }

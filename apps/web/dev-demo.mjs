@@ -111,7 +111,7 @@ function boundary(server, api, render, { requestJson, RequestJsonError, Authorit
     const origin = server.origin;
     if (!origin || !accepted(req, origin)) return refuse(403);
     const action =
-      /^\/manage\/app\/(instance|unlock|lock|session|entries|entry|activity|review|cancel|approve)$/.exec(
+      /^\/manage\/app\/(instance|unlock|lock|session|entries|entry|activity|review|reviewCreate|reviewWithdraw|cancel|approve|connections|connection|simulateRequest|reviewAccess|approveAccess|cancelAccess|simulateRead|profiles|reviewProfile|approveProfile|cancelProfile)$/.exec(
         req.url,
       )?.[1];
     if (action) {
@@ -149,7 +149,7 @@ function boundary(server, api, render, { requestJson, RequestJsonError, Authorit
     )
       return refuse(404);
     const url = req.url;
-    const page = /^\/dashboard(?:\/history)?(?:\?_rsc=[a-zA-Z0-9_-]+)?$/.test(url);
+    const page = /^\/dashboard(?:\/(?:history|permissions|profiles))?(?:\?_rsc=[a-zA-Z0-9_-]+)?$/.test(url);
     const asset =
       /^\/_next\/static\/(?:[a-zA-Z0-9_@.-]+\/)*[a-zA-Z0-9_@.-]+(?:\?[a-zA-Z0-9_=&.-]*)?$/.test(url) &&
       !url.includes('..');
@@ -187,6 +187,7 @@ async function run() {
   const { sample, reset } = options;
   try {
     profiles = require('../backend/dist/infrastructure/hcp-experiment/app-profiles.js');
+    if (profiles.APP_DIRECTORY !== '.cr-dev-demo-v2') throw new StartupError('build');
     management = require('../backend/dist/infrastructure/hcp-experiment/app-management.js');
   } catch {
     throw new StartupError('build');
@@ -225,7 +226,7 @@ async function run() {
       throw new StartupError(error instanceof profiles.ProfileStartError ? error.reason : 'refused');
     }
     if (shutdown.signal.aborted) return;
-    const api = management.createManagement(profile);
+    const api = management.createManagement(profile, Date.now, samples);
     server = new DevelopmentServer({
       headersTimeout: 10000,
       requestTimeout: 15000,
@@ -255,7 +256,7 @@ async function run() {
     server.on('request', boundary(server, api, app.getRequestHandler(), management));
     server.origin = origin;
     function unlock() {
-      const file = path.join(root, '.cr-dev-demo', 'unlock-' + randomUUID() + '.txt');
+      const file = path.join(root, profiles.APP_DIRECTORY, 'unlock-' + randomUUID() + '.txt');
       writeFileSync(file, api.issue() + '\n', { flag: 'wx', mode: 0o600 });
       console.log('Open ' + origin + '/dashboard\nUnlock file: ' + file);
     }

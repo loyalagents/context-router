@@ -18,7 +18,7 @@ export const NONRUNTIME_PATHS = Object.freeze([
   'docs/useful/AGENT_WORKFLOW.md', 'print-repo-structure.sh',
   'scripts/print-repo-structure.test.mjs',
 ]);
-const POLICY_VERSION = 15;
+const POLICY_VERSION = 16;
 // Fixed job coverage, not commands or a general dependency scheduler.
 export const CI_LANES = Object.freeze(['backend', 'sqlite', 'hcp', 'governance', 'postgres', 'identity', 'web', 'browser', 'dashboard', 'demo', 'packaging', 'desktop', 'orchestrator', 'eval', 'harbor', 'restart']);
 const PRODUCT_LANES = ['backend', 'postgres', 'web', 'packaging', 'desktop', 'eval'];
@@ -58,9 +58,8 @@ const linuxOnlyInputs = new Set([
   'scripts/local-migration/ci-packaging-scratch.sh', 'scripts/local-migration/ci-packaging-scratch.test.mjs',
 ]);
 // Filter only the Mac job. All Linux checks, including portable desktop, stay selected.
-function nightlyIntegration(file) {
-  // These application changes retain all Linux consumers. The scheduled
-  // build exercises their integration with the Mac runtime on main.
+function indirectBackendInput(file) {
+  // The full native build exercises these inputs on tag and manual runs.
   if (/\/(?:fixtures|__fixtures__)\//.test(file)) return false;
   if (!file.startsWith('apps/backend/src/')) return false;
   const source = file.slice('apps/backend/src/'.length);
@@ -103,7 +102,7 @@ function lanesForChange(change) {
         (status === 'A' && oldMode === '000000' && regular(newMode)) ||
         (status === 'D' && regular(oldMode) && newMode === '000000'))) return CI_LANES;
   const lanes = lanesForFile(file);
-  return portableOnly(file) || nightlyIntegration(file) ? lanes.filter(lane => lane !== 'desktop') : lanes;
+  return portableOnly(file) || indirectBackendInput(file) ? lanes.filter(lane => lane !== 'desktop') : lanes;
 }
 function lanesForFile(file) {
   if (file.startsWith('apps/backend/')) {
@@ -231,12 +230,12 @@ export async function selectValidation({ cwd, environment = process.env, event, 
   // actual merge afresh, even if metadata is incomplete or inconsistent.
   const preview = eventName === 'pull_request' && event.pull_request.draft === true &&
     ['opened', 'synchronize', 'reopened'].includes(event.action);
-  // Apply the schedule after classification. The underlying consumer map
+  // Apply the Mac policy after classification. The underlying consumer map
   // remains available to callers without the routine workflow policy.
   const schedule = environment.CI_MAC_SCHEDULE;
-  if (schedule !== undefined && schedule !== 'daily') fail('classification');
-  const daily = schedule === 'daily';
-  if (preview || daily) lanes.desktop = false;
+  if (schedule !== undefined && schedule !== 'release-only') fail('classification');
+  const releaseOnly = schedule === 'release-only';
+  if (preview || releaseOnly) lanes.desktop = false;
   let nativeReuse = null;
   if (github && eventName === 'push' && lanes.desktop && changes.length && !event.forced &&
       parents[1] === baseSha && parents.length <= 3) {
@@ -248,8 +247,8 @@ export async function selectValidation({ cwd, environment = process.env, event, 
   }
   const profile = Object.values(lanes).every(Boolean) ? 'full' : Object.values(lanes).some(Boolean) ? 'selective' : 'nonruntime';
   const reason = preview ? 'draft-preview' : nativeReuse ? 'verified-pr-native' : ambiguousBaseShas.length ? 'ambiguous-base' : advancedBase ? 'advanced-base' : !changes.length ? 'empty-diff' : profile === 'full' ? 'full-required' : 'affected-consumers';
-  const identity = { policyVersion: POLICY_VERSION, eventName, checkoutSha, baseSha, branchBaseSha, ambiguousBaseShas, pullRequestHeadSha, profile, reason, lanes, preview, daily, changes, nativeReuse };
-  return { policyVersion: POLICY_VERSION, profile, reason, lanes, preview, daily, baseSha, checkoutSha, paths, nativeReuse,
+  const identity = { policyVersion: POLICY_VERSION, eventName, checkoutSha, baseSha, branchBaseSha, ambiguousBaseShas, pullRequestHeadSha, profile, reason, lanes, preview, releaseOnly, changes, nativeReuse };
+  return { policyVersion: POLICY_VERSION, profile, reason, lanes, preview, releaseOnly, baseSha, checkoutSha, paths, nativeReuse,
     binding: createHash('sha256').update(JSON.stringify(identity)).digest('hex') };
 }
 
@@ -319,8 +318,8 @@ async function main() {
   const required = CI_LANES.filter(lane => selection.lanes[lane]);
   const reuse = selection.nativeReuse;
   const evidence = reuse ? `\n\nNative coverage from PR #${reuse.pr}, head ${reuse.head}, test merge ${reuse.merge}, tree ${reuse.tree}, run ${reuse.run}, attempt ${reuse.attempt}, job ${reuse.job}.` : '';
-  const schedule = selection.daily
-    ? ' Mac coverage runs daily on main. Releases require Mac qualification on the exact commit.' : '';
+  const schedule = selection.releaseOnly
+    ? ' Mac qualification runs only on tag pushes or manual dispatch. Releases require a pass on the exact commit.' : '';
   const prefix = selection.preview ? 'Draft Linux preview only. Ready for review triggers fresh qualification. ' : '';
   const message = prefix + `${mode === '--aggregate' ? 'Selected checks passed' : 'Selected checks'}: contracts${required.length ? ', ' + required.join(', ') : ' only; runtime checks not applicable'}; policy v${POLICY_VERSION}, ${selection.reason}.${evidence}${schedule}`;
   // Fixed lane names and verified hashes only; never print raw diff paths.

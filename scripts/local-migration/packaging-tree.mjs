@@ -42,26 +42,44 @@ function fileRow(rowPath, info, digest) {
   return { path: rowPath, type: "file", mode: normalizedMode(info), size: info.size, sha256: digest };
 }
 
-async function linkRow(rootReal, absolute, rowPath, info, io, stopped) {
-  const target = await io.readlink(absolute);
-  if (stopped()) return;
+function linkTarget(root, absolute, rowPath, target) {
   const directory = path.dirname(absolute);
   const lexicalTarget = path.resolve(directory, target);
-  if (path.isAbsolute(target) || !pathIsWithin(rootReal, lexicalTarget)) {
+  if (path.isAbsolute(target) || !pathIsWithin(root, lexicalTarget)) {
     throw new Error(`stage symlink escapes the stage: ${rowPath}`);
   }
+  return normalizedRelative(directory, lexicalTarget);
+}
+
+function linkError(error, rowPath) {
+  if (error.code === "ENOENT") return new Error(`dangling stage symlink: ${rowPath}`);
+  if (error.code === "ELOOP") return new Error(`ambiguous stage symlink cycle: ${rowPath}`);
+  return error;
+}
+
+function checkedLink(root, rowPath, resolved, target) {
+  if (!pathIsWithin(root, resolved)) throw new Error(`stage symlink escapes the stage: ${rowPath}`);
+  return target;
+}
+
+function workerLink(root, absolute, rowPath, io) {
+  const target = linkTarget(root, absolute, rowPath, io.readlink(absolute));
   let resolved;
-  try {
-    resolved = await io.realpath(absolute);
-  } catch (error) {
-    if (error.code === "ENOENT") throw new Error(`dangling stage symlink: ${rowPath}`);
-    if (error.code === "ELOOP") throw new Error(`ambiguous stage symlink cycle: ${rowPath}`);
-    throw error;
-  }
+  try { resolved = io.realpath(absolute); }
+  catch (error) { throw linkError(error, rowPath); }
+  return checkedLink(root, rowPath, resolved, target);
+}
+
+async function linkRow(root, absolute, rowPath, info, io, stopped) {
+  const literal = await io.readlink(absolute);
   if (stopped()) return;
-  if (!pathIsWithin(rootReal, resolved)) throw new Error(`stage symlink escapes the stage: ${rowPath}`);
+  const target = linkTarget(root, absolute, rowPath, literal);
+  let resolved;
+  try { resolved = await io.realpath(absolute); }
+  catch (error) { throw linkError(error, rowPath); }
+  if (stopped()) return;
   return { path: rowPath, type: "symlink", mode: normalizedMode(info),
-    target: normalizedRelative(directory, lexicalTarget) };
+    target: checkedLink(root, rowPath, resolved, target) };
 }
 
 const storeParts = payload => [payload, "node_modules", ".pnpm"];
@@ -160,9 +178,13 @@ export function createVerificationReader(io) {
 
 // A realpath-checked stage and readdir supply normalized POSIX parents and
 // single names. Keep the general join for other inputs, including injected I/O.
-export function verificationChildren(directory) {
-  if (path.sep !== "/" || !directory.startsWith("/") || directory.endsWith("/") ||
-      path.normalize(directory) !== directory) return name => path.join(directory, name);
+function canonicalParent(directory) {
+  return path.sep === "/" && directory.startsWith("/") && !directory.endsWith("/") &&
+    path.normalize(directory) === directory;
+}
+
+export function verificationChildren(directory, canonical = canonicalParent(directory)) {
+  if (!canonical) return name => path.join(directory, name);
   const prefix = directory + "/";
   return name => name && name !== "." && name !== ".." && !name.includes("/")
     ? prefix + name : path.join(directory, name);
@@ -170,12 +192,15 @@ export function verificationChildren(directory) {
 
 // Rechecks already run in workers with synchronous I/O. Process regular files
 // directly without yielding through an async generator at every directory level.
-export async function scanStageEntries(root, rootEntries, includeRoot, io, stores = [], profile) {
+export async function scanStageEntries(root, rootEntries, includeRoot, io, stores = [], profile, compact = false) {
   validateListing(root, io.realpath(root), rootEntries);
   const shared = new Map(stores.map(store => [storeParts(store.payload).join("/"), store]));
   const rows = [];
-  async function visit(directory, prefix, entries) {
-    const childPath = io.verification && verificationChildren(directory);
+  // The realpath-checked root and single-component directory entries preserve
+  // normalization at every level. The independent reference walk stays async.
+  const canonical = io.verification && canonicalParent(root);
+  function visit(directory, prefix, entries) {
+    const childPath = canonical && verificationChildren(directory, canonical);
     for (const name of entries) {
       const absolute = childPath ? childPath(name) : path.join(directory, name);
       const rowPath = prefix + name;
@@ -192,7 +217,8 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
           if (profile) elapsed = performance.now() - start;
           digest = sha256(content);
         }
-        const row = fileRow(rowPath, info, digest);
+        if (compact) rows.push(rowPath, normalizedMode(info), info.size, digest);
+        else rows.push(fileRow(rowPath, info, digest));
         if (profile) {
           profile.readMs += elapsed;
           profile.hashMs += performance.now() - start - elapsed;
@@ -203,14 +229,16 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
             profile.sizes[bucket + 2] += elapsed;
           }
         }
-        rows.push(row);
       } else if (info.isDirectory()) {
-        rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
+        if (compact) rows.push(rowPath, normalizedMode(info), null);
+        else rows.push({ path: rowPath, type: "directory", mode: normalizedMode(info) });
         // Keep the store directory row here. All scanners share its children.
         if (shared.has(rowPath)) continue;
-        await visit(absolute, rowPath + "/", io.readdir(absolute).sort());
+        visit(absolute, rowPath + "/", io.readdir(absolute).sort());
       } else if (info.isSymbolicLink()) {
-        rows.push(await linkRow(root, absolute, rowPath, info, io, () => false));
+        const target = workerLink(root, absolute, rowPath, io);
+        if (compact) rows.push(rowPath, normalizedMode(info), target);
+        else rows.push({ path: rowPath, type: "symlink", mode: normalizedMode(info), target });
       } else {
         throw new Error(`unsupported staged entry type: ${rowPath}`);
       }
@@ -218,14 +246,17 @@ export async function scanStageEntries(root, rootEntries, includeRoot, io, store
   }
   const info = io.lstat(root);
   if (!info.isDirectory()) throw new Error("stage root must be a directory");
-  if (includeRoot) rows.push({ path: ".", type: "directory", mode: normalizedMode(info) });
+  if (includeRoot) {
+    if (compact) rows.push(".", normalizedMode(info), null);
+    else rows.push({ path: ".", type: "directory", mode: normalizedMode(info) });
+  }
   for (const store of stores) checkedStore(root, store, io);
-  await visit(root, "", rootEntries);
+  visit(root, "", rootEntries);
   // Each scanner advances to the next listing as soon as all entries have
   // been claimed. There is no barrier between the two dependency trees.
   for (const [prefix, store] of shared) {
     const directory = checkedStore(root, store, io);
-    await visit(directory, prefix + "/", claimStoreEntries(store.entries, store.cursor));
+    visit(directory, prefix + "/", claimStoreEntries(store.entries, store.cursor));
   }
   for (const store of stores) checkedStore(root, store, io);
   return rows;
@@ -485,11 +516,25 @@ export function recordScan(times, name, elapsed, profile) {
   fileIoFields.forEach((field, i) => { slots[ioOffset + i] = profile.io[field]; });
 }
 
-// Transfer ownership of one contiguous buffer per scanner. Only the digest
-// worker decodes it, so the smoke runner never clones or parses inventory rows.
-export function encodeInventory(rows, times, name) {
+// Only the private worker transport omits repeated keys. Each record is
+// path, mode, then null (directory), link target, or file size and SHA-256.
+// Keep the scanner's order, including work claimed from another store.
+export function encodeInventory(rows) {
+  const fields = [];
+  for (const row of rows) {
+    switch (row.type) {
+      case "directory": fields.push(row.path, row.mode, null); break;
+      case "symlink": fields.push(row.path, row.mode, row.target); break;
+      case "file": fields.push(row.path, row.mode, row.size, row.sha256); break;
+      default: throw new Error("unknown stage inventory entry");
+    }
+  }
+  return encodeFields(fields);
+}
+
+export function encodeFields(fields, times, name) {
   const start = performance.now();
-  const data = new TextEncoder().encode(JSON.stringify(rows));
+  const data = new TextEncoder().encode(JSON.stringify(fields));
   if (times) {
     times[name][encode] = performance.now() - start;
     times[name][bytes] = data.byteLength;
@@ -498,14 +543,40 @@ export function encodeInventory(rows, times, name) {
   return data;
 }
 
+// Avoid a regular expression per file in the coordinator's hot loop.
+const hex = new Uint8Array(128);
+for (const digit of "0123456789abcdef") hex[digit.charCodeAt(0)] = 1;
+function validFileHash(value) {
+  if (typeof value !== "string" || value.length !== 64) return false;
+  for (let i = 0; i < 64; i++) if (!hex[value.charCodeAt(i)]) return false;
+  return true;
+}
+
+// Recover the original canonical keys and field order before sorting.
+// Never hash the compact representation or reuse an earlier inventory.
+function appendInventory(rows, fields, name) {
+  if (!Array.isArray(fields) || fields[0] !== name) throw new Error("invalid stage inventory");
+  for (let i = 0; i < fields.length;) {
+    const path = fields[i++], mode = fields[i++], value = fields[i++];
+    if (typeof path !== "string" || !path || !Number.isInteger(mode) || mode < 0 || mode > 0o777)
+      throw new Error("invalid stage inventory metadata");
+    if (value === null) rows.push({ path, type: "directory", mode });
+    else if (typeof value === "string" && value) rows.push({ path, type: "symlink", mode, target: value });
+    else {
+      const digest = fields[i++];
+      if (!Number.isSafeInteger(value) || value < 0 || !validFileHash(digest))
+        throw new Error("invalid stage inventory file");
+      rows.push({ path, type: "file", mode, size: value, sha256: digest });
+    }
+  }
+}
+
 export function digestInventory(rows, delegated, packets, times) {
   if (!Array.isArray(packets) || packets.length !== delegated.length) throw new Error("missing stage inventory");
   const start = performance.now();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const [index, name] of delegated.entries()) {
-    const part = JSON.parse(decoder.decode(packets[index]));
-    if (!Array.isArray(part) || part[0]?.path !== name) throw new Error("invalid stage inventory");
-    for (const row of part) rows.push(row);
+    appendInventory(rows, JSON.parse(decoder.decode(packets[index])), name);
   }
   if (times) times.final[3] = performance.now() - start;
   return digestRows(sortRows(rows, times), times);

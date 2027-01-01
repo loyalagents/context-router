@@ -17,7 +17,7 @@ import './ci-web-store.test.mjs';
 import './ci-packaging-scratch.test.mjs';
 import './ci-apt-mirrors.test.mjs';
 import './ci-chromium-fonts.test.mjs';
-import './ci-retry-macos.test.mjs';
+import './ci-mac-report.test.mjs';
 import './ci-mac-queue.test.mjs';
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
@@ -186,7 +186,7 @@ test('non-native inputs retain every previously selected Linux job', () => {
   ]) assert.deepEqual(selected([...deployment, changed(file)]), [...CI_LANES].sort(), file);
 });
 
-test('nightly integration defers only Mac and never masks a direct native input', () => {
+test('the consumer map separates indirect backend integration from direct native inputs', () => {
   const linux = CI_LANES.filter(lane => lane !== 'desktop').sort();
   const ordinary = ['domains/documents/read.ts', 'modules/workflow/service.ts',
     'infrastructure/storage/postgres/repository.ts', 'local-ui/handler.ts'];
@@ -213,7 +213,7 @@ test('nightly integration defers only Mac and never masks a direct native input'
   for (const file of ['apps/desktop/native/guardian.m', 'scripts/local-migration/ci-build-desktop.mjs',
     'apps/backend/test/local-database/hcp-experiment/authorization-child.cjs',
     'apps/backend/test/local-ui/recovery/unknown.mjs', 'apps/desktop/test/offline/recovery/review.mjs',
-    'apps/backend/prisma/schema.prisma', '.github/workflows/retry-macos.yml', 'pnpm-lock.yaml']) {
+    'apps/backend/prisma/schema.prisma', '.github/workflows/mac-qualification-report.yml', 'pnpm-lock.yaml']) {
     assert.deepEqual(selected([...mixed, changed(file)]), [...CI_LANES].sort());
   }
   assert.deepEqual(selected([changed('apps/backend/src/main.ts', { newMode: '100755' })]), [...CI_LANES].sort());
@@ -310,13 +310,13 @@ test('draft previews defer only native work and cannot qualify a review-ready re
       assert.throws(() => validateSelectionResults(preview, exported, { ...results, demo: 'skipped' }));
       f.event.action = 'ready_for_review';
       const ready = await f.detect();
-      f.environment.CI_MAC_SCHEDULE = 'daily';
-      const daily = await f.detect();
-      assert.deepEqual(daily.lanes, preview.lanes);
-      assert.notEqual(daily.binding, preview.binding);
-      assert.notEqual(daily.binding, ready.binding);
-      assert.equal(daily.preview, false);
-      assert.throws(() => validateSelectionResults(daily, exported, results));
+      f.environment.CI_MAC_SCHEDULE = 'release-only';
+      const productReady = await f.detect();
+      assert.deepEqual(productReady.lanes, preview.lanes);
+      assert.notEqual(productReady.binding, preview.binding);
+      assert.notEqual(productReady.binding, ready.binding);
+      assert.equal(productReady.preview, false);
+      assert.throws(() => validateSelectionResults(productReady, exported, results));
       delete f.environment.CI_MAC_SCHEDULE;
       assert.equal(ready.profile, 'full');
       assert.equal(ready.lanes.desktop, true);
@@ -709,10 +709,15 @@ test('main workflow routes every lane, binds immutable checkout and aggregates a
     if (['validation-selection', 'local-migration-baseline'].includes(name)) {
       assert.deepEqual(job.permissions, name === 'validation-selection' ? { contents: 'read' } : { contents: 'read', actions: 'read' });
       assert.equal(job.steps.find(step => step.uses?.startsWith('actions/checkout@')).with['persist-credentials'], false);
-      assert.equal(job.steps.at(-1).env.CI_MAC_SCHEDULE, 'daily');
+      assert.equal(job.steps.at(-1).env.CI_MAC_SCHEDULE, 'release-only');
       assert.equal(job.steps.at(-1).env.CI_NATIVE_TOKEN, undefined);
     } else assert.equal(job.permissions, undefined);
   }
+  const selection = workflow.jobs['validation-selection'].steps[0];
+  assert.equal(selection.name, 'Check out ${{ github.sha }} for ${{ github.ref }}');
+  assert.equal(selection.uses, 'actions/checkout@v4');
+  assert.equal(selection.with.ref, '${{ github.sha }}');
+  assert.deepEqual(Object.keys(workflow.jobs).filter(key => [workflow.jobs[key].needs].flat().includes('desktop')), ['local-migration-baseline']);
   const desktop = workflow.jobs.desktop;
   assert.equal(desktop.name, 'desktop-native');
   assert.equal(desktop.steps[0].name, 'Check out ${{ github.sha }} for ${{ github.ref }}');
@@ -792,13 +797,13 @@ test('aggregate checks exactly one scheduled tooling job and all three individua
   }
 });
 
-test('nightly and release checks run the entire required Mac job on the event commit', async () => {
+test('only non-deleted tag pushes and manual dispatch qualify the full Mac suite on the event commit', async () => {
   const product = parse(await readFile(dedicatedPath, 'utf8')).jobs.desktop;
   const workflow = parse(await readFile(path.join(path.dirname(dedicatedPath), 'native-qualification.yml'), 'utf8'));
   assert.deepEqual(Object.keys(workflow).sort(), ['jobs', 'name', 'on', 'permissions']);
   assert.equal(workflow.name, 'Mac native qualification');
   assert.deepEqual(workflow.on, {
-    schedule: [{ cron: '17 9 * * *' }], push: { tags: ['**'] }, workflow_dispatch: {},
+    push: { tags: ['**'] }, workflow_dispatch: {},
   });
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.deepEqual(workflow.jobs, { native: {
@@ -812,6 +817,16 @@ test('concurrency cancels only superseded PRs and cannot coalesce pending pushes
   const workflow = parse(await readFile(dedicatedPath, 'utf8'));
   assert.equal(workflow.concurrency.group, "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}");
   assert.equal(workflow.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' }}");
+});
+
+test('only the four short Linux jobs queue behind their counterparts without replacing pending checks', async () => {
+  const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
+  const queued = Object.keys(jobs).filter(id => jobs[id].concurrency).sort();
+  assert.deepEqual(queued, ['hcp', 'identity', 'postgres', 'restart']);
+  for (const id of queued) {
+    assert.deepEqual(jobs[id].concurrency, { group: 'product-ci-' + id, queue: 'max', 'cancel-in-progress': false });
+    assert.equal(jobs[id].needs, 'validation-selection');
+  }
 });
 
 test('parallel file runners keep all cases and each SQLite process runs Jest in band', async () => {
@@ -832,7 +847,7 @@ const webSetupEnv = lane => ({
   CI_APT_RUNNER: '${{ runner.environment }}',
   WEB_PNPM_CACHE: ['browser', 'dashboard'].includes(lane) ? 'miss' : "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}",
   PLAYWRIGHT_BROWSERS_PATH: '${{ runner.temp }}/playwright',
-  ...(['browser', 'demo'].includes(lane) && { LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1' }),
+  ...(['web', 'browser', 'demo'].includes(lane) && { LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1' }),
 });
 const sqliteRunner = lane => 'node scripts/local-migration/ci-sqlite-suites.mjs ' + lane;
 const portable = 'pnpm --filter desktop test';
@@ -983,7 +998,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     env: { ...process.env, ...scenario.env },
   });
   const browsers = '${{ runner.temp }}/playwright';
-  const overlap = lane => ['browser', 'demo'].includes(lane);
+  const overlap = lane => ['web', 'browser', 'demo'].includes(lane);
   const web = lane => overlap(lane) ? 'node scripts/local-migration/ci-frontend-overlap.mjs ' + lane :
     'node scripts/local-migration/ci-frontend-pair.mjs ' + lane;
   const prepareWeb = 'bash scripts/local-migration/ci-prepare-web.sh';
@@ -991,7 +1006,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   for (const lane of ['web', 'browser', 'dashboard', 'demo']) {
     const steps = jobs[lane].steps;
     assert.deepEqual(steps.filter(step => step.if).map(step => step.uses ?? step.run), lane === 'web'
-      ? ['node scripts/local-migration/ci-web-store.mjs --publish', 'actions/cache/save@v5'] : []);
+      ? ['actions/cache/restore@v5', 'node scripts/local-migration/ci-web-store.mjs --publish', 'actions/cache/save@v5'] : []);
     assert.ok(!commands(lane).includes('pnpm --filter backend prisma:generate'), 'parallel setup owns Prisma');
     const builds = overlap(lane) ? [web(lane)] : [setupWeb(lane), web(lane)];
     assert.ok(!commands(lane).includes(build), 'web setup owns the backend build');
@@ -999,34 +1014,42 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
     assert.ok(!commands(lane).includes(prepareWeb));
     assert.ok(!commands(lane).includes(installBrowserDeps));
     const setup = steps.find(step => step.run === setupWeb(lane));
-    assert.equal(setup['timeout-minutes'], overlap(lane) ? 25 : 22);
+    assert.equal(setup['timeout-minutes'], ['demo', 'browser'].includes(lane) ? 25 : 22);
     assert.deepEqual(setup.env, webSetupEnv(lane));
     assert.deepEqual(commands(lane).filter(command => builds.includes(command)), builds);
     assert.deepEqual(Object.keys(jobs).filter(id => commands(id).includes(web(lane))), [lane]);
-    if (overlap(lane)) assert.equal(steps.at(-2), setup);
+    if (lane === 'web') assert.equal(steps.at(-5), setup);
+    else if (overlap(lane)) assert.equal(steps.at(-2), setup);
     else assert.deepEqual(steps.find(step => step.run === web(lane)).env, {
       PLAYWRIGHT_BROWSERS_PATH: browsers, LOCAL_UI_TEST_TIMING: '1', LOCAL_UI_TEST_PRESTART: '1',
     });
   }
   const common = jobs.web.steps.filter(step =>
     step.name !== 'Bind tracked schema before generation' && step.name !== 'Prepare pnpm indexes for publication' &&
-    step.uses !== 'actions/cache/save@v5').slice(0, -2);
+    step.uses !== 'actions/cache/save@v5').slice(0, -1);
   const uncached = common.filter(step => step.id !== 'downloads').map(step => step.run === setupWeb('web')
-    ? { ...step, run: setupWeb('dashboard'), env: webSetupEnv('dashboard') } : step);
+    ? { ...step, name: 'Install dependencies, generate Prisma, build both apps and install pinned Chromium',
+        run: setupWeb('dashboard'), env: webSetupEnv('dashboard') } : step);
   assert.deepEqual(jobs.dashboard.steps.slice(0, -1), uncached);
   assert.equal(jobs.dashboard.steps.at(-1).run, web('dashboard'));
   assert.equal(jobs.dashboard.steps.at(-1)['timeout-minutes'], 16);
   for (const lane of ['browser', 'demo']) {
-    assert.deepEqual(jobs[lane].steps.slice(0, -2), (lane === 'browser' ? uncached : common).slice(0, -2));
+    const expected = lane === 'browser' ? uncached : common.map(step => {
+      if (step.id !== 'downloads') return step;
+      const { if: webOnly, ...restore } = step;
+      assert.equal(webOnly, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+      return restore;
+    });
+    assert.deepEqual(jobs[lane].steps.slice(0, -2), expected.slice(0, -2));
     assert.equal(jobs[lane].steps.at(-1), jobs.dashboard.steps.at(-2));
   }
-  assert.equal(jobs.web.steps.at(-2).run, web('web'));
-  assert.equal(jobs.web.steps.at(-2)['timeout-minutes'], 11);
-  for (const lane of ['web', 'demo', 'browser']) assert.equal(jobs[lane].steps.at(-2)['working-directory'], undefined);
+  assert.equal(jobs.web.steps.at(-5).run, web('web'));
+  assert.equal(jobs.web.steps.at(-5)['working-directory'], undefined);
+  for (const lane of ['demo', 'browser']) assert.equal(jobs[lane].steps.at(-2)['working-directory'], undefined);
   const demoCommand = 'node --test --test-concurrency=2 examples/demo-10-2026/*.test.mjs';
   const historicalCommands = Object.keys(jobs).flatMap(commands).filter(cmd =>
     cmd.startsWith('node scripts/local-migration/ci-test-partitions.mjs ') ||
-    cmd.startsWith('node scripts/local-migration/ci-frontend-overlap.mjs demo') ||
+    cmd === web('web') || cmd === web('demo') ||
     cmd.startsWith('node scripts/local-migration/ci-frontend-pair.mjs ') || cmd.includes('examples/demo-10-2026/'));
   assert.deepEqual(historicalCommands.sort(), [web('demo'), web('web'), web('dashboard')].sort());
   const maintenance = parse(await readFile(ciPath, 'utf8'));
@@ -1085,7 +1108,7 @@ test('runtime jobs retain finite real suites, prepared builds and local-only env
   assert.equal(jobs.web.steps.at(-1).run, integrity);
 });
 
-test('browser and dashboard use cold private stores while web and demo retain verified downloads and main-only publication', async () => {
+test('PR web builds use a fresh store while demo retains verified downloads and only main publishes', async () => {
   const { jobs } = parse(await readFile(dedicatedPath, 'utf8'));
   const cached = Object.entries(jobs).flatMap(([id, job]) => job.steps
     .filter(step => step.uses?.startsWith('actions/cache/')).map(step => [id, step]));
@@ -1100,6 +1123,8 @@ test('browser and dashboard use cold private stores while web and demo retain ve
     assert.equal(step['continue-on-error'], undefined);
   }
   const downloads = cached[0][1];
+  const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  assert.equal(downloads.if, mainOnly);
   assert.equal(downloads.id, 'downloads');
   assert.match(downloads.with.key, /^web-pnpm-v2-/);
   assert.deepEqual(Object.keys(downloads.with).sort(), ['key', 'path']);
@@ -1113,7 +1138,10 @@ test('browser and dashboard use cold private stores while web and demo retain ve
     assert.equal(steps[install]['continue-on-error'], undefined);
     if (step.uses === 'actions/cache/restore@v5') {
       assert.ok(steps.indexOf(step) < install);
-      assert.deepEqual(step, downloads);
+      const { if: condition, ...restore } = step;
+      assert.equal(condition, lane === 'web' ? mainOnly : undefined);
+      assert.deepEqual({ ...restore, if: mainOnly }, downloads);
+      assert.equal(steps[install].env.WEB_PNPM_CACHE, "${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}");
     } else {
       assert.equal(steps.indexOf(step), install + 3);
       assert.equal(steps[install + 2].run, 'node scripts/local-migration/ci-web-store.mjs --publish');
@@ -1230,28 +1258,30 @@ test('contracts always execute actual documentation consumers and gate behavior 
   assert.doesNotMatch(commands, /pnpm --filter (?:backend|web) build/);
 });
 
-test('daily scheduling preserves every Linux decision and fails closed on bad policy or checkout', async () => {
+test('release-only Mac policy preserves every Linux decision and fails closed on bad policy or checkout', async () => {
   await policyFixture(async f => {
     await f.put('apps/desktop/native/menu.m');
     await f.commit();
     const normal = await f.detect();
     assert.equal(normal.lanes.desktop, true);
-    f.environment.CI_MAC_SCHEDULE = 'daily';
-    const daily = await f.detect();
-    assert.deepEqual(daily.lanes, { ...normal.lanes, desktop: false });
-    assert.notEqual(daily.binding, normal.binding);
-    assert.equal(daily.nativeReuse, null);
-    const exported = { profile: daily.profile, binding: daily.binding, lanes: daily.lanes };
+    f.environment.CI_MAC_SCHEDULE = 'release-only';
+    const routine = await f.detect();
+    assert.deepEqual(routine.lanes, { ...normal.lanes, desktop: false });
+    assert.notEqual(routine.binding, normal.binding);
+    assert.equal(routine.nativeReuse, null);
+    const exported = { profile: routine.profile, binding: routine.binding, lanes: routine.lanes };
     const actual = { selection: 'success', contracts: 'success',
-      ...Object.fromEntries(CI_LANES.map(k => [k, daily.lanes[k] ? 'success' : 'skipped'])) };
-    validateSelectionResults(daily, exported, actual);
+      ...Object.fromEntries(CI_LANES.map(k => [k, routine.lanes[k] ? 'success' : 'skipped'])) };
+    validateSelectionResults(routine, exported, actual);
     for (const desktop of [undefined, 'success', 'cancelled', 'failure']) {
-      assert.throws(() => validateSelectionResults(daily, exported, { ...actual, desktop }));
+      assert.throws(() => validateSelectionResults(routine, exported, { ...actual, desktop }));
     }
-    assert.throws(() => validateSelectionResults(daily, exported, { ...actual, governance: 'skipped' }));
-    f.environment.CI_MAC_SCHEDULE = 'never';
-    await assert.rejects(f.detect(), /classification/);
-    f.environment.CI_MAC_SCHEDULE = 'daily';
+    assert.throws(() => validateSelectionResults(routine, exported, { ...actual, governance: 'skipped' }));
+    for (const invalid of ['daily', 'never', '']) {
+      f.environment.CI_MAC_SCHEDULE = invalid;
+      await assert.rejects(f.detect(), /classification/);
+    }
+    f.environment.CI_MAC_SCHEDULE = 'release-only';
     await f.put('dirty');
     await assert.rejects(f.detect(), /clean checkout/);
   });
@@ -1286,12 +1316,14 @@ test('selection CLI binds lane outputs and actual needs without exposing raw fil
       await assert.rejects(run('--aggregate', { NEEDS_JSON: '{}' }));
       await assert.rejects(run('--select', { GITHUB_SHA: f.base }));
       assert.equal(await readFile(output, 'utf8'), exports, 'failure exports no success');
-      f.environment.CI_MAC_SCHEDULE = 'daily';
-      const daily = await f.detect();
-      const selected = { profile: daily.profile, lanes: JSON.stringify(daily.lanes), binding: daily.binding };
+      f.environment.CI_MAC_SCHEDULE = 'release-only';
+      const routine = await f.detect();
+      const selected = { profile: routine.profile, lanes: JSON.stringify(routine.lanes), binding: routine.binding };
       const scheduled = { ...needs, desktop: { result: 'skipped' },
         'validation-selection': { result: 'success', outputs: selected } };
-      assert.match((await run('--aggregate', { NEEDS_JSON: JSON.stringify(scheduled) })).stdout, /Mac coverage runs daily/);
+      const macPolicy = /Mac qualification runs only on tag pushes or manual dispatch/;
+      assert.match((await run('--select')).stdout, macPolicy);
+      assert.match((await run('--aggregate', { NEEDS_JSON: JSON.stringify(scheduled) })).stdout, macPolicy);
       await assert.rejects(run('--aggregate'), /mismatch/);
       for (const outcome of ['failure', 'cancelled']) {
         const bad = { ...scheduled, demo: { result: outcome }, '::private': { result: 'failure' } };

@@ -32,11 +32,20 @@ function cacheLookups(options, hits) {
 
   function cached(key) {
     const results = new Map();
+    // An exact positive belongs only to this collector and this callback.
+    // Never promote an ancestor readlink exception into a stat or file read.
     return async file => {
+      if (hits && results.has(file)) {
+        if (key === 'stat') hits.statHits++;
+        else if (key === 'readlink') hits.readlinkHits++;
+        else hits.packageHits++;
+        return results.get(file);
+      }
       // NFT walks up to these same three directories for every dependency.
       // Only reuse the nonlink answer. Root stats and contents can change.
       if (hits && key === 'readlink' && (file === base || file === modules || file === virtualStore)) {
         if (!(await lookup(file))?.isDirectory()) return options.readlink(file);
+        results.set(file, null);
         hits.readlinkHits++;
         return null;
       }
@@ -47,8 +56,8 @@ function cacheLookups(options, hits) {
       if (!info || (key === 'readFile' && !info.isFile())) return options[key](file);
       // Only the pinned collector has known stat/readlink semantics. Its
       // callbacks return Stats and null respectively for a proven nonlink.
-      if (hits && key === 'stat') { hits.statHits++; return info; }
-      if (hits && key === 'readlink') { hits.readlinkHits++; return null; }
+      if (hits && key === 'stat') { results.set(file, info); hits.statHits++; return info; }
+      if (hits && key === 'readlink') { results.set(file, null); hits.readlinkHits++; return null; }
       if (results.has(file)) {
         if (hits) hits.packageHits++;
         return results.get(file);

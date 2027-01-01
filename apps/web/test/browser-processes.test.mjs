@@ -1,12 +1,134 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
+import { initializeAhead, prepareSource, sourcePhase } from './hcp-source-fixture.mjs';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
+import { startContributorPair, waitForContributorOutput } from './contributor-fixture.mjs';
 import { declineCheck } from './hcp-decline.mjs';
-import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareUi, startBrowser, waitForStore } from './browser-processes.mjs';
-import { dashboardSeedSlot, modelUiSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
+import { cachedFixtureCli, contributorCacheEnv, fixtureCacheEnv, prepareDraftPair, prepareUi, runContributorTabs, startBrowser, waitForStore } from './browser-processes.mjs';
+import { demoSeedSlot, modelUiSlot, ownUiServer, prestartSlot, prepareSpareStore, spareUi } from './fixture-server.mjs';
 import { fixtureCommands, readFixtureReceipts, runFixtureCommands } from './fixture-admin.mjs';
+
+const origin = 'http://127.0.0.1:1234';
+const timing = { phase: () => () => {} };
+function probeBrowser(navigate, onClose) {
+  const tabs = [];
+  return {
+    tabs,
+    async newPage() {
+      const tab = {
+        index: tabs.length, closed: 0,
+        async route(pattern, guard) {
+          assert.equal(pattern, '**/*');
+          for (const [url, expected] of [[origin + '/dashboard', 'continue'], [origin + '0', 'abort']]) {
+            const result = guard({ request: () => ({ url: () => url }), continue: () => 'continue', abort: () => 'abort' });
+            assert.equal(result, expected);
+          }
+          tab.guarded = true;
+        },
+        async goto(url) {
+          assert.ok(tab.guarded);
+          assert.equal(url, origin + '/dashboard');
+          await navigate?.(tab);
+        },
+        async close() { tab.closed++; onClose?.(tab); },
+      };
+      tabs.push(tab);
+      return tab;
+    },
+  };
+}
+
+test('a profile draft can overlap one locked peer only after the first navigation', async () => {
+  for (const prestart of [true, false]) {
+    const events = [];
+    let count = 0;
+    const pair = await prepareDraftPair({ prestart, timing }, async () => {
+      const id = ++count;
+      events.push('open' + id);
+      await Promise.resolve();
+      events.push('ready' + id);
+      return id;
+    }, async tab => {
+      events.push('edit' + tab);
+      await new Promise(resolve => setImmediate(resolve));
+      events.push('drafted');
+    });
+    assert.deepEqual(pair, [1, 2]);
+    assert.deepEqual(events, ['open1', 'ready1', 'edit1', ...(prestart
+      ? ['open2', 'ready2', 'drafted'] : ['drafted', 'open2', 'ready2'])]);
+  }
+});
+
+test('a failed draft or locked peer drains the other operation and reports both failures', async () => {
+  for (const fault of ['edit', 'peer', 'both']) {
+    let count = 0;
+    const finished = [];
+    const task = async name => {
+      if (fault !== name) await new Promise(resolve => setImmediate(resolve));
+      finished.push(name);
+      if (fault === name || fault === 'both') throw Error(name);
+    };
+    await assert.rejects(prepareDraftPair({ prestart: true, timing },
+      () => ++count === 1 ? 1 : task('peer'), () => task('edit')), error => {
+      if (fault === 'both') assert.deepEqual(error.errors.map(e => e.message), ['edit', 'peer']);
+      else assert.equal(error.message, fault);
+      return true;
+    });
+    assert.deepEqual(finished.sort(), ['edit', 'peer']);
+  }
+});
+
+test('contributor session probes prepare at most one fresh locked tab and claim strictly in order', async () => {
+  for (const prestart of [false, true]) {
+    const browser = probeBrowser();
+    const visits = [];
+    await runContributorTabs(browser, origin, [0, 1, 2], { prestart, timing }, async (index, tab) => {
+      assert.equal(tab.index, index);
+      assert.equal(tab.closed, 0);
+      assert.equal(browser.tabs.length, Math.min(3, index + (prestart ? 2 : 1)));
+      if (index) assert.equal(browser.tabs[index - 1].closed, 1);
+      visits.push(index);
+    });
+    assert.deepEqual(visits, [0, 1, 2]);
+    assert.deepEqual(browser.tabs.map(tab => tab.closed), [1, 1, 1]);
+  }
+});
+
+test('failed contributor probes drain late tabs and preserve early navigation errors', async () => {
+  for (const fault of ['navigation', 'probe', 'both']) {
+    const wait = Promise.withResolvers();
+    const firstClosed = Promise.withResolvers();
+    const browser = probeBrowser(async tab => {
+      if (!tab.index) return;
+      if (fault === 'probe') await wait.promise;
+      else throw Error('navigation');
+    }, tab => {
+      if (!tab.index) firstClosed.resolve();
+    });
+    const run = runContributorTabs(browser, origin, [0, 1, 2], { prestart: true, timing }, async index => {
+      assert.equal(index, 0);
+      await new Promise(resolve => setImmediate(resolve));
+      if (fault !== 'navigation') throw Error('probe');
+    });
+    const failed = assert.rejects(run, error => {
+      if (fault === 'both') assert.deepEqual(error.errors.map(e => e.message), ['probe', 'navigation']);
+      else assert.equal(error.message, fault);
+      return true;
+    });
+    if (fault === 'probe') {
+      // The active probe has failed and its tab is closed. The pending
+      // navigation must still be owned until it completes and closes.
+      await Promise.race([firstClosed.promise, failed]);
+      assert.deepEqual(browser.tabs.map(tab => tab.closed), [1, 0]);
+      wait.resolve();
+    }
+    await failed;
+    assert.deepEqual(browser.tabs.map(tab => tab.closed), [1, 1]);
+  }
+});
 
 test('prepared model peers are single-use and only plain model cases can claim them', async () => {
   let launches = 0;
@@ -113,33 +235,60 @@ test('one full seed is reserved per claim and disposal waits for even a failed i
   assert.deepEqual(removed, [2]);
 });
 
-test('only full dashboard demos claim a preloaded store, once per fresh root', async () => {
-  const full = { demo: true, demoSample: 'full' };
-  const disabled = dashboardSeedSlot(false, () => assert.fail('unexpected preparation'));
+for (const sample of ['full', 'readable-work']) test(sample === 'full'
+  ? 'only full dashboard demos claim a preloaded store, once per fresh root'
+  : 'only readable-work demos claim a compact store, once per fresh root', async () => {
+  const matching = { demo: true, demoSample: sample };
+  const disabled = demoSeedSlot(false, sample, () => assert.fail('unexpected preparation'));
   disabled.fill();
-  assert.equal(disabled.take(full), undefined);
+  assert.equal(disabled.take(matching), undefined);
   await disabled.close();
 
   let created = 0;
   const removed = [];
-  const slot = dashboardSeedSlot(true, () => prepareSpareStore(
+  const slot = demoSeedSlot(true, sample, () => prepareSpareStore(
     { root: ++created }, async ({ root }) => root, root => removed.push(root)));
-  assert.equal(slot.take(full), undefined); // Filtered run without the preceding test.
+  assert.equal(slot.take(matching), undefined); // Filtered run without the preceding test.
   slot.fill();
   for (const options of [{ demo: false }, { model: true }, { healthDemo: true },
-    { demoSample: 'categories' }, { demoSample: 'refresh' }, { demoSample: 'readable-work' }]) {
-    assert.equal(slot.take({ ...full, ...options }), undefined);
+    { demoSample: 'categories' }, { demoSample: 'refresh' }, { demoSample: sample === 'full' ? 'readable-work' : 'full' }]) {
+    assert.equal(slot.take({ ...matching, ...options }), undefined);
   }
   slot.fill();
-  const first = slot.take(full);
+  const first = slot.take(matching);
   assert.equal(await first.ready, 1);
-  assert.equal(slot.take(full), undefined);
+  assert.equal(slot.take(matching), undefined);
   slot.fill();
   await slot.close(); // The next test was filtered out.
   assert.deepEqual(removed, [2]);
   await first.dispose();
   assert.deepEqual(removed, [2, 1]);
 });
+
+for (const mode of ['healthDemo', 'model']) {
+  test('only the matching full ' + mode + ' case can claim a fresh seed', async () => {
+    const full = { demo: true, demoSample: 'full' };
+    const matching = { ...full, [mode]: true };
+    const removed = [];
+    let created = 0;
+    const slot = demoSeedSlot(true, 'full', () => prepareSpareStore(
+      { root: ++created }, async ({ root }) => root, root => removed.push(root)), { [mode]: true });
+    assert.equal(slot.take(matching), undefined);
+    slot.fill();
+    for (const other of [full, { ...full, [mode === 'model' ? 'healthDemo' : 'model']: true },
+      { ...full, model: true, healthDemo: true }, { ...matching, demo: false },
+      { ...matching, sharing: true }, { ...matching, demoSample: 'categories' }]) {
+      assert.equal(slot.take(other), undefined);
+    }
+    const claimed = slot.take(matching);
+    assert.equal(await claimed.ready, 1);
+    assert.equal(slot.take(matching), undefined);
+    slot.fill();
+    await slot.close();
+    await claimed.dispose();
+    assert.deepEqual(removed, [2, 1]);
+  });
+}
 
 test('early seed rejection reaches the claiming test without an unhandled rejection', async () => {
   const spare = prepareSpareStore({ root: 1 }, async () => { throw new Error('setup failed'); });
@@ -549,4 +698,153 @@ test('HCP shutdown starts both closes and drains the survivor after a synchronou
     assert.equal(trace[0].browserClosed, failing !== 'browser');
     assert.equal(trace[0].helperClosed, failing !== 'helper');
   }
+});
+
+test('contributor waits arm before writing, ignore old text and accept only complete new replies', async () => {
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), exitCode: null, signalCode: null });
+  let text = 'Unlock file: earlier\n';
+  child.stdout.on('data', chunk => { text += chunk; });
+  const offset = text.length;
+  const reply = await waitForContributorOutput(child, () => /Unlock file: (.+)\n/.exec(text.slice(offset)),
+    1000, 'unlock', () => {
+      child.stdout.write('Unlock fi');
+      child.stdout.write('le: fresh');
+      child.stdout.write('-only\n');
+    });
+  assert.equal(reply[1], 'fresh-only');
+  assert.equal(await waitForContributorOutput(child, () => text.includes('earlier'), 1000, 'ready'), true);
+  const prompt = waitForContributorOutput(child, () => text.includes('Type approve'), 1000, 'confirm');
+  child.stdout.write('Type app');
+  child.stdout.write('rove');
+  assert.equal(await prompt, true);
+  assert.equal(child.stdout.listenerCount('data'), 1);
+  assert.equal(child.listenerCount('close'), 0);
+});
+
+test('contributor waits remove listeners on failure, timeout, partial prompts and exit', async () => {
+  for (const event of ['close', 'error', 'timeout', 'write', 'already closed']) {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(), exitCode: event === 'already closed' ? 1 : null, signalCode: null,
+    });
+    const denied = waitForContributorOutput(child, () => false, 20, 'ready', () => {
+      if (event === 'write') throw Error('write');
+      if (event === 'close') child.emit('close');
+      if (event === 'error') child.emit('error', Error('private'));
+    });
+    await assert.rejects(denied, /ready|write/);
+    assert.equal(child.stdout.listenerCount('data'), 0);
+    assert.equal(child.listenerCount('close'), 0);
+    assert.equal(child.listenerCount('error'), 0);
+  }
+});
+
+test('contributor startup joins both launches and owns even a late browser on provider failure', { timeout: 5000 }, async () => {
+  const hooks = [];
+  const launched = Promise.withResolvers();
+  let closed = 0;
+  const result = startContributorPair({ after: f => hooks.push(f) }, async () => {
+    await launched.promise;
+    throw Error('provider');
+  }, async () => {
+    launched.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    return { close: () => { closed++; } };
+  });
+  await assert.rejects(result, /provider/);
+  for (const hook of hooks) await hook();
+  assert.equal(closed, 1);
+  const failures = ['provider', 'browser'].map(name => () => { throw Error(name); });
+  await assert.rejects(startContributorPair({ after: f => hooks.push(f) }, ...failures), error => {
+    assert.deepEqual(error.errors.map(e => e.message), ['provider', 'browser']);
+    return true;
+  });
+});
+
+async function tryPort(port) {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve));
+  await new Promise(resolve => server.close(resolve));
+}
+
+// Capture the synthetic phases locally so only real HCP runs emit CI samples.
+function captureSourcePhases() {
+  const completed = [];
+  return { completed, options: { ahead: true, phase: name => () => completed.push(name) } };
+}
+
+test('source reservation survives initialization and releases only on claim or joined disposal', async () => {
+  for (const claim of [true, false]) {
+    const initialized = Promise.withResolvers(), work = Promise.withResolvers();
+    const removed = [];
+    const { completed, options } = captureSourcePhases();
+    const slot = prestartSlot(() => prepareSource('private', async (root, port) => {
+      assert.equal(root, 'private');
+      initialized.resolve(port);
+      await work.promise;
+    }, root => removed.push(root), options));
+    slot.fill();
+    const port = await initialized.promise;
+    const spare = claim ? slot.take() : undefined;
+    const draining = claim ? undefined : slot.close();
+    await assert.rejects(tryPort(port), { code: 'EADDRINUSE' });
+    assert.deepEqual(removed, []);
+    work.resolve();
+    if (claim) {
+      await new Promise(resolve => setImmediate(resolve));
+      await assert.rejects(tryPort(port), { code: 'EADDRINUSE' });
+      await spare.claim();
+      assert.equal(slot.take(), undefined);
+    }
+    await draining;
+    await tryPort(port);
+    assert.deepEqual(removed, claim ? [] : ['private']);
+    assert.deepEqual(completed, claim ? ['initialize-ahead', 'claim'] : ['initialize-ahead']);
+  }
+});
+
+test('failed source preparation releases the port and fails the claimant or unused spare cleanup', async () => {
+  for (const method of ['claim', 'dispose']) {
+    let port, removed;
+    const { completed, options } = captureSourcePhases();
+    const spare = prepareSource('private', async (_, assigned) => {
+      port = assigned;
+      throw new Error('failed initialization');
+    }, root => { removed = root; }, options);
+    await new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(spare[method](), /failed initialization/);
+    await tryPort(port);
+    assert.equal(removed, method === 'dispose' ? 'private' : undefined);
+    assert.deepEqual(completed, method === 'claim' ? ['initialize-ahead', 'claim'] : ['initialize-ahead']);
+  }
+});
+
+test('source initialization requires a positive acknowledgement and successful worker exit', async () => {
+  for (const mode of ['ok', 'error', 'early', 'failed', 'timeout']) {
+    const worker = new EventEmitter();
+    worker.terminate = () => setImmediate(() => worker.emit('exit', 1));
+    let exited = false;
+    worker.once('exit', () => { exited = true; });
+    const result = initializeAhead('private', 12345, options => {
+      assert.deepEqual(options.workerData, { sandbox: 'private', port: 12345 });
+      return worker;
+    }, mode === 'timeout' ? 1 : 1000);
+    if (mode === 'error') worker.emit('error', new Error('worker failed'));
+    if (mode !== 'early') worker.emit('message', 'ready');
+    if (mode !== 'timeout') worker.emit('exit', mode === 'failed' ? 1 : 0);
+    if (mode === 'ok') await result;
+    else await assert.rejects(result, /worker failed|before successful|timed out/);
+    assert.equal(exited, true);
+  }
+});
+
+test('source phases report only fixed labels and durations and tolerate disabled or failed output', () => {
+  const lines = [];
+  for (const [phase, enabled] of [['private', true], ['serve', false], ['serve', true]]) {
+    sourcePhase(phase, enabled, line => lines.push(JSON.parse(line)))();
+  }
+  sourcePhase('serve', true, () => { throw new Error('write failed'); })();
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0], { type: 'context-router.hcp-source-timing', version: 1,
+    phase: 'serve', elapsedMs: lines[0].elapsedMs });
+  assert.ok(Number.isSafeInteger(lines[0].elapsedMs) && lines[0].elapsedMs >= 0);
 });

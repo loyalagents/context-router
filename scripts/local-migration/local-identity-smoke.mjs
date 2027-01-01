@@ -1069,7 +1069,7 @@ async function runAdminCommand({
   diagnosticsDirectory,
   journal,
   signal,
-  verifyArtifact,
+  verifyArtifact, beginProbe,
 }) {
   const resourceId = `local-identity-admin-${number}`;
   await journal.acquiring({
@@ -1079,6 +1079,7 @@ async function runAdminCommand({
     identity: { operation },
     recovery: "Terminate the owned local identity admin process group if it is still running.",
   });
+  const timing = beginProbe?.(resourceId);
   const handle = createGatedNodeChild({
     entrypoint,
     operation,
@@ -1096,12 +1097,14 @@ async function runAdminCommand({
       resourceId,
       identity: { operation },
     });
+    timing?.execution();
     result = await withinDeadline(
       handle.result,
       30_000,
       "local identity admin command timed out",
       () => terminateProcessGroup(handle.child, "SIGKILL"),
     );
+    timing?.shutdown();
     await waitForProcessGroupExit(handle.child.pid);
     if (
       result.code !== 0 ||
@@ -1112,7 +1115,7 @@ async function runAdminCommand({
     ) {
       throw fixedError("local identity admin command failed its fixed contract");
     }
-    await verifyArtifact();
+    await verifyArtifact(timing);
     await writeFile(
       path.join(diagnosticsDirectory, `local-identity-admin-${number}.log`),
       result.stdout,
@@ -1200,7 +1203,7 @@ async function runPreview({
   diagnosticsDirectory,
   journal,
   signal,
-  verifyArtifact,
+  verifyArtifact, beginProbe,
 }) {
   const resourceId = `local-identity-preview-${number}`;
   const before = await assertStateArtifact(stateRoot);
@@ -1211,6 +1214,7 @@ async function runPreview({
     identity: { generation, requestedSignal, expectedExitCode },
     recovery: "Terminate the owned local identity preview process group if it is still running.",
   });
+  const timing = beginProbe?.(resourceId);
   const handle = createGatedNodeChild({
     entrypoint,
     operation: "preview",
@@ -1230,6 +1234,7 @@ async function runPreview({
       identity: { generation, requestedSignal, expectedExitCode },
     });
     await waitForReadiness(handle);
+    timing?.execution();
     listenerCount = await countListeningSockets(handle.child.pid, {
       cwd,
       env: buildListenerInspectionEnvironment(environment),
@@ -1251,6 +1256,7 @@ async function runPreview({
         readinessVersion: 1,
       },
     });
+    timing?.shutdown();
     if (!terminateProcessGroup(handle.child, requestedSignal)) {
       throw fixedError("local identity preview signal delivery failed");
     }
@@ -1277,7 +1283,7 @@ async function runPreview({
     if (!after.bytes.equals(before.bytes)) {
       throw fixedError("local identity preview changed identity state");
     }
-    await verifyArtifact();
+    await verifyArtifact(timing);
     await writeFile(
       path.join(diagnosticsDirectory, `local-identity-preview-${number}.log`),
       result.stdout,
@@ -1347,6 +1353,7 @@ export async function runLocalIdentitySmoke({
   signal,
   migrateDatabase,
   verifyArtifact = async () => {},
+  beginProbe,
   commandRunner = runCommand,
   query = queryDatabase,
 }) {
@@ -1401,7 +1408,7 @@ export async function runLocalIdentitySmoke({
   let primaryError;
   let result;
   try {
-    await verifyArtifact();
+    await verifyArtifact(beginProbe?.("local-identity-before"));
     administration = await prepareLocalIdentityTlsPostgres({
       repositoryRoot,
       diagnosticsDirectory,
@@ -1455,7 +1462,7 @@ export async function runLocalIdentitySmoke({
       diagnosticsDirectory,
       journal,
       signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     await journal.acquired("local-identity-state", {
       identity: { initialized: true },
@@ -1474,7 +1481,7 @@ export async function runLocalIdentitySmoke({
       diagnosticsDirectory,
       journal,
       signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     const recoveredInitial = await assertStateArtifact(stateRoot);
     assertStateBytesUnchanged(initial.bytes, recoveredInitial.bytes);
@@ -1493,7 +1500,7 @@ export async function runLocalIdentitySmoke({
       diagnosticsDirectory,
       journal,
       signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
 
     const userRows = await query(
@@ -1526,7 +1533,7 @@ export async function runLocalIdentitySmoke({
       diagnosticsDirectory,
       journal,
       signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     const rotated = await assertStateArtifact(stateRoot);
     registerCanary(rotated.state.credential);
@@ -1548,7 +1555,7 @@ export async function runLocalIdentitySmoke({
       diagnosticsDirectory,
       journal,
       signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     const recoveredRotation = await assertStateArtifact(stateRoot);
     assertStateBytesUnchanged(rotated.bytes, recoveredRotation.bytes);
@@ -1567,7 +1574,7 @@ export async function runLocalIdentitySmoke({
       diagnosticsDirectory,
       journal,
       signal,
-      verifyArtifact,
+      verifyArtifact, beginProbe,
     });
     const bindings = await query(
       repositoryRoot,
@@ -1602,7 +1609,7 @@ export async function runLocalIdentitySmoke({
         providerBindings: 2,
       },
     });
-    await verifyArtifact();
+    await verifyArtifact(beginProbe?.("local-identity-after"));
     result = {
       previews: 2,
       tlsVerified: true,

@@ -14,12 +14,14 @@ const postgresGroups = {
   identity: [path.join(apps, 'backend/test/integration/local-identity.repository.spec.ts')],
 };
 const webFiles = (...names) => names.map(name => path.join(webRoot, name + '.test.mjs'));
+const profileSwitch = 'profile-switch-browser';
 const webGroups = {
   browser: webFiles('demo-activity-browser'),
   oauth: webFiles('hcp-oauth-browser'),
   permissions: webFiles('permissions-browser'),
-  snapshots: webFiles('saved-snapshot-browser', 'saved-snapshot-writes-browser'),
-  dashboard: webFiles('demo-browser', 'demo-launch-browser', 'session-browser', 'uncertain-refresh-browser'),
+  snapshots: webFiles('saved-snapshot-browser'),
+  // Node sorts file paths. Keep the three longer journeys ahead of the two shorter files.
+  dashboard: webFiles('demo-browser', 'demo-launch-browser', profileSwitch, 'session-browser', 'uncertain-refresh-browser'),
   demo: webFiles('grant-browser'),
   source: webFiles('hcp-source-browser'),
 };
@@ -49,14 +51,33 @@ export function partition(files, lane) {
   return lane === remainder ? rest : groups[lane];
 }
 
+const staged = {
+  contributor: webFiles('app-contributor-browser'),
+  'client-names': webFiles('client-names'),
+  boundary: webFiles('contributor-boundary-browser'),
+  access: webFiles('contributor-access-browser'),
+};
+
 export function webArguments(lane) {
-  assert.ok(lane === 'web' || Object.hasOwn(webGroups, lane));
+  const serial = Object.hasOwn(staged, lane) || lane === 'web-rest';
+  const group = serial ? 'web' : lane;
+  assert.ok(group === 'web' || Object.hasOwn(webGroups, group));
   const files = readdirSync(webRoot).filter(name => name.endsWith('.test.mjs')).sort()
     .map(name => path.join(webRoot, name));
-  const selected = partition(files, lane);
-  // Keep snapshots pinned and individually runnable, but share the two
-  // frontend-build file slots with the shorter web tests in CI.
-  if (lane === 'web') selected.push(...partition(files, 'snapshots'));
+  let selected = partition(files, group);
+  // The standalone web command keeps the journey extracted from app-contributor.
+  // In CI the dashboard command owns it, so web-rest must leave it out.
+  if (lane === 'web') selected.push(...webFiles(profileSwitch));
+  if (group === 'web') selected.push(...partition(files, 'snapshots'));
+  // CI schedules the staged files separately. The standalone web command
+  // still runs all of them, including the access and HTTP checks.
+  if (serial) {
+    const moved = Object.values(staged).flat();
+    for (const file of moved) assert.ok(selected.includes(file), 'Missing staged web test: ' + path.basename(file));
+    selected = lane === 'web-rest' ? selected.filter(file => !moved.includes(file)) : staged[lane];
+    assert.ok(selected.length, 'Empty frontend worker');
+    return ['--unhandled-rejections=strict', '--test', '--test-concurrency=1', ...selected];
+  }
   return ['--unhandled-rejections=strict', '--test', '--test-concurrency=2', ...selected];
 }
 
@@ -69,11 +90,19 @@ export function historicalArguments(lane) {
   return ['--test', '--test-concurrency=2', ...partition(files, lane)];
 }
 
-// withFrontendSuites owns timing, deadlines and temporary directories.
+export function reporterArguments(lane) {
+  const reporter = new URL('./ci-frontend-timing.mjs', import.meta.url);
+  reporter.searchParams.set('suite', lane);
+  return ['--test-reporter=spec', '--test-reporter-destination=stdout',
+    '--test-reporter=' + reporter.href, '--test-reporter-destination=stdout'];
+}
+
+// withFrontendSuites owns command timing, deadlines and temporary directories.
 function main() {
   const lane = process.argv[2];
   const args = lane === 'historical' || Object.hasOwn(historicalGroups, lane)
     ? historicalArguments(lane) : webArguments(lane);
+  args.unshift(...reporterArguments(lane));
   const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;

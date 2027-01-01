@@ -25,9 +25,12 @@ function valueText(state: unknown): string | null {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? null;
 }
 /** Callers render this only when the event's values may be shown. */
-export function DemoBeforeAfter({ before, after }: { before: unknown; after: unknown }) {
+export function DemoBeforeAfter({ before, after, eventType }: { before: unknown; after: unknown; eventType: string }) {
   const from = valueText(before), to = valueText(after);
   if (from === null && to === null) return null;
+  // A suggestion is not a saved value; label it so it cannot read as one.
+  const proposal = eventType === 'PREFERENCE_SUGGESTION_REJECTED' ? 'Rejected suggestion, not saved' : eventType === 'PREFERENCE_SUGGESTED_UPSERTED' ? 'Suggested, not saved' : null;
+  if (proposal) return <div className="demo-change"><div><small>{proposal}</small>{to ?? from}</div></div>;
   return <div className="demo-change"><div><small>Before</small>{from ?? 'Nothing saved'}</div><div><small>After</small>{to ?? 'Removed'}</div></div>;
 }
 

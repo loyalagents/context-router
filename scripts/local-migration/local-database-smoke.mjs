@@ -146,6 +146,7 @@ export async function runLocalDatabaseSmoke({
   environment = process.env,
   signal,
   verifyArtifact = async () => {},
+  beginProbe,
   terminateChild = terminateAndReapJournaledNodeChild,
 }) {
   let canonicalParent;
@@ -200,6 +201,7 @@ export async function runLocalDatabaseSmoke({
       recovery:
         "Terminate and reap only the recorded owned local database child process group.",
     });
+    const timing = beginProbe?.(id);
     const handle = createGatedNodeChild({
       entrypoint: probe
         ? path.join(directory, "fixtures/local-database-probe.cjs")
@@ -238,6 +240,7 @@ export async function runLocalDatabaseSmoke({
             }
           })(),
         );
+        timing?.execution();
         listenerCount = await countListeningSockets(handle.child.pid, {
           cwd,
           env: buildListenerInspectionEnvironment(environment),
@@ -252,9 +255,11 @@ export async function runLocalDatabaseSmoke({
             expectedExitCode: previewSignal === "SIGTERM" ? 143 : 130,
           },
         });
+        timing?.shutdown();
         process.kill(-handle.child.pid, previewSignal);
-      }
+      } else timing?.execution();
       result = await bounded(handle.result);
+      if (!previewSignal) timing?.shutdown();
       await gone(handle.child.pid);
       owned.reaped = true;
       assertLocalDatabaseChildResult(
@@ -273,7 +278,7 @@ export async function runLocalDatabaseSmoke({
               }) + "\n",
       );
       if (probe) probes.push(decodeLocalDatabaseProbe(result.stdout));
-      await verifyArtifact();
+      await verifyArtifact(timing);
       await journal.acquired(id, {
         identity: {
           exitCode: result.code,

@@ -27,7 +27,7 @@ jobs:
       lanes: ${{ steps.selection.outputs.lanes }}
       tooling: ${{ steps.selection.outputs.tooling }}
     steps:
-      # A Mac that never acquires a runner has no checkout step of its own.
+      # Record the tested merge separately from the PR head.
       - name: Check out ${{ github.sha }} for ${{ github.ref }}
         uses: actions/checkout@v4
         with:
@@ -42,7 +42,7 @@ jobs:
         timeout-minutes: 2
         id: selection
         env:
-          CI_MAC_SCHEDULE: daily
+          CI_MAC_SCHEDULE: release-only
   contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -160,7 +160,13 @@ jobs:
         run: node scripts/local-migration/ci-sqlite-suites.mjs sqlite
         timeout-minutes: 10
     name: sqlite-tests
+  # Queue matching short jobs across runs to leave capacity for longer suites.
+  # Each group keeps its own pending jobs, including every main push.
   hcp:
+    concurrency:
+      group: product-ci-hcp
+      queue: max
+      cancel-in-progress: false
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).hcp) }}
     runs-on: ubuntu-latest
@@ -235,6 +241,10 @@ jobs:
         timeout-minutes: 11
     name: sqlite-governance-tests
   postgres:
+    concurrency:
+      group: product-ci-postgres
+      queue: max
+      cancel-in-progress: false
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).postgres) }}
     runs-on: ubuntu-latest
@@ -299,6 +309,10 @@ jobs:
           - 5433:5432
         options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test" --health-interval 2s --health-timeout 5s --health-retries 25
   identity:
+    concurrency:
+      group: product-ci-identity
+      queue: max
+      cancel-in-progress: false
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).identity) }}
     runs-on: ubuntu-latest
@@ -359,8 +373,9 @@ jobs:
           echo "MIGRATION_GATE_TRACKED_SDL_SHA256=$(git show HEAD:apps/backend/src/schema.gql | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
           echo "MIGRATION_GATE_DIAGNOSTICS_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
         timeout-minutes: 1
-      - &web-downloads
-        name: Restore pnpm downloads
+      # A skipped restore gives the same private, verified install as a miss.
+      - name: Restore pnpm downloads
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/restore@v5
         id: downloads
         with: &web-downloads-key
@@ -386,12 +401,14 @@ jobs:
           restore-keys: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-
           key: playwright-fonts-${{ runner.arch }}-${{ steps.fonts.outputs.image }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/local-migration/ci-chromium-fonts.mjs') }}
         timeout-minutes: 2
-      - name: Install dependencies, generate Prisma, build both apps and install pinned Chromium
+      - name: Build both apps and run contributor journeys, HTTP boundary, AI, client history, helpers and saved snapshots
         run: node scripts/local-migration/ci-frontend-overlap.mjs web
         env:
           CI_APT_RUNNER: ${{ runner.environment }}
           WEB_PNPM_CACHE: ${{ steps.downloads.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
+          LOCAL_UI_TEST_TIMING: "1"
+          LOCAL_UI_TEST_PRESTART: "1"
         timeout-minutes: 22
       - &font-save
         name: Collect verified Ubuntu font archives
@@ -406,13 +423,6 @@ jobs:
         uses: actions/cache/save@v5
         with: *web-downloads-key
         timeout-minutes: 2
-      - name: AI, contributor, client names, browser helpers and saved snapshots
-        run: node scripts/local-migration/ci-frontend-pair.mjs web
-        timeout-minutes: 11
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
-          LOCAL_UI_TEST_TIMING: "1"
-          LOCAL_UI_TEST_PRESTART: "1"
       - name: Verify generated clients and tracked SDL
         run: node scripts/local-migration/check-generated-integrity.mjs
         timeout-minutes: 5
@@ -441,7 +451,7 @@ jobs:
         timeout-minutes: 1
       - *font-image
       - *font-cache
-      - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity and permissions
+      - name: Install dependencies, generate clients, build both apps, install Chromium and run OAuth, Activity, permissions and client names
         run: node scripts/local-migration/ci-frontend-overlap.mjs browser
         timeout-minutes: 25
         env:
@@ -476,7 +486,7 @@ jobs:
         timeout-minutes: 1
       - *font-image
       - *font-cache
-      # Browser and dashboard use fresh stores. Web and demo restore verified downloads.
+      # Browser and dashboard always use fresh stores, as do PR web builds.
       - name: Install dependencies, generate Prisma, build both apps and install pinned Chromium
         run: node scripts/local-migration/ci-frontend-overlap.mjs dashboard
         env:
@@ -485,7 +495,7 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
         timeout-minutes: 22
       - *font-save
-      - name: Historical recovery, then home alongside dashboard, launch, session and uncertain refresh
+      - name: Historical recovery, then home alongside dashboard, launch, profile switching, session and uncertain refresh
         run: node scripts/local-migration/ci-frontend-pair.mjs dashboard
         timeout-minutes: 16
         env:
@@ -515,10 +525,14 @@ jobs:
       - name: Verify toolchain
         run: node scripts/check-toolchain.mjs
         timeout-minutes: 1
-      - *web-downloads
+      - name: Restore pnpm downloads
+        uses: actions/cache/restore@v5
+        id: downloads
+        with: *web-downloads-key
+        timeout-minutes: 2
       - *font-image
       - *font-cache
-      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants and historical demos
+      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants, contributor access and historical demos
         run: node scripts/local-migration/ci-frontend-overlap.mjs demo
         timeout-minutes: 25
         env:
@@ -531,8 +545,8 @@ jobs:
     name: frontend-demo-tests
   desktop:
     needs: validation-selection
-    # A selection error fails the aggregate and runs all Linux jobs. It
-    # cannot request a Mac as a side effect of a broken comparison.
+    # Selection and aggregation both require this job to be skipped.
+    # Keep its steps in sync with tag and manual qualification.
     if: ${{ !cancelled() && needs.validation-selection.result == 'success' && fromJSON(needs.validation-selection.outputs.lanes).desktop }}
     runs-on: macos-15
     timeout-minutes: 25
@@ -705,6 +719,10 @@ jobs:
           - 5433:5432
         options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d context_router_test" --health-interval 2s --health-timeout 5s --health-retries 25
   restart:
+    concurrency:
+      group: product-ci-restart
+      queue: max
+      cancel-in-progress: false
     needs: validation-selection
     if: ${{ !cancelled() && (needs.validation-selection.result != 'success' || fromJSON(needs.validation-selection.outputs.lanes).restart) }}
     runs-on: ubuntu-latest
@@ -810,4 +828,4 @@ jobs:
         timeout-minutes: 2
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          CI_MAC_SCHEDULE: daily
+          CI_MAC_SCHEDULE: release-only

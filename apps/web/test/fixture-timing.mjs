@@ -12,11 +12,24 @@ export function contributorTiming({ enabled, restart, report, now = () => perfor
     return Number.isSafeInteger(ms) && ms >= 0 ? ms : null;
   };
   let startupMs = null, firstRouteMs = null, restartMs = null;
+  const phases = {
+    navigationMs: null, peerPrepareMs: null, peerWaitMs: null, profileSwitchMs: null, browserLaunchMs: null,
+    authenticationMs: null, contextRefreshMs: null, sessionRefreshMs: null, competingRefreshMs: null,
+    focusRetryMs: null, sessionLossMs: null, tabPrepareMs: null, tabWaitMs: null, shutdownMs: null,
+  };
   return {
+    phase(key) {
+      if (start === undefined || typeof key !== 'string' || !Object.hasOwn(phases, key)) return () => {};
+      const from = time();
+      return () => {
+        const ms = elapsed(from);
+        if (ms !== null) phases[key] = (phases[key] ?? 0) + ms;
+      };
+    },
     ready() { startupMs = elapsed(start); },
     firstRoute() {
       const from = time();
-      return () => { firstRouteMs = elapsed(from); };
+      return () => { firstRouteMs ??= elapsed(from); };
     },
     authenticated() { if (restart) restartMs = elapsed(start); },
     finish(output) {
@@ -24,13 +37,15 @@ export function contributorTiming({ enabled, restart, report, now = () => perfor
       try {
         let compileMs = 0, compileCount = 0;
         for (const line of stripVTControlCharacters(output).split(/\r?\n/)) {
-          const match = /^\s*(?:✓\s+)?Compiled(?: \/dashboard(?:\/history)?)? in (\d{1,6}(?:\.\d)?)(ms|s)(?: \(\d+ modules\))?\s*$/.exec(line);
+          const match = /^\s*(?:✓\s+)?Compiled(?: \/dashboard(?:\/(?:history|permissions|profiles|activity))?)? in (\d{1,6}(?:\.\d)?)(ms|s)(?: \(\d+ modules\))?\s*$/.exec(line);
           if (!match) continue;
           compileMs += Math.round(Number(match[1]) * (match[2] === 's' ? 1000 : 1));
           compileCount++;
         }
         report({ type: 'context-router.contributor-timing', version: 1, restart: !!restart,
           startupMs, firstRouteMs, compileCount, compileMs: compileCount ? compileMs : null, restartMs });
+        if (Object.values(phases).some(ms => ms !== null))
+          report({ type: 'context-router.contributor-phases', version: 1, restart: !!restart, ...phases });
       } catch { /* Optional diagnostics cannot change the outcome. */ }
     },
   };

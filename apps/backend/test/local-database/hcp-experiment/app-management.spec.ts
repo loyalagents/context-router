@@ -58,6 +58,115 @@ beforeEach(async () => {
   api = createManagement(profile, () => now);
 });
 afterEach(() => profile.close());
+it("creates a scoped statement only after exact review, then withdraws it without erasing history", async () => {
+  profile.close();
+  profile = await openProfile(
+    base,
+    { id: "empty", label: "Empty" },
+    async () => "no",
+  );
+  api = createManagement(profile);
+  const a = unlock(),
+    b = unlock();
+  const input = { category: "work_context", value: "Fictional artwork" };
+  for (const bad of [
+    { ...input, category: "invalid" },
+    { ...input, value: " " },
+    { ...input, purpose: "other" },
+    { ...input, value: "x".repeat(4001) },
+  ])
+    expect(() => call("reviewCreate", bad, a)).toThrow(invalid);
+  const first = call("reviewCreate", input, a);
+  expect(first.request.content.value).toBe(input.value);
+  expect(first.request.narrowPurposes).toEqual([first.purpose.code]);
+  expect(first.request.classification.categories).toEqual(["work_context"]);
+  const firstHandle = { handle: first.handle };
+  expect(() => call("approve", firstHandle, b)).toThrow(denied);
+  call("cancel", firstHandle, a);
+  expect(() => call("approve", firstHandle, a)).toThrow(denied);
+  expect(call("entries", {}, a).entries).toEqual([]);
+  const { handle } = call("reviewCreate", input, a);
+  expect(() =>
+    api.handle("approve", { handle }, a.session, a.csrf, () => {
+      throw new Error("lost reply");
+    }),
+  ).toThrow("lost reply");
+  expect(() => call("approve", { handle }, a)).toThrow(denied);
+  const { entries } = call("entries", {}, a);
+  expect(entries).toHaveLength(1);
+  const [memory] = entries;
+  expect(memory).toMatchObject({
+    value: input.value,
+    version: 1,
+    withdrawn: false,
+    editable: true,
+    restrictions: [first.purpose.code],
+  });
+  const withdraw = { id: memory.id, expectedVersion: 1 };
+  const stale = call("reviewWithdraw", withdraw, a);
+  const edit = call(
+    "review",
+    { ...withdraw, purpose: memory.purpose.code, value: "New artwork" },
+    b,
+  );
+  call("approve", { handle: edit.handle }, b);
+  expect(() => call("approve", { handle: stale.handle }, a)).toThrow(denied);
+  expect(() => call("reviewWithdraw", withdraw, a)).toThrow(denied);
+  const current = { ...withdraw, expectedVersion: 2 };
+  const view = call("reviewWithdraw", current, a);
+  expect(view.before.value).toBe("New artwork");
+  expect(view.request.expectedVersion).toBe(2);
+  expect(() => call("approve", { handle: view.handle }, b)).toThrow(denied);
+  expect(call("approve", { handle: view.handle }, a)).toEqual({
+    committed: true,
+  });
+  expect(() => call("reviewWithdraw", current, b)).toThrow(denied);
+  expect(() =>
+    call(
+      "review",
+      { ...current, purpose: memory.purpose.code, value: "resurrect" },
+      b,
+    ),
+  ).toThrow(denied);
+  expect(call("entries", {}, b).entries[0]).toMatchObject({
+    withdrawn: true,
+    editable: false,
+    version: 2,
+  });
+  const events = call("activity", {}, a).events;
+  expect(events.map((e) => e.type)).toEqual([
+    "context.withdrawn",
+    "context.revised",
+    "context.created",
+  ]);
+  expect(JSON.stringify(events)).not.toContain("artwork");
+  profile.close();
+  profile = await openProfile(
+    base,
+    { id: "empty", label: "Empty" },
+    async () => "no",
+  );
+  api = createManagement(profile);
+  expect(call("entry", { id: memory.id, version: 1 }, unlock())).toMatchObject({
+    value: input.value,
+    withdrawn: true,
+    editable: false,
+  });
+});
+it("never reuses an expired or superseded person review across operations", () => {
+  const a = unlock();
+  const { id, expectedVersion } = draft(a);
+  const create = call(
+    "reviewCreate",
+    { category: "general_preferences", value: "A fresh note" },
+    a,
+  );
+  const withdraw = call("reviewWithdraw", { id, expectedVersion }, a);
+  expect(() => call("approve", { handle: create.handle }, a)).toThrow(denied);
+  now += 601000;
+  expect(() => call("approve", { handle: withdraw.handle }, a)).toThrow(denied);
+  expect(call("entries", {}, a).entries).toHaveLength(2);
+});
 it("identifies one launcher without disclosing profile data or accepting credentials", () => {
   const a = unlock();
   const run = call("instance");
@@ -71,7 +180,7 @@ it("identifies one launcher without disclosing profile data or accepting credent
 it("keeps admission closed when the same catalog path is restored after losing ownership", () => {
   const a = unlock();
   const { handle } = call("review", draft(a), a);
-  const file = path.join(base, ".cr-dev-demo", "profiles.sqlite");
+  const file = path.join(base, ".cr-dev-demo-v2", "profiles.sqlite");
   fs.renameSync(file, file + ".saved");
   try {
     expect(() => call("session", {}, a)).toThrow(
@@ -83,6 +192,7 @@ it("keeps admission closed when the same catalog path is restored after losing o
   const lost = expect.objectContaining({ reason: "refused" });
   expect(() => call("approve", { handle }, a)).toThrow(lost);
   expect(() => api.issue()).toThrow(lost);
+  expect(() => profile.authority.beginBrowserSession()).toThrow();
 });
 it("requires a recent one-use unlock, exact per-session CSRF and explicit lock", () => {
   const expired = api.issue();

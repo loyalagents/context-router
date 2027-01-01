@@ -263,15 +263,18 @@ to close before deleting it. Chromium gets no cache path. Coverage runs and
 In Product CI, `LOCAL_UI_TEST_PRESTART=1` lets a plain manual fixture start
 [one spare UI process](../../apps/web/test/fixture-server.mjs) in a fresh
 directory while its test body runs. The next eligible fixture takes it once.
-Grant, Activity, permissions and both client name suites also initialize,
-upgrade and provision that spare store in a fresh child. Its UI stays gated until the next eligible
+Grant, Activity, permissions, session, the manual AI cases and both client
+name suites also initialize, upgrade and provision that spare store in a
+fresh child. Its UI stays gated until the next eligible
 test claims it and the child exits successfully with validated receipts.
 The claiming test still sets up its own demo roles. Other manual fixtures prepare
 their own stores after claiming the UI.
 
-Before selected AI and saved snapshot cases, the fixture can prepare one
+Before selected AI, saved snapshot and uncertain refresh cases, the fixture can prepare one
 fresh synthetic TLS peer, gated UI and private store for the next model
-case. Only a model case without demo or sharing can claim them. Demo and
+case. In the AI suite the last manual case prepares the file-picker fixture.
+The file-picker case then prepares a fresh fixture for document analysis.
+Only a model case without demo or sharing can claim them. Demo and
 temporary sharing fixtures start their own processes. File teardown drains
 unused work, stops leftover peers and UIs and removes spare workspaces
 before removing the compile cache. Disabling the cache disables prestart.
@@ -282,10 +285,10 @@ service, peer and authorization expiry continue to use real time.
 
 Main Product CI runs the [web suite in four groups](../../scripts/local-migration/ci-test-partitions.mjs).
 All four jobs are required together. Each runs up to two web files at once.
-[OAuth and HCP source](../../scripts/local-migration/ci-frontend-overlap.mjs) can start
+[OAuth, HCP source and isolated contributor journeys](../../scripts/local-migration/ci-frontend-overlap.mjs) can start
 as soon as the backend build and validated Chromium installation finish.
-Other suites also wait for the production web build. All three prerequisites
-must pass in each job. After the frozen install, Prisma and GraphQL
+The other suites wait for the production web build as well. All three
+prerequisites must pass in each job. After the frozen install, Prisma and GraphQL
 generation run together while font verification continues. Both generators
 must finish before either build. Chromium waits for the install and font
 verification. The installer runs at nice level 10 and the backend build at
@@ -295,11 +298,26 @@ caching with the same tracing, compilation and standalone output checks.
 - `frontend-browser-tests` starts OAuth and Activity as their prerequisites
   finish. After the web build, the next available slot runs permissions,
   including both demo session permission changes and their Activity checks.
+  Either slot can take client-name changes next. Activity and permissions
+  each prepare a fresh compact `readable-work` store during a preceding
+  manual test. Only a matching demo can claim it. The importer must exit
+  successfully before provisioning the peer.
   Independent manual Activity cases run between the full demo exchange
   cases. Only one fresh full import can be prepared ahead of time.
 - `frontend-dashboard-tests` runs historical recovery alone, then historical
-  home alongside the demo dashboard, launch, session and five uncertain
-  refresh cases. Recovery and home share five minutes. The manifest case checks
+  home alongside the two web workers. The demo dashboard and launch files
+  start first. The first free worker takes the contributor profile-switch
+  journey before the shorter session and uncertain refresh files. The five
+  uncertain refresh cases stay together. Independent compact cases run
+  while a full demo store is prepared. The connection details case starts
+  the full health import. The demo navigation case starts the full model
+  import. Each mode can queue one fresh store and only a matching fixture
+  can claim it. The claiming test still owns its UI, provisioning, browser
+  and any model peer. In the launch file each eligible manual case except
+  the last prepares the next manual store. Demo roles are set up after
+  claim. Filtered runs create missing stores on demand and drain unused
+  preparations at teardown.
+  Recovery and home share five minutes. The manifest case checks
   the first completed record and every 32nd record through 192. Each record
   requires two validated MCP mutations. Each half of the import, manifest
   publication and signal acknowledgement still has a 20-second limit.
@@ -309,12 +327,21 @@ caching with the same tracing, compilation and standalone output checks.
 - `frontend-demo-tests` runs MCP grants and HCP source browsers alongside the
   historical demo files other than home and recovery, including new files.
   When HCP source starts before Next finishes, it runs at nice level 10 to
-  yield CPU to the build. The later grants and historical commands inherit
-  the same scheduling priority so they compete equally with HCP source.
-- `frontend-build` runs AI, contributor, client names and the remaining web
-  files before checking generated clients. Two files split the delayed saved
-  snapshot cases between the existing two workers. One covers newer reads and manual
-  saves. The other covers manual deletion and creation.
+  yield CPU to the build. The contributor temporary-access journey runs
+  when the first of the two web slots opens, independently of historical
+  imports. Later commands inherit the scheduling priority of HCP source.
+  See [source preparation and timings](HCP_SOURCE.md#source-browser-test-timings).
+- `frontend-build` starts the three remaining contributor journeys after
+  the backend and Chromium are ready. The other worker starts after all
+  three prerequisites and runs AI, client history, saved snapshots and the
+  remaining tests. One file runs all four saved snapshot cases in order.
+  The first three each request a fresh prepared model fixture for the next
+  case. Once the web build finishes, the first available worker runs the
+  contributor launcher and HTTP boundary checks. Both workers share ten
+  minutes from backend readiness and must pass before the generated client
+  checks. Compare `suite=contributor`, `suite=web-rest` and `suite=boundary`
+  within `suite=web`. See the
+  [contributor timings](CONTRIBUTOR_APP.md#focused-browser-check) for individual phases.
 
 For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between
 checkpoints. Write and publication `elapsedMs` start at child launch. The
@@ -330,6 +357,15 @@ root. Two serial workers share one five-minute deadline in the demo job.
 One runs demo integration and both desktop suites. The other runs the
 historical browser, durable integration and all remaining files in this job.
 The local web umbrella still runs every web file.
+
+The `frontend-file` records show Node's elapsed time for each test file,
+including its child process startup and teardown. The `frontend-worker`
+records measure two slots from the first start to the last exit in each
+group. Compare `startWaitMs` before a slot's first command, `busyMs` running
+commands, `gapMs` between commands and `tailIdleMs` after its last command.
+The web, browser and demo jobs measure whole commands, including their
+launchers. The dashboard measures Node's concurrent files. The two historical
+demo slots have their own group. These intervals can overlap.
 
 Compare `frontend-timing` with `frontend-pressure` for each setup phase and
 suite. `setup=graphql` includes the prebuild toolchain check and code

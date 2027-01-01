@@ -84,7 +84,7 @@ test('Claude launch is explicit, remembers in-flight state on reload, and report
 // Full launch/reload/read behavior is covered above through the shared component.
 // This compact matrix keeps the vendor-specific browser wiring explicit.
 test('both assistant tabs launch only their selected client and link its exact activity', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t),opens=[],statuses=[];
+ const f=await demoConnectionsFixture(t,{nextManual:'prepared'}),opens=[],statuses=[];
  for(const [client,id] of [['claude',f.b],['codex',f.a]]){
   await f.page.route(`**/api/local/demo/${client}/status`,route=>{statuses.push(client);return route.fulfill({json:{available:true,clientId:id,state:'idle',busy:false}});});
   await f.page.route(`**/api/local/demo/${client}/open`,route=>{opens.push({client,method:route.request().method(),body:route.request().postDataJSON()});return route.fulfill({json:{available:true,clientId:id,state:'starting',busy:false}});});
@@ -125,7 +125,7 @@ test('demo context refreshes external changes on focus without replacing active 
 });
 
 test(`shared demo launch errors remain visible across polls without automatic replay and permit explicit retry`, {timeout:60000},async t=>{
- const client='claude',f=await browserFixture(t);f.page.setDefaultTimeout(10000);await f.page.clock.install();let opens=0,polls=0;
+ const client='claude',f=await browserFixture(t,{nextManual:'prepared'});f.page.setDefaultTimeout(10000);await f.page.clock.install();let opens=0,polls=0;
  await f.page.route(`**/api/local/demo/${client}/status`,route=>{polls++;return route.fulfill({json:{available:true,state:'idle',busy:false}});});
  await f.page.route(`**/api/local/demo/${client}/open`,route=>{opens++;return opens===1?route.fulfill({status:503,json:{}}):route.fulfill({json:{available:true,state:'checking',busy:true}});});
  await openDemo(f);await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
@@ -150,7 +150,7 @@ test(`shared demo launch errors remain visible across polls without automatic re
 });
 
 test('demo profile drafts warn on navigation and a completed save clears the warning', {timeout:60000},async t=>{
- const f=await browserFixture(t);f.page.setDefaultTimeout(10000);await openDemo(f);
+ const f=await browserFixture(t,{nextManual:'prepared'});f.page.setDefaultTimeout(10000);await openDemo(f);
  await f.page.locator('.demo-more summary').click();await f.page.getByRole('link',{name:'Profile',exact:true}).click();
  await f.page.getByLabel('Full Name',{exact:false}).fill('Synthetic review profile');
  await f.page.getByLabel('Contact Email',{exact:false}).fill('review@example.test');
@@ -283,7 +283,7 @@ test('failed passive refresh is a quiet stale-data notice with an explicit read 
 });
 
 test(`shared lost launch reply clears only when a new request is observed without replay`, {timeout:60000},async t=>{
- const client='claude',f=await browserFixture(t);f.page.setDefaultTimeout(10000);await f.page.clock.install();let opens=0,state={available:true,state:'exited',busy:false,request:'a'.repeat(32)};
+ const client='claude',f=await browserFixture(t,{nextManual:'prepared'});f.page.setDefaultTimeout(10000);await f.page.clock.install();let opens=0,state={available:true,state:'exited',busy:false,request:'a'.repeat(32)};
  await f.page.route(`**/api/local/demo/${client}/status`,route=>route.fulfill({json:state}));
  await f.page.route(`**/api/local/demo/${client}/open`,route=>{opens++;return route.abort();});
  await openDemo(f);await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();await f.page.getByText('Your latest chat has closed.',{exact:false}).waitFor();
@@ -301,7 +301,7 @@ test(`shared lost launch reply clears only when a new request is observed withou
 });
 
 test('drawer save result is visible and closing during list refresh restores its trigger afterward', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t);
+ const f=await demoConnectionsFixture(t,{nextManual:'prepared'});
  const review=f.page.getByRole('button',{name:'Review access',exact:true});await review.click();
  const panel=f.page.getByRole('region',{name:'Edit permissions',exact:true});await panel.getByLabel('Maximum value access').selectOption('Blocked');
  await panel.getByRole('button',{name:'Preview resulting access',exact:true}).click();await panel.getByRole('region',{name:'Resulting access preview'}).waitFor();
@@ -317,7 +317,7 @@ test('drawer save result is visible and closing during list refresh restores its
 });
 
 test('assistant selection survives Activity Back and reload, and legacy naming stays exact-client bound', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t);
+ const f=await demoConnectionsFixture(t,{nextManual:'prepared'});
  f.cli('local-mcp.js','rename','--id',f.a,'--label','Demo agent A — writer');f.cli('local-mcp.js','rename','--id',f.b,'--label','Demo agent A — writer');
  await f.page.getByRole('button',{name:'Refresh connections',exact:true}).click();
  await f.page.getByRole('tab',{name:'Codex',exact:true}).click();assert.equal(await f.page.evaluate(()=>sessionStorage.getItem('context-router.demo-assistant.v1')),'codex');
@@ -332,7 +332,7 @@ test('assistant selection survives Activity Back and reload, and legacy naming s
 });
 
 test('drawer refresh coalesces changes during a read, preserves drafts and keeps actions visible', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t);await f.page.getByRole('tab',{name:'Codex',exact:true}).click();await f.page.getByRole('button',{name:'Review access',exact:true}).click();
+ const f=await demoConnectionsFixture(t,{nextManual:'prepared'});await f.page.getByRole('tab',{name:'Codex',exact:true}).click();await f.page.getByRole('button',{name:'Review access',exact:true}).click();
  const panel=f.page.getByRole('region',{name:'Edit permissions',exact:true}),preview=panel.getByRole('button',{name:'Preview resulting access',exact:true});
  await panel.getByLabel('Maximum value access').selectOption('Blocked');await panel.getByText('Reading and changing values is blocked.',{exact:false}).waitFor();
  assert.equal(await panel.getByLabel('Manage context fields',{exact:true}).isChecked(),true);
@@ -351,7 +351,7 @@ test('drawer refresh coalesces changes during a read, preserves drafts and keeps
 });
 
 test('failed list refresh cannot steal focus on a later explicit retry', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t);const review=f.page.getByRole('button',{name:'Review access',exact:true});await review.click();
+ const f=await demoConnectionsFixture(t,{nextManual:'prepared'});const review=f.page.getByRole('button',{name:'Review access',exact:true});await review.click();
  const panel=f.page.getByRole('region',{name:'Edit permissions',exact:true});await panel.getByLabel('Maximum value access').waitFor();
  let fail=true,release,seen,retryRelease;const hold=new Promise(resolve=>release=resolve),waiting=new Promise(resolve=>seen=resolve),retryHold=new Promise(resolve=>retryRelease=resolve);t.after(()=>{release?.();retryRelease?.();});
  await f.page.route('**/api/local/mcp/list',async route=>{if(!fail){await retryHold;return route.continue();}seen();await hold;await route.fulfill({status:503,json:{}});});
@@ -362,7 +362,7 @@ test('failed list refresh cannot steal focus on a later explicit retry', {timeou
 });
 
 test('latest exact-assistant denial is visible without masking a later successful read', {timeout:60000},async t=>{
- const f=await demoConnectionsFixture(t,{controlPolling:true});let denied=false,recovered=false;
+ const f=await demoConnectionsFixture(t,{controlPolling:true,nextManual:'none'});let denied=false,recovered=false;
  const event=(id,outcome,seconds)=>({clientKey:`local:${id}`,operationName:'searchPreferences',outcome,occurredAt:`2026-11-22T18:00:${seconds}Z`,responseMetadata:{activeCount:outcome==='SUCCESS'?1:0}});
  await f.page.route('**/graphql',route=>route.request().postDataJSON().query.includes('DemoClaudeRead')?route.fulfill({json:{data:{mcpAccessHistory:{items:[...(recovered?[{...event(f.a,'SUCCESS','30'),responseMetadata:{activeCount:0}}]:[]),...(denied?[event(f.a,'DENY','20')]:[]),event(f.b,'DENY','10'),event(f.a,'SUCCESS','00')]}}}}):route.continue());
  await f.page.getByRole('tab',{name:'Codex',exact:true}).click();await f.page.getByText(/^Context read at /).waitFor();assert.equal(await f.page.getByText('Your latest context read was denied.',{exact:false}).count(),0);

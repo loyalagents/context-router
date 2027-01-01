@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {browserFixture} from './browser-fixture.mjs';
+import {browserFixture, prepareNextExchange} from './browser-fixture.mjs';
 import {openDemo} from './demo-browser-fixture.mjs';
 
 const navigation=[
@@ -8,6 +8,23 @@ const navigation=[
  ['Form Fill','/dashboard/form-fill'],['Audit History','/dashboard/history'],
  ['Preference Schema','/dashboard/schema'],['Permission Grants','/dashboard/permissions'],
 ];
+
+// Run independent compact cases during each full import. Only the next
+// eligible full demo can take the prepared store, even under a name filter.
+test('demo connection details, inspect focus and current labels stay attached to their exact connection', {timeout:60000}, async t=>{
+ prepareNextExchange();
+ const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
+ await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
+ const rows=f.page.locator('.demo-client-card');await rows.first().waitFor();
+ const labels=await rows.locator('.demo-client-name').allTextContents();assert.match(labels[0],/Claude Code — reader/);assert.match(labels.at(-1),/revoked/);
+ const card=rows.first();assert.equal(await card.getByRole('button',{name:/Inspect /}).isVisible(),false);
+ await card.locator('summary').click();await card.getByRole('button',{name:/Inspect /}).click();
+ const panel=card.getByRole('region',{name:'Connection inspection'});await panel.waitFor();assert.equal(await panel.evaluate(el=>el===document.activeElement),true);
+ await panel.getByRole('heading',{name:'CLI maximum policy',exact:true}).waitFor();
+ assert.equal(await rows.nth(1).getByRole('region',{name:'Connection inspection'}).count(),0);
+ await f.page.getByText('Demo walkthrough (optional)',{exact:true}).click();await f.page.getByRole('button',{name:'Copy step 1 prompt',exact:true}).waitFor();
+ assert.equal(await f.page.getByRole('button',{name:'Review access',exact:true}).isDisabled(),true); // Source-only demo has no bound native client.
+});
 
 test('selected-agent drawer grants sensitive reads, preserves drafts and shows session audit events', {timeout:90000}, async t => {
   const f = await browserFixture(t, { demo: true, healthDemo: true, nextDashboard: true }); f.page.setDefaultTimeout(10000);
@@ -121,48 +138,6 @@ test('demo structured editor validates JSON and a session lock clears a pending 
  assert.equal(await f.page.getByRole('complementary',{name:'Context details'}).count(),0);
 });
 
-for(const demo of [false,true])test(`${demo?'demo':'personal'} uses its intended dashboard and navigation`,{timeout:60000},async t=>{
- const f=await browserFixture(t,{demo});f.page.setDefaultTimeout(5000);
- // Only admitted presentation metadata is response-injected. The database,
- // historical seed, identity, grants, APIs and browser authentication are real.
- await f.page.route('**/api/local/capabilities',async route=>{
-  const response=await route.fetch(),body=await response.json();
-  if(response.status()===200)body.runtime={mode:demo?'demo':'personal',launcher:'native',generation:'c'.repeat(32),storeId:'b'.repeat(32)};
-  await route.fulfill({response,json:body});
- });
- await f.page.goto(f.ready.origin+'/dashboard');
- assert.equal(await f.page.getByRole('complementary',{name:'Demo mode'}).count(),0);
- assert.equal(await f.page.getByText('Demo walkthrough (optional)',{exact:true}).count(),0);
- await f.page.getByLabel('Unlock token').fill(f.bootstrap);await f.page.getByRole('button',{name:'Unlock local dashboard'}).click();
- if(demo){
-  await f.page.getByRole('heading',{name:'Your context',exact:true}).waitFor();
-  const list=f.page.getByRole('region',{name:'Saved context'}),nav=f.page.getByRole('navigation',{name:'Main navigation'});
-  assert.equal(await list.getByRole('button').count(),192);
-  assert.deepEqual(await nav.getByRole('link').allTextContents(),['Context','Connections','Activity']);
-  assert.equal(await f.page.getByRole('heading',{name:'Account Information'}).count(),0);
-  assert.equal(await f.page.getByRole('button',{name:'Smart search',exact:true}).isVisible(),false);
-  for(const width of [1280,1440,375]){await f.page.setViewportSize({width,height:900});assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);}
-  await f.page.setViewportSize({width:1440,height:900});assert.ok((await list.boundingBox()).y<400);
-  await f.page.getByLabel('Context category').selectOption({index:1});assert.ok(await list.getByRole('button').count()<192);
-  await f.page.getByLabel('Search your context').fill('no-such-memory-xyz');await list.getByText('No matching context',{exact:true}).waitFor();
-  await nav.getByRole('link',{name:'Connections',exact:true}).click();await f.page.getByRole('heading',{name:'Connections',exact:true}).waitFor();
-  await f.page.getByRole('heading',{name:'Your context, in Claude Code',exact:true}).waitFor();await f.page.getByText(/Open the installed Mac demo to launch/).waitFor();
-  assert.equal(await f.page.getByText('Connection verified',{exact:true}).count(),0);
-  await nav.getByRole('link',{name:'Activity',exact:true}).click();await f.page.getByRole('heading',{name:'Activity',exact:true}).waitFor();
-  assert.equal(await f.page.getByRole('button',{name:'Clear stored history',exact:true}).isVisible(),false);
-  await nav.getByRole('link',{name:'Context',exact:true}).click();await list.waitFor();
-  await f.page.getByRole('button',{name:'Lock dashboard',exact:true}).click();await f.page.getByLabel('Unlock token').waitFor();assert.equal(await list.count(),0);
-  return;
- }
- await f.page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();
- for(const name of ['Account Information','Profile Memory'])await f.page.getByRole('heading',{name,exact:true}).waitFor();
- assert.deepEqual(await f.page.locator('a[href^="/dashboard/"]').evaluateAll(links=>links.map(a=>[a.textContent.trim(),a.getAttribute('href')])),navigation);
- assert.equal(await f.page.getByRole('complementary',{name:'Demo mode'}).count(),demo?1:0);
- const summary=f.page.getByText('Demo walkthrough (optional)',{exact:true});
- if(!demo){assert.equal(await summary.count(),0);return;}
-
-});
-
 test('seeded demo client rename preserves historical attribution and exact activity navigation', {timeout:60000}, async t=>{
  const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);
  // Presentation metadata only: this source fixture is not native mode-switch proof.
@@ -203,6 +178,48 @@ test('seeded demo client rename preserves historical attribution and exact activ
  assert.deepEqual(JSON.parse(await readFile(f.root+'/demo/generation.json')),receipt);
 });
 
+for(const demo of [false,true])test(`${demo?'demo':'personal'} uses its intended dashboard and navigation`,{timeout:60000},async t=>{
+ const f=await browserFixture(t,{demo,nextDashboardModel:demo});f.page.setDefaultTimeout(5000);
+ // Only admitted presentation metadata is response-injected. The database,
+ // historical seed, identity, grants, APIs and browser authentication are real.
+ await f.page.route('**/api/local/capabilities',async route=>{
+  const response=await route.fetch(),body=await response.json();
+  if(response.status()===200)body.runtime={mode:demo?'demo':'personal',launcher:'native',generation:'c'.repeat(32),storeId:'b'.repeat(32)};
+  await route.fulfill({response,json:body});
+ });
+ await f.page.goto(f.ready.origin+'/dashboard');
+ assert.equal(await f.page.getByRole('complementary',{name:'Demo mode'}).count(),0);
+ assert.equal(await f.page.getByText('Demo walkthrough (optional)',{exact:true}).count(),0);
+ await f.page.getByLabel('Unlock token').fill(f.bootstrap);await f.page.getByRole('button',{name:'Unlock local dashboard'}).click();
+ if(demo){
+  await f.page.getByRole('heading',{name:'Your context',exact:true}).waitFor();
+  const list=f.page.getByRole('region',{name:'Saved context'}),nav=f.page.getByRole('navigation',{name:'Main navigation'});
+  assert.equal(await list.getByRole('button').count(),192);
+  assert.deepEqual(await nav.getByRole('link').allTextContents(),['Context','Connections','Activity']);
+  assert.equal(await f.page.getByRole('heading',{name:'Account Information'}).count(),0);
+  assert.equal(await f.page.getByRole('button',{name:'Smart search',exact:true}).isVisible(),false);
+  for(const width of [1280,1440,375]){await f.page.setViewportSize({width,height:900});assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);}
+  await f.page.setViewportSize({width:1440,height:900});assert.ok((await list.boundingBox()).y<400);
+  await f.page.getByLabel('Context category').selectOption({index:1});assert.ok(await list.getByRole('button').count()<192);
+  await f.page.getByLabel('Search your context').fill('no-such-memory-xyz');await list.getByText('No matching context',{exact:true}).waitFor();
+  await nav.getByRole('link',{name:'Connections',exact:true}).click();await f.page.getByRole('heading',{name:'Connections',exact:true}).waitFor();
+  await f.page.getByRole('heading',{name:'Your context, in Claude Code',exact:true}).waitFor();await f.page.getByText(/Open the installed Mac demo to launch/).waitFor();
+  assert.equal(await f.page.getByText('Connection verified',{exact:true}).count(),0);
+  await nav.getByRole('link',{name:'Activity',exact:true}).click();await f.page.getByRole('heading',{name:'Activity',exact:true}).waitFor();
+  assert.equal(await f.page.getByRole('button',{name:'Clear stored history',exact:true}).isVisible(),false);
+  await nav.getByRole('link',{name:'Context',exact:true}).click();await list.waitFor();
+  await f.page.getByRole('button',{name:'Lock dashboard',exact:true}).click();await f.page.getByLabel('Unlock token').waitFor();assert.equal(await list.count(),0);
+  return;
+ }
+ await f.page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();
+ for(const name of ['Account Information','Profile Memory'])await f.page.getByRole('heading',{name,exact:true}).waitFor();
+ assert.deepEqual(await f.page.locator('a[href^="/dashboard/"]').evaluateAll(links=>links.map(a=>[a.textContent.trim(),a.getAttribute('href')])),navigation);
+ assert.equal(await f.page.getByRole('complementary',{name:'Demo mode'}).count(),demo?1:0);
+ const summary=f.page.getByText('Demo walkthrough (optional)',{exact:true});
+ if(!demo){assert.equal(await summary.count(),0);return;}
+
+});
+
 test('demo uses the installed local model for smart search while keeping historical identity visible', {timeout:60000}, async t=>{
  const f=await browserFixture(t,{demo:true,model:true,nextDashboard:true});f.page.setDefaultTimeout(10000);
  await f.page.route('**/api/local/capabilities',async route=>{
@@ -234,54 +251,6 @@ test('demo uses the installed local model for smart search while keeping histori
  const results=f.page.getByLabel('Smart search results');await results.getByText('Synthetic historical travel match',{exact:true}).waitFor();
  await results.getByText(slug,{exact:true}).waitFor();assert.equal(f.peer.state.completionBodies.length,1);
  await banner.waitFor();assert.equal((await f.graphql('query { activePreferences { slug } }')).activePreferences.length,192);
-});
-
-test('demo navigation retains its shell, protects edits and makes memory selection keyboard accessible', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
- const nav=f.page.getByRole('navigation',{name:'Main navigation'}),list=f.page.getByRole('region',{name:'Saved context'});
- await f.page.evaluate(()=>{window.demoShellNode=document.querySelector('.demo-sidebar');window.demoDocument=document;});
- for(const [name,heading] of [['Connections','Connections'],['Activity','Activity'],['Context','Your context']]){
-  await nav.getByRole('link',{name,exact:true}).click();await f.page.getByRole('heading',{name:heading,exact:true}).waitFor();
-  assert.equal(await f.page.evaluate(()=>window.demoShellNode===document.querySelector('.demo-sidebar')&&window.demoDocument===document),true);
-  if(name==='Activity')assert.equal(await f.page.getByRole('tab',{name:'Assistant access',exact:true}).getAttribute('aria-selected'),'true');
- }
- await list.getByRole('button').first().waitFor();
- assert.equal(await list.locator('button[tabindex="0"]').count(),1);
- await list.locator('button[tabindex="0"]').focus();await f.page.keyboard.press('ArrowDown');
- assert.equal(await list.getByRole('button').nth(1).getAttribute('aria-pressed'),'true');
- await f.page.keyboard.press('End');assert.equal(await list.getByRole('button').last().getAttribute('aria-pressed'),'true');
- await f.page.keyboard.press('Home');assert.equal(await list.getByRole('button').first().getAttribute('aria-pressed'),'true');
- await f.page.keyboard.press('Tab');assert.equal(await f.page.getByRole('button',{name:'Edit context',exact:true}).evaluate(el=>el===document.activeElement),true);
- const top=(await list.boundingBox()).y;await f.page.getByRole('button',{name:'Edit context',exact:true}).click();
- const editor=f.page.locator('.demo-inspector textarea');await editor.fill('Unsaved navigation fixture');
- assert.equal((await list.boundingBox()).y,top,'edit notice must not shift the list');
- for(const link of [nav.getByRole('link',{name:'Connections',exact:true}), f.page.getByRole('link',{name:'Context Router',exact:true}), f.page.getByRole('link',{name:'Connect to AI',exact:true})]){
-  f.page.once('dialog',dialog=>dialog.dismiss());await link.click();assert.equal(await editor.inputValue(),'Unsaved navigation fixture');
- }
- f.page.once('dialog',dialog=>dialog.accept());await nav.getByRole('link',{name:'Activity',exact:true}).click();await f.page.getByRole('heading',{name:'Activity',exact:true}).waitFor();
- await nav.getByRole('link',{name:'Context',exact:true}).click();await list.waitFor();
- for(const [width,height] of [[1280,720],[1440,900],[1920,1080]]){await f.page.setViewportSize({width,height});assert.equal(await f.page.evaluate(()=>document.documentElement.scrollHeight>window.innerHeight+1),false);assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);}
- await f.page.getByRole('button',{name:'Add or import',exact:true}).click();const tools=f.page.getByRole('region',{name:'Context tools'});
- assert.equal(await tools.evaluate(el=>el===document.activeElement),true);assert.ok((await tools.boundingBox()).y<(await list.boundingBox()).y);
- await f.page.getByRole('button',{name:'Add or import',exact:true}).click();
- await f.page.getByText('More tools',{exact:true}).click();await f.page.getByRole('link',{name:'Memory fields',exact:true}).click();
- await f.page.getByRole('heading',{name:'Memory fields',exact:true}).waitFor();
- await f.page.locator('.demo-more[open]').waitFor();assert.equal(await f.page.getByRole('link',{name:'Memory fields',exact:true}).getAttribute('aria-current'),'page');
- assert.equal(await f.page.getByRole('link',{name:'Back to Dashboard',exact:true}).count(),0);
-});
-
-test('demo connection details, inspect focus and current labels stay attached to their exact connection', {timeout:60000}, async t=>{
- const f=await browserFixture(t,{demo:true,demoSample:'categories'});f.page.setDefaultTimeout(10000);await openDemo(f);
- await f.page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Connections',exact:true}).click();
- const rows=f.page.locator('.demo-client-card');await rows.first().waitFor();
- const labels=await rows.locator('.demo-client-name').allTextContents();assert.match(labels[0],/Claude Code — reader/);assert.match(labels.at(-1),/revoked/);
- const card=rows.first();assert.equal(await card.getByRole('button',{name:/Inspect /}).isVisible(),false);
- await card.locator('summary').click();await card.getByRole('button',{name:/Inspect /}).click();
- const panel=card.getByRole('region',{name:'Connection inspection'});await panel.waitFor();assert.equal(await panel.evaluate(el=>el===document.activeElement),true);
- await panel.getByRole('heading',{name:'CLI maximum policy',exact:true}).waitFor();
- assert.equal(await rows.nth(1).getByRole('region',{name:'Connection inspection'}).count(),0);
- await f.page.getByText('Demo walkthrough (optional)',{exact:true}).click();await f.page.getByRole('button',{name:'Copy step 1 prompt',exact:true}).waitFor();
- assert.equal(await f.page.getByRole('button',{name:'Review access',exact:true}).isDisabled(),true); // Source-only demo has no bound native client.
 });
 
 test('demo preserves permission drafts during passive refresh and keeps a tab stop after a filtered memory edit', {timeout:60000}, async t=>{
@@ -416,4 +385,38 @@ test('demo activity collapses sample loading and shows values before and after a
  await access.getByText(/^Demo setup/).click();await access.getByRole('button',{name:/Demo historical sample importer/}).first().waitFor();
  await f.page.getByRole('tab',{name:'Context changes',exact:true}).click();const changes=f.page.getByRole('tabpanel',{name:'Context changes',exact:true});
  const change=changes.locator('.demo-change').first();await change.waitFor();assert.ok((await change.innerText()).includes(target.value));assert.match(await change.innerText(),/Changed by the writer/);
+});
+
+test('demo navigation retains its shell, protects edits and makes memory selection keyboard accessible', {timeout:60000}, async t=>{
+ const f=await browserFixture(t,{demo:true});f.page.setDefaultTimeout(10000);await openDemo(f);
+ const nav=f.page.getByRole('navigation',{name:'Main navigation'}),list=f.page.getByRole('region',{name:'Saved context'});
+ await f.page.evaluate(()=>{window.demoShellNode=document.querySelector('.demo-sidebar');window.demoDocument=document;});
+ for(const [name,heading] of [['Connections','Connections'],['Activity','Activity'],['Context','Your context']]){
+  await nav.getByRole('link',{name,exact:true}).click();await f.page.getByRole('heading',{name:heading,exact:true}).waitFor();
+  assert.equal(await f.page.evaluate(()=>window.demoShellNode===document.querySelector('.demo-sidebar')&&window.demoDocument===document),true);
+  if(name==='Activity')assert.equal(await f.page.getByRole('tab',{name:'Assistant access',exact:true}).getAttribute('aria-selected'),'true');
+ }
+ await list.getByRole('button').first().waitFor();
+ assert.equal(await list.locator('button[tabindex="0"]').count(),1);
+ await list.locator('button[tabindex="0"]').focus();await f.page.keyboard.press('ArrowDown');
+ assert.equal(await list.getByRole('button').nth(1).getAttribute('aria-pressed'),'true');
+ await f.page.keyboard.press('End');assert.equal(await list.getByRole('button').last().getAttribute('aria-pressed'),'true');
+ await f.page.keyboard.press('Home');assert.equal(await list.getByRole('button').first().getAttribute('aria-pressed'),'true');
+ await f.page.keyboard.press('Tab');assert.equal(await f.page.getByRole('button',{name:'Edit context',exact:true}).evaluate(el=>el===document.activeElement),true);
+ const top=(await list.boundingBox()).y;await f.page.getByRole('button',{name:'Edit context',exact:true}).click();
+ const editor=f.page.locator('.demo-inspector textarea');await editor.fill('Unsaved navigation fixture');
+ assert.equal((await list.boundingBox()).y,top,'edit notice must not shift the list');
+ for(const link of [nav.getByRole('link',{name:'Connections',exact:true}), f.page.getByRole('link',{name:'Context Router',exact:true}), f.page.getByRole('link',{name:'Connect to AI',exact:true})]){
+  f.page.once('dialog',dialog=>dialog.dismiss());await link.click();assert.equal(await editor.inputValue(),'Unsaved navigation fixture');
+ }
+ f.page.once('dialog',dialog=>dialog.accept());await nav.getByRole('link',{name:'Activity',exact:true}).click();await f.page.getByRole('heading',{name:'Activity',exact:true}).waitFor();
+ await nav.getByRole('link',{name:'Context',exact:true}).click();await list.waitFor();
+ for(const [width,height] of [[1280,720],[1440,900],[1920,1080]]){await f.page.setViewportSize({width,height});assert.equal(await f.page.evaluate(()=>document.documentElement.scrollHeight>window.innerHeight+1),false);assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);}
+ await f.page.getByRole('button',{name:'Add or import',exact:true}).click();const tools=f.page.getByRole('region',{name:'Context tools'});
+ assert.equal(await tools.evaluate(el=>el===document.activeElement),true);assert.ok((await tools.boundingBox()).y<(await list.boundingBox()).y);
+ await f.page.getByRole('button',{name:'Add or import',exact:true}).click();
+ await f.page.getByText('More tools',{exact:true}).click();await f.page.getByRole('link',{name:'Memory fields',exact:true}).click();
+ await f.page.getByRole('heading',{name:'Memory fields',exact:true}).waitFor();
+ await f.page.locator('.demo-more[open]').waitFor();assert.equal(await f.page.getByRole('link',{name:'Memory fields',exact:true}).getAttribute('aria-current'),'page');
+ assert.equal(await f.page.getByRole('link',{name:'Back to Dashboard',exact:true}).count(),0);
 });
