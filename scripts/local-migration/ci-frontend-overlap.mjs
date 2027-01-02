@@ -107,13 +107,16 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
     const earlyName = { web: 'contributor', browser: 'oauth', demo: 'source' }[lane];
     const finishTests = lane === 'web' && !errors.length ? startFrontendTiming('suite=web', now) : undefined;
     const early = errors.length ? undefined : suite(0, earlyName, 'e');
+    // Both contributor files use the built backend and Chromium only. If Next
+    // has finished already, give the longer remaining web suite first choice.
+    const boundary = lane === 'web' && early && !nextFinished ? suite(1, 'boundary', 'b') : undefined;
     if (await next && early && !signal.aborted) {
       const diagnostics = reportBuildDiagnostics(run, options);
       const history = lane === 'demo' ? runDemoHistory(execute, now) : [];
       // Each slot takes the next whole file after its previous command has
       // settled. A failed check frees its slot but stays in the error list.
       const queue = {
-        web: [['boundary', 'b']],
+        web: boundary ? [['web-rest', 'w']] : [['boundary', 'b']],
         browser: [['permissions', 'p'], ['client-names', 'c']],
         demo: [['access', 't']],
       }[lane];
@@ -125,13 +128,13 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
         }
       }
       const second = lane === 'web' ? 'web-rest' : lane;
-      await Promise.all([drain(0, early), drain(1, suite(1, second, 'w'))]);
+      await Promise.all([drain(0, early), drain(1, boundary ?? suite(1, second, 'w'))]);
       workers.finish();
       finishTests?.();
       for (const result of await history) if (result.status === 'rejected') errors.push(result.reason);
       await diagnostics;
     } else {
-      await early;
+      await Promise.all([early, boundary]);
       finishTests?.();
     }
     signal.throwIfAborted();

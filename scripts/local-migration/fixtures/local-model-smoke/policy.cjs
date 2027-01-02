@@ -66,13 +66,17 @@ cp.spawn = function (command, args, options) {
       ![worker, missingWorker].includes(args[3]) || JSON.stringify(Object.keys(options ?? {}).sort()) !== '["cwd","env","stdio"]' || JSON.stringify(options?.stdio) !== '["pipe","pipe","pipe"]' ||
       JSON.stringify(Object.keys(options.env).sort()) !== '["LC_ALL","PATH","TMPDIR"]' || options.env.PATH !== '/usr/bin:/bin' ||
       options.env.LC_ALL !== 'C' || options.cwd !== options.env.TMPDIR) deny();
+  const started = performance.now();
   const child = spawn(command, ['--require', __filename, ...args], { ...options, env: { ...options.env, LOCAL_MODEL_SMOKE_PARSER: '1', LOCAL_DATABASE_RUNTIME_DIST: dist,
     LOCAL_MODEL_SMOKE_DEPENDENCIES: dependencyRoot, LOCAL_MODEL_SMOKE_ROOT: ownedRoot,
     LOCAL_MODEL_SMOKE_PROVIDER_MODULE: process.env.LOCAL_MODEL_SMOKE_PROVIDER_MODULE } });
   const record = { pid: null, code: null, signal: null, closed: false };
   counters.parserChildren.push(record);
   child.once('spawn', () => { record.pid = child.pid; });
-  child.once('close', (code, signal) => { record.code = code; record.signal = signal; record.closed = true; });
+  child.once('close', (code, signal) => {
+    record.code = code; record.signal = signal; record.closed = true;
+    if (args[3] === worker) counters.pdfParserMs = Math.round(performance.now() - started);
+  });
   return child;
 };
 for (const name of ['exec', 'execFile', 'execSync', 'execFileSync', 'fork', 'spawnSync']) cp[name] = deny;

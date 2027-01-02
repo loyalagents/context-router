@@ -119,6 +119,7 @@ export async function runLocalModelSmoke({ entrypoint, cwd, home, temporaryDirec
       operation, cwd, env: { ...env, ...extra }, signal, preload: path.join(fixtureDirectory, 'policy.cjs') });
     const owned = { id, handle, reaped: false }; children.push(owned);
     await activateJournaledNodeChild({ handle, journal, resourceId: id, identity: { operation } });
+    if (probe && timing?.detail) handle.child.once('message', timing.detail);
     if (previewSignal) {
       await bounded((async () => {
         while (handle.output().stdout !== readiness) {

@@ -5,6 +5,7 @@ import { localUiLifecycleResources } from './fixtures/local-ui-lifecycle.mjs';
 import { localUiBrowserPrerequisite } from './local-ui-browser.mjs';
 import {
   createLocalUiBrowserEnvironment,
+  startBrowserConnection,
   cleanupLocalUiBrowserResources,
 } from './local-ui-smoke.mjs';
 import {
@@ -12,6 +13,58 @@ import {
   activateJournaledNodeChild,
   terminateAndReapJournaledNodeChild,
 } from './local-identity-smoke.mjs';
+
+test('Chromium connects early but navigation waits for both CDP and the server checks', async () => {
+  for (const readyFirst of [true, false]) {
+    const events = [];
+    const gate = Promise.withResolvers();
+    const connection = startBrowserConnection({
+      connect: async () => { events.push('launch'); await gate.promise; return { launchMs: 5, cdpMs: 2 }; },
+      verify: async input => events.push(input),
+      cleanup: async () => events.push('cleanup'),
+      begin: () => ({
+        detail({ launchMs, cdpMs, waitMs }) { assert.equal(launchMs + cdpMs, 7); assert.ok(waitMs >= 0); },
+        execution() { events.push('execute'); }, finish() { events.push('finish'); },
+      }),
+    });
+    if (readyFirst) gate.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, ['launch']);
+    const checked = connection.verify('navigate');
+    if (!readyFirst) {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(events, ['launch']);
+      gate.resolve();
+    }
+    await checked;
+    await assert.rejects(connection.verify('again'), /claimed/);
+    await connection.dispose();
+    assert.deepEqual(events, ['launch', 'execute', 'navigate', 'cleanup', 'finish']);
+  }
+});
+
+test('unclaimed Chromium is drained on server failure and startup or navigation errors still clean up once', async () => {
+  for (const failure of ['server', 'connect', 'navigate', 'cleanup']) {
+    const gate = Promise.withResolvers();
+    let cleaned = 0;
+    const connection = startBrowserConnection({
+      connect: () => gate.promise,
+      verify: async () => { assert.equal(failure, 'navigate'); throw new Error('navigate'); },
+      cleanup: async () => { cleaned++; if (failure === 'cleanup') throw new Error('cleanup'); },
+    });
+    if (failure === 'connect') gate.reject(new Error('connect'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(cleaned, 0);
+    const result = ['server', 'cleanup'].includes(failure) ? connection.dispose() : connection.verify();
+    await Promise.resolve();
+    if (failure !== 'connect') assert.equal(cleaned, 0);
+    gate.resolve({});
+    if (failure === 'server') await result;
+    else await assert.rejects(result, new RegExp(failure));
+    await connection.dispose();
+    assert.equal(cleaned, 1);
+  }
+});
 
 test('UI smoke deadlines name only fixed stages without leaking supplied data', async () => {
   const { withLocalUiSmokeDeadline } = await import('./local-ui-smoke.mjs');

@@ -109,6 +109,38 @@ export function createLocalUiBrowserEnvironment(options, profile, executable) {
     LOCAL_UI_BROWSER_EXECUTABLE: executable,
   };
 }
+// Only the DevTools connection overlaps the server. Keep browser actions and
+// journal writes serialized, including disposal after a failed server check.
+export function startBrowserConnection({ connect, verify, cleanup, begin }) {
+  const connecting = Promise.resolve().then(connect);
+  connecting.catch(() => {}); // Observed later by verify or dispose.
+  let claimed = false;
+  return {
+    async verify(input) {
+      assert.ok(!claimed, 'Browser already claimed');
+      claimed = true;
+      let timing;
+      try {
+        timing = begin?.();
+        const waiting = performance.now();
+        const startup = await connecting;
+        timing?.detail?.({ ...startup, waitMs: Math.round(performance.now() - waiting) });
+        timing?.execution();
+        await verify(input, timing);
+      } finally {
+        await cleanup();
+      }
+      timing?.finish();
+    },
+    async dispose() {
+      if (claimed) return;
+      claimed = true;
+      try { await connecting; }
+      finally { await cleanup(); }
+    },
+  };
+}
+
 export async function runLocalUiSmoke({
   webRoot,
   repositoryRoot = path.resolve(directory, '../..'),
@@ -126,14 +158,7 @@ export async function runLocalUiSmoke({
   )('playwright');
   let previousSession,
     browserCleanupFailed = false;
-  const verifyGeneration = async ({
-    readiness,
-    root,
-    generation,
-    identity,
-    tokens,
-    readMcp,
-  }) => {
+  const prepareGeneration = async ({ root, generation }) => {
     const journal = options.journal,
       id = `local-ui-browser-${generation}`;
     const record = async (method, ...args) => {
@@ -158,7 +183,7 @@ export async function runLocalUiSmoke({
       recovery:
         'Reap only the recorded browser process group before removing its private profile and owned temporary directory.',
     });
-    const timing = options.beginProbe?.(id);
+    const launching = performance.now();
     let handle,
       browser,
       reaped = false,
@@ -183,6 +208,15 @@ export async function runLocalUiSmoke({
         resourceId: id,
         identity: { generation, operation: 'browser', temporaryDirectory },
       });
+      return startBrowserConnection({
+        connect, verify, cleanup, begin: () => options.beginProbe?.(id),
+      });
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
+
+    async function connect() {
       let ready;
       await withLocalUiSmokeDeadline(
         (async () => {
@@ -215,11 +249,18 @@ export async function runLocalUiSmoke({
         ready.endpoint,
         /^ws:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/devtools\/browser\/[a-f0-9-]{36}$/,
       );
+      const connecting = performance.now();
       browser = await chromium.connectOverCDP(ready.endpoint, {
         timeout: 10000,
       });
       assert.equal(browser.version(), browserPrerequisite.version);
-      timing?.execution();
+      return {
+        launchMs: Math.round(connecting - launching),
+        cdpMs: Math.round(performance.now() - connecting),
+      };
+    }
+
+    async function verify({ readiness, identity, tokens, readMcp }, timing) {
       const context = await browser.newContext({ serviceWorkers: 'block' });
       const errors = [],
         outbound = [],
@@ -453,7 +494,9 @@ export async function runLocalUiSmoke({
           nonceCsp: true,
         },
       });
-    } finally {
+    }
+
+    async function cleanup() {
       if (browser)
         await withLocalUiSmokeDeadline(
           browser.close(), 5000, 'cleanup-browser-disconnect',
@@ -483,7 +526,6 @@ export async function runLocalUiSmoke({
         throw error;
       }
     }
-    timing?.finish();
   };
   const result = await runLocalMcpSmoke({
     ...options,
@@ -491,7 +533,7 @@ export async function runLocalUiSmoke({
     journal: mappedJournal(options.journal),
     localUi: {
       webRoot,
-      verifyGeneration,
+      prepareGeneration,
       assertCleanup: () => {
         if (browserCleanupFailed)
           throw new Error('Browser cleanup unconfirmed; retain private root');

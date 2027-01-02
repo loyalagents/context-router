@@ -9,10 +9,19 @@ test('actual source model smoke runs two independent sessions and reaps every ow
   const { createResourceLifecycleJournal } = await import('../../../../scripts/local-migration/gate-runner.mjs');
   const root = await realpath(await mkdtemp(join(tmpdir(), 'local-model-smoke-test-')));
   const journal = await createResourceLifecycleJournal(root);
+  const { createPackagingProbeTimer, parsePackagingTimings } = await import('../../../../scripts/local-migration/packaging-progress.mjs');
+  const lines = [];
+  const beginProbe = createPackagingProbeTimer({ write: line => lines.push(line) });
   try {
     const result = await runLocalModelSmoke({ entrypoint: new URL('../../dist/local-identity.js', import.meta.url).pathname, cwd: root,
-      home: join(root, 'home'), temporaryDirectory: join(root, 'tmp'), stateParent: root, journal });
+      home: join(root, 'home'), temporaryDirectory: join(root, 'tmp'), stateParent: root, journal, beginProbe });
     assert.equal(result.generations, 2); assert.equal(result.parserChildren, 6);
+    const details = parsePackagingTimings(Buffer.from(lines.join(''))).probeDetails;
+    assert.deepEqual(Object.keys(details), ['local-model-probe-1', 'local-model-probe-2']);
+    for (const timing of Object.values(details)) {
+      assert.ok(timing.applicationMs > 0 && timing.pdfParserMs > 0 && timing.pdfRequestMs >= timing.pdfParserMs);
+      assert.ok(timing.copiedParseMs > 0 && timing.missingWorkerMs > 0);
+    }
     for (const probe of journal.state.resources.filter((r) => r.type === 'local-model-probe-process')) {
       assert.ok(probe.identity.sqliteThreads.length > 0);
       for (const thread of probe.identity.sqliteThreads) assert.deepEqual(thread, { threadId: thread.threadId, controls: 46, code: 0, exited: true });
@@ -32,8 +41,10 @@ test('missing-worker evidence first requires the copied layout to parse successf
   try {
     await assert.rejects(verifyParserWorkerDependency(source, join(root, 'broken'), Buffer.from('synthetic'), BrokenParser), /PDF_INVALID/);
     assert.equal(calls, 1);
+    const drained = [];
     class LayoutParser {
       constructor({ workerPath }) { this.path = join(workerPath, '../pdfjs/pdf.worker.mjs'); }
+      async drain() { drained.push(await fs.access(this.path).then(() => 'present', () => 'removed')); }
       async parse() {
         try { await fs.access(this.path); } catch { throw new Error('PDF_INVALID'); }
         return { text: 'Employment Eligibility Verification' };
@@ -41,6 +52,13 @@ test('missing-worker evidence first requires the copied layout to parse successf
     }
     assert.deepEqual(await verifyParserWorkerDependency(source, join(root, 'valid'), Buffer.from('synthetic'), LayoutParser),
       { copiedLayoutParsed: true, missingWorkerRejected: true });
+    assert.deepEqual(drained, ['present', 'removed']);
+    class FailedDrain extends LayoutParser {
+      async drain() {
+        if (!await fs.access(this.path).then(() => true, () => false)) throw new Error('PDF_INVALID');
+      }
+    }
+    await assert.rejects(verifyParserWorkerDependency(source, join(root, 'drain'), Buffer.from('synthetic'), FailedDrain), /PDF_INVALID/);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 

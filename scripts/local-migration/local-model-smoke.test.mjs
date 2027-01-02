@@ -35,3 +35,31 @@ test('model lifecycle rejects missing, duplicate, foreign-owner, unclosed and un
   ];
   for (const mutate of mutations) { const next = structuredClone(valid); mutate(next); assert.throws(() => assertLocalModelSmokeSuccessResources(next, 'fixture')); }
 });
+
+test('model and parser branches overlap, drain failures and preserve both causes', async () => {
+  const { runProbeBranches } = await import('./fixtures/local-model-smoke/probe.cjs');
+  for (const first of [0, 1]) {
+    const gates = [Promise.withResolvers(), Promise.withResolvers()];
+    const started = [];
+    let done = false;
+    const result = runProbeBranches(...gates.map(({ promise }, index) => () => {
+      started.push(index);
+      return promise;
+    })).finally(() => { done = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(started, [0, 1]);
+    gates[first].reject(new Error('first'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(done, false);
+    gates[1 - first].reject(new Error('second'));
+    await assert.rejects(result, error => {
+      assert.deepEqual(error.errors.map(e => e.message).sort(), ['first', 'second']);
+      return true;
+    });
+  }
+  for (const failing of [0, 1]) {
+    await assert.rejects(runProbeBranches(...[0, 1].map(index => () => {
+      if (failing === index) throw new Error('single failure');
+    })), /single failure/);
+  }
+});

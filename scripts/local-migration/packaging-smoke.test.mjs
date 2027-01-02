@@ -128,6 +128,37 @@ test("probe phases exclude nested work and project only bounded, known names and
   assert.equal(parse(lines[0], true).probeTimings, undefined);
 });
 
+test("probe details project once per generation and never forward untrusted fields", () => {
+  const lines = [];
+  const begin = packagingProgress.createPackagingProbeTimer({ write: line => lines.push(line) });
+  const parse = (log, truncated) => packagingProgress.parsePackagingTimings(Buffer.from(log), { truncated });
+  const ui = { nextPrepareMs: 50, backendLoadMs: 22, storeWaitMs: 0, backendInitMs: 1 };
+  const browser = { launchMs: 75, cdpMs: 24, waitMs: 0 };
+  const server = begin("local-ui-server-1");
+  for (const bad of [null, browser, { ...ui, token: "private" }, { ...ui, nextPrepareMs: -1 },
+    { ...ui, backendInitMs: "1" }, { ...ui, storeWaitMs: Number.MAX_SAFE_INTEGER + 1 }]) server.detail(bad);
+  server.detail(ui);
+  server.detail(ui);
+  const client = begin("local-ui-browser-1");
+  client.detail(browser);
+  client.finish();
+  server.finish();
+  const other = begin("local-mcp-server-1");
+  other.detail(ui);
+  other.finish();
+  assert.equal(lines.length, 5);
+  assert.deepEqual(parse(lines.join("")).probeDetails, { "local-ui-server-1": ui, "local-ui-browser-1": browser });
+  for (const invalid of [lines[0].trim(), lines[0].repeat(2), lines[0].replace("=50", "=-1"),
+    lines[0].replace("server", "secret"), lines[0].replace("=50", "=private")]) {
+    const result = parse(completeTimingLog() + invalid);
+    assert.equal(result.probeDetails, undefined);
+    assert.equal(result.availability, "complete");
+  }
+  assert.equal(parse(lines[0], true).probeDetails, undefined);
+  const broken = packagingProgress.createPackagingProbeTimer({ write() { throw new Error("closed"); } });
+  assert.doesNotThrow(() => broken("local-ui-server-2").detail(ui));
+});
+
 test("optional probe clocks and sinks cannot interrupt verification or report bogus elapsed times", () => {
   for (const now of [() => { throw new Error("clock"); }, () => NaN, (() => { let n = 10; return () => n--; })()]) {
     const lines = [];

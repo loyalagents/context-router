@@ -191,6 +191,7 @@ for (const [lane, early] of [['demo', 'source'], ['web', 'contributor']]) {
       if (late) {
         pass('backend', 'chromium');
         await wait(early);
+        if (lane === 'web') await wait('boundary');
         if (failed === 'interrupt') { controller.abort(); pass('web'); }
         else fail('web');
       } else {
@@ -200,8 +201,14 @@ for (const [lane, early] of [['demo', 'source'], ['web', 'contributor']]) {
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(settled, false);
       pass(late ? early : failed === 'backend' ? 'chromium' : 'backend');
+      if (late && lane === 'web') {
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(settled, false);
+        assert.equal(calls.has('web-rest'), false);
+        pass('boundary');
+      }
       await rejected;
-      assert.equal(calls.size, late ? 6 : 5);
+      assert.equal(calls.size, late ? (lane === 'web' ? 7 : 6) : 5);
     });
   }
 }
@@ -333,7 +340,8 @@ test('both web workers wait for Chromium and share the deadline from backend rea
   assert.equal(calls.has('boundary'), false);
   advance(2000);
   pass('chromium');
-  await wait('contributor');
+  await wait('contributor', 'boundary');
+  assert.equal(calls.get('boundary').timeoutMs, 598_000);
   assert.equal(calls.has('web-rest'), false);
   assert.equal(calls.get('contributor').timeoutMs, 598_000);
   advance(10_000);
@@ -342,8 +350,6 @@ test('both web workers wait for Chromium and share the deadline from backend rea
   pass('web');
   await wait('web-rest');
   assert.equal(calls.get('web-rest').timeoutMs, 588_000);
-  await wait('boundary');
-  assert.equal(calls.get('boundary').timeoutMs, 588_000);
   fail('web-rest');
   fail('boundary');
   await assert.rejects(done, error => {
@@ -359,6 +365,20 @@ test('both web workers wait for Chromium and share the deadline from backend rea
     assert.equal(env.MIGRATION_TEST_ADMIN_URL, undefined);
     assert.equal(existsSync(env.TMPDIR), false);
   }
+});
+
+test('boundary can free the second web slot but web-rest still needs Next', { timeout: 5000 }, async () => {
+  const { calls, done, wait, pass } = launch('web');
+  await wait('backend', 'web', 'chromium');
+  pass('backend', 'chromium');
+  await wait('boundary', 'contributor');
+  pass('boundary');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.has('web-rest'), false);
+  pass('web');
+  await wait('web-rest');
+  pass('web-rest', 'contributor');
+  await done;
 });
 
 test('web waits for backend when Next and Chromium finish first', { timeout: 5000 }, async () => {

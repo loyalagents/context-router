@@ -176,6 +176,9 @@ export async function browserFixture(t, {
     }
   });
   if (nextReadable) readable.fill();
+  // Prepare only the private store. The peer, credentials and page belong to
+  // the later model case. Repeating the hint on filtered runs is idempotent.
+  if (nextDashboardModel) dashboardModel.fill();
   let initialClient;
   async function prepareStore() {
     if (spare?.admin) {
@@ -206,7 +209,6 @@ export async function browserFixture(t, {
       // test's remaining provisioning, UI startup and browser interactions.
       if (anotherExchange) prepareNextExchange();
       if (nextDashboard) dashboard.fill();
-      if (nextDashboardModel) dashboardModel.fill();
       // Seed importer and demo agents must still precede the synthetic peer.
       const provisionDone = timing.start('provisionMs');
       initialClient = provision(peerLabel, path.join(root, 'mcp.token'));
