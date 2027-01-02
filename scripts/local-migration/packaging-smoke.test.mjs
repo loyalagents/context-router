@@ -2096,6 +2096,11 @@ test("balanced stage workers recheck every store partition, metadata and new ent
     const digest = await stageTreeDigest(root);
     assert.equal(await verifyTreeInWorker(root, (name, ms) => timings.set(name, ms), 4), digest);
     const { readSizeFields } = await import("./packaging-tree.mjs");
+    assert.equal(timings.get("bufferedClockCalls"), entries.length * 4);
+    assert.equal(timings.get("avoidedClockCalls"), entries.length * 4);
+    assert.ok(timings.get("reusedViews") >= entries.length - 4);
+    assert.ok(timings.get("estimatedClockUs") >= 0);
+    for (const key of ["bufferedClockCalls", "avoidedClockCalls", "reusedViews", "estimatedClockUs"]) timings.delete(key);
     assert.equal(timings.get("smallFiles"), entries.length);
     assert.equal(timings.get("smallBytes"), entries.length * 8);
     assert.equal(timings.get("smallReadMs"), timings.get("readMs"));
@@ -2505,6 +2510,40 @@ test("parallel verification waits for all started scans even after a worker fail
       pending.resolve([]);
       await failed;
     }
+  });
+});
+
+test("buffered timing reuses views only after fresh reads, including short reads and EOF", async () => {
+  const { createVerificationReader, sha256 } = await import("./packaging-tree.mjs");
+  const fs = await import("node:fs");
+  await temporaryDirectory("verification-cost-", async root => {
+    const file = path.join(root, "payload");
+    const totals = { openMs: 0, readSyncMs: 0, closeMs: 0, bufferedClockCalls: 0, avoidedClockCalls: 0, reusedViews: 0 };
+    let opens = 0, reads = 0, closes = 0;
+    const { read } = createVerificationReader({
+      constants: fs.constants,
+      openSync(name, flags) { opens++; return fs.openSync(name, flags); },
+      readSync(fd, buffer, start, size) { reads++; return fs.readSync(fd, buffer, start, Math.min(size, 2)); },
+      closeSync(fd) { closes++; fs.closeSync(fd); },
+    }, totals);
+    await writeFile(file, "before");
+    const first = read(file, 6);
+    assert.equal(sha256(first), sha256("before"));
+    await writeFile(file, "second");
+    const second = read(file, 6);
+    assert.equal(second, first);
+    assert.equal(sha256(second), sha256("second"));
+    assert.deepEqual([opens, reads, closes], [2, 8, 2]);
+    assert.equal(totals.bufferedClockCalls, 8);
+    assert.equal(totals.avoidedClockCalls, 16);
+    assert.equal(totals.reusedViews, 1);
+    assert.throws(() => read(file, 5), /size changed/);
+    assert.throws(() => read(file, 7), /size changed/);
+    assert.equal(closes, 4);
+    await writeFile(file, Buffer.alloc(4097));
+    assert.notEqual(read(file, 4097), read(file, 4097));
+    assert.equal(totals.reusedViews, 1);
+    assert.notEqual(createVerificationReader(fs).read(file, 4097).buffer, second.buffer);
   });
 });
 
@@ -3001,6 +3040,7 @@ test("I/O and manifest diagnostics are additive, independently optional and boun
   const lines = [];
   const timer = packagingProgress.createPackagingOperationTimer({ write: line => lines.push(line) });
   const groups = [
+    ["overhead", "overheadTimings", ["bufferedClockCalls", "avoidedClockCalls", "reusedViews", "estimatedClockUs"]],
     ["file-io", "fileIoTimings", ["lstatMs", "openMs", "readSyncMs", "closeMs"]],
     ["manifest", "manifestTimings", ["manifestReadMs", "manifestParseMs", "manifestHashMs", "manifestCompareMs"]],
     ["verify-wait", "verificationWait", ["treeWaitMs", "manifestWaitMs"]],

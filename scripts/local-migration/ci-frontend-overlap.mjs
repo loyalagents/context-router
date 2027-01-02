@@ -118,7 +118,7 @@ export async function runFrontendOverlap(lane, signal, run = runCommand, now = (
       const queue = {
         web: boundary ? [['web-rest', 'w']] : [['boundary', 'b']],
         browser: [['permissions', 'p'], ['client-names', 'c']],
-        demo: [['access', 't']],
+        demo: [['access', 't'], ['uncertain', 'u']],
       }[lane];
       async function drain(slot, first) {
         await first;

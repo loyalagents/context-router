@@ -87,9 +87,9 @@ const { operation, root, metadata, name, times } = workerData;
 if (initial.operation === "prestart" && operation !== "verify" && operation !== "verify-scan") {
   throw new Error("invalid stage verification operation");
 }
-// Collect only fixed totals, locally in the scanner. Instrument the actual
-// synchronous calls, including short reads, EOF probes and streamed chunks.
-function timedFileIo(totals) {
+// Instrument lstat for every entry. Only streamed files interleave reads
+// with hashing and need per-call timing instead of adjacent boundaries.
+function timedStreamIo(totals) {
   // Keep each hot call site monomorphic, without rest arrays or dynamic keys.
   io.lstat = file => {
     const start = performance.now();
@@ -98,7 +98,6 @@ function timedFileIo(totals) {
     return info;
   };
   return {
-    constants: fs.constants,
     openSync(file, flags) {
       const start = performance.now();
       const fd = fs.openSync(file, flags);
@@ -122,10 +121,10 @@ function timedFileIo(totals) {
 async function scan(stage, entries, stores) {
   const profile = times && {
     readMs: 0, hashMs: 0, sizes: new Float64Array(readSizeFields.length),
-    io: { lstatMs: 0, openMs: 0, readSyncMs: 0, closeMs: 0 },
+    io: { lstatMs: 0, openMs: 0, readSyncMs: 0, closeMs: 0, bufferedClockCalls: 0, avoidedClockCalls: 0, reusedViews: 0 },
   };
   if (operation === "verify" || operation === "verify-scan") {
-    io.verification = createVerificationReader(profile ? timedFileIo(profile.io) : fs);
+    io.verification = createVerificationReader(fs, profile?.io, profile ? timedStreamIo(profile.io) : fs);
     recordStartup(times, name, workerData.launched);
   }
   const start = performance.now();

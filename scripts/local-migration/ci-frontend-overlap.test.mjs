@@ -7,7 +7,7 @@ function launch(lane, holdGeneration = false, holdSetup = false, holdGraphql = f
   const controller = new AbortController();
   const started = new Map(), finish = new Map(), calls = new Map();
   let time = 0;
-  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'client-names', 'snapshots', 'boundary', 'access', 'contributor', 'web-rest', 'source', 'demo', 'historical', 'historical-desktop']) {
+  for (const name of ['packages', 'apt', 'prisma:generate', 'prebuild', 'backend', 'web', 'chromium', 'oauth', 'browser', 'permissions', 'client-names', 'snapshots', 'boundary', 'access', 'uncertain', 'contributor', 'web-rest', 'source', 'demo', 'historical', 'historical-desktop']) {
     started.set(name, Promise.withResolvers());
     finish.set(name, Promise.withResolvers());
   }
@@ -105,7 +105,12 @@ for (const [lane, early, first] of [
       // Neither historical queue has finished yet.
       await wait('access');
       assert.equal(calls.get('access').timeoutMs, first === 'demo' ? 568_000 : 588_000);
-      pass('historical', 'historical-desktop', 'demo', 'access', 'source');
+      assert.equal(calls.has('uncertain'), false);
+      advance(5_000);
+      pass(first === 'demo' ? 'source' : 'access');
+      await wait('uncertain');
+      assert.equal(calls.get('uncertain').timeoutMs, first === 'demo' ? 563_000 : 583_000);
+      pass('historical', 'historical-desktop', 'demo', 'access', 'source', 'uncertain');
     } else {
       if (first === 'browser') {
         assert.equal(calls.has('permissions'), false);
@@ -125,12 +130,12 @@ for (const [lane, early, first] of [
       pass('permissions', 'client-names');
     }
     await done;
-    assert.equal(calls.size, lane === 'demo' ? 10 : 9);
+    assert.equal(calls.size, lane === 'demo' ? 11 : 9);
     assert.equal(calls.has('snapshots'), false);
     const dirs = new Set();
     for (const [name, { env, argv, signal, echo, lowered }] of calls) {
       assert.equal(lowered, ['chromium', 'backend'].includes(name) ||
-        lane === 'demo' && ['source', 'demo', 'access', 'historical', 'historical-desktop'].includes(name), name);
+        lane === 'demo' && ['source', 'demo', 'access', 'uncertain', 'historical', 'historical-desktop'].includes(name), name);
       assert.equal(signal, controller.signal);
       assert.equal(echo, true);
       if (['prisma:generate', 'prebuild', 'backend', 'web', 'chromium'].includes(name)) continue;
@@ -143,7 +148,7 @@ for (const [lane, early, first] of [
       assert.equal(existsSync(env.TMPDIR), false);
       dirs.add(env.TMPDIR);
     }
-    assert.equal(dirs.size, lane === 'demo' ? 5 : 4);
+    assert.equal(dirs.size, lane === 'demo' ? 6 : 4);
   });
 }
 
@@ -238,12 +243,12 @@ test('demo workers keep normal priority when Next has already finished', { timeo
   await new Promise(resolve => setImmediate(resolve));
   pass('chromium');
   await wait('source', 'demo', 'historical', 'historical-desktop');
-  pass('source', 'demo', 'access', 'historical', 'historical-desktop');
+  pass('source', 'demo', 'access', 'uncertain', 'historical', 'historical-desktop');
   await done;
   for (const [name, call] of calls) assert.equal(call.lowered, name === 'chromium' || name === 'backend');
 });
 
-test('source, grant, access and historical failures are all retained after early source failure', { timeout: 5000 }, async () => {
+test('source, grant, access, uncertain and historical failures are all retained after early source failure', { timeout: 5000 }, async () => {
   const { done, wait, pass, fail } = launch('demo');
   await wait('backend', 'web', 'chromium');
   pass('backend', 'chromium');
@@ -254,12 +259,14 @@ test('source, grant, access and historical failures are all retained after early
   await wait('demo', 'historical', 'historical-desktop');
   await wait('access');
   fail('access');
+  await wait('uncertain');
+  fail('uncertain');
   fail('historical');
   fail('historical-desktop');
   fail('demo');
   await assert.rejects(done, error => {
     assert.equal(error.errors[0].message, 'source');
-    assert.deepEqual(error.errors.map(e => e.message).sort(), ['access', 'demo', 'historical', 'historical-desktop', 'source']);
+    assert.deepEqual(error.errors.map(e => e.message).sort(), ['access', 'demo', 'historical', 'historical-desktop', 'source', 'uncertain']);
     return true;
   });
 });
@@ -431,6 +438,7 @@ for (const [lane, first, second, queued] of [
     else pass(first);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls.has(queued), false);
+    assert.equal(calls.has('uncertain'), false);
     assert.equal(calls.has('boundary'), false);
     assert.ok(existsSync(root));
     pass(second);

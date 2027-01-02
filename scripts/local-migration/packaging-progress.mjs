@@ -1,6 +1,6 @@
 import { writeSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
-import { fileIoFields, readSizeFields, sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
+import { fileIoFields, overheadFields, readSizeFields, sealFields, transportFields, verifyFields } from './packaging-tree.mjs';
 import { cpuFields, cpuModelPattern, nextFields, pressureFields, traceCacheFields, tracedNextFields, throttleFields, writeFields, writePhases } from './build-diagnostics.mjs';
 
 export const PACKAGING_MILESTONES = Object.freeze([
@@ -42,6 +42,7 @@ const workerPrefix = 'packaging-smoke: workers ';
 const verifyPrefix = 'packaging-smoke: verify ';
 const readsPrefix = 'packaging-smoke: reads ';
 const fileIoPrefix = 'packaging-smoke: file-io ';
+const overheadPrefix = 'packaging-smoke: overhead ';
 const manifestPrefix = 'packaging-smoke: manifest ';
 const manifestFields = ['manifestReadMs', 'manifestParseMs', 'manifestHashMs', 'manifestCompareMs'];
 const waitPrefix = 'packaging-smoke: verify-wait ';
@@ -257,6 +258,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
   const verifyTimings = !truncated && parseNumericRecord(lines, verifyPrefix, verifyFields);
   const readSizes = !truncated && parseNumericRecord(lines, readsPrefix, readSizeFields);
   const fileIoTimings = !truncated && parseNumericRecord(lines, fileIoPrefix, fileIoFields);
+  const overheadTimings = !truncated && parseNumericRecord(lines, overheadPrefix, overheadFields);
   const manifestTimings = !truncated && parseNumericRecord(lines, manifestPrefix, manifestFields);
   const verificationWait = !truncated && parseNumericRecord(lines, waitPrefix, waitFields);
   const transportTimings = !truncated && parseNumericRecord(lines, transportPrefix, transportFields);
@@ -298,6 +300,7 @@ export function parsePackagingTimings(input, { truncated = false } = {}) {
     ...(verifyTimings && { verifyTimings }),
     ...(readSizes && { readSizes }),
     ...(fileIoTimings && { fileIoTimings }),
+    ...(overheadTimings && { overheadTimings }),
     ...(manifestTimings && { manifestTimings }),
     ...(verificationWait && { verificationWait }),
     ...(transportTimings && { transportTimings }),
@@ -324,7 +327,7 @@ export function createPackagingOperationTimer({
   const seal = new Map();
   const details = [
     [verifyPrefix, verifyFields], [readsPrefix, readSizeFields], [fileIoPrefix, fileIoFields],
-    [manifestPrefix, manifestFields], [waitPrefix, waitFields], [transportPrefix, transportFields],
+    [overheadPrefix, overheadFields], [manifestPrefix, manifestFields], [waitPrefix, waitFields], [transportPrefix, transportFields],
   ];
   const detailTotals = new Map();
   const detailKeys = new Set(details.flatMap(([, fields]) => fields));

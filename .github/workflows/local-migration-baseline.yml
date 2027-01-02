@@ -495,7 +495,7 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright
         timeout-minutes: 22
       - *font-save
-      - name: Historical recovery, then home alongside dashboard, launch, profile switching, session and uncertain refresh
+      - name: Historical recovery, then home alongside dashboard, launch, profile switching and session
         run: node scripts/local-migration/ci-frontend-pair.mjs dashboard
         timeout-minutes: 16
         env:
@@ -532,7 +532,7 @@ jobs:
         timeout-minutes: 2
       - *font-image
       - *font-cache
-      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants, contributor access and historical demos
+      - name: Install dependencies, generate Prisma, build both apps, install Chromium and run HCP source, MCP grants, contributor access, uncertain refresh and historical demos
         run: node scripts/local-migration/ci-frontend-overlap.mjs demo
         timeout-minutes: 25
         env:

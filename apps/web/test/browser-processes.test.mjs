@@ -296,6 +296,7 @@ test('a dashboard model seed survives personal and ordinary demo navigation with
   const slot = demoSeedSlot(true, 'full', () => prepareSpareStore(
     { root: ++imports }, () => seed.promise, () => {}), { model: true });
   slot.fill();
+  assert.equal(slot.take({ demo: true, demoSample: 'categories' }), undefined);
   for (const demo of [false, true]) {
     assert.equal(slot.take({ demo, demoSample: 'full' }), undefined);
     slot.fill();
