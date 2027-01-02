@@ -20,8 +20,9 @@ const webGroups = {
   oauth: webFiles('hcp-oauth-browser'),
   permissions: webFiles('permissions-browser'),
   snapshots: webFiles('saved-snapshot-browser'),
-  // Node sorts file paths. Keep the three longer journeys ahead of the two shorter files.
-  dashboard: webFiles('demo-browser', 'demo-launch-browser', profileSwitch, 'session-browser', 'uncertain-refresh-browser'),
+  // Node sorts file paths. Keep the three longer journeys ahead of the session file.
+  dashboard: webFiles('demo-browser', 'demo-launch-browser', profileSwitch, 'session-browser'),
+  uncertain: webFiles('uncertain-refresh-browser'),
   demo: webFiles('grant-browser'),
   source: webFiles('hcp-source-browser'),
 };
@@ -93,7 +94,9 @@ export function historicalArguments(lane) {
 export function reporterArguments(lane) {
   const reporter = new URL('./ci-frontend-timing.mjs', import.meta.url);
   reporter.searchParams.set('suite', lane);
-  return ['--test-reporter=spec', '--test-reporter-destination=stdout',
+  const hooks = lane === 'dashboard' || lane === 'uncertain'
+    ? ['--import', new URL('./ci-dashboard-timing.mjs', import.meta.url).href] : [];
+  return [...hooks, '--test-reporter=spec', '--test-reporter-destination=stdout',
     '--test-reporter=' + reporter.href, '--test-reporter-destination=stdout'];
 }
 

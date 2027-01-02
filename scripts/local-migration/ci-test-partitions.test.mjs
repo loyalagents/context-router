@@ -32,6 +32,32 @@ test('the pinned Node runner retains normal output, failed exit and one timing p
   });
 });
 
+test('dashboard per-test pressure is isolated by file and ordinal even on failure', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dashboard-timing-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  for (const [lane, file] of [['dashboard', 'profile-switch-browser'], ['uncertain', 'uncertain-refresh-browser']]) {
+    const script = path.join(root, file + '.test.mjs');
+    const other = path.join(root, 'unrelated.test.mjs');
+    await writeFile(other, "import test from 'node:test'; test('unrelated', () => {});");
+    await writeFile(script, "import test from 'node:test'; test('private', () => {}); test('error', () => { throw Error('secret'); });");
+    await assert.rejects(promisify(execFile)(process.execPath, [
+      ...reporterArguments(lane), '--test', script, other,
+    ], { env, timeout: 10000 }), error => {
+      assert.equal(error.code, 1);
+      assert.match(error.stdout, /secret/);
+      const rows = error.stdout.match(/dashboard-pressure: .+/g);
+      assert.equal(rows?.length, 2, error.stdout);
+      for (const [i, row] of rows.entries()) {
+        assert.ok(row.startsWith('dashboard-pressure: file=' + file + '.test.mjs case=' + (i + 1) + ' '));
+        assert.match(row, /^dashboard-pressure: file=[a-z.-]+ case=\d+ elapsedMs=\d+ cpuPressureMs=(?:\d+|-) throttledMs=(?:\d+|-)$/);
+      }
+      return true;
+    });
+  }
+});
+
 const apps = path.resolve(import.meta.dirname, '../../apps');
 const wrapper = name => path.join(apps, 'backend/test/local-database/hcp-experiment', name + '.spec.ts');
 const boundaries = ['mcp', 'oauth', 'read', 'write-http', 'writes'].map(wrapper);
@@ -39,9 +65,9 @@ const governance = ['governance-http', 'source'].map(wrapper);
 const sqlite = [...boundaries, ...governance];
 const browser = ['demo-activity-browser', 'hcp-oauth-browser', 'permissions-browser', 'saved-snapshot-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
-const dashboard = ['demo-browser', 'demo-launch-browser', 'profile-switch-browser', 'session-browser', 'uncertain-refresh-browser']
+const dashboard = ['demo-browser', 'demo-launch-browser', 'profile-switch-browser', 'session-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
-const demo = ['grant-browser', 'hcp-source-browser']
+const demo = ['grant-browser', 'hcp-source-browser', 'uncertain-refresh-browser']
   .map(name => path.join(apps, 'web/test', name + '.test.mjs'));
 
 test('all three CI filters cover the complete Jest local-database discovery exactly once', async () => {
@@ -102,19 +128,20 @@ test('PostgreSQL jobs cover the exact integration discovery once, including new 
   assert.deepEqual([...rest, ...tls].sort(), all);
 });
 
-test('dashboard starts both demos before profile switching, then session and uncertain refresh', () => {
+test('dashboard starts both demos before profile switching, then session with uncertain refresh on demo', () => {
   // Node sorts even explicitly supplied paths before assigning the two slots.
   assert.deepEqual(webArguments('dashboard').slice(3).sort(), dashboard);
+  assert.deepEqual(webArguments('uncertain').slice(3), [demo[2]]);
 });
 
-test('all eleven commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
+test('all twelve commands in the four CI web jobs retain strict settings and cover the full web umbrella exactly once', async () => {
   const root = path.join(apps, 'web/test');
   const all = (await readdir(root)).filter(name => name.endsWith('.test.mjs')).map(name => path.join(root, name)).sort();
   const flags = ['--unhandled-rejections=strict', '--test', '--test-concurrency=2'];
   const main = webArguments('web');
   const pinned = {
     browser: [browser[0]], oauth: [browser[1]], permissions: [browser[2]],
-    demo: [demo[0]], source: [demo[1]], dashboard,
+    demo: [demo[0]], source: [demo[1]], uncertain: [demo[2]], dashboard,
   };
   assert.deepEqual(main.slice(0, 3), flags);
   assert.deepEqual(webArguments('snapshots'), [...flags, ...browser.slice(3)]);

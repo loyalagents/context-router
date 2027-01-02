@@ -305,14 +305,14 @@ caching with the same tracing, compilation and standalone output checks.
   Independent manual Activity cases run between the full demo exchange
   cases. Only one fresh full import can be prepared ahead of time.
 - `frontend-dashboard-tests` runs historical recovery alone, then historical
-  home alongside the two web workers. The demo dashboard and launch files
-  start first. The first free worker takes the contributor profile-switch
-  journey before the shorter session and uncertain refresh files. The five
-  uncertain refresh cases stay together. Independent compact cases run
-  while a full demo store is prepared. The connection details case starts
-  the full health import. Personal navigation starts the full model import.
-  Demo navigation requests the same spare if personal navigation was filtered
-  out. Each mode can queue one fresh store and only a matching fixture
+  home at nice level 10 alongside two normal-priority web workers. The demo
+  dashboard and launch files start first. The first free worker takes the
+  contributor profile-switch journey before the shorter session file.
+  Independent compact cases run while a full demo store is prepared.
+  Connection details starts the full health import. Client rename starts
+  the full model import. Personal and demo navigation request the same spare
+  if earlier tests were filtered out. Each mode can queue one fresh store
+  and only a matching fixture
   can claim it. The claiming test still owns its UI, provisioning, browser
   and any model peer. In the launch file each eligible manual case except
   the last prepares the next manual store. Demo roles are set up after
@@ -330,7 +330,9 @@ caching with the same tracing, compilation and standalone output checks.
   When HCP source starts before Next finishes, it runs at nice level 10 to
   yield CPU to the build. The contributor temporary-access journey runs
   when the first of the two web slots opens, independently of historical
-  imports. Later commands inherit the scheduling priority of HCP source.
+  imports. The next free slot runs all five uncertain refresh cases together
+  in their own process and temporary directory. Both commands share the
+  original web deadline and inherit the scheduling priority of HCP source.
   See [source preparation and timings](HCP_SOURCE.md#source-browser-test-timings).
 - `frontend-build` starts the three remaining contributor journeys after
   the backend and Chromium are ready. If Next is still building, the second
@@ -344,6 +346,12 @@ caching with the same tracing, compilation and standalone output checks.
   checks. Compare `suite=contributor`, `suite=web-rest` and `suite=boundary`
   within `suite=web`. See the
   [contributor timings](CONTRIBUTOR_APP.md#focused-browser-check) for individual phases.
+
+Dashboard and uncertain refresh files report `dashboard-pressure` for each
+case. Match the ordinal to test order within the file for that run. Compare
+elapsed time with host CPU pressure and cgroup throttling. A dash indicates
+an unavailable counter. Overlapping cases sample the same host, so avoid
+adding their pressure times.
 
 For a slow recovery, compare `phaseMs` and host `cpuPressureMs` between
 checkpoints. Write and publication `elapsedMs` start at child launch. The

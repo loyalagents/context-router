@@ -151,7 +151,7 @@ for (const [lane, history] of [['dashboard', 'home'], ['demo', 'historical']]) {
     calls.sort((a, b) => b.timeoutMs - a.timeoutMs || a.argv.at(-1).localeCompare(b.argv.at(-1)));
     assert.deepEqual(calls.map(c => [c.argv, c.timeoutMs]), [
       [['pnpm', '--filter', 'web', 'exec', 'node', '../../' + script, lane], 600_000],
-      [['node', script, history], 300_000 - elapsed],
+      [[...(history === 'home' ? ['/usr/bin/nice', '-n', '10'] : []), 'node', script, history], 300_000 - elapsed],
       ...(lane === 'demo' ? [[['node', script, 'historical-desktop'], 300_000]] : []),
     ]);
     assert.equal(new Set(calls.map(c => c.env.TMPDIR)).size, calls.length);

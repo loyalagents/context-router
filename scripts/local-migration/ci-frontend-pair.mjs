@@ -30,6 +30,9 @@ export async function withFrontendSuites(signal, run, now, task) {
     const argv = !historical
       ? ['pnpm', '--filter', 'web', 'exec', 'node', '../../' + script, name]
       : ['node', script, name];
+    // Only home competes with the two dashboard workers. Recovery has
+    // already exited and still owns its full, normal-priority window.
+    if (name === 'home') argv.unshift('/usr/bin/nice', '-n', '10');
     if (paired) {
       env.CR_HISTORICAL_TIMING = '1';
       timeoutMs = Math.min(timeoutMs, Math.floor(historicalDeadline - now()));

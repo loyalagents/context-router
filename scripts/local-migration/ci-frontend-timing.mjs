@@ -93,6 +93,8 @@ export function startFrontendTiming(label, now = clock, sample = cpuSample, writ
       const pressure = contentionTimings(before, sample());
       if (label.startsWith('suite=') || label.startsWith('setup=')) {
         write(`frontend-timing: ${label} elapsedMs=${elapsed}\nfrontend-pressure: ${label}${pressure}\n`);
+      } else if (label.startsWith('file=')) {
+        write(`dashboard-pressure: ${label} elapsedMs=${elapsed}${pressure}\n`);
       } else {
         write(`historical-fixture: ${label} elapsedMs=${elapsed}${pressure}\n`);
       }

@@ -123,28 +123,51 @@ export const readSizeFields = ["small", "medium", "large"].flatMap(tier =>
 
 // Only a verification worker uses this reader. Hash the returned view
 // synchronously before the next call overwrites this worker's scratch bytes.
-export function createVerificationReader(io) {
+export function createVerificationReader(io, totals, streamed = io) {
+  // Views describe lengths, never file identities. The same scratch bytes
+  // are overwritten and checked through EOF before each synchronous hash.
+  const views = new Array(4097);
   const small = Buffer.alloc(smallLimit + 1);
   let medium, chunk;
   const flags = io.constants.O_RDONLY | io.constants.O_NOFOLLOW | io.constants.O_NONBLOCK;
   function read(file, size) {
     if (!Number.isSafeInteger(size) || size < 0 || size > mediumLimit) throw new Error("invalid staged file size");
     const scratch = size <= smallLimit ? small : (medium ??= Buffer.alloc(mediumLimit + 1));
+    // Four adjacent clock boundaries cover open, the whole read loop and
+    // close. Streamed files still time individual reads around hash updates.
+    const start = totals && performance.now();
     const fd = io.openSync(file, flags);
+    let opened, readEnd, reads = 0;
     try {
+      if (totals) opened = performance.now();
       // Accept short reads, but require EOF exactly at the size we observed.
       // The extra byte catches growth, even for an originally empty file.
       let offset = 0;
       while (offset <= size) {
         const count = io.readSync(fd, scratch, offset, size + 1 - offset);
+        reads++;
         if (count === 0) break;
         offset += count;
       }
       if (offset !== size) throw new Error("staged file size changed");
-      return scratch.subarray(0, size);
+      if (totals) readEnd = performance.now();
     } finally {
       io.closeSync(fd);
     }
+    if (totals) {
+      totals.closeMs += performance.now() - readEnd;
+      totals.openMs += opened - start;
+      totals.readSyncMs += readEnd - opened;
+      totals.bufferedClockCalls += 4;
+      totals.avoidedClockCalls += 2 * reads;
+    }
+    if (size >= views.length) return scratch.subarray(0, size);
+    if (views[size]) {
+      if (totals) totals.reusedViews++;
+      return views[size];
+    }
+    views[size] = scratch.subarray(0, size);
+    return views[size];
   }
 
   function hashLarge(file, size, timed = false) {
@@ -153,20 +176,20 @@ export function createVerificationReader(io) {
     let start = timed && performance.now();
     const hasher = createHash("sha256");
     let hashMs = timed ? performance.now() - start : 0;
-    const fd = io.openSync(file, flags);
+    const fd = streamed.openSync(file, flags);
     try {
       let remaining = size;
       while (remaining > 0) {
-        const count = io.readSync(fd, chunk, 0, Math.min(remaining, chunk.length));
+        const count = streamed.readSync(fd, chunk, 0, Math.min(remaining, chunk.length));
         if (count === 0) throw new Error("staged file size changed");
         if (timed) start = performance.now();
         hasher.update(count === chunk.length ? chunk : chunk.subarray(0, count));
         if (timed) hashMs += performance.now() - start;
         remaining -= count;
       }
-      if (io.readSync(fd, chunk, 0, 1) !== 0) throw new Error("staged file size changed");
+      if (streamed.readSync(fd, chunk, 0, 1) !== 0) throw new Error("staged file size changed");
     } finally {
-      io.closeSync(fd);
+      streamed.closeSync(fd);
     }
     if (timed) start = performance.now();
     const digest = hasher.digest("hex");
@@ -497,6 +520,9 @@ function digestRows(rows, times) {
 
 export const verifyFields = ["readMs", "hashMs", "sortMs", "transferMs", "finalDigestMs"];
 export const fileIoFields = ["lstatMs", "openMs", "readSyncMs", "closeMs"];
+const costCounters = ["bufferedClockCalls", "avoidedClockCalls", "reusedViews"];
+export const overheadFields = [...costCounters, "estimatedClockUs"];
+const scannerIoFields = [...fileIoFields, ...costCounters];
 export const transportFields = ["startupMs", "encodeMs", "handoffMs", "decodeMs", "messageBytes"];
 const scanners = { backend: "stageBackendMs", "local-ui": "stageLocalUiMs", web: "stageWebMs", root: "stageRootMs" };
 const [scan, read, hashFile, transfer, startup, encode, bytes] = [0, 1, 2, 3, 4, 5, 6];
@@ -513,7 +539,7 @@ export function recordScan(times, name, elapsed, profile) {
   slots[read] = profile.readMs;
   slots[hashFile] = profile.hashMs;
   slots.set(profile.sizes, sizeOffset);
-  fileIoFields.forEach((field, i) => { slots[ioOffset + i] = profile.io[field]; });
+  scannerIoFields.forEach((field, i) => { slots[ioOffset + i] = profile.io[field]; });
 }
 
 // Only the private worker transport omits repeated keys. Each record is
@@ -613,11 +639,23 @@ async function verifyPlan({ stage, delegated, stores, rootEntries }, times, crea
   return result.value;
 }
 
+// Estimate just the buffered reader's clock cost. Use the fastest calibration
+// batch to limit scheduling noise. Never adjust observed times or the verdict.
+function estimateClockUs(calls) {
+  let best = Infinity;
+  for (let batch = 0; batch < 3; batch++) {
+    const start = performance.now();
+    for (let i = 1; i < 1024; i++) performance.now();
+    best = Math.min(best, performance.now() - start);
+  }
+  return best * 1000 * calls / 1024;
+}
+
 export async function verifyTreeInWorker(root, recordWorker, parallelism = availableParallelism(), createWorker = startWorker) {
   // One shared block per scanner. Timings are separate from the validated
   // result and read only after all workers exit.
   const buffer = n => new Float64Array(new SharedArrayBuffer(n * Float64Array.BYTES_PER_ELEMENT));
-  const scanner = () => buffer(ioOffset + fileIoFields.length);
+  const scanner = () => buffer(ioOffset + scannerIoFields.length);
   const times = recordWorker && { backend: scanner(), "local-ui": scanner(), web: scanner(), root: scanner(), final: buffer(4) };
   const digest = await verifyPlan(await stagePlan(root, true, parallelism), times, createWorker);
   if (times) {
@@ -626,7 +664,9 @@ export async function verifyTreeInWorker(root, recordWorker, parallelism = avail
     const values = [sum(read), sum(hashFile), times.final[0], sum(transfer), times.final[1]];
     verifyFields.forEach((key, index) => recordWorkerTime(recordWorker, key, values[index]));
     readSizeFields.forEach((key, index) => recordWorkerTime(recordWorker, key, sum(sizeOffset + index)));
-    fileIoFields.forEach((key, index) => recordWorkerTime(recordWorker, key, sum(ioOffset + index)));
+    scannerIoFields.forEach((key, index) => recordWorkerTime(recordWorker, key, sum(ioOffset + index)));
+    const clocks = sum(ioOffset + scannerIoFields.indexOf("bufferedClockCalls"));
+    recordWorkerTime(recordWorker, "estimatedClockUs", estimateClockUs(clocks));
     const transport = [sum(startup), sum(encode), times.final[2], times.final[3], sum(bytes)];
     transportFields.forEach((key, index) => recordWorkerTime(recordWorker, key, transport[index]));
   }
